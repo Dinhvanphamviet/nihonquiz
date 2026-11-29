@@ -21,6 +21,10 @@ server/data/
 *.db-shm
 *.db-wal
 *.sqlite
+!server/sql/quiz_demo.sqlite
+*.sqlite-journal
+*.sqlite-shm
+*.sqlite-wal
 *.sqlite3
 logs/
 *.log

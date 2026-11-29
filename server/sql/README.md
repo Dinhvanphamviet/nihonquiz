@@ -1,0 +1,134 @@
+# Cài đặt database NihonQuiz
+
+Server C dùng SQLite để lưu tài khoản, ngân hàng câu hỏi JLPT, phòng thi, lượt luyện tập, bài làm và kết quả. [Mô tả database](../../docs/database.md)
+
+## Cài đặt và khởi động
+
+Cần GCC, GNU Make, Python 3 và SQLite **3.38 trở lên** cho cả thư viện C và module `sqlite3` của Python. Trên Ubuntu hoặc WSL, cài các gói sau.
+
+```sh
+sudo apt update
+sudo apt install build-essential libsqlite3-dev sqlite3 python3
+sqlite3 --version
+python3 -c "import sqlite3; print(sqlite3.sqlite_version)"
+```
+
+Chạy các lệnh sau từ thư mục gốc repo dưới tài khoản chạy server.
+
+```sh
+python3 server/sql/init_db.py
+make -C server
+make -C server run
+```
+
+Trình cài dùng [schema.sql](schema.sql) để tạo `server/data/nihonquiz.sqlite`. Script kiểm tra tính toàn vẹn và khóa ngoại trước khi ghi file đích, đồng thời từ chối ghi đè file đã có. Git bỏ qua dữ liệu chạy trong `server/data/`.
+
+Server mở database ở chế độ đọc/ghi, bật khóa ngoại và kiểm tra schema. Khi thành công, chương trình in `NihonQuiz database ready: data/nihonquiz.sqlite` rồi thoát. Vòng lặp TCP sẽ dùng kết nối này khi phần mạng được tích hợp.
+
+## Chạy thử với dữ liệu mẫu
+
+Tạo một database riêng có tài khoản, câu hỏi, phòng thi và lượt luyện tập mẫu. Chạy các lệnh từ thư mục gốc repo.
+
+```sh
+python3 server/sql/init_db.py server/data/demo.sqlite --demo
+./server/build/nihonquiz-server server/data/demo.sqlite
+sqlite3 -readonly server/data/demo.sqlite 'PRAGMA integrity_check; PRAGMA foreign_key_check;'
+```
+
+`integrity_check` trả về `ok`. `foreign_key_check` trả về rỗng khi các khóa ngoại hợp lệ. Tài khoản mẫu dùng chuỗi đánh dấu và không đăng nhập được. Với hình và audio mẫu, đường dẫn `storage_key` được tính từ `server/sql/`.
+
+Có thể dùng ngay [quiz_demo.sqlite](quiz_demo.sqlite) để xem dữ liệu. Mở file ở chế độ chỉ đọc để giữ nguyên dữ liệu trong repo.
+
+```sh
+sqlite3 -readonly server/sql/quiz_demo.sqlite
+```
+
+```sql
+SELECT room_code, status, member_count FROM room_list ORDER BY room_code;
+SELECT room_code, display_name, correct_count, question_count
+FROM room_results ORDER BY room_code, correct_count DESC;
+SELECT correct_count, question_count, submit_reason
+FROM attempt_history WHERE mode = 'practice';
+```
+
+Phòng `JP-101` đã kết thúc với hai kết quả **3/3** và **1/3**. Hai phòng `JP-102` và `JP-103` đang chờ. Lượt luyện tập đã nộp có kết quả **1/2**. Gõ `.quit` để thoát SQLite CLI.
+
+### Ghép và bắt đầu đề mẫu
+
+Các lệnh sau thay đổi file `server/data/demo.sqlite` đã tạo ở trên.
+
+```sh
+python3 server/sql/generate_exam.py server/data/demo.sqlite 11 --start
+python3 server/sql/generate_exam.py server/data/demo.sqlite 12 --start
+```
+
+Phòng `JP-102` số 11 ghép theo tổng số câu và in `Exam 11: 2 complete groups.`. Phòng `JP-103` số 12 ghép theo dạng bài và in `Exam 12: 3 complete groups.`. Phòng 12 có một câu ★ mức 3, một bài đọc ngắn mức 2 và một bài đọc ngắn mức 4. Hai bài đọc có lần lượt 2 và 3 câu, nên tổng số câu của đề là **6**. Bỏ `--start` nếu chỉ muốn ghép và giữ phòng ở trạng thái chờ.
+
+Có thể thay cấu hình cho một phòng mẫu **đang chờ** bằng `--quota`. Ví dụ dưới đây thay các chỉ tiêu phòng 12 bằng hai bài đọc ngắn thuộc bất kỳ mức khó nào. Chạy trên một bản demo mới nếu đã bắt đầu phòng 12.
+
+```sh
+python3 server/sql/generate_exam.py server/data/demo.sqlite 12 --quota reading_short any 2
+```
+
+## Cấu trúc ngân hàng câu hỏi và đề thi
+
+Schema hỗ trợ **21 dạng câu** và **83 tổ hợp cấp độ–dạng bài** ở năm cấp JLPT. `jlpt_level_question_types` xác định dạng nào có ở mỗi cấp. `jlpt_test_sections` quy định thứ tự và thời lượng của các phần thi. [Cấu trúc JLPT](https://www.jlpt.jp/e/guideline/testsections.html)
+
+| Nhóm | Dạng câu | Mã trong schema | Cấp độ |
+| --- | --- | --- | --- |
+| Từ vựng (goi) | Đọc kanji | `kanji_reading` | N5–N1 |
+| Từ vựng | Chọn cách viết | `orthography` | N5–N2 |
+| Từ vựng | Cấu tạo từ | `word_formation` | N2 |
+| Từ vựng | Chọn từ theo ngữ cảnh | `contextual_expression` | N5–N1 |
+| Từ vựng | Chọn cách diễn đạt tương đương | `paraphrase` | N5–N1 |
+| Từ vựng | Chọn cách dùng từ | `usage` | N4–N1 |
+| Ngữ pháp (bunpou) | Chọn mẫu ngữ pháp | `grammar_form` | N5–N1 |
+| Ngữ pháp | Sắp xếp câu, chọn mảnh tại ★ | `sentence_composition` | N5–N1 |
+| Ngữ pháp | Ngữ pháp trong văn bản | `text_grammar` | N5–N1 |
+| Đọc hiểu | Đoạn ngắn | `reading_short` | N5–N1 |
+| Đọc hiểu | Đoạn vừa | `reading_medium` | N5–N1 |
+| Đọc hiểu | Đoạn dài | `reading_long` | N3, N1 |
+| Đọc hiểu | Tổng hợp nhiều văn bản | `reading_integrated` | N2, N1 |
+| Đọc hiểu | Hiểu chủ đề hoặc luận điểm | `reading_thematic` | N2, N1 |
+| Đọc hiểu | Tra cứu thông tin | `reading_information` | N5–N1 |
+| Nghe hiểu | Hiểu nhiệm vụ | `listening_task` | N5–N1 |
+| Nghe hiểu | Nắm điểm chính | `listening_points` | N5–N1 |
+| Nghe hiểu | Hiểu khái quát | `listening_outline` | N3–N1 |
+| Nghe hiểu | Chọn lời nói theo tình huống | `listening_utterance` | N5–N3 |
+| Nghe hiểu | Phản hồi nhanh | `listening_quick` | N5–N1 |
+| Nghe hiểu | Hiểu tổng hợp | `listening_integrated` | N2, N1 |
+
+Dạng đọc tổng hợp dùng các ngữ liệu A/B theo thứ tự. Dạng nghe tổng hợp có thể dùng một audio cho nhiều câu. Dạng phản hồi nhanh và chọn lời nói theo tình huống dùng ba lựa chọn phát bằng audio. Dạng chọn lời nói theo tình huống còn có hình minh họa. [Hướng dẫn và ví dụ chính thức](https://www.jlpt.jp/e/reference/pdf/guidebook1.pdf)
+
+| Cấp | Số dạng | Các phần thi theo thứ tự (phút) |
+| --- | ---: | --- |
+| N5 | 14 | Từ vựng 20 → Ngữ pháp và đọc 40 → Nghe 30 |
+| N4 | 15 | Từ vựng 25 → Ngữ pháp và đọc 55 → Nghe 35 |
+| N3 | 17 | Từ vựng 30 → Ngữ pháp và đọc 70 → Nghe 40 |
+| N2 | 19 | Từ vựng, ngữ pháp và đọc 105 → Nghe 50 |
+| N1 | 18 | Từ vựng, ngữ pháp và đọc 110 → Nghe 55 |
+
+### Ghép câu hỏi theo nhóm
+
+- `question_groups` và `stimuli` lưu nhóm câu và ngữ liệu theo thứ tự. Một nhóm có thể chứa câu độc lập hoặc nhiều câu dùng chung bài đọc, ảnh hay audio. Câu hỏi và lựa chọn nằm trong `questions` và `question_options`. Ghi cả câu và lựa chọn trong cùng transaction vì khóa ngoại đáp án được kiểm tra khi commit.
+- Nội dung câu hỏi lưu theo khối JSON để giữ văn bản, furigana, bảng, ảnh và audio. `target_ref_id` trỏ đến đoạn gạch chân, ô trống hoặc dấu ★ trong nhóm. Câu sắp xếp cần một node `star`, ba node `blank` cùng mảng và bốn lựa chọn có nội dung.
+- `bank_ready_groups` kiểm tra nhóm đã có đủ nội dung để ghép đề. `jlpt_options_valid` kiểm tra số lựa chọn. Đề JLPT dùng bốn lựa chọn cho các dạng thông thường, ba lựa chọn chỉ hiện số cho nghe phản hồi nhanh và chọn lời nói theo tình huống.
+- `assets` lưu metadata của từng tệp hình hoặc audio, gồm đường dẫn, MIME type, kích thước và SHA-256. Khi cập nhật media, lưu tệp mới bằng khóa mới và giữ tệp cũ cho các đề đã phát.
+
+### Chọn câu và chấm điểm
+
+- Chế độ `total` ghép theo tổng số câu ở các mức khó từ 1 đến 5. Với đề JLPT, công cụ lấp đủ các phần thi theo cấp độ và giữ nguyên nhóm câu.
+- Chế độ `by_type` của phòng `custom` dùng `exam_available_types` để lấy các dạng phù hợp với cấp độ và chủ đề. Ghi chỉ tiêu vào `exam_type_quotas` theo mức khó cụ thể hoặc `NULL` cho mọi mức. Các dạng từ vựng, chọn mẫu ngữ pháp và sắp xếp ★ đếm theo câu. Đọc hiểu, nghe hiểu và ngữ pháp trong văn bản đếm theo bài. `exam_type_quota_shortages` liệt kê các chỉ tiêu thiếu dữ liệu. Khi bắt đầu, `question_count` được tính từ số câu thực tế.
+- Khi nhập đề soạn sẵn, ghi các phần vào `exam_sections`, lấy nội dung từ `bank_group_payloads`, ghi các nhóm theo thứ tự vào `exam_groups` và cập nhật `started_at` trong cùng transaction. Khi đề bắt đầu, SQLite khóa bản sao của đề, gồm thứ tự, ngữ liệu, lựa chọn và đáp án.
+- Server kiểm tra quyền thành viên trước khi phát đề. Dùng `exam_section_payload`, `exam_group_payload` và `exam_payload` để lấy nội dung của phần đang thi. Việc xem đáp án qua `exam_group_review` yêu cầu kiểm tra quyền.
+- `room_results` và `attempt_history` tính số câu đúng từ bản đề đã phát. Cập nhật phòng bằng `UPDATE` để giữ nguyên quan hệ khóa ngoại với bài làm.
+
+## Kiểm thử
+
+Chạy từ thư mục gốc repo.
+
+```sh
+python3 -B -m unittest discover -s server/sql -v
+```
+
+Bộ kiểm thử tạo database trong bộ nhớ và kiểm tra 21 dạng JLPT, việc ghép đề theo tổng số câu hoặc theo dạng bài, tính điểm, giới hạn thời gian và khóa đề đã phát. Kết quả mong đợi là `Ran 14 tests` và `OK`.

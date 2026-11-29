@@ -49,7 +49,7 @@ nihonquiz/
 
 ### Yêu cầu môi trường
 
-- Server: GCC, GNU Make và shell POSIX (Linux, WSL hoặc MSYS2).
+- Server: GCC, GNU Make, Python 3, SQLite 3.38 trở lên và thư viện phát triển SQLite.
 - Client: Node.js 22.12 trở lên (khuyến nghị bản LTS) và npm.
 - Khi chạy trên nhiều máy, các máy cần cùng mạng LAN và kết nối được đến máy server.
 
@@ -62,17 +62,15 @@ cd nihonquiz
 
 ### Chạy server
 
-Từ thư mục gốc, mở terminal và chạy:
+Từ thư mục gốc, tạo database và chạy kiểm tra khởi động server.
 
 ```sh
-cd server
-make
-make run
+python3 server/sql/init_db.py
+make -C server
+make -C server run
 ```
 
-`make` biên dịch chương trình vào `server/build/`; `make run` chạy chương trình. Dùng `make clean` để xóa các file build.
-
-Entry point hiện tại in `NihonQuiz server scaffold` rồi thoát; vòng lặp TCP sẽ được nối vào entry point khi triển khai phần mạng.
+Server mở database SQLite và kiểm tra phiên bản schema khi khởi động. [Hướng dẫn cài đặt database và chạy thử](server/sql/README.md)
 
 ### Chạy client desktop
 

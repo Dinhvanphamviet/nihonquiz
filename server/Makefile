@@ -4,7 +4,7 @@ CFLAGS ?= -std=c11 -Wall -Wextra -g
 
 BUILD_DIR := build
 TARGET := $(BUILD_DIR)/nihonquiz-server
-SOURCES := src/main.c src/router.c
+SOURCES := src/main.c src/router.c src/database/database.c
 OBJECTS := $(patsubst src/%.c,$(BUILD_DIR)/%.o,$(SOURCES))
 DEPS := $(OBJECTS:.o=.d)
 
@@ -13,7 +13,7 @@ DEPS := $(OBJECTS:.o=.d)
 all: $(TARGET)
 
 $(TARGET): $(OBJECTS)
-	$(CC) $(LDFLAGS) $(OBJECTS) $(LDLIBS) -o $@
+	$(CC) $(LDFLAGS) $(OBJECTS) $(LDLIBS) -lsqlite3 -o $@
 
 $(BUILD_DIR)/%.o: src/%.c
 	mkdir -p $(dir $@)

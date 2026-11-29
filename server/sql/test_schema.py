@@ -1,0 +1,429 @@
+import hashlib
+import json
+from pathlib import Path
+import sqlite3
+import unittest
+
+from generate_exam import prepare_exam, replace_type_quotas, select_groups
+
+
+DIRECTORY = Path(__file__).resolve().parent
+
+
+class SchemaTest(unittest.TestCase):
+    def setUp(self):
+        self.db = sqlite3.connect(":memory:")
+        self.addCleanup(self.db.close)
+        for script in ("schema.sql", "demo.sql"):
+            self.db.executescript((DIRECTORY / script).read_text(encoding="utf-8"))
+
+    def test_group_order_and_public_payload(self):
+        self.db.execute("UPDATE exams SET started_at = unixepoch() WHERE id = 21")
+        questions = self.db.execute(
+            """SELECT position, group_position, position_in_group, target_ref_id,
+                      json_array_length(options_json)
+               FROM exam_payload WHERE exam_id = 21 ORDER BY position"""
+        ).fetchall()
+        self.assertEqual(questions, [
+            (1, 1, 1, "ref_1", 4), (2, 1, 2, None, 4),
+            (3, 2, 1, "slot_3", 4), (4, 3, 1, None, 3), (5, 4, 1, None, 4),
+        ])
+        self.assertEqual(
+            self.db.execute(
+                "SELECT options_json FROM exam_payload WHERE exam_id = 21 AND position = 4"
+            ).fetchone()[0],
+            json.dumps(
+                [{"position": i, "presentation": "number_only", "content": None} for i in (1, 2, 3)],
+                separators=(",", ":"),
+            ),
+        )
+        stimulus, = self.db.execute(
+            "SELECT stimuli_json FROM exam_group_payload WHERE exam_id = 21 AND group_position = 1"
+        ).fetchone()
+        self.assertEqual(stimulus.count("その本"), 2)
+        self.assertEqual(stimulus.count('"id":"ref_1"'), 1)
+        self.assertIsNone(self.db.execute("SELECT * FROM exam_group_review WHERE exam_id = 21").fetchone())
+        self.assertNotIn("correct_option_position", {
+            row[1] for row in self.db.execute("PRAGMA table_info(exam_payload)")
+        })
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("INSERT INTO answers VALUES (21, 3, 4, 4)")
+        self.db.execute("INSERT INTO answers VALUES (21, 3, 4, 1)")
+        self.db.execute("UPDATE attempts SET submitted_at = unixepoch(), submit_reason = 'manual' WHERE exam_id = 21")
+        self.db.execute("UPDATE exams SET closed_at = unixepoch() WHERE id = 21")
+        self.assertEqual(self.db.execute("SELECT correct_count FROM attempt_history WHERE exam_id = 21").fetchone(), (1,))
+        self.assertIsNotNone(self.db.execute(
+            "SELECT transcript FROM exam_group_review WHERE exam_id = 21 AND group_position = 3"
+        ).fetchone()[0])
+
+    def test_invalid_target_and_stale_snapshot(self):
+        self.db.execute("UPDATE questions SET target_ref_id = 'missing' WHERE id = 7")
+        self.assertIsNone(self.db.execute("SELECT 1 FROM bank_ready_groups WHERE group_id = 30").fetchone())
+        with self.assertRaisesRegex(sqlite3.IntegrityError, "snapshot"):
+            self.db.execute("UPDATE exams SET started_at = unixepoch() WHERE id = 21")
+        self.db.execute("UPDATE questions SET target_ref_id = 'ref_1' WHERE id = 7")
+        self.db.execute("UPDATE exams SET started_at = unixepoch() WHERE id = 21")
+        old, = self.db.execute(
+            "SELECT assets_json FROM exam_group_payload WHERE exam_id = 21 AND group_position = 3"
+        ).fetchone()
+        self.db.execute(
+            """INSERT INTO assets
+               SELECT 'demo-quick-v2', kind, 'next.wav', media_type, sha256, byte_size
+               FROM assets WHERE id = 'demo-quick-v1'"""
+        )
+        self.db.execute("""UPDATE stimuli SET content_json = json_set(
+            content_json, '$.blocks[0].asset_version_id', 'demo-quick-v2') WHERE group_id = 32""")
+        self.assertEqual(self.db.execute(
+            "SELECT assets_json FROM exam_group_payload WHERE exam_id = 21 AND group_position = 3"
+        ).fetchone(), (old,))
+        with self.assertRaisesRegex(sqlite3.IntegrityError, "locked"):
+            self.db.execute("DELETE FROM exam_groups WHERE exam_id = 21 AND group_id = 32")
+        for key, digest, size in self.db.execute(
+            "SELECT storage_key, sha256, byte_size FROM assets WHERE id LIKE 'demo-%-v1'"
+        ):
+            data = (DIRECTORY / key).read_bytes()
+            self.assertEqual((hashlib.sha256(data).hexdigest(), len(data)), (digest, size))
+
+    def test_all_jlpt_types_accept_representative_content(self):
+        types = self.db.execute(
+            """SELECT t.position, t.code, t.category, min(l.jlpt_level)
+               FROM jlpt_question_types AS t JOIN jlpt_level_question_types AS l
+               ON l.question_type = t.code GROUP BY t.position ORDER BY t.position"""
+        ).fetchall()
+        self.assertEqual(len(types), 21)
+        text = {"type": "text", "text": "教材"}
+        image = {"type": "image", "asset_version_id": "demo-library-v1"}
+        audio = {"type": "audio", "asset_version_id": "demo-quick-v1"}
+        table = {"type": "table", "children": [
+            {"type": "table_row", "children": [{"type": "table_cell", "children": [text]}]}
+        ]}
+        with self.db:
+            for position, code, category, level in types:
+                group = 100 + position
+                self.db.execute("INSERT INTO question_groups(id) VALUES (?)", (group,))
+                prompt, stimuli, target = [text], [], None
+                if category == "reading":
+                    stimuli = [(None, [table])] if code == "reading_information" else [("A", [text])]
+                    if code == "reading_integrated":
+                        stimuli.append(("B", [text]))
+                elif category == "listening":
+                    prompt, stimuli = [], [(None, [audio])]
+                    if code == "listening_utterance":
+                        stimuli.append((None, [image]))
+                elif code == "sentence_composition":
+                    target = "star_1"
+                    prompt = [
+                        {"type": "blank", "id": "blank_1"},
+                        {"type": "star", "id": target, "label": "★"},
+                        {"type": "blank", "id": "blank_2"},
+                        {"type": "blank", "id": "blank_3"},
+                    ]
+                elif code == "text_grammar":
+                    target = "blank_1"
+                    stimuli = [(None, [{"type": "blank", "id": target, "label": "①"}])]
+                self.db.executemany(
+                    "INSERT INTO stimuli VALUES (?, ?, ?, ?)",
+                    ((group, i, label, json.dumps({"blocks": blocks}))
+                     for i, (label, blocks) in enumerate(stimuli, 1)),
+                )
+                self.db.execute(
+                    """INSERT INTO questions
+                       (id, group_id, position, topic_id, jlpt_level, question_type, difficulty,
+                        prompt_json, target_ref_id, correct_option_position)
+                       VALUES (?, ?, 1, 1, ?, ?, 1, ?, ?, 1)""",
+                    (group, group, level, code, json.dumps({"blocks": prompt}), target),
+                )
+                if code in ("listening_quick", "listening_utterance"):
+                    self.db.executemany(
+                        "INSERT INTO question_options VALUES (?, ?, 'number_only', NULL)",
+                        ((group, i) for i in (1, 2, 3)),
+                    )
+                else:
+                    self.db.executemany(
+                        "INSERT INTO question_options VALUES (?, ?, 'content', ?)",
+                        ((group, i, json.dumps({"blocks": [image if i == 1 and code == "listening_task" else text]}))
+                         for i in (1, 2, 3, 4)),
+                    )
+            self.assertEqual(self.db.execute(
+                """SELECT r.question_type FROM bank_ready_groups AS r
+                   JOIN bank_group_payloads AS p ON p.group_id = r.group_id
+                   WHERE r.group_id > 100 AND r.jlpt_options_valid ORDER BY r.type_position"""
+            ).fetchall(), [(code,) for _, code, _, _ in types])
+
+    def create_n3_exam(self):
+        # Add one N3 vocabulary group so the N3 fixture has all three timed sections.
+        with self.db:
+            self.db.execute("INSERT INTO question_groups(id) VALUES (40)")
+            self.db.execute(
+                """INSERT INTO questions
+                   (id, group_id, position, topic_id, jlpt_level, question_type, difficulty,
+                    prompt_json, correct_option_position)
+                   SELECT 40, 40, 1, topic_id, 'N3', question_type, difficulty, prompt_json, correct_option_position
+                   FROM questions WHERE id = 1"""
+            )
+            self.db.execute("INSERT INTO question_options SELECT 40, position, presentation, content_json "
+                            "FROM question_options WHERE question_id = 1")
+            self.db.execute(
+                """INSERT INTO exams
+                   (id, mode, owner_id, exam_format, jlpt_level, easy_count, medium_count,
+                    hard_count, duration_seconds, created_at)
+                   VALUES (40, 'practice', 3, 'jlpt', 'N3', 3, 2, 0, 8400, unixepoch() - 1810)"""
+            )
+    def test_generation_and_timed_sections(self):
+        self.create_n3_exam()
+        prepare_exam(self.db, 40)
+        self.db.execute("UPDATE exams SET started_at = created_at WHERE id = 40")
+        self.assertEqual(self.db.execute(
+            """SELECT section_code, duration_seconds, start_offset_seconds FROM exam_section_payload
+               WHERE exam_id = 40 ORDER BY position"""
+        ).fetchall(), [
+            ("vocabulary", 1800, 0), ("grammar_reading", 4200, 1800), ("listening", 2400, 6000),
+        ])
+        self.assertEqual(self.db.execute(
+            "SELECT position_in_group FROM exam_payload WHERE exam_id = 40 AND question_type = 'reading_short' ORDER BY position"
+        ).fetchall(), [(1,), (2,)])
+        for position in (1, 5):
+            with self.assertRaisesRegex(sqlite3.IntegrityError, "active section"):
+                self.db.execute("INSERT INTO answers VALUES (40, 3, ?, 1)", (position,))
+        self.db.execute("INSERT INTO answers VALUES (40, 3, 2, 1)")
+
+    def test_jlpt_rejects_wrong_option_counts_and_custom_accepts_them(self):
+        self.create_n3_exam()
+        prepare_exam(self.db, 40)
+        for option_count in (2, 5):
+            with self.subTest(option_count=option_count), self.db:
+                self.db.execute("DELETE FROM question_options WHERE question_id = 40 AND position > 2")
+                if option_count == 5:
+                    self.db.execute("""INSERT INTO question_options
+                                       SELECT 40, position, presentation, content_json
+                                       FROM question_options WHERE question_id = 1 AND position > 2""")
+                    self.db.execute("""INSERT INTO question_options
+                                       SELECT 40, 5, presentation, content_json
+                                       FROM question_options WHERE question_id = 1 AND position = 4""")
+                self.assertEqual(self.db.execute(
+                    "SELECT jlpt_options_valid FROM bank_ready_groups WHERE group_id = 40"
+                ).fetchone(), (0,))
+                self.assertIsNone(self.db.execute(
+                    "SELECT 1 FROM exam_group_candidates WHERE exam_id = 40 AND group_id = 40"
+                ).fetchone())
+                # A manually assembled draft has the same protection as the generator.
+                self.db.execute("""UPDATE exam_groups SET payload_json = (
+                    SELECT payload_json FROM bank_group_payloads WHERE group_id = 40
+                ) WHERE exam_id = 40 AND group_id = 40""")
+                with self.assertRaisesRegex(sqlite3.IntegrityError, "Option count"):
+                    self.db.execute("UPDATE exams SET started_at = unixepoch() WHERE id = 40")
+            with self.assertRaisesRegex(ValueError, "No combination"):
+                prepare_exam(self.db, 40, start=True)
+            self.assertIsNone(self.db.execute("SELECT started_at FROM exams WHERE id = 40").fetchone()[0])
+            with self.db:
+                self.db.execute("""INSERT INTO exams(id, mode, owner_id, topic_id, jlpt_level,
+                                   easy_count, medium_count, hard_count, duration_seconds)
+                                   VALUES (?, 'practice', 3, 1, 'N3', 1, 0, 0, 60)""",
+                                (50 + option_count,))
+            prepare_exam(self.db, 50 + option_count, start=True)
+            self.assertEqual(self.db.execute(
+                "SELECT json_array_length(options_json) FROM exam_payload WHERE exam_id = ?",
+                (50 + option_count,),
+            ).fetchone(), (option_count,))
+
+    def test_star_requires_four_slots_in_one_ordered_array(self):
+        star = {"type": "star", "id": "slot_3", "label": "★"}
+        blanks = [{"type": "blank", "id": f"blank_{i}"} for i in range(1, 4)]
+        for blocks in (
+            [star],
+            [star, *blanks[:2], {"type": "star", "id": "extra_star"}],
+            [star, {"type": "paragraph", "children": blanks}],
+        ):
+            with self.subTest(blocks=blocks), self.db:
+                self.db.execute("UPDATE questions SET prompt_json = ? WHERE id = 9",
+                                (json.dumps({"blocks": blocks}),))
+                self.assertIsNone(self.db.execute(
+                    "SELECT 1 FROM bank_ready_groups WHERE group_id = 31"
+                ).fetchone())
+                with self.assertRaisesRegex(sqlite3.IntegrityError, "snapshot"):
+                    self.db.execute("UPDATE exams SET started_at = unixepoch() WHERE id = 21")
+        with self.assertRaisesRegex(ValueError, "No combination"):
+            prepare_exam(self.db, 21, start=True)
+
+    def test_history_work_does_not_scale_with_unrelated_snapshots(self):
+        def history_work():
+            ticks = []
+            self.db.set_progress_handler(lambda: ticks.append(1), 100)
+            try:
+                self.assertEqual(self.db.execute(
+                    "SELECT exam_id, correct_count FROM attempt_history WHERE user_id = 2"
+                ).fetchall(), [(10, 1)])
+            finally:
+                self.db.set_progress_handler(None, 0)
+            return len(ticks)
+
+        before = history_work()
+        self.db.executescript("""
+            WITH RECURSIVE ids(id) AS (VALUES (1000) UNION ALL SELECT id + 1 FROM ids WHERE id < 1999)
+            INSERT INTO exams(id, mode, owner_id, easy_count, medium_count, hard_count, duration_seconds)
+            SELECT id, 'practice', 3, 100, 0, 0, 600 FROM ids;
+            INSERT INTO exam_sections SELECT id, 1, 'custom', 600 FROM exams WHERE id >= 1000;
+            WITH RECURSIVE positions(n) AS (VALUES (1) UNION ALL SELECT n + 1 FROM positions WHERE n < 100),
+            sample AS (SELECT json_extract(payload_json, '$.questions[0]') AS question
+                       FROM exam_groups WHERE exam_id = 10 AND position = 1),
+            payload AS (SELECT json_object('questions', json_group_array(json_set(question, '$.position', n))) AS value
+                        FROM sample CROSS JOIN positions)
+            INSERT INTO exam_groups SELECT id, 1, 1, 1, value FROM exams CROSS JOIN payload WHERE id >= 1000;
+        """)
+        self.assertLessEqual(history_work(), before + 2)
+
+    def test_room_cannot_be_replaced(self):
+        for recursive in (0, 1):
+            self.db.execute(f"PRAGMA recursive_triggers = {recursive}")
+            for identity in ((10, "JP-101"), (99, "jp-101")):
+                with self.assertRaises(sqlite3.IntegrityError):
+                    self.db.execute(
+                        """INSERT OR REPLACE INTO exams
+                           (id, mode, room_code, owner_id, easy_count, medium_count,
+                            hard_count, duration_seconds)
+                           VALUES (?, 'room', ?, 1, 1, 1, 1, 600)""",
+                        identity,
+                    )
+        self.assertEqual(self.db.execute(
+            "SELECT correct_count FROM room_results WHERE exam_id = 10 ORDER BY correct_count"
+        ).fetchall(), [(1,), (3,)])
+        self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
+
+    def test_by_type_room_counts_whole_groups_and_scores_actual_questions(self):
+        self.assertEqual(self.db.execute(
+            "SELECT status, question_count FROM room_list WHERE exam_id = 12"
+        ).fetchone(), ("waiting", None))
+        self.assertEqual(prepare_exam(self.db, 12, start=True), 3)
+        self.assertEqual(self.db.execute(
+            "SELECT status, question_count FROM room_list WHERE exam_id = 12"
+        ).fetchone(), ("running", 6))
+        self.assertEqual(self.db.execute(
+            """SELECT group_id, count(*), min(position_in_group), max(position_in_group)
+               FROM exam_questions WHERE exam_id = 12 GROUP BY group_id ORDER BY group_id"""
+        ).fetchall(), [(30, 2, 1, 2), (31, 1, 1, 1), (34, 3, 1, 3)])
+        self.assertEqual(self.db.execute(
+            "SELECT target_ref_id FROM exam_payload WHERE exam_id = 12 AND question_type = 'reading_short' "
+            "AND target_ref_id IS NOT NULL"
+        ).fetchall(), [("ref_1",)])
+        self.db.execute(
+            """INSERT INTO answers(exam_id, user_id, position, selected_option_position)
+               SELECT exam_id, 1, position, correct_option_position FROM exam_questions WHERE exam_id = 12"""
+        )
+        self.db.execute("UPDATE exams SET closed_at = unixepoch() WHERE id = 12")
+        self.assertEqual(self.db.execute(
+            "SELECT correct_count, question_count FROM room_results WHERE exam_id = 12"
+        ).fetchone(), (6, 6))
+        for statement in (
+            "UPDATE exam_type_quotas SET quantity = 2 WHERE exam_id = 12",
+            "UPDATE exams SET published_question_count = 3 WHERE id = 12",
+        ):
+            with self.assertRaises(sqlite3.IntegrityError):
+                self.db.execute(statement)
+
+    def test_fixed_and_any_difficulty_quotas_do_not_reuse_a_group(self):
+        with self.db:
+            self.db.execute("UPDATE exam_type_quotas SET difficulty = NULL WHERE exam_id = 12 AND difficulty = 4")
+            self.db.execute("UPDATE question_groups SET difficulty = NULL WHERE id = 34")
+            self.db.execute("INSERT INTO exam_type_quotas VALUES (12, 'listening_quick', 1, 1)")
+        self.assertEqual(prepare_exam(self.db, 12), 4)
+        self.assertEqual(self.db.execute(
+            "SELECT group_id FROM exam_groups WHERE exam_id = 12 ORDER BY group_id"
+        ).fetchall(), [(30,), (31,), (32,), (34,)])
+        with self.assertRaisesRegex(sqlite3.IntegrityError, "exceed.*inventory"), self.db:
+            self.db.execute("UPDATE exam_type_quotas SET difficulty = 4 WHERE exam_id = 12 AND difficulty IS NULL")
+        with self.db:
+            self.db.execute("UPDATE question_groups SET difficulty = 4 WHERE id = 34")
+            self.db.execute("UPDATE exam_type_quotas SET difficulty = 4 WHERE exam_id = 12 AND difficulty IS NULL")
+            self.db.execute("UPDATE question_groups SET difficulty = NULL WHERE id = 34")
+        with self.assertRaisesRegex(sqlite3.IntegrityError, "exceed.*inventory"), self.db:
+            self.db.execute("UPDATE exams SET started_at = unixepoch() WHERE id = 12")
+        with self.assertRaisesRegex(ValueError, "reading_short.*difficulty 4.*need 1, available 0"):
+            prepare_exam(self.db, 12, start=True)
+        self.assertEqual(self.db.execute(
+            "SELECT count(*) FROM exam_groups WHERE exam_id = 12"
+        ).fetchone(), (4,))
+
+    def test_type_quotas_require_a_valid_level_and_difficulty(self):
+        self.assertIsNone(self.db.execute(
+            "SELECT 1 FROM exam_available_types WHERE exam_id = 12 AND question_type = 'word_formation'"
+        ).fetchone())
+        with self.assertRaisesRegex(sqlite3.IntegrityError, "unavailable"):
+            self.db.execute("INSERT INTO exam_type_quotas VALUES (12, 'word_formation', 3, 1)")
+        for difficulty in (0, 6):
+            with self.assertRaises(sqlite3.IntegrityError):
+                self.db.execute("INSERT INTO exam_type_quotas VALUES (12, 'kanji_reading', ?, 1)", (difficulty,))
+            with self.assertRaises(sqlite3.IntegrityError):
+                self.db.execute("UPDATE questions SET difficulty = ? WHERE id = 9", (difficulty,))
+            with self.assertRaises(sqlite3.IntegrityError):
+                self.db.execute("UPDATE question_groups SET difficulty = ? WHERE id = 30", (difficulty,))
+
+    def test_available_types_count_only_eligible_inventory(self):
+        with self.db:
+            self.db.executemany(
+                """INSERT INTO exams(id,mode,owner_id,jlpt_level,topic_id,selection_mode,duration_seconds)
+                   VALUES (?,'practice',3,?,?,'by_type',300)""",
+                [(50, "N3", 3), (51, "N3", 1), (52, "N2", 3), (53, "N5", 1)],
+            )
+
+        def stock(exam_id):
+            return self.db.execute(
+                """SELECT question_type,selection_unit,available_count,
+                          level_1_count,level_2_count,level_3_count,level_4_count,level_5_count,unrated_count
+                   FROM exam_available_types WHERE exam_id=? ORDER BY question_type""", (exam_id,),
+            ).fetchall()
+
+        self.assertEqual(stock(50), [
+            ("reading_information", "group", 1, 0, 0, 0, 0, 0, 1),
+            ("reading_short", "group", 2, 0, 1, 0, 1, 0, 0),
+        ])
+        self.assertEqual(stock(51), [])
+        self.assertEqual(stock(52), [])
+        self.assertEqual(stock(53), [("kanji_reading", "question", 1, 1, 0, 0, 0, 0, 0)])
+        with self.db:
+            self.db.execute("UPDATE questions SET target_ref_id='missing' WHERE id=7")
+        self.assertEqual(stock(50)[1], ("reading_short", "group", 1, 0, 0, 0, 1, 0, 0))
+        with self.db:
+            self.db.execute("UPDATE questions SET target_ref_id='ref_1' WHERE id=7")
+            self.db.execute("UPDATE questions SET is_active = 0 WHERE id = 7")
+            self.db.execute("UPDATE question_groups SET is_active = 0 WHERE id = 33")
+        self.assertEqual(stock(50), [("reading_short", "group", 1, 0, 0, 0, 1, 0, 0)])
+
+    def test_quota_configuration_reports_shortage_without_losing_previous_plan(self):
+        for difficulty, quantity, message in (
+            (2, 2, "difficulty 2, group.*need 2, available 1"),
+            (3, 1, "difficulty 3, group.*need 1, available 0"),
+            (None, 2, "any difficulty, group.*need 2, available 1"),
+        ):
+            with self.subTest(difficulty=difficulty, quantity=quantity):
+                quotas = [("reading_short", difficulty, quantity)]
+                if difficulty is None:
+                    quotas.append(("reading_short", 2, 1))
+                with self.assertRaisesRegex(ValueError, "reading_short.*" + message):
+                    replace_type_quotas(self.db, 12, quotas)
+        self.assertEqual(self.db.execute(
+            "SELECT count(*) FROM exam_type_quotas WHERE exam_id=12"
+        ).fetchone(), (3,))
+        with self.assertRaisesRegex(sqlite3.IntegrityError, "exceed.*inventory"), self.db:
+            self.db.execute("INSERT INTO exam_type_quotas VALUES (12,'reading_short',NULL,1)")
+        self.assertEqual(replace_type_quotas(self.db, 12, [("reading_short", None, 2)]), 1)
+        self.assertEqual(prepare_exam(self.db, 12, start=True), 2)
+        self.assertEqual(self.db.execute("SELECT question_count FROM exams WHERE id=12").fetchone(), (5,))
+
+    def test_total_selector_scales_with_large_singleton_pools(self):
+        # Filling 25 slots at each of five levels in three sections previously filled a large state grid.
+        candidates = [
+            (section, (section - 1) * 500 + level * 100 + offset, 1,
+             *(int(i == level) for i in range(5)))
+            for section in range(1, 4) for level in range(5) for offset in range(100)
+        ]
+        chosen = select_groups(candidates, (25, 25, 25, 25, 25), 3)
+        self.assertEqual(len({group for _, group, _ in chosen}), 125)
+        self.assertEqual({section for section, _, _ in chosen}, {1, 2, 3})
+        self.assertEqual(
+            [sum(group % 500 // 100 == level for _, group, _ in chosen) for level in range(5)],
+            [25] * 5,
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

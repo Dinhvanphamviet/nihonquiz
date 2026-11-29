@@ -65,12 +65,14 @@ Kết quả được trả ngược về handler để tạo response, sau đó 
 
 ## Build và chạy
 
-Sử dụng GCC, GNU Make và shell POSIX (Linux, WSL hoặc MSYS2):
+Cài GCC, GNU Make, Python 3 và thư viện phát triển SQLite 3.38 trở lên. Chạy từ thư mục gốc repo.
 
 ```sh
-cd server
-make
-make run
+python3 server/sql/init_db.py
+make -C server
+make -C server run
 ```
 
-`make clean` xóa thư mục `build/`. Khi thêm module C, bổ sung đường dẫn vào `SOURCES` trong `Makefile`; các file header được theo dõi tự động.
+`make -C server clean` xóa thư mục `build/`. Khi thêm module C, bổ sung đường dẫn vào `SOURCES` trong `Makefile`. Make theo dõi các file header tự động.
+
+Server khởi tạo kết nối qua `database_open()` trong `src/database/database.c`. API này mở database ở chế độ đọc/ghi và bật khóa ngoại trên kết nối. [Cài đặt database và chạy dữ liệu mẫu](sql/README.md)
