@@ -75,4 +75,4 @@ make -C server run
 
 `make -C server clean` xóa thư mục `build/`. Khi thêm module C, bổ sung đường dẫn vào `SOURCES` trong `Makefile`. Make theo dõi các file header tự động.
 
-Server khởi tạo kết nối qua `database_open()` trong `src/database/database.c`. API này mở database v5 ở chế độ đọc/ghi và bật khóa ngoại trên kết nối. [Cài đặt database, chạy dữ liệu mẫu và nâng cấp schema](sql/README.md)
+Server khởi tạo kết nối qua `database_open()` trong `src/database/database.c`. API này mở database ở chế độ đọc/ghi và bật khóa ngoại trên kết nối. [Cài đặt database và chạy dữ liệu mẫu](sql/README.md)

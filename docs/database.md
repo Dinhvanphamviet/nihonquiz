@@ -10,4 +10,4 @@ NihonQuiz dùng SQLite 3.38 trở lên tại server C để lưu tài khoản, n
 | Bài làm và đáp án đã chọn | `attempts` và `answers` lưu lượt làm theo tài khoản và lựa chọn theo vị trí trong snapshot. |
 | Kết quả và lịch sử | `room_results` và `attempt_history` lấy số câu đúng từ snapshot. |
 
-Schema và dữ liệu mẫu nằm trong `server/sql/`. Mã mở kết nối và bật khóa ngoại nằm trong `server/src/database/`. Server mặc định đọc `server/data/nihonquiz.sqlite` khi chạy từ thư mục `server/`. [Hướng dẫn cài đặt, chạy thử và nâng cấp database](../server/sql/README.md)
+Schema và dữ liệu mẫu nằm trong `server/sql/`. Mã mở kết nối và bật khóa ngoại nằm trong `server/src/database/`. Server mặc định đọc `server/data/nihonquiz.sqlite` khi chạy từ thư mục `server/`. [Hướng dẫn cài đặt và chạy thử database](../server/sql/README.md)
