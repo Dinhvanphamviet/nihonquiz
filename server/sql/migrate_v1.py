@@ -1,4 +1,4 @@
-"""Copy a NihonQuiz v1–v4 database into the current schema, preserving exam history."""
+"""Copy an older NihonQuiz database into the current schema, preserving exam history."""
 
 import argparse
 from contextlib import closing
@@ -112,7 +112,15 @@ def copy_v1(source, destination):
 
 
 def copy_structured(source, destination):
-    legacy = source.execute("PRAGMA user_version").fetchone()[0] < 4
+    version = source.execute("PRAGMA user_version").fetchone()[0]
+    legacy = version < 4
+    if version == 5:
+        catalogs = ("jlpt_question_types", "jlpt_level_question_types", "jlpt_test_sections")
+        for table in reversed(catalogs):
+            destination.execute(f"DELETE FROM {table}")
+        for table in catalogs:
+            columns = [row[1] for row in destination.execute(f"PRAGMA table_info({table})")]
+            copy_rows(source, destination, table, columns)
     if legacy:
         source.create_function("legacy_difficulty", 1, legacy_difficulty)
     tables = (
@@ -150,10 +158,10 @@ def migrate(source, destination):
     question_columns = {row["name"] for row in source.execute("PRAGMA table_info(questions)")}
     if version in (0, 1) and "option_a" in question_columns:
         copy_data = copy_v1
-    elif version in (2, 3, 4) and "prompt_json" in question_columns:
+    elif version in (2, 3, 4, 5) and "prompt_json" in question_columns:
         copy_data = copy_structured
     else:
-        raise ValueError("Expected a NihonQuiz v1–v4 database.")
+        raise ValueError("Expected a NihonQuiz database with schema version 1 through 5.")
     if source.execute("PRAGMA foreign_key_check").fetchone() is not None:
         raise ValueError("The source database has invalid foreign keys.")
 

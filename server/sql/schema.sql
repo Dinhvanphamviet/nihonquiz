@@ -6,8 +6,33 @@ CREATE TABLE users (
     username TEXT NOT NULL COLLATE NOCASE UNIQUE CHECK (length(trim(username)) > 0),
     display_name TEXT NOT NULL CHECK (length(trim(display_name)) > 0),
     -- Store an encoded password hash containing its algorithm, parameters and salt.
-    password_hash TEXT NOT NULL CHECK (length(password_hash) > 0)
+    password_hash TEXT NOT NULL CHECK (length(password_hash) > 0),
+    role TEXT NOT NULL DEFAULT 'user' CHECK (role IN ('user', 'admin'))
 ) STRICT;
+
+CREATE TABLE user_sessions (
+    id INTEGER PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    token_hash BLOB NOT NULL UNIQUE CHECK (length(token_hash) = 32),
+    created_at INTEGER NOT NULL DEFAULT (unixepoch()),
+    expires_at INTEGER NOT NULL,
+    revoked_at INTEGER,
+    CHECK (created_at >= 0 AND expires_at = created_at + 86400
+           AND expires_at <= 9007199254740991),
+    CHECK (revoked_at IS NULL OR revoked_at BETWEEN created_at AND 9007199254740991)
+) STRICT;
+
+CREATE INDEX user_sessions_user ON user_sessions(user_id);
+
+CREATE TRIGGER user_sessions_revoke_once
+BEFORE UPDATE ON user_sessions
+WHEN NEW.id IS NOT OLD.id OR NEW.user_id IS NOT OLD.user_id
+  OR NEW.token_hash IS NOT OLD.token_hash OR NEW.created_at IS NOT OLD.created_at
+  OR NEW.expires_at IS NOT OLD.expires_at
+  OR (OLD.revoked_at IS NOT NULL AND NEW.revoked_at IS NOT OLD.revoked_at)
+BEGIN
+    SELECT RAISE(ABORT, 'Session can only be revoked once');
+END;
 
 CREATE TABLE topics (
     id INTEGER PRIMARY KEY,
@@ -525,6 +550,7 @@ CREATE TABLE attempts (
     joined_at INTEGER NOT NULL DEFAULT (unixepoch()),
     submitted_at INTEGER,
     submit_reason TEXT CHECK (submit_reason IN ('manual', 'timeout', 'room_closed')),
+    answers_revision INTEGER NOT NULL DEFAULT 0 CHECK (answers_revision BETWEEN 0 AND 9007199254740991),
     CHECK ((submitted_at IS NULL) = (submit_reason IS NULL)),
     PRIMARY KEY (exam_id, user_id)
 ) STRICT;
@@ -851,10 +877,11 @@ BEGIN
 END;
 
 CREATE TRIGGER attempts_submit_once
-BEFORE UPDATE ON attempts
+BEFORE UPDATE OF exam_id, user_id, joined_at, submitted_at, submit_reason ON attempts
 WHEN OLD.submitted_at IS NOT NULL OR NEW.submitted_at IS NULL
   OR NEW.exam_id IS NOT OLD.exam_id OR NEW.user_id IS NOT OLD.user_id
   OR NEW.joined_at IS NOT OLD.joined_at
+  OR NEW.answers_revision IS NOT OLD.answers_revision
   OR NOT EXISTS (
       SELECT 1 FROM exams AS e
       WHERE e.id = OLD.exam_id AND NEW.submitted_at BETWEEN e.started_at AND unixepoch()
@@ -870,6 +897,16 @@ WHEN OLD.submitted_at IS NOT NULL OR NEW.submitted_at IS NULL
   )
 BEGIN
     SELECT RAISE(ABORT, 'Attempt cannot be submitted');
+END;
+
+CREATE TRIGGER attempts_revision_step
+BEFORE UPDATE OF answers_revision ON attempts
+WHEN NEW.answers_revision IS NOT OLD.answers_revision
+  AND (NEW.answers_revision IS NOT OLD.answers_revision + 1 OR NOT EXISTS (
+      SELECT 1 FROM open_attempts WHERE exam_id = OLD.exam_id AND user_id = OLD.user_id
+  ))
+BEGIN
+    SELECT RAISE(ABORT, 'Invalid answer revision change');
 END;
 
 CREATE TRIGGER attempts_delete_waiting
@@ -944,5 +981,27 @@ BEGIN
     SELECT RAISE(ABORT, 'Attempt is not open for answer changes');
 END;
 
-PRAGMA user_version = 5;
+CREATE TRIGGER answers_insert_revision
+AFTER INSERT ON answers
+BEGIN
+    UPDATE attempts SET answers_revision = answers_revision + 1
+    WHERE exam_id = NEW.exam_id AND user_id = NEW.user_id;
+END;
+
+CREATE TRIGGER answers_update_revision
+AFTER UPDATE OF selected_option_position ON answers
+WHEN NEW.selected_option_position IS NOT OLD.selected_option_position
+BEGIN
+    UPDATE attempts SET answers_revision = answers_revision + 1
+    WHERE exam_id = NEW.exam_id AND user_id = NEW.user_id;
+END;
+
+CREATE TRIGGER answers_delete_revision
+AFTER DELETE ON answers
+BEGIN
+    UPDATE attempts SET answers_revision = answers_revision + 1
+    WHERE exam_id = OLD.exam_id AND user_id = OLD.user_id;
+END;
+
+PRAGMA user_version = 6;
 COMMIT;
