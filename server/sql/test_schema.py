@@ -17,6 +17,104 @@ class SchemaTest(unittest.TestCase):
         for script in ("schema.sql", "demo.sql"):
             self.db.executescript((DIRECTORY / script).read_text(encoding="utf-8"))
 
+    def test_session_expiry_revocation_and_account_roles(self):
+        self.db.execute(
+            "INSERT INTO users(username, display_name, password_hash) VALUES ('new', 'New', 'test')"
+        )
+        self.assertEqual(
+            self.db.execute("SELECT DISTINCT role FROM users").fetchall(), [("user",)]
+        )
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("UPDATE users SET role = 'owner' WHERE id = 3")
+        self.db.execute("UPDATE users SET role = 'admin' WHERE id = 3")
+
+        first_hash = hashlib.sha256(("a" * 64).encode("ascii")).digest()
+        other_hash = hashlib.sha256(("b" * 64).encode("ascii")).digest()
+        insert = """INSERT INTO user_sessions(user_id, token_hash, created_at, expires_at)
+                    VALUES (?, ?, ?, ?)"""
+        created_at = 1000
+        expires_at = created_at + 86400
+        for token_hash in (first_hash, other_hash):
+            self.db.execute(insert, (3, token_hash, created_at, expires_at))
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute(insert, (2, first_hash, created_at, expires_at))
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute(insert, (2, "a" * 64, created_at, expires_at))
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute(insert, (2, bytes(32), created_at, expires_at + 1))
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute(insert, (999, bytes(32), created_at, expires_at))
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute(
+                "UPDATE user_sessions SET created_at = created_at + 1, expires_at = expires_at + 1"
+            )
+
+        lookup = """SELECT u.id, u.role FROM user_sessions AS s JOIN users AS u ON u.id = s.user_id
+                    WHERE s.token_hash = ? AND s.revoked_at IS NULL AND ? < s.expires_at"""
+        self.assertEqual(self.db.execute(lookup, (first_hash, expires_at - 1)).fetchone(), (3, "admin"))
+        self.assertIsNone(self.db.execute(lookup, (first_hash, expires_at)).fetchone())
+        self.db.execute(
+            "UPDATE user_sessions SET revoked_at = ? WHERE token_hash = ? AND revoked_at IS NULL",
+            (created_at + 100, first_hash),
+        )
+        self.assertIsNone(self.db.execute(lookup, (first_hash, created_at + 101)).fetchone())
+        self.assertEqual(self.db.execute(lookup, (other_hash, created_at + 101)).fetchone(), (3, "admin"))
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("UPDATE user_sessions SET revoked_at = NULL WHERE token_hash = ?", (first_hash,))
+
+        self.assertEqual(self.db.execute("SELECT owner_id FROM exams WHERE id = 10").fetchone(), (1,))
+
+    def test_answer_revision_changes_only_for_committed_choice_changes(self):
+        self.db.execute("UPDATE exams SET started_at = unixepoch() WHERE id = 21")
+        revision = "SELECT answers_revision FROM attempts WHERE exam_id = 21 AND user_id = 3"
+        save = """
+            INSERT INTO answers VALUES (21, 3, 4, ?)
+            ON CONFLICT(exam_id, user_id, position) DO UPDATE
+            SET selected_option_position = excluded.selected_option_position
+        """
+        clear = "DELETE FROM answers WHERE exam_id = 21 AND user_id = 3 AND position = 4"
+
+        self.assertEqual(self.db.execute(revision).fetchone(), (0,))
+        self.db.execute(clear)
+        self.assertEqual(self.db.execute(revision).fetchone(), (0,))
+        self.db.execute(save, (1,))
+        self.assertEqual(self.db.execute(revision).fetchone(), (1,))
+        self.db.execute(save, (1,))
+        self.assertEqual(self.db.execute(revision).fetchone(), (1,))
+        self.db.execute(save, (2,))
+        self.assertEqual(self.db.execute(revision).fetchone(), (2,))
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute(save, (4,))
+        self.assertEqual(self.db.execute(revision).fetchone(), (2,))
+
+        self.db.execute("SAVEPOINT clear_answer")
+        self.db.execute(clear)
+        self.assertEqual(self.db.execute(revision).fetchone(), (3,))
+        self.db.execute("ROLLBACK TO clear_answer")
+        self.db.execute("RELEASE clear_answer")
+        self.assertEqual(self.db.execute(revision).fetchone(), (2,))
+        self.assertEqual(
+            self.db.execute("SELECT selected_option_position FROM answers WHERE exam_id = 21").fetchone(),
+            (2,),
+        )
+        self.db.execute(clear)
+        self.db.execute(clear)
+        self.assertEqual(self.db.execute(revision).fetchone(), (3,))
+
+        submit = """UPDATE attempts SET submitted_at = unixepoch(), submit_reason = 'manual'
+                    WHERE exam_id = 21 AND user_id = 3"""
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute(submit.replace("submit_reason = 'manual'", "submit_reason = 'manual', answers_revision = 4"))
+        self.db.execute(submit)
+        self.assertEqual(self.db.execute(revision).fetchone(), (3,))
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute(submit)
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute(save, (1,))
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("UPDATE attempts SET answers_revision = 4 WHERE exam_id = 21 AND user_id = 3")
+        self.assertEqual(self.db.execute(revision).fetchone(), (3,))
+
     def test_group_order_and_public_payload(self):
         self.db.execute("UPDATE exams SET started_at = unixepoch() WHERE id = 21")
         questions = self.db.execute(

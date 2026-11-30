@@ -4,7 +4,7 @@
 
 enum {
     MIN_SQLITE_VERSION = 3038000,
-    SCHEMA_VERSION = 5
+    SCHEMA_VERSION = 6
 };
 
 sqlite3 *database_open(const char *path)

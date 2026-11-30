@@ -25,6 +25,18 @@ Trình cài dùng [schema.sql](schema.sql) để tạo `server/data/nihonquiz.sq
 
 Server mở database ở chế độ đọc/ghi, bật khóa ngoại và kiểm tra schema. Khi thành công, chương trình in `NihonQuiz database ready: data/nihonquiz.sqlite` rồi thoát. Vòng lặp TCP sẽ dùng kết nối này khi phần mạng được tích hợp.
 
+## Nâng cấp database đang dùng
+
+Nếu server đang dùng schema 5, dừng server và tạo một file mới bằng lệnh sau từ thư mục gốc repo.
+
+```sh
+python3 server/sql/migrate_v1.py server/data/nihonquiz.sqlite server/data/nihonquiz-upgraded.sqlite
+make -C server
+./server/build/nihonquiz-server server/data/nihonquiz-upgraded.sqlite
+```
+
+Tài khoản và bài làm cũ lần lượt nhận role `user` và revision đáp án `0`. Đáp án, điểm và lịch sử được giữ lại. File nguồn được mở ở chế độ chỉ đọc. Sau khi kiểm tra file mới, dùng đường dẫn này khi chạy server và giữ file cũ làm bản sao lưu.
+
 ## Chạy thử với dữ liệu mẫu
 
 Tạo một database riêng có tài khoản, câu hỏi, phòng thi và lượt luyện tập mẫu. Chạy các lệnh từ thư mục gốc repo.
@@ -131,4 +143,4 @@ Chạy từ thư mục gốc repo.
 python3 -B -m unittest discover -s server/sql -v
 ```
 
-Bộ kiểm thử tạo database trong bộ nhớ và kiểm tra 21 dạng JLPT, việc ghép đề theo tổng số câu hoặc theo dạng bài, tính điểm, giới hạn thời gian và khóa đề đã phát. Kết quả mong đợi là `Ran 14 tests` và `OK`.
+Bộ kiểm thử tạo database trong bộ nhớ và kiểm tra 21 dạng JLPT, việc ghép đề theo tổng số câu hoặc theo dạng bài, tính điểm, giới hạn thời gian, khóa đề đã phát, phiên đăng nhập, role và revision đáp án.
