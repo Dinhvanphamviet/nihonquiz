@@ -6,8 +6,10 @@
 
 Yêu cầu Node.js 22.12 trở lên và npm. Chạy từ thư mục `client/`:
 
+Client dùng Node/Electron trên Windows; server dùng Ubuntu WSL2. Xem [môi trường T00](../docs/development.md) để cài và build dự án.
+
 ```sh
-npm install
+npm ci
 npm run dev
 ```
 

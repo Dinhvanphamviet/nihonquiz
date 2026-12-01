@@ -4,11 +4,11 @@ Server C dùng SQLite để lưu tài khoản, ngân hàng câu hỏi JLPT, phò
 
 ## Cài đặt và khởi động
 
-Cần GCC, GNU Make, Python 3 và SQLite **3.38 trở lên** cho cả thư viện C và module `sqlite3` của Python. Trên Ubuntu hoặc WSL, cài các gói sau.
+Cần SQLite **3.38 trở lên** cho cả thư viện C và module `sqlite3` của Python. Build server còn dùng Jansson, OpenSSL và libsodium; [hướng dẫn T00](../../docs/development.md) mô tả đầy đủ. Trên Ubuntu hoặc WSL, cài các gói sau.
 
 ```sh
 sudo apt update
-sudo apt install build-essential libsqlite3-dev sqlite3 python3
+sudo apt install build-essential pkg-config libsqlite3-dev sqlite3 python3 libjansson-dev libssl-dev libsodium-dev openssl ca-certificates git
 sqlite3 --version
 python3 -c "import sqlite3; print(sqlite3.sqlite_version)"
 ```

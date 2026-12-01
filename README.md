@@ -49,7 +49,9 @@ nihonquiz/
 
 ### Yêu cầu môi trường
 
-- Server: GCC, GNU Make, Python 3, SQLite 3.38 trở lên và thư viện phát triển SQLite.
+Hướng dẫn cài thư viện và build/chạy trên Windows + WSL nằm tại [môi trường phát triển](docs/development.md).
+
+- Server (Ubuntu WSL2): GCC, GNU Make, pkg-config, Python 3; SQLite >= 3.38, Jansson >= 2.14, OpenSSL >= 3.0 và libsodium >= 1.0.18.
 - Client: Node.js 22.12 trở lên (khuyến nghị bản LTS) và npm.
 - Khi chạy trên nhiều máy, các máy cần cùng mạng LAN và kết nối được đến máy server.
 

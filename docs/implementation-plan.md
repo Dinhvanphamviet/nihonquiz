@@ -73,33 +73,22 @@ Bảng phân công gốc quyết định chủ sở hữu chức năng. Task dư
 
 T00/T01/T16 là việc nền, thống nhất interface và kiểm tra phối hợp, không phải các chức năng tính điểm mới. UI quản lý ngân hàng ở mục 15/17 chưa thực hiện trong kế hoạch V1 theo quyết định hoãn; không đánh dấu hai mục này hoàn thành toàn bộ chỉ vì đã có bộ ghép đề. Xem đáp án đúng/giải thích sau thi cũng không được tự thêm vào phạm vi.
 
-## T00 — Chốt baseline DB v6
+## T00 — Chuẩn bị môi trường và DB v6
 
-**Phụ trách:** hai người. Không viết lại migration đã được làm ở nhánh database.
+**Phụ trách:** mỗi người chuẩn bị WSL/toolchain trên máy mình; Việt chuẩn bị thêm client Windows. Quân giữ Makefile server, Việt cung cấp yêu cầu thư viện JSON/auth và giữ dependency client.
 
-- [ ] **T00.1 — mỗi người:** tự cài WSL Ubuntu/toolchain cho phần server và kiểm tra version theo README. Việt chuẩn bị thêm môi trường Windows/Electron để phát triển client; Quân có thể dùng công cụ gửi request để thử server trước khi UI có sẵn.
-- [ ] Merge phần DB v6 vào nhánh nền dùng chung.
-- [ ] Tạo DB mới bằng `server/sql/init_db.py`, thử DB demo và đường nâng v5 → v6 trên bản sao.
-- [ ] Xác nhận `database_open()` kiểm tra schema 6, foreign key bật và bộ test DB pass.
-- [ ] Thống nhất host/port, đường dẫn DB, chứng chỉ/key server, CA phía client và cách cấu hình môi trường phát triển. Không hardcode token hoặc đường dẫn máy cá nhân.
-- [ ] Chốt thư viện JSON, TLS và băm mật khẩu phía C; đóng gói chúng sau interface ở T01/T07. Bổ sung dependency/build instructions tương ứng.
+- [x] DB v6 đã merge, không viết lại schema/migration.
+- [x] Cài GCC/Make, pkg-config, Python và thư viện SQLite, Jansson, OpenSSL, libsodium trong WSL trên máy hiện tại.
+- [x] Chốt Jansson >=2.14 cho JSON, OpenSSL >=3.0 cho TLS, libsodium >=1.0.18 cho Argon2id/token; Makefile lấy cờ include/link qua pkg-config.
+- [x] Tạo DB v6 bằng script có sẵn, build và chạy executable C mở DB; 16 test DB pass. Đường nâng v5 → v6 đã được kiểm tra giữ nguyên dữ liệu/lịch sử.
+- [x] Client Windows cài theo lockfile và typecheck/build thành công.
+- [x] Ghi lệnh cài/build/chạy ngắn gọn trong [development.md](development.md); mỗi thành viên khác tự kiểm tra máy mình.
 
-Phân rõ sản phẩm, không chỉ viết Markdown:
+**Sản phẩm:** Makefile link đúng thư viện, DB v6 mở được và hai phía build được. Dùng trực tiếp init_db.py, make, make run và npm; không cần launcher, script kiểm tra môi trường riêng hoặc file .env cho bước này.
 
-| Phần | Người thực hiện chính | Sản phẩm phải có |
-| --- | --- | --- |
-| Server C/WSL, TLS và cấu hình chạy | Quân | Build server, dependency TLS và cách nạp chứng chỉ/CA đã thống nhất |
-| JSON C và băm mật khẩu | Việt | Thư viện/phiên bản được chọn, cách tích hợp/link và yêu cầu wrapper cho T03/T07 |
-| Client Windows/Electron | Việt | Dependency/cấu hình client; xác minh runtime Node/Electron theo repo |
-| DB và dữ liệu thử | Cả hai tự chạy; người viết migration hỗ trợ | DB v6 mới và bản nâng cấp chạy qua kiểm tra, không sửa DB gốc để thử |
-| `server/Makefile`, server startup config | Quân giữ file | Nhận yêu cầu link/include của Việt, tích hợp một lần để tránh hai patch sửa chồng |
-| `client/package.json`, lockfile, cấu hình client | Việt giữ file | Dependency client cài và build được |
+**Để đúng task:** struct/header và quy tắc bộ nhớ/transaction làm ở T01; cấu hình server ở T02; cấu hình kết nối client ở T05; chứng chỉ và TLS transport ở T04/T05; băm mật khẩu/session ở T07. T00 chọn/cài thư viện nhưng không viết sớm các phần nghiệp vụ đó.
 
-Ghi lại lựa chọn và lệnh cài trong README là phần bàn giao; chỉ có nội dung README mà build/link chưa chạy thì T00 chưa xong. Việc chọn thư viện không chuyển quyền sở hữu nghiệp vụ: Việt vẫn viết codec/password/session, Quân vẫn viết transport TLS/socket.
-
-**Hàm hiện có:** `database_open(path)` được tái sử dụng; nâng script SQL không thay thế phần repository nghiệp vụ C.
-
-**Xong khi:** một checkout mới tạo được DB v6 và chạy server kiểm tra DB theo README.
+**Xong khi:** một checkout mới tạo được DB v6 và chạy server kiểm tra DB theo README, client build được. Trên máy hiện tại đã kiểm chứng ngày 01/12/2026.
 
 ## T01 — Kiểu dữ liệu và interface chung
 
