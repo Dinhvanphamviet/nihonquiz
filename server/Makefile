@@ -9,11 +9,13 @@ LDLIBS += $(shell $(PKG_CONFIG) --libs $(PACKAGES) 2>/dev/null)
 
 BUILD_DIR := build
 TARGET := $(BUILD_DIR)/nihonquiz-server
-SOURCES := src/main.c src/router.c src/database/database.c
+SOURCES := src/main.c src/router.c src/database/database.c \
+           src/common/errors.c src/common/models.c \
+           src/protocol/message_types.c src/protocol/validation.c
 OBJECTS := $(patsubst src/%.c,$(BUILD_DIR)/%.o,$(SOURCES))
 DEPS := $(OBJECTS:.o=.d)
 
-.PHONY: all run clean check-deps
+.PHONY: all run clean check-deps test sanitize
 
 all: check-deps $(TARGET)
 
@@ -32,5 +34,11 @@ run: $(TARGET)
 
 clean:
 	rm -rf $(BUILD_DIR)
+
+test:
+	$(MAKE) -C tests test
+
+sanitize:
+	$(MAKE) -C tests sanitize
 
 -include $(DEPS)

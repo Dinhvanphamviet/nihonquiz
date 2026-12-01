@@ -10,6 +10,7 @@
   "scripts": {
     "dev": "electron-vite dev",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
+    "test:contracts": "tsc --noEmit -p tsconfig.contracts.json && node tests/contracts.test.cjs",
     "build": "npm run typecheck && electron-vite build",
     "start": "electron-vite preview"
   },

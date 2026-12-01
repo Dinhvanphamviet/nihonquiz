@@ -16,9 +16,11 @@ Tài liệu quy định cách client Electron và server C trao đổi dữ li�
 
 ### 1.1. Phạm vi hợp đồng V1
 
-V1 bao gồm toàn bộ lệnh trong mục 7: tài khoản, danh mục để chọn đề, phòng thi, luyện tập, lưu/nộp bài, media, kết quả/lịch sử và khôi phục phiên. Server công bố hỗ trợ V1 phải triển khai các lệnh này theo cùng hành vi; không trả `UNKNOWN_ACTION` cho một lệnh V1 còn thiếu trong triển khai.
+V1 gốc bao gồm 29 lệnh tại mục 7.1–7.3: tài khoản, danh mục để chọn đề, phòng thi, luyện tập, lưu/nộp bài, media, kết quả/lịch sử và khôi phục phiên. Server công bố hỗ trợ V1 phải triển khai các lệnh gốc này theo cùng hành vi; không trả `UNKNOWN_ACTION` cho một lệnh gốc còn thiếu trong triển khai.
 
-Quản lý ngân hàng qua giao diện/API (soạn/sửa/xuất bản câu hỏi, upload media, quản lý chủ đề), thay đổi role qua mạng, đổi mật khẩu và xem lại đáp án đúng/transcript nằm ngoài V1. Dữ liệu ngân hàng và tài khoản admin được chuẩn bị tại server. Role có trong dữ liệu tài khoản để chuẩn bị phân quyền; nó không có nghĩa các API quản lý đã được cung cấp.
+Phần thi/luyện tập có 29 action tại mục 7.1–7.3. Mục 7.4 định nghĩa 15 action mở rộng BANK_* cho admin quản lý ngân hàng: nhóm/câu hỏi, lựa chọn/đáp án đúng, chủ đề, danh mục và media. Tổng đặc tả là 44 action; server triển khai module admin phải hỗ trợ đủ 15 action đó. Client V1 cũ vẫn dùng được 29 action gốc.
+
+Thay đổi role qua mạng, đổi mật khẩu và xem lại đáp án đúng/transcript dành cho người thi vẫn ngoài phạm vi này. Role admin được cấp tại server, không do client tự chọn. T01 thống nhất đủ 44 action trong ProtocolAction/NQ_ACTIONS của C và Action/RequestPayloads/ResponsePayloads của TypeScript; helper đổi tên/nhận diện action cũng bao gồm BANK_*. Codec kiểm tra payload lúc chạy thuộc T03; handler, đăng ký router và IPC admin triển khai ở T09.2. Có contract không đồng nghĩa API đã được nối và chạy.
 
 ### 1.2. Tương thích và thay đổi phiên bản
 
@@ -170,7 +172,7 @@ Client gửi `PING` sau 20 giây không gửi request. Server đóng kết nối
 
 Tài khoản được suy ra từ phiên. `exam_id` chỉ định tài nguyên, không cấp quyền. Chỉ chủ phòng được bắt đầu/kết thúc phòng; thành viên được đọc phòng, đề và kết quả phòng; chỉ người làm được sửa/nộp bài và xem lịch sử cá nhân. Danh sách phòng công khai cho người đã đăng nhập.
 
-`User.role` là `user` hoặc `admin`, do server đọc từ DB. Đăng ký luôn tạo `user`; dữ liệu `role` do client tự gửi không được dùng để cấp quyền. `UPDATE_PROFILE` chỉ đổi tên hiển thị. Cả hai role đều tuân theo quyền thành viên, chủ phòng và sở hữu bài; `admin` không được tự động xem/sửa bài người khác. Trong V1, role admin chưa mở thêm API ngân hàng. Khi kiểm tra quyền, dùng dữ liệu server hiện tại, không tin role cache trong Renderer hoặc gán quyền cố định từ token. Sau `LOGIN`, `RESUME_SESSION`, `GET_PROFILE`, `UPDATE_PROFILE`, response phải có role hiện tại trong `User`.
+`User.role` là `user` hoặc `admin`, do server đọc từ DB. Đăng ký luôn tạo `user`; dữ liệu `role` do client tự gửi không được dùng để cấp quyền. `UPDATE_PROFILE` chỉ đổi tên hiển thị. Cả hai role đều tuân theo quyền thành viên, chủ phòng và sở hữu bài; `admin` không được tự động xem/sửa bài người khác. Các action BANK_* ở mục 7.4 yêu cầu role admin hiện tại trong DB; quyền quản trị kho không cấp quyền xem/sửa bài của người khác. Khi kiểm tra quyền, dùng dữ liệu server hiện tại, không tin role cache trong Renderer hoặc gán quyền cố định từ token. Sau `LOGIN`, `RESUME_SESSION`, `GET_PROFILE`, `UPDATE_PROFILE`, response phải có role hiện tại trong `User`.
 
 ### 4.2. Token khôi phục phiên
 
@@ -230,7 +232,7 @@ Mục 5.5 định nghĩa kiểu chuẩn của các payload response bằng cú p
 
 `submit_reason`: `manual`, `timeout`, `room_closed`. Chỉ trả kết quả sau khi bài đã nộp. Điểm là số câu đúng, chưa quy đổi sang thang điểm JLPT. Câu chưa trả lời tính là sai.
 
-Danh sách phân trang nhận `limit` là số nguyên trong `1..100`, mặc định 20; `offset` là số nguyên không âm, mặc định 0. Chỉ dùng mặc định khi trường bị bỏ qua; `null`, 0, số âm, số thực hoặc vượt giới hạn trả `INVALID_PAYLOAD`, không tự ép về giới hạn. Response có `items`, `limit`, `offset`, `has_more`. Phòng/lượt cá nhân xếp `exam_id DESC`; lịch sử xếp `submitted_at DESC, exam_id DESC`; thành viên/kết quả phòng xếp `user_id ASC`; chủ đề xếp `id ASC`; dạng bài xếp theo `jlpt_question_types.position`. Dữ liệu thay đổi giữa hai trang có thể làm dịch offset; tải lại từ trang đầu khi làm mới.
+Danh sách phân trang nhận `limit` là số nguyên trong `1..100`, mặc định 20; `offset` là số nguyên không âm, mặc định 0. Chỉ dùng mặc định khi trường bị bỏ qua. `limit=0`, `offset<0`, null, sai kiểu hoặc vượt giới hạn trả `INVALID_PAYLOAD`; `offset=0` hợp lệ, không tự ép giá trị sai về giới hạn. Response có `items`, `limit`, `offset`, `has_more`. Phòng/lượt cá nhân xếp `exam_id DESC`; lịch sử xếp `submitted_at DESC, exam_id DESC`; thành viên/kết quả phòng xếp `user_id ASC`; chủ đề xếp `id ASC`; dạng bài xếp theo `jlpt_question_types.position`. Dữ liệu thay đổi giữa hai trang có thể làm dịch offset; tải lại từ trang đầu khi làm mới.
 
 ### 5.2. Cấu hình đề `ExamConfig`
 
@@ -571,6 +573,21 @@ interface ResponsePayloads {
     selected_option_position: null; answers_revision: NonNegativeInt }
   SUBMIT_EXAM: { result: Result }
   GET_HISTORY: Page<Result>
+  BANK_LIST_TOPICS: Page<Topic>
+  BANK_CREATE_TOPIC: { topic: Topic }
+  BANK_UPDATE_TOPIC: { topic: Topic }
+  BANK_GET_TYPE_CATALOG: { items: BankType[] }
+  BANK_LIST_GROUPS: Page<BankGroupSummary>
+  BANK_GET_GROUP: { group: BankGroupDetail }
+  BANK_CREATE_GROUP: BankWriteResult
+  BANK_UPDATE_GROUP: BankWriteResult
+  BANK_SET_GROUP_ACTIVE: { group: BankGroupSummary }
+  BANK_LIST_ASSETS: Page<AssetMetadata>
+  BANK_GET_ASSET_CHUNK: BankAssetChunk
+  BANK_UPLOAD_BEGIN: BankUploadState
+  BANK_UPLOAD_CHUNK: BankUploadState
+  BANK_UPLOAD_FINISH: { asset: AssetMetadata }
+  BANK_UPLOAD_ABORT: EmptyPayload
 }
 
 // Response thành công giữ action và kiểu payload tương ứng với nhau.
@@ -885,7 +902,147 @@ Trước khi bắt đầu, kiểm tra từng nhóm khi bọc response có vừa 
 
 `GET_ASSET` truyền file thành chunk JSON, không nhúng cả file vào đề. `offset` là số nguyên byte không âm, `length` là số nguyên trong `1..49152`, mặc định 49152 khi bỏ qua; `null`, 0 hoặc ngoài phạm vi trả `INVALID_PAYLOAD`. `data_base64` dùng base64 chuẩn có padding. Offset bằng kích thước file trả dữ liệu rỗng, `eof: true`; lớn hơn là `INVALID_PAYLOAD`. Client ghép byte và kiểm tra SHA-256 từ metadata; sai thì bỏ file/tải lại. Server ánh xạ ID sang file phiên bản trong snapshot, không nhận đường dẫn tùy ý. Kiểm tra quyền/phần thi ở **mỗi chunk**; phần đóng giữa lúc tải thì chunk kế tiếp bị từ chối. Client cache theo ID phiên bản; server vẫn không phát trước media phần sau.
 
-V1 chưa có API xem lại đáp án đúng/transcript hoặc sửa ngân hàng qua mạng. Ngân hàng được nhập tại server. Lệnh làm bài không bao giờ trả đáp án đúng, kể cả sau nộp sớm.
+Các lệnh làm bài không có API xem lại đáp án đúng/transcript và không trả đáp án đúng, kể cả sau nộp sớm. Quản trị ngân hàng qua mạng dùng các action BANK_* riêng ở mục 7.4, có kiểm tra admin.
+
+### 7.4. Admin quản lý ngân hàng câu hỏi
+
+**Phụ trách:** Việt (mục 15). Khai báo C ở [question_bank.h](../server/include/question_bank.h); DTO ở [models.ts](../client/src/shared/models.ts), request/response ở [protocol.ts](../client/src/shared/protocol.ts), API Renderer ở [desktop.ts](../client/src/shared/desktop.ts) và kiểu lời gọi IPC ở [ipc.ts](../client/src/shared/ipc.ts). Dữ liệu theo DB v6.
+
+### 7.4.1. Envelope và quyền
+
+Dùng envelope version 1, request_id, response success/error và server_time theo mục 3. Action bên dưới dùng tiền tố `BANK_`, cần HELLO và phiên còn hiệu lực. Mỗi request kiểm tra role admin hiện tại trong DB qua `require_admin_tx`, kể cả mỗi chunk upload/preview. Chưa đăng nhập trả AUTH_REQUIRED, phiên không hợp lệ trả INVALID_SESSION, user thường trả FORBIDDEN. Không cấp quyền từ role/user_id trong payload.
+
+Giới hạn frame 1 MiB, số nguyên an toàn JavaScript. Trường không có khác null; không ép kiểu. Danh sách dùng limit mặc định 20, 1..100, offset mặc định 0; thứ tự nhóm/chủ đề theo id giảm dần, asset theo id tăng dần. Mọi trang trả items/limit/offset/has_more. Danh mục dạng trả toàn bộ 21 dạng, xếp position tăng dần, gồm cả dạng chưa có kho.
+
+### 7.4.2. API và hàm xử lý
+
+Mỗi dòng có handler `handle_<tên hàm dịch vụ>`; riêng BANK_UPLOAD_CHUNK là `handle_bank_upload_chunk`, gọi `bank_upload_write_chunk`. Các handler đều do Việt viết; Quân tích hợp route ở T09.2.7 khi có handler thực tế. Tên action thuộc danh sách chung trong protocol.h; chữ ký handler vẫn đặt trong question_bank.h. Request/response admin dùng chung RequestMessage/ResponseMessage, không có envelope admin riêng. Mỗi API Main/Preload nằm trong `PlannedBankDesktopAPI`; chỉ đưa phương thức vào DesktopAPI khi Main/Preload đã nối đầy đủ, chưa expose phương thức mới từ Preload hiện tại.
+
+| Action | Request payload | Response payload | Hàm dịch vụ C / API client |
+| --- | --- | --- | --- |
+| BANK_LIST_TOPICS | `{limit?, offset?}` | `Page<Topic>` | `bank_list_topics` / `listBankTopics` |
+| BANK_CREATE_TOPIC | `{name}` | `{topic: Topic}` | `bank_create_topic` / `createBankTopic` |
+| BANK_UPDATE_TOPIC | `{topic_id, name}` | `{topic: Topic}` | `bank_update_topic` / `updateBankTopic` |
+| BANK_GET_TYPE_CATALOG | `{}` | `{items: BankType[]}` | `bank_get_type_catalog` / `getBankTypeCatalog` |
+| BANK_LIST_GROUPS | `BankFilter` | `Page<BankGroupSummary>` | `bank_list_groups` / `listBankGroups` |
+| BANK_GET_GROUP | `{group_id}` | `{group: BankGroupDetail}` | `bank_get_group` / `getBankGroup` |
+| BANK_CREATE_GROUP | `{group: BankGroupInput}` | `BankWriteResult` | `bank_create_group` / `createBankGroup` |
+| BANK_UPDATE_GROUP | `{group_id, group: BankGroupInput}` | `BankWriteResult` | `bank_update_group` / `updateBankGroup` |
+| BANK_SET_GROUP_ACTIVE | `{group_id, is_active}` | `{group: BankGroupSummary}` | `bank_set_group_active` / `setBankGroupActive` |
+| BANK_LIST_ASSETS | `{limit?, offset?}` | `Page<AssetMetadata>` | `bank_list_assets` / `listBankAssets` |
+| BANK_GET_ASSET_CHUNK | `{asset_id, offset, length?}` | `BankAssetChunk` | `bank_get_asset_chunk` / Main gọi cho `previewBankAsset` |
+| BANK_UPLOAD_BEGIN | `{kind, media_type, byte_size}` | `BankUploadState` | `bank_upload_begin` / Main gọi cho `uploadBankAsset` |
+| BANK_UPLOAD_CHUNK | `{upload_id, offset, data_base64}` | `BankUploadState` | `bank_upload_write_chunk` / Main gọi cho `uploadBankAsset` |
+| BANK_UPLOAD_FINISH | `{upload_id}` | `{asset: AssetMetadata}` | `bank_upload_finish` / Main gọi cho `uploadBankAsset` |
+| BANK_UPLOAD_ABORT | `{upload_id}` | `{}` | `bank_upload_abort` / Main hủy upload |
+
+### 7.4.3. DTO nhóm và ánh xạ DB
+
+- `BankGroupInput`: instructions là ContentDocument; transcript là string hoặc null; difficulty nhóm là 1..5 hoặc null; is_active là boolean; stimuli là mảng Stimulus; questions là mảng BankQuestionInput. Không nhận ID nhóm/câu mới hoặc storage_key từ client.
+- `BankQuestionInput`: position, topic_id, difficulty 1..5, prompt, target_ref_id nullable, correct_option_position, is_active và options. jlpt_level/question_type cùng null hoặc cùng có giá trị thuộc danh mục DB. Options theo QuestionOption trong protocol: content có document, number_only có content=null. Mỗi câu gắn chủ đề riêng, nhóm có thể chứa nhiều chủ đề.
+- `BankGroupDetail` thêm id, is_referenced, eligible_now, jlpt_options_valid nullable, assets metadata; mỗi câu thêm id. Ngữ liệu/câu/lựa chọn xếp position tăng dần. Được trả đáp án đúng/transcript vì API kiểm tra admin; không tái sử dụng DTO này cho API bài thi công khai.
+- `BankGroupSummary`: id, question_count, difficulty nhóm nullable, is_active, is_referenced, eligible_now, jlpt_options_valid nullable. question_count được đếm, không có cột tương ứng ở bảng nhóm. eligible_now là có dòng bank_ready_groups; không có dòng thì jlpt_options_valid=null. Có dòng với jlpt_options_valid=false vẫn có thể dùng cho custom.
+- `BankFilter`: limit/offset; tùy chọn is_active, topic_id, jlpt_level, question_type, question_difficulty, group_difficulty. Omit bộ lọc nghĩa là không lọc; null ở cấp/dạng là lọc câu custom; null ở group_difficulty là lọc nhóm chưa gắn mức. Các điều kiện ở cấp câu dùng cùng một EXISTS để cùng một câu thỏa mọi điều kiện. Không có bộ lọc topic_id=null vì questions.topic_id bắt buộc có giá trị.
+- `BankWriteResult`: group_id, previous_group_id nullable, created_version. Tạo mới hoặc sửa tại chỗ: previous_group_id=null, created_version=false. Nếu nhóm cũ đã có trong exam_groups, tạo nhóm mới, tắt nhóm cũ và trả previous_group_id cũ, created_version=true. Client tải lại chi tiết bằng group_id trả về.
+- `BankType`: code, category, position, option_count, selection_unit và levels; đọc từ hai bảng danh mục JLPT. Topic chỉ có id/name; không có thao tác tắt chủ đề hoặc sửa quy tắc JLPT.
+
+Các kiểu wire admin được định nghĩa cụ thể như sau; dùng lại ContentDocument, QuestionOption, Stimulus, AssetMetadata và các kiểu cơ sở ở mục 5.
+
+```ts
+interface PageRequest { limit?: PositiveInt; offset?: NonNegativeInt }
+interface BankFilter extends PageRequest {
+  is_active?: boolean
+  topic_id?: PositiveInt
+  jlpt_level?: JlptLevel | null
+  question_type?: QuestionTypeCode | null
+  question_difficulty?: Difficulty
+  group_difficulty?: Difficulty | null
+}
+type BankQuestionInput = {
+  position: PositiveInt
+  topic_id: PositiveInt
+  difficulty: Difficulty
+  prompt: ContentDocument
+  target_ref_id: string | null
+  correct_option_position: PositiveInt
+  is_active: boolean
+  options: QuestionOption[]
+} & ({ jlpt_level: JlptLevel; question_type: QuestionTypeCode }
+  | { jlpt_level: null; question_type: null })
+interface BankGroupInput {
+  instructions: ContentDocument
+  transcript: string | null
+  difficulty: Difficulty | null
+  is_active: boolean
+  stimuli: Stimulus[]
+  questions: BankQuestionInput[]
+}
+interface BankReadiness { eligible_now: boolean; jlpt_options_valid: boolean | null }
+interface BankGroupSummary extends BankReadiness {
+  id: PositiveInt
+  question_count: NonNegativeInt
+  difficulty: Difficulty | null
+  is_active: boolean
+  is_referenced: boolean
+}
+type BankQuestion = BankQuestionInput & { id: PositiveInt }
+interface BankGroupDetail extends Omit<BankGroupInput, 'questions'>, BankReadiness {
+  id: PositiveInt
+  is_referenced: boolean
+  questions: BankQuestion[]
+  assets: AssetMetadata[]
+}
+interface BankWriteResult {
+  group_id: PositiveInt
+  previous_group_id: PositiveInt | null
+  created_version: boolean
+}
+interface BankIssue { field: string; message: string }
+interface BankValidation { items: BankIssue[] }
+interface BankType {
+  code: QuestionTypeCode
+  category: Category
+  position: PositiveInt
+  option_count: 3 | 4
+  selection_unit: 'question' | 'group'
+  levels: JlptLevel[]
+}
+interface BankAssetChunk {
+  asset_id: string
+  offset: NonNegativeInt
+  byte_size: PositiveInt
+  data_base64: string
+  eof: boolean
+}
+interface BankUploadInput { kind: 'image' | 'audio'; media_type: string; byte_size: PositiveInt }
+interface BankUploadState {
+  upload_id: string
+  next_offset: NonNegativeInt
+  byte_size: PositiveInt
+  expires_at: Timestamp
+}
+```
+
+C sử dụng StringView mượn dữ liệu ở input; document JSON được truyền vào trường instructions_json/prompt_json/content_json, serialize từ object wire. StringView nullable dùng data=NULL/length=0; chuỗi rỗng có data khác NULL, length=0. Đầu ra dùng OwnedString/ContentDocument và hàm free tương ứng. BankFilter phân biệt bỏ qua/null group_difficulty bằng has_group_difficulty và NullableInt; cờ has_jlpt_level/has_question_type phân biệt omit với LEVEL_NONE/QUESTION_TYPE_NONE. C không ép enum thành chuỗi hoặc trả raw struct lên mạng; handler ánh xạ từng trường vào wire DTO.
+
+Repository `_tx` nhận sqlite3* và dùng transaction caller; dịch vụ mở transaction rồi gọi quyền admin. Chèn câu/lựa chọn cùng transaction để khóa ngoại đáp án được kiểm tra ở COMMIT. Validator thuần/link trả BankValidation.items gồm field/message; lỗi validate trả INVALID_PAYLOAD và kết quả issues vẫn phải free. Chưa đưa issues vào AppError.details của wire; hiện response lỗi dùng code/message và details={} theo mẫu giao thức.
+
+### 7.4.4. Media và upload
+
+- AssetMetadata không có storage_key. AssetAccess và storage_key chỉ dùng nội bộ giữa repository và helper đọc của Quân; chỉ INSERT phiên bản mới vào assets.
+- BANK_GET_ASSET_CHUNK mặc định length=49152, nhận 1..49152; offset trong 0..byte_size. Offset bằng kích thước trả chuỗi rỗng/eof=true; vượt kích thước trả INVALID_PAYLOAD. BankAssetChunk gồm asset_id/offset/byte_size/data_base64/eof, không có exam_id.
+- BankUploadLimits mặc định: maximum_file_bytes=104857600 (100 MiB/file), idle_timeout_seconds=120 và maximum_uploads=2 trên toàn server. Một file hợp lệ có kích thước 1..104857600 byte khi dùng mặc định. Module khởi tạo registry từ NQ_BANK_UPLOAD_DEFAULT_LIMITS trong C; client có DEFAULT_BANK_MAX_FILE_BYTES để kiểm tra trước khi đọc/gửi file, server vẫn kiểm tra lại. Chưa cần thêm tùy chọn CLI; giới hạn tài nguyên này có thể điều chỉnh phía server, không phải cột DB hoặc thay đổi phiên bản giao thức. BEGIN từ chối file vượt maximum_file_bytes bằng PAYLOAD_TOO_LARGE, hết maximum_uploads trả SERVER_BUSY.
+- BankUploadState gồm upload_id/next_offset/byte_size/expires_at. upload_id ngẫu nhiên do server sinh, gắn user_id và session_id; request từ phiên khác không có quyền, trả FORBIDDEN. ID không tồn tại/hết hạn trả INVALID_STATE. Server không lưu bản rõ token trong registry.
+- CHUNK dùng base64 chuẩn có padding, giải mã thành 1..49152 byte; offset phải đúng next_offset và không vượt byte_size khai báo. Main gửi tuần tự, chờ xác nhận rồi mới gửi chunk tiếp; server ghi thẳng vào tệp tạm, không gom cả file trong RAM. Không retry mù chunk mất response; hủy và bắt đầu upload mới khi không xác định được tiến độ, upload cũ không hủy được sẽ hết hạn. Mỗi chunk hợp lệ gia hạn thời gian chờ đến now+idle_timeout_seconds; mặc định 120 giây tính từ BEGIN hoặc chunk hợp lệ gần nhất, không giới hạn tổng thời gian upload. Heartbeat/timeout kết nối vẫn theo mục 4, độc lập với thời hạn upload; khôi phục phiên không hứa khôi phục tiến độ upload.
+- FINISH chỉ chấp nhận đã nhận đủ byte_size, server kiểm tra kiểu tệp/MIME và tự tính SHA-256/kích thước, tạo id/storage_key mới, ghi metadata bằng transaction và trả AssetMetadata. Gọi lại FINISH sau thành công trả INVALID_STATE; không tự tạo bản thứ hai. ABORT của chủ upload xóa đúng tệp tạm; upload không tồn tại trả INVALID_STATE.
+- Registry không tồn tại qua restart. App của Quân giữ `ServiceContext.bank_uploads`, tạo/hủy khi module admin được tích hợp và gọi bank_upload_expire trong loop; Việt triển khai registry/workflow. Khi module chưa hoạt động, con trỏ được khởi tạo NULL. Hàm expire chỉ dọn tệp tạm thuộc registry; không xóa asset đã đăng ký. `ServerConfig.media_root` cung cấp thư mục media; helper đọc của Quân nhận gốc này và trả AssetChunkData không chứa exam_id. API thi thêm exam_id khi tạo AssetChunk; API admin dùng cùng dữ liệu dưới tên BankAssetChunk.
+- Main giữ upload_id, điều phối begin/chunk/finish/abort; Renderer chỉ gọi uploadBankAsset với bytes. previewBankAsset tải metadata bằng BANK_LIST_ASSETS, ghép chunk và kiểm tra hash trước hiển thị. Các API upload/preview đều cần quyền admin, không thay GET_ASSET phục vụ bài thi của Quân.
+
+### 7.4.5. Lỗi và kiểm tra
+
+Dùng AUTH_REQUIRED/INVALID_SESSION/FORBIDDEN cho quyền; INVALID_PAYLOAD cho kiểu/giá trị/nội dung/khóa ngoại hoặc tên chủ đề trùng; QUESTION_NOT_FOUND cho group_id không tồn tại; ASSET_NOT_FOUND cho asset thiếu; INVALID_STATE cho trạng thái upload sai; PAYLOAD_TOO_LARGE cho frame/tệp vượt giới hạn; SERVER_BUSY cho DB bị khóa hoặc giới hạn tài nguyên; INTERNAL_ERROR cho lỗi không do dữ liệu đầu vào. topic_id không tồn tại trả INVALID_PAYLOAD. Không gửi lỗi SQL, đường dẫn, hash mật khẩu hoặc token.
+
+T09.2.2–T09.2.8 triển khai quyền, nghiệp vụ, kiểm tra runtime, upload và UI. T01 đã thống nhất 44 tên action, nhận diện tên và kiểu request/response chung; T03 triển khai codec kiểm tra dữ liệu runtime theo contract, T09.2 hoàn thiện kiểm tra nghiệp vụ admin. Thứ tự tích hợp: dịch vụ admin → handler/validator → đăng ký router → Main/Preload → UI → kiểm thử tích hợp. Chỉ đăng ký route khi có handler thực tế; không tạo handler giả trả thành công. Kiểm tra include/typecheck/helper và hàm free chưa chứng minh API admin đã chạy thật.
 
 ## 8. Sự kiện server
 
@@ -952,7 +1109,7 @@ Không polling định kỳ trong luồng bình thường. Nút làm mới thủ
 | --- | --- |
 | `UNSUPPORTED_VERSION` | Phiên bản không hỗ trợ |
 | `HANDSHAKE_REQUIRED` | Chưa hoàn tất `HELLO` |
-| `INVALID_STATE` | `HELLO` lặp hoặc trạng thái kết nối không phù hợp |
+| `INVALID_STATE` | `HELLO` lặp, trạng thái kết nối hoặc upload không phù hợp |
 | `UNKNOWN_ACTION` | Lệnh không tồn tại |
 | `INVALID_ENVELOPE` | Thiếu/sai cấu trúc thông điệp; chỉ trả response nếu có ID và action đúng định dạng để ghép |
 | `INVALID_PAYLOAD` | Thiếu trường, sai kiểu, ngoài giới hạn hoặc giá trị không hợp lệ |
@@ -972,12 +1129,12 @@ Không polling định kỳ trong luồng bình thường. Nút làm mới thủ
 | `EXAM_CLOSED` | Đề đóng trước hạn |
 | `ATTEMPT_SUBMITTED` | Bài đã nộp, không thể sửa/tải nội dung làm bài |
 | `SECTION_NOT_ACTIVE` | Phần chưa mở hoặc đã qua |
-| `QUESTION_NOT_FOUND` | Vị trí câu không tồn tại trong snapshot |
+| `QUESTION_NOT_FOUND` | Vị trí câu không tồn tại trong snapshot; hoặc group_id ngân hàng không tồn tại trong API admin |
 | `INVALID_OPTION` | Lựa chọn không tồn tại |
 | `ANSWERS_CHANGED` | Tập lựa chọn đã đổi phiên bản trong lúc phân trang; tải lại từ `GET_EXAM` |
-| `ASSET_NOT_FOUND` | Asset không thuộc phần được phép |
+| `ASSET_NOT_FOUND` | Asset không thuộc phần được phép, hoặc không tồn tại khi admin tra cứu media |
 | `INSUFFICIENT_QUESTIONS` | Thiếu kho hoặc không ghép được nguyên nhóm khớp cấu hình |
-| `PAYLOAD_TOO_LARGE` | Nhóm nội dung hoặc response đã serialize không vừa giới hạn frame |
+| `PAYLOAD_TOO_LARGE` | Nhóm nội dung/response không vừa frame, hoặc upload vượt giới hạn kích thước tệp |
 | `SERVER_BUSY` | Tài nguyên tạm bận; thao tác chưa commit |
 | `INTERNAL_ERROR` | Lỗi nội bộ; rollback thao tác |
 
@@ -1117,7 +1274,8 @@ sequenceDiagram
 | `server/src/router.c` | Chọn handler theo `action` |
 | `server/src/auth/` | Tài khoản, tạo/hash token, lưu/thu hồi/resume phiên, gắn kết nối và quyền |
 | `server/src/rooms/` | Thành viên và vòng đời phòng |
-| `server/src/questions/` | Danh mục, kho, ghép/chốt đề |
+| `server/src/questions/` | Danh mục cấu hình và ghép/chốt đề dùng chung của Quân |
+| `server/src/question_bank/` | API admin của Việt: quản trị nhóm/câu, chủ đề và media |
 | `server/src/exam/` | Phần đang mở, đáp án, hạn, hoàn tất/chấm dùng chung |
 | `server/src/practice/`, `history/` | Luyện tập và lịch sử cá nhân |
 | `client/src/main/network/` | Socket/TLS, codec, reconnect/resume, request chờ và phân phối event |
@@ -1136,6 +1294,10 @@ GET_EXAM đọc metadata, số lựa chọn và revision trong cùng snapshot. G
 DB phải lưu role của tài khoản (`user`/`admin`), mặc định `user` cho đăng ký và dữ liệu cũ. Role trả trong `User` lấy từ DB; việc cấp admin là thao tác tại server trong V1. Yêu cầu này bổ sung cho dữ liệu phiên và revision, không thay đổi quan hệ chủ phòng/thành viên hiện có.
 
 ## 12. Ca kiểm tra khi cài đặt
+
+- BANK_*: user thường bị từ chối, kiểm tra lại role mỗi request; CRUD nhóm/câu/options đúng ràng buộc DB v6.
+- Admin sửa nhóm đã dùng tạo phiên bản nhóm mới; snapshot, media và điểm đề cũ giữ nguyên.
+- Upload/preview admin: quyền theo phiên, offset/chunk/size/hash, hủy và hết hạn; không lộ storage_key hoặc ghi đè asset cũ.
 
 - Header chia nhiều lần nhận; payload chia giữa byte UTF-8; nhiều frame gộp một lần nhận.
 - Độ dài 0, quá 1 MiB, JSON/UTF-8 lỗi, key trùng, EOF giữa frame, timeout và client đọc chậm.

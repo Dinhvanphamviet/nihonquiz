@@ -2,18 +2,15 @@
 
 Kế hoạch này chia công việc từ [protocol.md](protocol.md) theo module và người phụ trách trong [bảng phân công](PhanCongNhiemVu.md). Tên file/hàm dưới đây là API đề xuất để hai người thống nhất trước khi code, không phải danh sách hàm đã tồn tại. Helper nội bộ có thể bổ sung khi cần; hành vi giao thức phải giữ đúng protocol.
 
-Mục tiêu đầu tiên: Electron gọi được HELLO/PING tới server C. Mục tiêu tiếp theo: một người luyện tập trọn bài, rồi mới mở rộng sang phòng nhiều người. Chưa triển khai quản lý ngân hàng qua giao diện hoặc xem đáp án đúng/giải thích sau thi.
+Mục tiêu đầu tiên: Electron gọi được HELLO/PING tới server C. Mục tiêu tiếp theo: một người luyện tập trọn bài, rồi mới mở rộng sang phòng nhiều người. Chưa triển khai quản lý ngân hàng qua giao diện hoặc xem đáp án đúng sau thi.
 
 ## Quy tắc dùng chung
 
+- Quy ước API và comment header ghi tập trung tại [server/include/README.md](../server/include/README.md). Header hiện chỉ giữ người phụ trách và tổng quan đầu file; tài liệu từng hàm sẽ bổ sung bằng Doxygen khi triển khai. Chỉ dẫn TypeScript như `// @ts-expect-error` giữ cú pháp compiler yêu cầu.
 - Server: `handler` đọc/kiểm tra JSON và tạo response; `service` xử lý nghiệp vụ/quyền; `repository` dùng SQL có tham số. Router không chứa SQL. Service không đọc/ghi socket hoặc phụ thuộc kiểu JSON của thư viện.
 - Client: Main giữ socket, request đang chờ và token; Preload cung cấp API cụ thể; Renderer nhận dữ liệu đã loại token. Không expose API gửi action tùy ý hoặc đọc token cho Renderer.
 - Các file page phía client đặt tên theo `camelCase`. Kế hoạch chỉ mô tả page phục vụ chức năng nào, không ấn định tên file hoặc tên component page cụ thể.
 - `ServiceResult<T>`/`AppError` dưới đây là ký hiệu mô tả kết quả, không phải cú pháp generic của C. Khi viết header C, dùng mã trả về và con trỏ output tương ứng.
-- ID/revision/count dùng kiểu số nguyên 64 bit, kiểm tra miền safe integer trước serialize sang JavaScript. Tên đăng nhập, nội dung và tên hiển thị có độ dài rõ ràng, không xử lý chuỗi có NUL ẩn.
-- Mỗi allocation/result có đúng một chủ sở hữu và hàm giải phóng. Codec nhận byte có độ dài; không dùng `strlen()` để đo payload UTF-8 hoặc coi buffer socket là chuỗi kết thúc NUL.
-- Service điều phối thao tác công khai sở hữu transaction. Repository và helper có hậu tố `_tx` không tự BEGIN/COMMIT; chúng dùng transaction của caller. Không gọi hai service cùng tự BEGIN lồng nhau.
-- Thu thập `DomainEvent` trong thao tác; chỉ đưa ra hàng đợi sau commit. Handler xếp response trước event của thao tác đó trên kết nối gọi lệnh.
 - Event bus là module nội bộ nối service với danh sách kết nối và serializer. Mỗi event kiểm tra lại phiên/người nhận; không phát dữ liệu bài cá nhân cho cả phòng.
 - Cập nhật `server/Makefile` khi thêm file C/thư viện. Test đúng module vừa làm và tích hợp với module phụ thuộc trước khi đánh dấu hoàn thành.
 
@@ -30,26 +27,27 @@ Mục tiêu đầu tiên: Electron gọi được HELLO/PING tới server C. M�
 | T06 | Việt | T05 | IPC/Preload và màn hình kết nối |
 | T07 | Việt | T01, T04 | Tài khoản, phiên, quyền server |
 | T08 | Việt | T06–T07 | UI tài khoản, lưu token, resume |
-| T09 | Việt | T01, T07 | Danh mục và ghép đề C |
-| T10 | Quân: làm/nộp/chấm; Việt: đọc đáp án và media | T01, T07 | Nghiệp vụ dùng chung, ranh giới hàm ghi rõ bên dưới |
-| T11 | Việt; Quân cung cấp API dùng chung T10 | T09–T10 | Luyện tập end-to-end |
-| T12 | Quân | T07, T09, T10 | Phòng thi server và event; không phải chờ UI/luyện tập của Việt |
+| T09.1 | Quân | T01, T07 | Danh mục phục vụ cấu hình và bộ chọn/ghép/lưu snapshot đề dùng chung |
+| T09.2 | Việt | T07 và đặc tả quản trị; UI dùng T06, preview dùng helper media T10 | Task admin quản lý ngân hàng theo DB v6; chưa triển khai, không chặn T11/T12 |
+| T10 | Quân: làm/nộp/chấm và cấp media server; Việt: đọc lựa chọn cá nhân | T01, T07 | Nghiệp vụ dùng chung, GET_ASSET server và ranh giới hàm ghi rõ bên dưới |
+| T11 | Việt; Quân cung cấp API dùng chung T09.1/T10 | T09.1, T10 | Luyện tập end-to-end |
+| T12 | Quân | T07, T09.1, T10 | Phòng thi server và event; không phải chờ UI/luyện tập/admin của Việt |
 | T13 | Việt | T08, T12 | UI danh sách/phòng chờ |
 | T14 | Việt | T06, T08, T10, T11, T15.1 | UI làm bài, media và phục hồi |
 | T15 | Việt; API kết quả phòng do Quân ở T12 | T15.1: T07, T10; T15.2: T12, T14, T15.1 | API đọc bài/lịch sử làm sớm; UI kết quả/biểu đồ làm sau |
-| T16 | Hai người | Các task trên | Kiểm thử tích hợp và tải |
+| T16 | Hai người | Các task thi/luyện tập; admin có nghiệm thu riêng T09.2.8 | Kiểm thử tích hợp và tải |
 
-T09 và T10 có thể làm song song bởi hai người sau khi thống nhất interface T01. T10 phải có sớm để Việt tích hợp luyện tập; không đợi hoàn thành phòng thi mới viết lưu đáp án/chấm điểm. T14 có thể bắt đầu với luyện tập khi T11 chạy được, không phải chờ toàn bộ UI phòng.
+T09.1 và phần lõi/media server T10 đều do Quân phụ trách, có thể triển khai độc lập sau T01 rồi bàn giao cho Việt. Việt có thể làm T08 và phần đọc lựa chọn cá nhân của T10 trong lúc chờ. Không đợi hoàn thành phòng thi mới bàn giao chọn đề, lưu đáp án và chấm điểm. T14 có thể bắt đầu với luyện tập khi T11 chạy được. T09.2 thuộc admin, không phải điều kiện để chạy bộ ghép với ngân hàng hiện có.
 
-Thứ tự bàn giao nghiệp vụ: **Quân hoàn thành các hàm làm bài dùng chung của T10 → Việt gọi lại trong T11 luyện tập**. Phần Quân phải bàn giao trước gồm trạng thái đề/phần đang mở, lưu/đổi/xóa đáp án, nộp/chấm, khóa bài và hoàn tất khi hết giờ. Quân kiểm thử các hàm này với DB/dữ liệu thử mà không cần chờ Việt viết START_PRACTICE hoặc UI. Việt không viết lại nghiệp vụ đó trong practice.
+Thứ tự bàn giao nghiệp vụ: **Quân hoàn thành bộ ghép T09.1 và lõi làm bài T10 → Việt gọi lại trong T11 luyện tập**. Phần bàn giao gồm kiểm tra cấu hình/kho, chọn nhóm, dựng phần thi, lưu snapshot, bắt đầu, đọc trạng thái, lưu/đổi/xóa đáp án, nộp/chấm, khóa bài và hoàn tất khi hết giờ. Quân kiểm thử bằng DB/dữ liệu thử; Việt điều phối START_PRACTICE và UI, không viết lại bộ ghép hoặc lõi làm bài.
 
-T12 là **lớp quản lý phòng**: tạo/vào/rời phòng, thành viên, chủ phòng, bắt đầu/đóng phòng và kết quả phòng. T12 cũng gọi lõi T10 và bộ ghép T09. Sau khi các API T09/T10 cần dùng đã bàn giao, Quân có thể làm tiếp T12 trong lúc Việt tích hợp T11. “T12 không chờ luyện tập” không có nghĩa Việt làm luyện tập trước khi Quân viết lõi làm bài, cũng không yêu cầu Quân hoàn thành toàn bộ phòng nhiều người rồi Việt mới được dùng lõi đó.
+T12 là **lớp quản lý phòng**: tạo/vào/rời phòng, thành viên, chủ phòng, bắt đầu/đóng phòng và kết quả phòng. T12 gọi bộ ghép T09.1 và lõi T10 của Quân. Sau khi bàn giao các API đó, Quân làm T12 trong lúc Việt tích hợp T11; hai bên không viết hai bộ ghép riêng.
 
-T15 chia hai phần để không tạo phụ thuộc ngầm: **T15.1 là API đọc các lượt/lịch sử cá nhân**, làm ngay khi T07/T10 sẵn sàng, trước phục hồi bài ở T14; **T15.2 là UI kết quả/lịch sử/biểu đồ**. T08 chỉ hoàn tất xác thực lại, chưa được coi là đã hoàn tất phục hồi màn hình thi. T12 và T11 có thể triển khai song song khi T09/T10 đã cung cấp API cần dùng.
+T15 chia hai phần để không tạo phụ thuộc ngầm: **T15.1 là API đọc các lượt/lịch sử cá nhân**, làm ngay khi T07/T10 sẵn sàng, trước phục hồi bài ở T14; **T15.2 là UI kết quả/lịch sử/biểu đồ**. T08 chỉ hoàn tất xác thực lại, chưa được coi là đã hoàn tất phục hồi màn hình thi. T12 và T11 có thể triển khai song song khi T09.1/T10 đã cung cấp API cần dùng.
 
 ### Đối chiếu với 17 mục phân công gốc
 
-Bảng phân công gốc quyết định chủ sở hữu chức năng. Task dưới đây chỉ chia nhỏ và sắp thứ tự triển khai, không chia lại điểm hoặc chuyển chức năng cho người khác. Việc gọi hàm của người kia không chuyển quyền sở hữu hàm đó.
+Bảng phân công đã làm rõ theo yêu cầu: mục 15 là Việt làm admin quản lý kho; bộ chọn/ghép đề dùng chung thuộc Quân ở mục 7/10. Task dưới đây chia nhỏ và sắp thứ tự, giữ nguyên điểm từng mục. Việc Việt gọi bộ ghép từ luyện tập không chuyển quyền sở hữu bộ ghép.
 
 | Mục gốc | Chủ sở hữu và ranh giới | Task thực hiện |
 | --- | --- | --- |
@@ -58,20 +56,20 @@ Bảng phân công gốc quyết định chủ sở hữu chức năng. Task dư
 | 3. Tài khoản | Việt làm nghiệp vụ C, request/IPC và UI | T07–T08 |
 | 4. Phiên đăng nhập | Việt làm token, resume, logout và client reconnect; Quân gọi detach/check từ vòng socket | T07–T08; tích hợp T04 |
 | 5. Quyền | Việt viết hàm kiểm tra dùng chung; Quân gọi tại các service phòng/làm bài | T07; sử dụng ở T10, T12 |
-| 6. Luyện tập | Việt sở hữu START_PRACTICE, cấu hình/tạo lượt/chọn đề và UI; dùng hàm đáp án/nộp/chấm của Quân | T09, T11, T14; dùng T10 |
-| 7. Tạo phòng | Quân sở hữu CREATE_ROOM; gọi kiểm tra cấu hình/chọn đề của Việt; UI do Việt | T12, dùng T09; T13 |
+| 6. Luyện tập | Việt nhận cấu hình, tạo lượt và điều phối START_PRACTICE/UI; gọi bộ ghép và lõi làm bài của Quân | T11, T14; dùng T09.1/T10 |
+| 7. Tạo phòng | Quân làm CREATE_ROOM và bộ kiểm tra cấu hình/kho, chọn/ghép đề dùng chung; UI do Việt | T09.1, T12; T13 |
 | 8. Danh sách phòng | Quân làm API server/event; Việt làm UI/cập nhật danh sách | T12–T13 |
 | 9. Tham gia phòng | Quân làm membership/server; Việt làm giao diện và request | T12–T13 |
-| 10. Bắt đầu/kết thúc phòng | Quân điều phối quyền, deadline và phát đề; gọi bộ ghép của Việt; UI do Việt | T12, phần thời gian/phát đề T10; T13–T14 |
+| 10. Bắt đầu/kết thúc phòng | Quân điều phối quyền, deadline, ghép/lưu snapshot, phát đề và cấp media qua GET_ASSET; Việt tải/hiển thị media phía client | T09.1, T12, phần thời gian/phát đề/media server T10; T13–T14 |
 | 11. Đổi đáp án | Quân viết hàm lưu/đổi/xóa đáp án dùng chung; Việt viết API client/UI | T10, T14 |
 | 12. Nộp/chấm | Quân viết nghiệp vụ nộp/chấm/timeout; Việt tích hợp luyện tập, UI và lịch sử | T10, tích hợp T11, T14–T15 |
 | 13. Kết quả phòng | Quân viết truy vấn/service/handler GET_ROOM_RESULTS; Việt chỉ gọi và hiển thị | T12; UI T15 |
 | 14. Log | Quân viết logger; cả hai gọi logger trong phần mình | T02; tích hợp các task nghiệp vụ |
-| 15. Câu hỏi/chọn đề | Việt sở hữu danh mục, độ khó, chủ đề, kiểm tra kho và bộ ghép | T09; quản lý ngân hàng qua UI/API được hoãn như phạm vi V1 |
-| 16. Lưu trữ/lịch sử/đồ thị | Việt làm lưu snapshot qua bộ ghép, truy vấn lịch sử/lựa chọn cá nhân và đồ thị; Quân cung cấp dữ liệu lưu đáp án và chấm của module exam | T09, phần đọc lựa chọn T10, T15; dùng nghiệp vụ Quân |
-| 17. Toàn bộ UI | Việt sở hữu Electron Main/Preload/Renderer, TCP client, IPC và các màn hình | T05–T06, T08, T11, T13–T15 |
+| 15. Admin quản lý kho | Việt làm API/UI admin quản lý ngân hàng theo DB v6; bộ ghép thuộc Quân | T09.2.1–T09.2.8 |
+| 16. Lưu trữ/lịch sử/đồ thị | Việt tích hợp lưu trữ, đọc lựa chọn/lịch sử và đồ thị; Quân viết lưu snapshot, ghi đáp án, nộp/chấm và lưu kết quả dùng chung | Phần đọc T10, T11, T15; dùng T09.1 và lõi T10 |
+| 17. Toàn bộ UI | Việt sở hữu Electron Main/Preload/Renderer, TCP client, IPC và các màn hình, kể cả admin | T05–T06, T08, T11, T13–T15; UI admin T09.2 |
 
-T00/T01/T16 là việc nền, thống nhất interface và kiểm tra phối hợp, không phải các chức năng tính điểm mới. UI quản lý ngân hàng ở mục 15/17 chưa thực hiện trong kế hoạch V1 theo quyết định hoãn; không đánh dấu hai mục này hoàn thành toàn bộ chỉ vì đã có bộ ghép đề. Xem đáp án đúng/giải thích sau thi cũng không được tự thêm vào phạm vi.
+T00/T01/T16 là việc nền, không phải chức năng tính điểm mới. T09.2 có task riêng cho mục 15, chưa triển khai và không chặn các luồng thi/luyện tập; bộ ghép T09.1 không thay thế mục 15. Xem đáp án đúng sau thi dành cho người thi vẫn chưa nằm trong protocol hiện tại; quyền quản trị đáp án trong ngân hàng thuộc T09.2.
 
 ## T00 — Chuẩn bị môi trường và DB v6
 
@@ -99,20 +97,24 @@ Chốt file trước khi viết, tránh câu “hai người cùng làm” dẫn
 | File/nhóm file | Người giữ/viết chính | Người review hoặc sử dụng |
 | --- | --- | --- |
 | `server/include/protocol.h`, protocol model/validator | Việt | Quân dùng khi tích hợp router/socket |
-| `server/include/auth.h`, `session.h`, `permissions.h` | Việt | Quân gọi từ net/rooms/exam |
-| `server/include/questions.h`, `exam_plan.h`, `history.h`, `assets.h`, `answer_reader.h` | Việt | Quân review các interface chọn đề/đọc media dùng chung |
+| `server/include/auth.h`, `users.h`, `password.h`, `session.h`, `permissions.h` | Việt | Quân gọi từ net/rooms/exam |
+| `server/include/questions.h`, `exam_plan.h`, `assets.h` | Quân | Việt gọi danh mục/cấu hình, bộ ghép từ practice và GET_ASSET từ client |
+| `server/include/practice.h`, `history.h`, `answer_reader.h` | Việt | Gọi lại bộ ghép và lõi làm bài của Quân |
+| `server/include/question_bank.h` — DTO/API admin | Việt | Quân dùng dữ liệu ngân hàng hợp lệ cho bộ ghép; [API admin tại mục 7.4](protocol.md#74-admin-quản-lý-ngân-hàng-câu-hỏi) |
 | `server/include/net.h`, `router.h`, `logger.h`, `config.h`, `clock.h` | Quân | Việt dùng qua context/interface |
 | `server/include/exam.h`, `rooms.h` | Quân | Việt gọi từ practice/client integration |
-| `server/include/models.h`, `errors.h` | Việt giữ định nghĩa dùng chung | Hai người review, Quân đóng góp model của rooms/exam trước khi merge |
+| `server/include/models.h`, `errors.h`, `events.h`, `content.h` | Việt giữ định nghĩa dùng chung | Hai người review, Quân dùng trong bộ ghép/rooms/exam |
 | `server/include/service_context.h`, tiện ích transaction ở `database.h/.c` | Quân giữ file | Hai người thống nhất lifecycle, Việt dùng ở service của mình |
 | Toàn bộ `client/src/shared/*.ts`, IPC DTO | Việt | Đối chiếu protocol và header C |
 
+Người giữ `models.h`/`content.h`/`events.h` phụ trách định nghĩa DTO và helper bộ nhớ dùng chung. Nghiệp vụ đọc/phát đề, cấp media và phát sự kiện vẫn do Quân viết ở module tương ứng. `src/common/models.c` tập trung helper giải phóng của T01; mỗi người bổ sung helper cho model module mình qua người giữ file chung, giữ một định nghĩa duy nhất.
+
 Tên file có thể gom lại nếu module nhỏ, nhưng không đổi người chịu trách nhiệm chức năng. Không mặc định đưa mọi struct vào models.h hoặc để hai bên tạo hai định nghĩa ExamState khác nhau.
 
-- [ ] Định nghĩa `User`, `SessionInfo`, `ExamConfig`, `ExamState`, `RoomSummary`, `Result`, `Section`, các trang dữ liệu và enum từ protocol. Không dùng một struct khổng lồ cho mọi module.
-- [ ] Định nghĩa `ProtocolRequest`, `ProtocolResponse`, `ProtocolEvent`, `DomainEvent`, `AppError`.
-- [ ] Chốt `RequestContext`: connection ID/generation, tài khoản/phiên hiện tại; không để handler tin user_id từ payload.
-- [ ] Chốt kiểu `ExamPlan`, `AnswerPage`, `GroupPage`, `EventBatch` để module questions/exam/rooms/practice gọi nhau.
+- [x] Định nghĩa `User`, `SessionInfo`, `ExamConfig`, `ExamState`, `RoomSummary`, `Result`, `Section`, các trang dữ liệu và enum từ protocol. Không dùng một struct khổng lồ cho mọi module.
+- [x] Định nghĩa `ProtocolRequest`, `ProtocolResponse`, `ProtocolEvent`, `DomainEvent`, `AppError`.
+- [x] Chốt `RequestContext`: connection ID/generation, tài khoản/phiên hiện tại; không để handler tin user_id từ payload.
+- [x] Chốt kiểu `ExamPlan`, `AnswerPage`, `GroupPage`, `EventBatch` để module questions/exam/rooms/practice gọi nhau.
 
 | Hàm | Việc cần làm |
 | --- | --- |
@@ -123,24 +125,38 @@ Tên file có thể gom lại nếu module nhỏ, nhưng không đổi người 
 | `database_commit(db)` / `database_rollback(db)` | Kết thúc transaction; rollback khi lỗi và không phát event |
 | `models_*_free(result)` | Giải phóng các kết quả có chuỗi/mảng cấp phát |
 
-Với **mỗi hàm được module khác gọi**, header phải chốt đủ: kiểu/thứ tự tham số, mã trả về, kiểu output, nullable, ownership, transaction và tập lỗi nghiệp vụ. `models_*_free` là ký hiệu nhóm; khi thêm một model sở hữu bộ nhớ phải đặt tên hàm free cụ thể ngay cùng header đó.
+Header chốt chữ ký, mã trả về và kiểu đầu ra của các API. Quy ước bộ nhớ, transaction và sự kiện áp dụng theo [README của include](../server/include/README.md), không lặp lại cạnh mỗi nhóm hàm. Những điều riêng của từng hàm sẽ ghi bằng Doxygen khi triển khai. `models_*_free` là ký hiệu nhóm; mỗi model sở hữu bộ nhớ có hàm free cụ thể.
 
-| Quy ước cần ghi trong header | Yêu cầu |
-| --- | --- |
-| Input | `const`/borrowed; không giữ con trỏ cây JSON/buffer request sau khi handler kết thúc |
-| Output | Caller khởi tạo về 0; thành công chuyển ownership rõ ràng; lỗi để output ở trạng thái có thể free an toàn |
-| Bộ nhớ | Mỗi kiểu có chuỗi/mảng sở hữu có hàm free; hàm free chấp nhận object rỗng và đưa về trạng thái rỗng sau giải phóng |
-| Chuỗi/byte | Dùng pointer + length cho dữ liệu byte; quy định độ dài/encoding của chuỗi, không trả pointer vào sqlite3_stmt đã finalize |
-| Transaction | `_tx` yêu cầu caller đã mở transaction phù hợp; repository không tự mở/commit; ai gọi service điều phối phải biết service có tự sở hữu transaction hay không |
-| Lỗi | `AppError`/enum thống nhất; không dùng `false` hoặc NULL để gộp mọi trường hợp thiếu kho, sai quyền và DB bận |
-| Kết nối/phiên | Dùng connection ID + generation, không để module auth giữ pointer vào socket đã giải phóng; Việt viết session map, Quân gọi hook từ lifecycle socket |
-| Sự kiện | Kết quả service chứa batch sự kiện chờ commit; caller không publish sự kiện từ transaction thất bại |
+- [x] Các interface cần chốt sớm: codec ↔ net, router ↔ handler, auth/session ↔ net, permissions ↔ rooms/exam, chọn đề/snapshot ↔ rooms/practice, exam start/submit ↔ practice, metadata/result ↔ history/asset.
+- [x] Compile một chương trình kiểm tra include các header C, build helper `.c` đã khai báo và chạy TypeScript typecheck. Không ghi nhận T01 xong chỉ vì đã viết mô tả trong MD.
+- [x] Phần implementation nghiệp vụ còn để T03/T07/T09.1/T09.2/T10/T12; T01 chỉ viết type/header/helper. Contract admin T09.2.1 đã gộp vào danh sách action và request/response chung; chưa đăng ký route.
 
-- [ ] Các interface cần chốt sớm: codec ↔ net, router ↔ handler, auth/session ↔ net, permissions ↔ rooms/exam, chọn đề/snapshot ↔ rooms/practice, exam start/submit ↔ practice, metadata/result ↔ history/asset.
-- [ ] Compile một chương trình kiểm tra include các header C, build helper `.c` đã khai báo và chạy TypeScript typecheck. Không ghi nhận T01 xong chỉ vì đã viết mô tả trong MD.
-- [ ] Phần implementation nghiệp vụ còn để T03/T07/T09/T10/T12; T01 chỉ viết type/header/helper chung và xác nhận cách ghép module, không phải viết xong server.
+**Xong khi:** header C có chữ ký thật được hai người đồng ý, quy ước API chung được ghi tập trung, helper chung compile được; TypeScript typecheck được các payload và IPC không đưa token cho Renderer.
 
-**Xong khi:** header C có chữ ký thật được hai người đồng ý, ownership/transaction được ghi cạnh API, helper chung compile được; TypeScript typecheck được các payload và IPC không đưa token cho Renderer.
+### Bàn giao T01 — cả hai phần
+
+Cả hai phần T01 đã được triển khai trên nhánh `chore/t01-interfaces` theo yêu cầu làm tiếp phần Quân. Bảng phân công chủ sở hữu module ở trên giữ nguyên. Các chữ ký cụ thể trong header là API để triển khai tiếp; tên hàm ở các bảng task phía dưới vẫn là mô tả ban đầu. Ví dụ, helper được ghép trong transaction dùng hậu tố `_tx`; decoder dùng `create/destroy` vì kiểu được giữ opaque. Chưa có xác nhận review trực tiếp của Quân; checklist dưới đây ghi nhận sản phẩm code và kiểm tra kỹ thuật.
+
+- [x] Model C và TypeScript cho cấu hình, tài khoản/role/phiên, phòng, bài làm, nội dung/media, kết quả và phân trang; `AnswerPage` luôn có revision. `GroupPage` C tương ứng `SectionPage` trên wire.
+- [x] Envelope request/response/event cho 44 action (29 gốc + 15 admin), 30 mã lỗi, 8 event và batch sự kiện nội bộ. `NQ_ACTIONS`/`ProtocolAction` và helper nhận diện tên C bao gồm đủ 44 lệnh; TypeScript dùng chung Action/RequestPayloads/ResponsePayloads/RequestMessage/ResponseMessage. `protocol.h` khai báo 10 handler gốc của Việt; hai handler danh mục và GET_ASSET thuộc Quân. Chữ ký 15 handler admin vẫn trong `question_bank.h`, hành vi tại mục 7.4 của protocol; chưa đăng ký route.
+- [x] Header của Việt cho auth/user repository, password/session/permissions, practice, đọc lựa chọn, lịch sử và DTO dùng chung; áp dụng quy ước API chung trong README của include.
+- [x] Helper thực thi: đổi tên action/lỗi/dạng câu hỏi; kiểm tra safe integer, trường JSON số nguyên và phân trang; free kết quả lồng nhau và xóa token/hash khỏi buffer do helper sở hữu.
+- [x] DTO và tên kênh IPC. `PlannedDesktopAPI` mô tả các phương thức sẽ nối vào Preload ở task sau; `DesktopAPI` hiện tại vẫn chỉ có phương thức đã thực thi. Login trả `User` cho Renderer; không có phương thức lấy token, resume hoặc gửi action tùy ý.
+- [x] C compile/link và test helper; ASan/UBSan; TypeScript kiểm tra cả payload hợp lệ và payload phải bị từ chối; client build và 16 test schema hiện tại đều pass.
+
+**Phần T01 do Quân phụ trách đã bổ sung:**
+
+- [x] `service_context.h`: định nghĩa `ServiceContext` (DB/config/logger/session registry) và `RequestContext` (connection ID + generation, handshake, định danh phiên/user do server giữ). Module dịch vụ không có con trỏ socket. Quyền vẫn phải được kiểm tra lại qua session/DB.
+- [x] Header net/router/config/logger/clock và API vòng đời app; trạng thái TLS `OK/WANT_READ/WANT_WRITE/CLOSED/ERROR`, queue/close theo key, giới hạn 50 client, hook detach/refresh phiên và event bus. `router.h` khai báo 19 handler của Quân, gồm LIST_TOPICS/LIST_QUESTION_TYPES/GET_ASSET; cùng 10 handler gốc và 15 handler admin của Việt, test kiểm tra tổng 44 action phủ đúng một lần và cùng chữ ký callback.
+- [x] `assets.h` thuộc Quân: tra cứu/kiểm tra quyền media, đọc chunk và dịch vụ GET_ASSET; Việt phụ trách gọi tải, ghép, kiểm tra và hiển thị phía client ở T14.
+- [x] `questions.h`/`exam_plan.h` thuộc Quân: danh mục cấu hình, kiểm tra kho, chọn nhóm, dựng phần và lưu snapshot dùng chung. Việt gọi lại khi điều phối luyện tập; admin quản lý kho có header/contract riêng của Việt ở T09.2.1.
+- [x] Header `exam.h`/`rooms.h`: model/trang dữ liệu và API repository/service; `exam_start_tx`, `exam_finalize_due_tx`, `exam_get_state_tx`, `exam_require_active_section_tx` để practice/history/asset gọi mà không lồng transaction hoặc viết lại logic thời gian. Hàm free cho các output mới đã thực thi.
+- [x] `database.h/.c`: thực thi begin đọc/ghi, commit, rollback và ánh xạ BUSY/LOCKED. Test xác nhận không lồng BEGIN, rollback giữ dữ liệu cũ, commit thất bại chưa được coi là thành công, rollback sau SQLite tự rollback, và hai kết nối tranh khóa trả SERVER_BUSY.
+- [x] Makefile server compile/link helper T01; có `make -C server test` và `make -C server sanitize`. Module mạng, logger/config và nghiệp vụ thi/phòng chỉ có interface; implementation tiếp tục ở T02/T04/T10/T12.
+
+Các header đã rút gọn comment theo [quy ước API chung](../server/include/README.md); chỉ giữ người phụ trách và tổng quan đầu file. Tài liệu Doxygen từng hàm sẽ bổ sung khi triển khai. Codec, handler nghiệp vụ, mật khẩu/session thực tế và IPC runtime sẽ làm ở T03/T06/T07 trở đi, không có stub trả thành công giả trong T01.
+
+Lệnh kiểm tra T01 nằm trong [development.md](development.md#4-kiểm-tra-t01).
 
 ## T02 — Config, logger và vòng đời server
 
@@ -148,7 +164,7 @@ Với **mỗi hàm được module khác gọi**, header phải chốt đủ: ki
 
 | Hàm | Việc cần làm |
 | --- | --- |
-| `config_load(argc, argv, out)` | Đọc host/port, DB, TLS và log từ cấu hình; báo lỗi cấu hình |
+| `config_load(argc, argv, out)` | Đọc host/port, DB, TLS, log và media_root từ cấu hình; báo lỗi cấu hình |
 | `clock_unix_seconds()` | Mốc UTC cho deadline, DB và server_time |
 | `clock_monotonic_ms()` | Đo idle/timeout/backoff, không bị đổi khi chỉnh đồng hồ hệ thống |
 | `logger_open(config)` | Mở nơi ghi log |
@@ -170,15 +186,16 @@ Với **mỗi hàm được module khác gọi**, header phải chốt đủ: ki
 
 | Hàm C | Hàm TypeScript tương ứng | Việc cần làm |
 | --- | --- | --- |
-| `frame_decoder_init(decoder)` | `new FrameDecoder()` | Tạo trạng thái nhận từng kết nối |
+| `frame_decoder_create(out_decoder)` | `new FrameDecoder()` | Tạo trạng thái nhận từng kết nối |
 | `frame_decoder_feed(decoder, bytes, length, on_frame)` | `decoder.feed(chunk)` | Tách nhiều frame, giữ phần dở và kiểm tra độ dài |
 | `frame_encode(payload, length, out)` | `encodeFrame(message)` | Header big-endian 4 byte; đo byte UTF-8 |
-| `frame_decoder_free(decoder)` | `decoder.reset()` | Giải phóng/reset buffer khi đóng |
+| `frame_decoder_destroy(decoder)` | `decoder.reset()` | Giải phóng/reset buffer khi đóng |
 | `protocol_parse_request(bytes, length, out)` | `parseServerMessage(bytes)` | Parse JSON/UTF-8, chống key trùng và kiểm tra envelope đúng chiều |
 | `protocol_build_success(request, payload, now, out)` | — | Response thành công khớp ID/action |
 | `protocol_build_error(request, error, now, out)` | — | Response lỗi không có payload thành công |
-| `protocol_build_event(event, now, out)` | — | Serialize event, không có request_id |
-| `protocol_message_free(message)` | — | Giải phóng cây JSON và buffer sở hữu |
+| `protocol_build_event(event, now, out)` | — | Tạo ProtocolEvent độc lập, không có request_id |
+| `protocol_response_encode` / `protocol_event_encode` | — | Serialize object thành byte JSON; frame_encode thêm header sau đó |
+| `protocol_request_free` / `protocol_response_free` / `protocol_event_free` | — | Giải phóng cây JSON hoặc dữ liệu event sở hữu |
 
 `parseServerMessage` phía client phải kiểm tra kiểu/runtime schema, không chỉ ép `as ResponseMessage`. Bọc thư viện JSON cụ thể trong protocol; các service không nhận con trỏ cây JSON.
 
@@ -264,11 +281,12 @@ Quân viết các hàm ở T04; Việt cung cấp codec/serializer T03, quy ư�
 | Repository | `user_update_display_name(user_id, name, out)` | Chỉ sửa tên hiển thị |
 | Session | `session_create_tx(user_id, now, out_credentials)` | CSPRNG token, hash SHA-256 của ASCII, lưu digest BLOB 32 byte theo DB v6 |
 | Session | `session_lookup_valid(token, now, out)` | Tra DB, kiểm tra hạn/thu hồi, trả cùng lỗi INVALID_SESSION |
-| Session | `session_bind_connection(session, connection)` | Chuyển map nguyên tử; vô hiệu hóa và đóng socket cũ |
+| Session | `session_bind_connection(session, connection)` | Việt chuyển map nguyên tử, vô hiệu liên kết cũ và trả key cũ; net của Quân đóng socket tương ứng |
 | Session | `session_detach_connection(connection)` | Gỡ map đúng socket/generation, không thu hồi DB |
 | Session | `session_revoke_tx(session_id, now)` | Thu hồi phiên hiện tại, không ảnh hưởng phiên độc lập khác |
 | Session | `session_check_bound(context, now, out)` | Phiên còn hạn và vẫn thuộc kết nối hiện tại |
-| Session | `session_sweep_expired(now, out_events)` | Vô hiệu hóa/đóng kết nối hết hạn |
+| Session | `session_sweep_expired(now, out_events)` | Việt xác định phiên hết hạn và trả SESSION_ENDED theo key; net của Quân gửi/đóng kết nối |
+| Session | `session_binding_lookup(connection, out)` | Việt cung cấp bản sao liên kết trong map; net của Quân dùng để cập nhật RequestContext sau auth |
 | Permission | `require_authenticated(context, out_user)` | Kiểm tra auth dùng chung |
 | Permission | `require_room_member_tx(user_id, exam_id)` | Tồn tại membership, không chỉ kiểm tra biết ID |
 | Permission | `require_room_owner_tx(user_id, exam_id)` | Kiểm tra owner_id |
@@ -281,6 +299,8 @@ Quân viết các hàm ở T04; Việt cung cấp codec/serializer T03, quy ư�
 | Service | `auth_update_profile(context, input, out)` | Sửa tên; nếu đổi tên chủ phòng, phát ROOM_LIST_UPDATED sau commit |
 
 **Handler:** `handle_register`, `handle_login`, `handle_resume_session`, `handle_logout`, `handle_get_profile`, `handle_update_profile`.
+
+**Bàn giao với Quân:** Việt viết registry/session và các hàm kiểm tra quyền; Quân gọi chúng từ vòng net và service exam/rooms/assets. Quân mở/đóng socket, cập nhật snapshot kết nối và phát sự kiện; Việt không thao tác socket server trong module auth. `auth_update_profile` chỉ tạo tín hiệu ROOM_LIST_UPDATED khi cần, event bus của Quân mới gửi tín hiệu đó.
 
 **Xong khi:** đăng ký/login/logout/resume đúng; token hết hạn/thu hồi bị từ chối; user không tự cấp admin; đóng socket không mất bài/phiên.
 
@@ -303,16 +323,18 @@ Quân viết các hàm ở T04; Việt cung cấp codec/serializer T03, quy ư�
 
 **Xong khi:** ngắt mạng rồi có lại tự xác thực và phục hồi trạng thái tài khoản; token không xuất hiện ở IPC/Renderer/log; callback socket cũ không làm logout socket mới. Phục hồi phòng chờ thuộc T13, phục hồi bài/đáp án thuộc T14 sau khi T15.1 có API đọc lượt; không chờ các phần đó mới nghiệm thu T08.
 
-## T09 — Danh mục và ghép đề C
+## T09.1 — Danh mục cấu hình và bộ ghép đề dùng chung
 
-**Phụ trách:** Việt. **File:** `src/questions/catalog_handler.c`, `question_repository.c`, `exam_selection.c`, `exam_plan.c`.
+**Phụ trách:** Quân. **Header:** `questions.h`, `exam_plan.h`. **File C:** `src/questions/catalog_handler.c`, `question_repository.c`, `exam_selection.c`, `exam_plan.c`. Việt viết các API client/UI gọi danh mục, rồi gọi bộ ghép từ practice; không triển khai thuật toán hoặc repository ghép đề riêng.
+
+Phạm vi là đọc danh mục và kho hợp lệ để cấu hình/chọn đề, chuẩn hóa cấu hình, tạo phần, chọn nhóm, kiểm tra kích thước và lưu snapshot. Đây là lõi dùng chung cho mục 7/10 và được Việt tái sử dụng ở mục 6; không phải API admin mục 15.
 
 | Hàm | Việc cần làm |
 | --- | --- |
 | `topic_list(filter, out_page)` | Truy vấn/phân trang chủ đề |
 | `question_type_list_available(filter, out_page)` | Kho sẵn sàng theo cấp/chủ đề, số lượng từng mức và đơn vị chọn |
-| `exam_config_validate(config, out_normalized)` | Kiểm tra quota, cấp/dạng, thời lượng; JLPT lấy thời lượng từ catalog |
-| `exam_sections_build(config, out)` | Tạo thứ tự/phân bổ thời lượng các phần |
+| `exam_config_validate_tx(config, out_normalized)` | Kiểm tra quota, cấp/dạng, thời lượng; JLPT lấy thời lượng từ catalog |
+| `exam_sections_build_tx(config, out)` | Tạo thứ tự/phân bổ thời lượng các phần |
 | `question_candidates_load_tx(config, sections, out)` | Chỉ lấy nhóm hợp lệ, đúng chủ đề/cấp/phần và quy tắc lựa chọn |
 | `select_groups_total(candidates, quotas, out)` | Port thuật toán exact-fit từ generate_exam.py, giữ nguyên nhóm và phủ các phần |
 | `select_groups_by_type(candidates, quotas, out)` | Dành quota cụ thể trước wildcard, không dùng lại nhóm |
@@ -323,16 +345,160 @@ Quân viết các hàm ở T04; Việt cung cấp codec/serializer T03, quy ư�
 
 **Handler:** `handle_list_topics`, `handle_list_question_types`.
 
+**Bàn giao cho Việt:** toàn bộ API trong `questions.h`/`exam_plan.h`, gồm config/section, chọn/ghép/lưu snapshot và các hàm free. `practice_start` mở transaction rồi gọi các helper `_tx`; không gọi lại dịch vụ tự mở transaction. Hai API LIST_TOPICS/LIST_QUESTION_TYPES dành cho cấu hình thi/luyện tập vẫn thuộc nhóm 29 action gốc; không dùng chúng làm API quản trị.
+
 - [ ] Không gọi CLI Python qua subprocess cho từng request trên server. Python hiện tại là tài liệu tham chiếu thuật toán và dữ liệu test.
 - [ ] CREATE_ROOM kiểm tra khả năng ghép; START_ROOM kiểm tra/ghép lại trong transaction để chống kho đổi giữa hai thời điểm.
 
 **Xong khi:** C ghép được total/by_type giống các ràng buộc của test SQL/Python, báo thiếu kho và rollback đúng.
 
+## T09.2 — Admin quản lý ngân hàng câu hỏi
+
+**Phụ trách:** Việt, mục 15 và UI mục 17. Quân cung cấp bộ ghép T09.1 và helper đọc tệp của `assets.h`; Việt gọi lại khi xem trước media. **Trạng thái:** đã lập task theo [schema.sql](../server/sql/schema.sql) và DB cục bộ v6; chưa viết nghiệp vụ hoặc mở thêm action quản trị. Phần này không chặn T09.1/T11/T12. API DB cần T07; UI cần IPC T06; preview cần helper media của Quân ở T10. Upload ghi vào ngân hàng là nghiệp vụ admin của Việt, khác với API GET_ASSET cấp media bài thi của Quân.
+
+**File khi triển khai:** `server/include/question_bank.h`; `src/question_bank/bank_handler.c`, `bank_service.c`, `bank_repository.c`, `bank_validation.c`, `bank_upload.c`; thêm kiểm tra admin vào `permissions.h`/`permissions.c`. Client dùng các file chung trong `shared/`: DTO ở `models.ts`, request/response ở `protocol.ts`, API Preload ở `desktop.ts`, kiểu lời gọi ở `ipc.ts`; triển khai API Main/Preload và page quản lý kho ở các task sau. Giữ comment tổng quan đầu header; Doxygen từng hàm bổ sung khi triển khai. Không đưa CRUD admin vào `questions.h` hoặc đổi chủ sở hữu `assets.h`.
+
+### Dữ liệu bắt buộc khớp DB v6
+
+| Dữ liệu | Nơi lưu hiện có và cách dùng |
+| --- | --- |
+| Chủ đề | `topics(id, name)`, tên UNIQUE, không rỗng. Chủ đề gắn ở `questions.topic_id`, không có `question_groups.topic_id` |
+| Nhóm | `question_groups(id, instructions_json, transcript, difficulty, is_active)`; difficulty nhóm được NULL hoặc 1..5 |
+| Ngữ liệu | `stimuli(group_id, position, label, content_json)`; khóa chính `(group_id, position)` |
+| Câu hỏi | `questions(id, group_id, position, topic_id, jlpt_level, question_type, difficulty, prompt_json, target_ref_id, correct_option_position, is_active)`; difficulty câu bắt buộc 1..5 |
+| Đáp án/lựa chọn | `question_options(question_id, position, presentation, content_json)`; đáp án đúng là `questions.correct_option_position`. Không ghi đáp án đúng vào bảng `answers` của người thi |
+| Kiểu lựa chọn | `presentation='content'` cần document có blocks không rỗng; `number_only` bắt buộc `content_json=NULL` |
+| Cấp/dạng | `jlpt_level` và `question_type` cùng NULL hoặc cùng có giá trị, cặp phải tồn tại trong `jlpt_level_question_types`; đọc quy tắc ở `jlpt_question_types` |
+| Media | `assets(id, kind, storage_key, media_type, sha256, byte_size)`; id/khóa lưu trữ là phiên bản bất biến. Trigger cấm UPDATE/DELETE và cấm dùng lại id/storage_key |
+| Tình trạng đủ điều kiện | Suy ra từ `bank_ready_groups`, gồm `jlpt_options_valid`; không có cột `status`, `is_ready` hay `published_at` |
+| Đề đã tạo | `exam_groups.group_id` tham chiếu nhóm và `payload_json` chứa snapshot. Không sửa snapshot để đồng bộ với ngân hàng |
+
+Không giả định có `updated_at`, revision ngân hàng, lịch sử phiên bản nhóm hoặc bảng upload. SQL dùng cột có thật; trạng thái tạm và tiến độ upload thuộc bộ nhớ/tệp tạm của server. Contract DTO/action được khai báo ở [protocol.md — API admin](protocol.md#74-admin-quản-lý-ngân-hàng-câu-hỏi); 15 action quản trị dùng chung hệ action/envelope với 29 action thi/luyện tập, kiểm tra quyền riêng ở handler/dịch vụ admin.
+
+### T09.2.1 — Tạo question_bank.h, DTO và đặc tả action admin
+
+**Phụ trách:** Việt. **Đầu ra đã có:** [question_bank.h](../server/include/question_bank.h), DTO ở [models.ts](../client/src/shared/models.ts), request/response ở [protocol.ts](../client/src/shared/protocol.ts), API ở [desktop.ts](../client/src/shared/desktop.ts)/[ipc.ts](../client/src/shared/ipc.ts), hàm free trong `src/common/models.c` và [contract 15 API admin](protocol.md#74-admin-quản-lý-ngân-hàng-câu-hỏi). C include/link/test bộ nhớ và TypeScript typecheck đã pass. T07 là phụ thuộc khi thực thi kiểm tra quyền; registry, repository/service/handler, runtime validation và IPC/route vẫn triển khai ở các bước sau.
+
+- [x] Tạo `question_bank.h` với include guard, người phụ trách/tổng quan đầu file; tách API nhóm, chủ đề, danh mục và media admin. Khai báo chữ ký các hàm `bank_*` trong T09.2.2–T09.2.6; chưa viết nghiệp vụ trong task này.
+- [x] Khai báo `require_admin_tx` ở `permissions.h` của Việt; hàm free cho từng DTO sở hữu chuỗi/mảng và kiểu kết quả validate. Thống nhất con trỏ input/output, tham số now, mã lỗi và transaction theo README include.
+
+- [x] Khai báo contract admin dùng chung action/envelope version 1, quyền, payload/response, giới hạn kích thước, phân trang, lỗi, quy tắc sửa nhóm và tải media trong protocol chính. Shared types và API Preload dự kiến đã có, chưa thay đổi API Preload đang chạy.
+- [x] Định nghĩa `BankFilter`, `BankGroupInput`, `BankQuestionInput`, `BankGroupSummary`, `BankGroupDetail`, `BankGroupPage`, `BankWriteResult`, `BankAssetPage`, `BankAssetChunk` và hàm free tương ứng trong `question_bank.h`/shared types. Dùng lại `Topic` và `AssetMetadata` khi phù hợp.
+- [x] `BankGroupInput` chứa metadata nhóm, mảng stimuli, questions và options; câu có topic_id riêng, correct_option_position và is_active. ID câu/nhóm mới do server cấp.
+- [x] `BankGroupSummary` có số câu, is_referenced, eligible_now và jlpt_options_valid nullable. Bộ lọc phân biệt cấp câu/nhóm và omit/null; implementation EXISTS sẽ làm ở repository T09.2.3.
+- [x] Chốt phân trang limit 1..100/offset, thứ tự nhóm/chủ đề id giảm dần, asset id tăng dần; nhóm đầy đủ phải vừa frame 1 MiB, vượt trần trả PAYLOAD_TOO_LARGE.
+- [x] Đặc tả 15 action quản trị nhóm, chủ đề, danh mục dạng và upload/xem trước media riêng. GET_ASSET của Quân vẫn cần exam_id/phần thi; không dùng nó để xem trước nhóm chưa đưa vào đề.
+- [x] Chốt mã lỗi theo contract; dùng mã sẵn có, không lộ SQL.
+- [x] T01 chốt đủ 44 tên action trong protocol.h và helper đổi tên/nhận diện; request/response admin gộp vào kiểu chung TypeScript. Mặc định upload đã có ở NQ_BANK_UPLOAD_DEFAULT_LIMITS: 100 MiB/file, chờ 120 giây giữa các chunk, tối đa 2 upload đồng thời.
+- [ ] T03 triển khai kiểm tra payload runtime theo contract; T09.2.7 hoàn thiện validator/handler admin và đăng ký router khi có handler thực tế, rồi nối Main/Preload/UI và kiểm thử runtime/IPC. Không tạo handler giả trả thành công; chỉ thêm phương thức vào DesktopAPI khi Main/Preload đã nối đầy đủ.
+
+**Xong khi:** header C include/compile được; DTO TypeScript typecheck được; chữ ký và contract khớp cột DB v6, khai báo rõ mọi action cần admin. Test kiểm tra dữ liệu runtime ở codec/handler và test chặn user thường hoàn thiện cùng các task nghiệp vụ tiếp theo. Không đánh dấu đã có API chạy thật chỉ vì đã khai báo tên hàm/action.
+
+### T09.2.2 — Quyền admin và danh mục soạn câu hỏi
+
+| Hàm cần viết | Thao tác cụ thể |
+| --- | --- |
+| `require_admin_tx(context, request_context, now, out_user, error)` | Dùng transaction của caller, gọi kiểm tra phiên hiện tại rồi đọc `users.role`; chỉ chấp nhận admin. User đầu ra thuộc caller |
+| `bank_topics_page_tx(db, page, out, error)` | SELECT từ topics, có phân trang |
+| `bank_topic_insert_tx(db, name, out, error)` | INSERT topics, lấy id mới; tên trùng/không hợp lệ là lỗi nhập |
+| `bank_topic_update_tx(db, topic_id, name, out, error)` | UPDATE name, giữ nguyên id và tham chiếu; id không có là lỗi nhập |
+| `bank_type_catalog_tx(db, out, error)` | Đọc jlpt_question_types và jlpt_level_question_types: code/category/position/option_count/selection_unit cùng các cấp được dùng |
+| `bank_list_topics`, `bank_create_topic`, `bank_update_topic`, `bank_get_type_catalog` | Dịch vụ tự mở transaction đọc/ghi tương ứng, gọi require_admin_tx, gọi repository rồi commit |
+
+Đây là danh mục soạn câu hỏi, đọc được cả dạng chưa có câu nào trong kho. LIST_QUESTION_TYPES của Quân chỉ liệt kê kho sẵn sàng phục vụ chọn đề nên không thay thế danh mục admin. Không mở API sửa các bảng quy tắc JLPT/thời lượng ở task này. topics không có is_active; chỉ thêm/đổi tên, chưa giao chức năng tắt hoặc xóa chủ đề đang được questions/exams tham chiếu.
+
+### T09.2.3 — Đọc ngân hàng đầy đủ, kể cả nhóm bị tắt
+
+| Hàm cần viết | Thao tác cụ thể |
+| --- | --- |
+| `bank_groups_page_tx(db, filter, out, error)` | SELECT question_groups, đếm câu, áp filter và has_more; thêm eligible_now từ bank_ready_groups |
+| `bank_group_load_tx(db, group_id, out, error)` | Đọc trực tiếp question_groups, stimuli, questions, question_options; xếp position tăng dần, trả cả đáp án đúng/transcript cho admin |
+| `bank_group_is_referenced_tx(db, group_id, out_referenced, error)` | EXISTS trên exam_groups với mọi trạng thái đề, kể cả đề đang chờ |
+| `bank_group_readiness_tx(db, group_id, out, error)` | Đọc bank_ready_groups để lấy điều kiện chọn hiện tại và jlpt_options_valid; không có dòng thì eligible_now=false |
+| `bank_list_groups(context, request_context, filter, now, out, error)` | Transaction đọc + quyền admin + repository trang |
+| `bank_get_group(context, request_context, group_id, now, out, error)` | Transaction đọc + quyền admin + chi tiết nhóm và tình trạng được tham chiếu |
+
+Không dùng bank_group_payloads làm API đọc toàn bộ ngân hàng: view chỉ có nhóm sẵn sàng và còn chứa storage_key nội bộ. DTO admin lấy trường cần thiết từ các bảng; không gửi storage_key hoặc đường dẫn server cho Renderer.
+
+### T09.2.4 — Thêm/sửa nhóm, câu và lựa chọn trong một transaction
+
+| Hàm cần viết | Thao tác cụ thể |
+| --- | --- |
+| `bank_group_validate_input(input, out_issues, error)` | Kiểm tra document/nodes, mảng/position, kiểu và giới hạn số, target_ref_id, option/correct_option_position; không đọc DB |
+| `bank_group_validate_links_tx(db, input, out_issues, error)` | Kiểm tra topic tồn tại, cặp cấp/dạng, asset_version_id và kind; mượn transaction caller |
+| `bank_group_insert_tx(db, input, out_group_id, error)` | INSERT question_groups, stimuli, questions và question_options; id câu mới lấy từ DB |
+| `bank_group_update_metadata_tx(db, group_id, input, error)` | UPDATE instructions_json/transcript/difficulty/is_active của nhóm chưa bị đề tham chiếu |
+| `bank_group_replace_children_tx(db, group_id, input, error)` | Với nhóm chưa bị tham chiếu: xóa options của câu cũ, xóa questions rồi stimuli; ghi lại toàn bộ stimuli/questions/options và lấy ID câu mới |
+| `bank_create_group(context, request_context, input, now, out_result, error)` | Một BEGIN IMMEDIATE: quyền admin, validate, chèn aggregate, kiểm tra nếu bật, commit và trả id/chi tiết mới |
+| `bank_update_group(context, request_context, group_id, input, now, out_result, error)` | Một BEGIN IMMEDIATE: quyền admin, đọc nhóm và kiểm tra tham chiếu; sửa trực tiếp hoặc tạo nhóm mới theo quy tắc bên dưới |
+
+- [ ] Khóa ngoại `(questions.id, correct_option_position)` đến question_options là DEFERRABLE INITIALLY DEFERRED: chèn câu trước rồi options trong cùng transaction; chỉ báo thành công sau COMMIT. Không tự bật/tắt foreign_keys hoặc dùng REPLACE để né lỗi.
+- [ ] Nhóm chưa được exam_groups tham chiếu được sửa tại chỗ; trả lại ID câu hiện tại sau thay toàn bộ nội dung. Khi bỏ một câu/lựa chọn, sửa correct_option_position và vị trí cùng transaction, không để đáp án trỏ lựa chọn bị xóa.
+- [ ] Nhóm đã có bất kỳ tham chiếu exam_groups nào: tạo nhóm/ID câu mới từ nội dung sửa, đặt nhóm cũ is_active=0 trong cùng transaction, giữ nguyên câu cũ và snapshot. `BankWriteResult` trả group_id thực tế, previous_group_id và created_version để UI chuyển sang nhóm mới. Đây là kết quả thao tác, không giả định DB có cột version/parent_id.
+- [ ] Quy tắc tạo nhóm mới khi đã được tham chiếu là lựa chọn ở tầng dịch vụ để bảo vệ dữ liệu, không phải trigger buộc ngân hàng bất biến. Kiểm tra tham chiếu và ghi phải nằm trong cùng BEGIN IMMEDIATE; không kiểm tra trước transaction rồi mới cập nhật.
+- [ ] Không xóa cứng nhóm đã dùng, không sửa exam_groups/answers/attempts từ API admin hoặc tính lại dữ liệu của các view room_results/attempt_history. Phòng đang chờ có snapshot cũ sẽ được Quân ghép/kiểm tra lại khi START_ROOM; admin không sửa thay plan của phòng.
+- [ ] Ghi dạng lưu tạm bằng is_active=0, không tạo cột status='draft'. Mọi dòng vẫn phải thỏa CHECK/FK của DB; không thể commit câu thiếu lựa chọn được trỏ bởi correct_option_position. Bản lưu tạm có thể chưa thỏa view bank_ready_groups.
+- [ ] Schema chưa có revision để chống ghi đè giữa nhiều admin. Đặc tả T09.2.1 phải ghi rõ chưa có optimistic locking; UI tải lại sau lưu, không gửi lại thao tác ghi khi mất response. Không thêm tham số expected_revision giả định có cột tương ứng.
+
+### T09.2.5 — Bật/tắt nhóm và kiểm tra kho dùng được
+
+| Hàm cần viết | Thao tác cụ thể |
+| --- | --- |
+| `bank_group_set_active_tx(db, group_id, active, error)` | UPDATE question_groups.is_active; không thay is_active của các câu một cách ngầm định |
+| `bank_set_group_active(context, request_context, group_id, active, now, out, error)` | Một transaction ghi + quyền admin; bật rồi kiểm tra view trước commit, tắt thì giữ nguyên nội dung/tham chiếu |
+
+- [ ] Khi bật, tạm đặt is_active=1 trong transaction rồi kiểm tra tồn tại ở bank_ready_groups; lỗi thì rollback cả cờ bật. View đã lọc is_active nên không kiểm tra view khi nhóm còn tắt rồi kết luận nội dung sai.
+- [ ] Đối chiếu đầy đủ các điều kiện view: vị trí câu/options liền mạch, mọi câu active, tối thiểu hai options, đáp án đúng tồn tại, cùng cấp/dạng hoặc cùng custom NULL, target/ID tham chiếu duy nhất, node hợp lệ, asset đúng kind, ngữ liệu đọc/nghe và cấu trúc ★.
+- [ ] jlpt_options_valid=false vẫn có thể hợp lệ cho đề custom; UI hiển thị rõ, không tự gán nhóm là dùng được cho JLPT. Lấy option_count/selection_unit từ catalog, không cố định mọi dạng đều bốn lựa chọn.
+- [ ] difficulty nhóm được NULL; difficulty câu không được NULL. Bộ ghép dùng selection_difficulty theo selection_unit của view; admin không tự ghi trường selection_difficulty hoặc question_count vào bảng nhóm.
+
+### T09.2.6 — Media: tạo phiên bản mới, upload và xem trước admin
+
+| Hàm cần viết | Thao tác cụ thể |
+| --- | --- |
+| `bank_assets_page_tx(db, page, out, error)` / `bank_list_assets` | SELECT assets để chọn phiên bản đã có, phân trang; dịch vụ kiểm tra admin |
+| `bank_asset_find_tx(db, asset_id, out_access, error)` | Lấy metadata và storage_key cho server; có thể dùng AssetAccess của Quân, không trả đường dẫn cho UI |
+| `bank_asset_insert_tx(db, asset_version, out_metadata, error)` | Chỉ INSERT assets với id/storage_key mới; không có UPSERT/UPDATE/DELETE |
+| `bank_upload_begin`, `bank_upload_write_chunk`, `bank_upload_finish`, `bank_upload_abort` | Upload vào tệp tạm, quản lý tiến độ trong RAM, giới hạn từng chunk/tổng tệp; finish tính metadata thực tế và đăng ký phiên bản mới |
+| `bank_get_asset_chunk(context, request_context, input, now, out, error)` | Xem trước admin: xác thực role, đọc metadata rồi gọi helper đọc tệp thuần của Quân; ánh xạ kết quả sang BankAssetChunk không có exam_id |
+
+- [x] Chốt mặc định ở T01/T09.2.1: NQ_BANK_UPLOAD_DEFAULT_LIMITS cho maximum_file_bytes=104857600 (100 MiB/file), idle_timeout_seconds=120, maximum_uploads=2 toàn server; client có DEFAULT_BANK_MAX_FILE_BYTES tương ứng. Chưa cần thêm tùy chọn CLI hoặc bảng DB.
+- [ ] Tạo registry từ mặc định trên và thực thi contract upload: id upload do server tạo, gắn với tài khoản/phiên; kiểm tra quyền mỗi request, dung lượng, offset/chunk và cách hủy. Chunk tối đa 49152 byte trước base64, frame tối đa 1 MiB. Thời gian chờ tính từ BEGIN/chunk hợp lệ gần nhất, không phải tổng thời gian upload. Không giả định có bảng upload hoặc khôi phục tiến độ sau restart.
+- [ ] Client kiểm tra File.size trước khi đọc file; Main kiểm tra lại bytes.byteLength khi nhận IPC, gửi tuần tự từng chunk và chờ xác nhận; server kiểm tra giới hạn thực tế và ghi trực tiếp vào tệp tạm. Hủy/hết hạn giải phóng lượt upload; mất kết nối không xác định được tiến độ thì bắt đầu mới, upload cũ không hủy được sẽ được expire dọn. Khôi phục phiên đăng nhập không đồng nghĩa khôi phục upload.
+- [ ] Server sinh storage_key nằm trong thư mục media đã cấu hình, không dùng đường dẫn client gửi. Finish tính SHA-256 và byte_size từ tệp thực, kiểm tra kind/MIME, không tin metadata client tự khai. Quân cung cấp cấu hình gốc media/helper đọc dùng chung; Việt viết workflow quản trị/upload.
+- [ ] Hoàn tất tệp mới trước khi INSERT metadata trong transaction; nếu DB lỗi, dọn đúng tệp mới do thao tác sở hữu. Dọn tệp tạm khi hủy/hết hạn; không sửa hoặc xóa file phiên bản đã đăng ký. File và DB không có transaction chung: kiểm thử lỗi/crash giữa hai bước, chấp nhận tệp mới mồ côi được đối soát thay vì ghi đè file cũ.
+- [ ] Sửa media bằng tạo phiên bản mới rồi sửa asset_version_id trong document của nhóm; áp dụng quy tắc tạo nhóm mới nếu đã có snapshot. Asset cũ vẫn giữ để Quân cấp media cho đề cũ.
+- [ ] Không dùng lại bank_save_asset như thao tác lưu ghi đè: trigger assets_immutable_update/assets_immutable_delete cấm hành vi đó. GET_ASSET phục vụ bài thi của Quân và API xem trước admin có kiểm tra quyền khác nhau; phần đọc byte dùng lại helper, không viết hai bộ đọc tệp.
+- [x] Header chốt `ServerConfig.media_root` và `asset_read_chunk(media_root, access, offset, length, out, error)` trả AssetChunkData không phụ thuộc đề; BankAssetChunk dùng lại kiểu đó. API thi thêm exam_id khi dựng response. Không truyền exam_id giả hoặc bỏ kiểm tra quyền admin. Phần đọc tệp/config thực tế triển khai ở T02/T10.
+
+### T09.2.7 — Handler, IPC và page quản lý ngân hàng
+
+- [ ] Việt viết handler quản trị tương ứng các dịch vụ trên; mỗi handler chỉ đọc/kiểm tra payload và tạo response. Quân tích hợp đăng ký route ở router khi có handler thực tế; không chuyển nghiệp vụ admin sang Quân. Dùng danh sách 44 action/kiểu request-response chung đã có từ T01.
+- [ ] Bổ sung API Main/Preload cụ thể: `listBankGroups`, `getBankGroup`, `createBankGroup`, `updateBankGroup`, `setBankGroupActive`, `listBankTopics`, `createBankTopic`, `updateBankTopic`, `getBankTypeCatalog`, `listBankAssets`, `uploadBankAsset`, `previewBankAsset` và các listener/cleanup cần thiết. Không expose thao tác SQL hoặc đường dẫn server.
+- [ ] Page danh sách ngân hàng: lọc/phân trang, bật/tắt nhóm, phân biệt inactive/eligible_now/JLPT-compatible; không chỉ hiển thị các nhóm sẵn sàng như danh mục chọn đề của Quân.
+- [ ] Page biên tập nhóm: instructions/transcript, tư liệu, câu hỏi, chủ đề/độ khó, cấp/dạng, lựa chọn và đáp án đúng; thêm/bớt/sắp thứ tự trong cùng aggregate, render document bằng component nội dung của client.
+- [ ] Page/media picker và xem trước dùng API admin riêng; sau tạo phiên bản nhóm mới chuyển UI sang group_id trả về. Không coi ẩn nút ở UI là kiểm tra quyền server.
+
+### T09.2.8 — Kiểm thử và nghiệm thu mục 15 trên DB v6
+
+- [ ] `test_bank_admin_permissions`: chưa đăng nhập/user thường bị từ chối; role đổi trong DB có hiệu lực ở request sau; admin không được vượt quyền bài/phòng cá nhân.
+- [ ] `test_bank_group_transaction`: tạo nhóm/câu/options cùng transaction, đáp án trỏ option không tồn tại gây lỗi commit và rollback không để lại dữ liệu dở.
+- [ ] `test_bank_inactive_and_readiness`: đọc được nhóm tắt/chưa đủ điều kiện; bật nhóm sai bị rollback; tắt một nhóm làm mất khỏi kho chọn mới nhưng không đổi snapshot.
+- [ ] `test_bank_content_rules`: chủ đề/cấp/dạng/độ khó, number_only/content, target, ID trùng, node, asset kind, ★, ngữ liệu đọc/nghe và ba/bốn lựa chọn theo catalog; đối chiếu bank_ready_groups/jlpt_options_valid.
+- [ ] `test_bank_edit_referenced_group`: sửa nhóm được exam_groups tham chiếu tạo id mới; payload, đáp án chấm, thời điểm và kết quả đề đã bắt đầu giữ nguyên. Phòng chờ phải ghép lại qua API Quân khi bắt đầu.
+- [ ] `test_bank_topic_constraints`: thêm/đổi tên, trùng UNIQUE, tên rỗng; không vô tình xóa chủ đề còn tham chiếu.
+- [ ] `test_bank_asset_versions`: UPDATE/DELETE asset cũ bị DB chặn; upload mới kiểm hash/size/MIME/path/chunk, quyền admin, hủy/restart và lỗi giữa file/DB; đề cũ vẫn tải được file cũ.
+- [ ] `test_bank_client_flow`: API/IPC, phân trang, lỗi, preview, ID nhóm mới sau sửa, mất response và cleanup. Chạy cùng bộ test schema hiện có và build C/client trước nghiệm thu.
+
+**Thứ tự triển khai:** T09.2.1 → T09.2.2 → T09.2.3 → T09.2.4 → T09.2.5; T09.2.6 làm khi DTO/upload đã chốt, trước hoàn tất picker ở T09.2.7; T09.2.8 bổ sung trong từng bước và chạy tích hợp cuối. Tích hợp theo thứ tự dịch vụ → handler/validator → đăng ký router → Main/Preload → UI → kiểm thử tích hợp. Dịch vụ nhận ServiceContext/RequestContext/now và trả output/AppError theo quy ước chung; repository nhận sqlite3* và dùng transaction caller. Các chữ ký/DTO chính thức đã có ở header T09.2.1, chưa có stub nghiệp vụ trong T01.
+
+**Đã đối chiếu SQL khi lập kế hoạch:** trên DB v6 trong bộ nhớ, kiểm tra khóa ngoại đáp án hoãn đến COMMIT và rollback khi thiếu option; lưu nhóm tắt rồi bật/kiểm tra view; thay toàn bộ nội dung nhóm chưa được tham chiếu; sao chép nhóm có tham chiếu và tắt nhóm cũ trong khi snapshot/lịch sử giữ nguyên. Các kiểm tra này xác nhận luồng dữ liệu khả thi, chưa thay thế test API admin ở trên.
+
 ## T10 — Nghiệp vụ làm bài dùng chung
 
-**Phụ trách:** Quân sở hữu nghiệp vụ làm/nộp/chấm và phát phần thi; Việt sở hữu truy vấn lựa chọn cá nhân phục vụ phục hồi/lịch sử và tải media từ ngân hàng. Việc đặt cùng nhóm T10 không có nghĩa một người phải viết toàn bộ các file. **File:** nhóm `exam_*`, `answer_reader_*` và `asset_*` được tách theo người sở hữu bên dưới.
+**Phụ trách:** Quân sở hữu nghiệp vụ làm/nộp/chấm, phát phần thi và API cấp media phía server. Việt sở hữu truy vấn lựa chọn cá nhân phục vụ phục hồi/lịch sử; phần tải/hiển thị media của Việt nằm phía client ở T14. **File:** nhóm `exam_*`, `answer_reader_*` và `asset_*` được tách theo người sở hữu bên dưới.
 
-Phân file từ đầu: Quân giữ `exam_handler.c`, `exam_service.c`, `exam_repository.c`, `exam_timer.c`; Việt viết `answer_reader_handler.c`, `answer_reader_service.c`, `answer_reader_repository.c`, `asset_handler.c`, `asset_service.c`, `asset_repository.c`. Router gọi handler qua header tương ứng; không để hai người cùng thêm handler vào một file. Đọc lựa chọn cá nhân là phần mục 16, media là phần ngân hàng/phát nội dung phục vụ UI; đây là phân chia công việc hỗ trợ trong phạm vi gốc, không tính thêm chức năng hay chuyển quyền ghi/nộp/chấm của Quân.
+Phân file từ đầu: Quân giữ `exam_handler.c`, `exam_service.c`, `exam_repository.c`, `exam_timer.c`, `asset_handler.c`, `asset_service.c`, `asset_repository.c` và header `assets.h`. Việt viết `answer_reader_handler.c`, `answer_reader_service.c`, `answer_reader_repository.c` và header `answer_reader.h`. Router gọi handler qua header tương ứng. Đọc lựa chọn cá nhân thuộc mục 16; cấp media bài thi phía server thuộc mục 10; tải/kiểm tra/hiển thị media phía client thuộc mục 17. Quản trị nội dung/media trong ngân hàng vẫn thuộc phần admin T09.2 của Việt.
 
 | Lớp | Hàm | Việc cần làm |
 | --- | --- | --- |
@@ -357,7 +523,7 @@ Phân file từ đầu: Quân giữ `exam_handler.c`, `exam_service.c`, `exam_re
 | Helper | `exam_finalize_due_tx(exam_id, now, out_events)` | Hoàn tất đề quá hạn trước xử lý nghiệp vụ |
 | Timer | `exam_timer_tick(now, out_events)` | Quét hết hạn và chuyển phần; chạy khi startup và trong loop |
 | Asset | `asset_find_authorized_tx(context, exam_id, asset_id, out)` | Asset thuộc snapshot của phần đang mở |
-| Asset | `asset_read_chunk(asset, offset, length, out)` | Đọc theo ID ánh xạ, base64, EOF; không nhận đường dẫn từ client |
+| Asset | `asset_read_chunk(media_root, asset, offset, length, out)` | Trả AssetChunkData độc lập với exam_id; base64/EOF, không nhận đường dẫn từ client |
 | Service | `exam_get_asset(context, input, out)` | Kiểm tra quyền/thời gian mỗi chunk rồi đọc |
 
 **Handler:** `handle_get_exam`, `handle_get_exam_answers`, `handle_get_exam_section`, `handle_get_asset`, `handle_update_answer`, `handle_clear_answer`, `handle_submit_exam`.
@@ -365,8 +531,11 @@ Phân file từ đầu: Quân giữ `exam_handler.c`, `exam_service.c`, `exam_re
 Ranh giới từng nhóm hàm:
 
 - **Quân:** `exam_find_tx`, `attempt_find_tx`, `exam_sections_load_tx`, `exam_groups_page_tx`, `answer_upsert_tx`, `answer_delete_tx`, `attempt_submit_tx`, `attempt_result_load_tx`, `exam_close_tx`, `exam_current_section`, `exam_get_state`, `exam_get_section`, `exam_update_answer`, `exam_clear_answer`, `exam_submit`, `exam_start_tx`, `exam_finalize_due_tx`, `exam_timer_tick`. Handler GET_EXAM, GET_EXAM_SECTION, UPDATE_ANSWER, CLEAR_ANSWER, SUBMIT_EXAM tương ứng do Quân viết.
-- **Việt:** `answers_page_tx`, `exam_get_answers`, `asset_find_authorized_tx`, `asset_read_chunk`, `exam_get_asset`; handler GET_EXAM_ANSWERS và GET_ASSET. Khi kiểm tra phần thi/đề còn mở, gọi logic thời gian dùng chung của Quân và hàm quyền do Việt đã viết ở T07, không tự tạo thuật toán deadline thứ hai.
+- **Quân — media server:** `asset_find_authorized_tx`, `asset_read_chunk`, `exam_get_asset`, `asset_access_free`, `asset_chunk_data_free`, `asset_chunk_free`; handler GET_ASSET. Kiểm tra phiên/quyền/phần thi ở mỗi chunk bằng logic exam dùng chung và hàm quyền của Việt ở T07.
+- **Việt:** `answers_page_tx`, `exam_get_answers`; handler GET_EXAM_ANSWERS. Client gọi GET_ASSET của Quân qua `downloadAsset` ở T14; không triển khai repository/service đọc file media phía server.
 - **Cùng thống nhất:** DTO/state và header; Việt gọi các hàm của Quân từ luyện tập/UI. Không viết lại các hàm lưu/nộp/chấm trong module practice hoặc history.
+
+Các dịch vụ đọc có thể hoàn tất bài quá hạn (`exam_get_answers`, `exam_get_asset`, `history_list_my_exams`, `history_get`) nhận thêm EventBatch đầu ra trong header để không mất sự kiện sau commit. Handler chuyển batch cho router/net như các thao tác ghi; dùng transaction ghi khi gọi `exam_finalize_due_tx`. Không phát sự kiện của transaction thất bại.
 
 - [ ] GET_EXAM_ANSWERS kiểm tra revision/count/page trong một read transaction; không giữ transaction giữa hai trang.
 - [ ] Khi đọc/ghi liên quan bài thi, xử lý quá hạn trước; timer không phụ thuộc client gửi request.
@@ -377,11 +546,11 @@ Ranh giới từng nhóm hàm:
 
 ## T11 — Luyện tập end-to-end đầu tiên
 
-**Phụ trách chính:** Việt, đúng mục 6 phân công; Việt viết mọi hàm trong task này. Quân cung cấp API dùng chung T10 và hỗ trợ tích hợp, không nhận thay nghiệp vụ START_PRACTICE. **File:** `src/practice/practice_handler.c`, `practice_service.c`, `practice_repository.c`; UI tối thiểu trong `features/practice`, `exam`.
+**Phụ trách chính:** Việt, đúng mục 6 phân công; Việt viết mọi hàm điều phối trong task này. Quân cung cấp API bộ ghép T09.1 và lõi T10, không nhận thay START_PRACTICE. **Header:** `practice.h`. **File:** `src/practice/practice_handler.c`, `practice_service.c`, `practice_repository.c`; UI tối thiểu trong `features/practice`, `exam`.
 
 | Hàm | Việc cần làm |
 | --- | --- |
-| `practice_start(context, config, out_state)` | Một transaction: tạo exam practice, auto owner attempt, ghép/lưu plan, bắt đầu và trả state |
+| `practice_start(context, config, out_state)` | Một transaction: tạo exam practice, DB tự thêm owner attempt; gọi API kiểm tra/ghép/lưu plan và bắt đầu/đọc state của Quân |
 | `practice_exam_insert_tx(user_id, config, out_id)` | INSERT exams practice; không chèn owner attempt lần hai vì DB đã có trigger |
 | `handle_start_practice(context, request)` | Adapter action START_PRACTICE |
 | `startPractice(config)` | Main/Preload/feature API tới server |
@@ -439,6 +608,8 @@ Ranh giới từng nhóm hàm:
 
 **Phụ trách:** Việt. **File:** `features/exam/`, `main/network/asset-client.ts`; dùng chung cho room/practice.
 
+Quân cung cấp GET_ASSET ở T10. Việt thực hiện tải chunk, ghép byte, kiểm tra SHA-256, cache, hiển thị ảnh/audio và giải phóng tài nguyên trên client; không viết lại kiểm tra quyền hoặc đọc file phía server.
+
 | Hàm/component | Việc cần làm |
 | --- | --- |
 | `getExam(examId)` | Metadata và revision của bài |
@@ -472,7 +643,7 @@ Ranh giới từng nhóm hàm:
 | --- | --- |
 | `my_exams_page_tx(user_id, filter, out)` | Các attempts của người dùng, gồm chờ/đang chạy/kết thúc |
 | `history_page_tx(user_id, filter, out)` | Bài đã nộp từ attempt_history, sắp thứ tự theo protocol |
-| `history_list_my_exams(context, input, out)` | Service kiểm tra auth và quét deadline |
+| `history_list_my_exams(context, input, out)` | Việt kiểm tra auth, gọi logic quá hạn của Quân rồi đọc danh sách lượt |
 | `history_get(context, input, out)` | Service lịch sử cá nhân |
 | `handle_list_my_exams(context, request)` | Action LIST_MY_EXAMS |
 | `handle_get_history(context, request)` | Action GET_HISTORY |
@@ -481,11 +652,11 @@ Ranh giới từng nhóm hàm:
 | `buildHistorySeries(results)` | Chuẩn bị dữ liệu biểu đồ từ số câu đúng/tổng câu và thời gian |
 | Page kết quả cá nhân, kết quả phòng và lịch sử | Hiển thị kết quả, lịch sử và biểu đồ |
 
-Không tính lại điểm từ câu ngân hàng mới. Không thêm endpoint thống kê chỉ để vẽ biểu đồ nếu GET_HISTORY đã đủ; nếu cần nhiều trang phải tải rõ ràng, không lấy trang đầu rồi gọi đó là toàn bộ lịch sử. Chốt thư viện biểu đồ đang dùng trong client và đồng bộ với README/phân công.
+Không tính lại điểm từ câu ngân hàng mới. Không thêm endpoint thống kê chỉ để vẽ biểu đồ nếu GET_HISTORY đã đủ; nếu cần nhiều trang phải tải rõ ràng, không lấy trang đầu rồi gọi đó là toàn bộ lịch sử. Việt dùng Chart.js theo README và mục 17 của bảng phân công. Phần đọc lựa chọn/lịch sử gọi logic thời gian của Quân khi cần, không viết timer/deadline riêng.
 
 **Xong khi:** cá nhân chỉ thấy bài của mình, thành viên xem kết quả phòng sau đóng, biểu đồ dùng đúng dữ liệu và trạng thái rỗng/lỗi.
 
-## Bảng nối 29 action → handler → API client
+## Bảng nối 44 action → handler → API client
 
 Toàn bộ API client/Preload ở cột cuối do **Việt** viết, kể cả khi handler C tương ứng do Quân viết. API Main có thể trả wire payload. API Preload cho Renderer phải loại SessionCredentials; không expose resumeSession nhận token từ UI.
 
@@ -499,8 +670,8 @@ Toàn bộ API client/Preload ở cột cuối do **Việt** viết, kể cả k
 | LOGOUT | handle_logout | Việt | logout |
 | GET_PROFILE | handle_get_profile | Việt | getProfile |
 | UPDATE_PROFILE | handle_update_profile | Việt | updateProfile |
-| LIST_TOPICS | handle_list_topics | Việt | listTopics |
-| LIST_QUESTION_TYPES | handle_list_question_types | Việt | listQuestionTypes |
+| LIST_TOPICS | handle_list_topics | Quân | listTopics |
+| LIST_QUESTION_TYPES | handle_list_question_types | Quân | listQuestionTypes |
 | CREATE_ROOM | handle_create_room | Quân | createRoom |
 | LIST_ROOMS | handle_list_rooms | Quân | listRooms |
 | JOIN_ROOM | handle_join_room | Quân | joinRoom |
@@ -515,30 +686,46 @@ Toàn bộ API client/Preload ở cột cuối do **Việt** viết, kể cả k
 | GET_EXAM | handle_get_exam | Quân | getExam |
 | GET_EXAM_ANSWERS | handle_get_exam_answers | Việt | getExamAnswers |
 | GET_EXAM_SECTION | handle_get_exam_section | Quân | getExamSection |
-| GET_ASSET | handle_get_asset | Việt | downloadAsset — Main tải/kiểm tra, UI nhận dữ liệu hiển thị |
+| GET_ASSET | handle_get_asset | Quân | downloadAsset — Main tải/kiểm tra, UI nhận dữ liệu hiển thị |
 | UPDATE_ANSWER | handle_update_answer | Quân | updateAnswer |
 | CLEAR_ANSWER | handle_clear_answer | Quân | clearAnswer |
 | SUBMIT_EXAM | handle_submit_exam | Quân | submitExam |
 | GET_HISTORY | handle_get_history | Việt | getHistory |
+| BANK_LIST_TOPICS | handle_bank_list_topics | Việt | listBankTopics |
+| BANK_CREATE_TOPIC | handle_bank_create_topic | Việt | createBankTopic |
+| BANK_UPDATE_TOPIC | handle_bank_update_topic | Việt | updateBankTopic |
+| BANK_GET_TYPE_CATALOG | handle_bank_get_type_catalog | Việt | getBankTypeCatalog |
+| BANK_LIST_GROUPS | handle_bank_list_groups | Việt | listBankGroups |
+| BANK_GET_GROUP | handle_bank_get_group | Việt | getBankGroup |
+| BANK_CREATE_GROUP | handle_bank_create_group | Việt | createBankGroup |
+| BANK_UPDATE_GROUP | handle_bank_update_group | Việt | updateBankGroup |
+| BANK_SET_GROUP_ACTIVE | handle_bank_set_group_active | Việt | setBankGroupActive |
+| BANK_LIST_ASSETS | handle_bank_list_assets | Việt | listBankAssets |
+| BANK_GET_ASSET_CHUNK | handle_bank_get_asset_chunk | Việt | Main tải chunk cho previewBankAsset |
+| BANK_UPLOAD_BEGIN | handle_bank_upload_begin | Việt | Main điều phối trong uploadBankAsset |
+| BANK_UPLOAD_CHUNK | handle_bank_upload_chunk | Việt | Main điều phối trong uploadBankAsset |
+| BANK_UPLOAD_FINISH | handle_bank_upload_finish | Việt | Main điều phối trong uploadBankAsset |
+| BANK_UPLOAD_ABORT | handle_bank_upload_abort | Việt | Main hủy upload |
 
 ## T16 — Kiểm thử tích hợp và chốt V1
 
 **Phụ trách:** cả hai; Quân chuẩn bị công cụ tải/socket, Việt kiểm tra codec/client/khôi phục.
 
-| Nhóm | Hàm/công cụ test đề xuất | Điều kiện đạt |
-| --- | --- | --- |
-| Codec | `test_frame_fragmentation`, `test_coalesced_frames`, `test_utf8_and_limits` | Không mất/trộn frame, từ chối input lỗi |
-| Socket | `test_partial_writes`, `test_disconnect_mid_frame`, `test_slow_reader` | Buffer/queue có giới hạn, cleanup đúng |
-| TLS | `test_valid_ca`, `test_wrong_certificate` | Credential chỉ đi qua kênh đã xác minh |
-| Auth | `test_register_login_logout`, `test_session_resume_and_expiry` | Phiên đúng vòng đời, không cấp quyền từ client |
-| Quyền | `test_cross_user_attempt_access`, `test_non_owner_room_actions` | Không truy cập tài nguyên trái quyền |
-| Chọn đề | `test_total_and_type_selection`, `test_plan_rollback` | Quota đúng, nhóm nguyên, không snapshot dở |
-| Làm bài | `test_answer_revision`, `test_submit_once`, `test_deadline_boundary` | Lưu/nộp đúng một lần, đúng thời gian |
-| Phân trang | `test_answers_changed_during_paging`, `test_large_answer_history` | Không trộn revision, mỗi frame trong trần |
-| Reconnect | `test_lost_response_after_commit`, `test_resume_replaces_old_socket` | Không tự tạo trùng bài, socket cũ mất quyền |
-| Restart | `test_restart_with_overdue_exams` | Quét quá hạn và trả đúng kết quả lịch sử |
-| Event/UI | `test_room_list_refresh_during_request`, `test_section_change_recovery` | Không mất dirty flag hoặc áp response cũ |
-| Tải | `run_multi_client_scenario(50)` | 50 client cùng kết nối/lưu bài; timer, heartbeat và phản hồi được đo |
+| Nhóm | Người phụ trách | Hàm/công cụ test đề xuất | Điều kiện đạt |
+| --- | --- | --- | --- |
+| Codec | Việt | `test_frame_fragmentation`, `test_coalesced_frames`, `test_utf8_and_limits` | Không mất/trộn frame, từ chối input lỗi |
+| Socket | Quân | `test_partial_writes`, `test_disconnect_mid_frame`, `test_slow_reader` | Buffer/queue có giới hạn, cleanup đúng |
+| TLS | Quân: server; Việt: client | `test_valid_ca`, `test_wrong_certificate` | Credential chỉ đi qua kênh đã xác minh |
+| Auth | Việt | `test_register_login_logout`, `test_session_resume_and_expiry` | Phiên đúng vòng đời, không cấp quyền từ client |
+| Quyền | Việt: helper; Quân: tích hợp exam/rooms/assets | `test_cross_user_attempt_access`, `test_non_owner_room_actions` | Không truy cập tài nguyên trái quyền |
+| Chọn đề | Quân | `test_total_and_type_selection`, `test_plan_rollback` | Quota đúng, nhóm nguyên, không snapshot dở |
+| Làm bài | Quân | `test_answer_revision`, `test_submit_once`, `test_deadline_boundary` | Lưu/nộp đúng một lần, đúng thời gian |
+| Phân trang lựa chọn/lịch sử | Việt | `test_answers_changed_during_paging`, `test_large_answer_history` | Không trộn revision, mỗi frame trong trần |
+| Media | Quân: GET_ASSET server; Việt: tải/hiển thị client | `test_asset_chunk_access`, `test_asset_hash_and_display` | Đúng quyền mỗi chunk; ghép, kiểm hash và hiển thị đúng |
+| Reconnect | Việt: phiên/client; Quân: socket | `test_lost_response_after_commit`, `test_resume_replaces_old_socket` | Không tự tạo trùng bài, socket cũ mất quyền |
+| Restart | Quân: bảo trì đề; Việt: khôi phục phiên/lịch sử | `test_restart_with_overdue_exams` | Quét quá hạn và trả đúng kết quả lịch sử |
+| Event/UI | Quân: phát sự kiện; Việt: xử lý client/UI | `test_room_list_refresh_during_request`, `test_section_change_recovery` | Không mất dirty flag hoặc áp response cũ |
+| Tải | Quân: công cụ/server; Việt: client và phối hợp đo | `run_multi_client_scenario(50)` | 50 client cùng kết nối/lưu bài; timer, heartbeat và phản hồi được đo |
 
 Các hàm test là tên ca đề xuất, chọn framework phù hợp từng phần. Không thay test TCP/TLS bằng test trực tiếp SQL rồi coi luồng mạng đã chạy.
 
@@ -552,8 +739,10 @@ Các hàm test là tên ca đề xuất, chọn framework phù hợp từng ph�
 
 1. **Nền mạng:** T00–T06 — Electron HELLO/PING server C qua TLS.
 2. **Tài khoản:** T07–T08 — login/logout/resume và profile thật.
-3. **Một người làm bài:** T09–T11, T15.1 và UI tối thiểu T14 — luyện tập hoàn chỉnh, đọc lại được bài sau reconnect.
+3. **Một người làm bài:** T09.1, T10–T11, T15.1 và UI tối thiểu T14 — luyện tập dùng lại bộ ghép/lõi của Quân, đọc lại được bài sau reconnect.
 4. **Nhiều người:** T12–T14 — phòng thi hoàn chỉnh, event và reconnect.
 5. **Lịch sử và hoàn thiện:** T15.2–T16 — UI kết quả/biểu đồ, kiểm thử tải và hướng dẫn chạy.
+
+**Admin quản lý kho:** T09.2.1–T09.2.8 đã có kế hoạch chi tiết theo DB v6, triển khai sau đặc tả protocol/DTO quản trị. Các mốc V1 phía trên không được dùng để đánh dấu mục 15 đã hoàn thành.
 
 Không cần hoàn thiện giao diện đẹp ở mốc đầu. Mỗi PR nên có một hành vi thử được, interface cần thiết và kiểm thử tương ứng; tránh một PR chứa toàn bộ server hoặc toàn bộ client.
