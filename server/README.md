@@ -65,7 +65,7 @@ Kết quả được trả ngược về handler để tạo response, sau đó 
 
 ## Build và chạy
 
-Cài GCC, GNU Make, Python 3 và thư viện phát triển SQLite 3.38 trở lên. Chạy từ thư mục gốc repo.
+Cài dependency trong Ubuntu/WSL theo [hướng dẫn môi trường T00](../docs/development.md). Makefile kiểm tra và link SQLite, Jansson, OpenSSL và libsodium bằng pkg-config. Chạy từ thư mục gốc repo.
 
 ```sh
 python3 server/sql/init_db.py
