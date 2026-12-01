@@ -1,9 +1,77 @@
+import type { AssetMetadata, User } from './models'
+import type { RequestPayloads } from './protocol'
+import type { BankCall, AssetResource, AuthState, ConnectionStatus, IpcResult, PublicCall, PublicEventListener, Unsubscribe } from './ipc'
+
 export interface AppInfo {
   name: string
   version: string
 }
 
-/** API exposed by Preload; raw IPC and Node.js stay private. */
+/* API do Preload cung cấp; IPC thô và Node.js được giữ riêng. */
 export interface DesktopAPI {
   getAppInfo: () => Promise<AppInfo>
+}
+
+/*
+ * API định nghĩa ở T01 để triển khai tại T06/T08/T13–T15; chưa được Preload cung cấp.
+ * DesktopAPI chỉ khai báo phương thức đã thực thi. Không cung cấp token, IPC thô,
+ * HELLO, PING hoặc RESUME_SESSION cho Renderer.
+ */
+export interface PlannedDesktopAPI extends DesktopAPI {
+  connect(): Promise<IpcResult<ConnectionStatus>>
+  disconnect(): Promise<IpcResult<ConnectionStatus>>
+  getConnectionStatus(): Promise<ConnectionStatus>
+  getAuthState(): Promise<AuthState>
+  login(input: RequestPayloads['LOGIN']): Promise<IpcResult<User>>
+  register(input: RequestPayloads['REGISTER']): Promise<IpcResult<User>>
+  logout: PublicCall<'LOGOUT'>
+  getProfile: PublicCall<'GET_PROFILE'>
+  updateProfile: PublicCall<'UPDATE_PROFILE'>
+  listTopics: PublicCall<'LIST_TOPICS'>
+  listQuestionTypes: PublicCall<'LIST_QUESTION_TYPES'>
+  createRoom: PublicCall<'CREATE_ROOM'>
+  listRooms: PublicCall<'LIST_ROOMS'>
+  joinRoom: PublicCall<'JOIN_ROOM'>
+  getRoom: PublicCall<'GET_ROOM'>
+  listRoomMembers: PublicCall<'LIST_ROOM_MEMBERS'>
+  leaveRoom: PublicCall<'LEAVE_ROOM'>
+  startRoom: PublicCall<'START_ROOM'>
+  closeRoom: PublicCall<'CLOSE_ROOM'>
+  getRoomResults: PublicCall<'GET_ROOM_RESULTS'>
+  startPractice: PublicCall<'START_PRACTICE'>
+  listMyExams: PublicCall<'LIST_MY_EXAMS'>
+  getExam: PublicCall<'GET_EXAM'>
+  getExamAnswers: PublicCall<'GET_EXAM_ANSWERS'>
+  getExamSection: PublicCall<'GET_EXAM_SECTION'>
+  updateAnswer: PublicCall<'UPDATE_ANSWER'>
+  clearAnswer: PublicCall<'CLEAR_ANSWER'>
+  submitExam: PublicCall<'SUBMIT_EXAM'>
+  getHistory: PublicCall<'GET_HISTORY'>
+  downloadAsset(input: { exam_id: number; asset_id: string }): Promise<IpcResult<AssetResource>>
+  onConnectionStatus(listener: (status: ConnectionStatus) => void): Unsubscribe
+  onAuthState(listener: (state: AuthState) => void): Unsubscribe
+  onRoomListUpdated(listener: PublicEventListener<'ROOM_LIST_UPDATED'>): Unsubscribe
+  onRoomUpdated(listener: PublicEventListener<'ROOM_UPDATED'>): Unsubscribe
+  onExamStarted(listener: PublicEventListener<'EXAM_STARTED'>): Unsubscribe
+  onSectionChanged(listener: PublicEventListener<'SECTION_CHANGED'>): Unsubscribe
+  onAttemptUpdated(listener: PublicEventListener<'ATTEMPT_UPDATED'>): Unsubscribe
+  onAttemptSubmitted(listener: PublicEventListener<'ATTEMPT_SUBMITTED'>): Unsubscribe
+  onExamClosed(listener: PublicEventListener<'EXAM_CLOSED'>): Unsubscribe
+  /* Main xử lý SESSION_ENDED và phát AuthState/ConnectionStatus đã loại dữ liệu nhạy cảm. */
+}
+
+/* API admin T09.2; chưa được Preload cung cấp. */
+export interface PlannedBankDesktopAPI {
+  listBankTopics: BankCall<'BANK_LIST_TOPICS'>
+  createBankTopic: BankCall<'BANK_CREATE_TOPIC'>
+  updateBankTopic: BankCall<'BANK_UPDATE_TOPIC'>
+  getBankTypeCatalog: BankCall<'BANK_GET_TYPE_CATALOG'>
+  listBankGroups: BankCall<'BANK_LIST_GROUPS'>
+  getBankGroup: BankCall<'BANK_GET_GROUP'>
+  createBankGroup: BankCall<'BANK_CREATE_GROUP'>
+  updateBankGroup: BankCall<'BANK_UPDATE_GROUP'>
+  setBankGroupActive: BankCall<'BANK_SET_GROUP_ACTIVE'>
+  listBankAssets: BankCall<'BANK_LIST_ASSETS'>
+  uploadBankAsset(input: { kind: 'image' | 'audio'; media_type: string; bytes: Uint8Array }): Promise<IpcResult<AssetMetadata>>
+  previewBankAsset(input: { asset_id: string }): Promise<IpcResult<{ metadata: AssetMetadata; bytes: Uint8Array }>>
 }

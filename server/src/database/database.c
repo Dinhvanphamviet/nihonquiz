@@ -48,3 +48,44 @@ sqlite3 *database_open(const char *path)
 
     return db;
 }
+
+AppErrorCode database_sqlite_error_code(int rc)
+{
+    switch (rc & 0xff) {
+    case SQLITE_OK: return APP_OK;
+    case SQLITE_BUSY:
+    case SQLITE_LOCKED: return APP_SERVER_BUSY;
+    default: return APP_INTERNAL_ERROR;
+    }
+}
+
+static AppErrorCode database_begin(sqlite3 *db, const char *sql)
+{
+    if (db == NULL) return APP_INTERNAL_ERROR;
+    if (!sqlite3_get_autocommit(db)) return APP_INVALID_STATE;
+    return database_sqlite_error_code(sqlite3_exec(db, sql, NULL, NULL, NULL));
+}
+
+AppErrorCode database_begin_immediate(sqlite3 *db)
+{
+    return database_begin(db, "BEGIN IMMEDIATE");
+}
+
+AppErrorCode database_begin_read(sqlite3 *db)
+{
+    return database_begin(db, "BEGIN DEFERRED");
+}
+
+AppErrorCode database_commit(sqlite3 *db)
+{
+    if (db == NULL) return APP_INTERNAL_ERROR;
+    if (sqlite3_get_autocommit(db)) return APP_INVALID_STATE;
+    return database_sqlite_error_code(sqlite3_exec(db, "COMMIT", NULL, NULL, NULL));
+}
+
+AppErrorCode database_rollback(sqlite3 *db)
+{
+    if (db == NULL) return APP_INTERNAL_ERROR;
+    if (sqlite3_get_autocommit(db)) return APP_OK;
+    return database_sqlite_error_code(sqlite3_exec(db, "ROLLBACK", NULL, NULL, NULL));
+}

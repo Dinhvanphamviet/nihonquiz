@@ -1,0 +1,5 @@
+{
+  "extends": "./tsconfig.node.json",
+  "compilerOptions": { "composite": false },
+  "include": ["src/shared/**/*.ts", "tests/contracts.typecheck.ts"]
+}

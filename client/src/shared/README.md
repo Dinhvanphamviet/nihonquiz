@@ -1,0 +1,42 @@
+# Shared
+
+Thư mục này chứa kiểu dữ liệu, hằng số và helper dùng chung cho Electron Main, Preload và Renderer. Các file chia theo vai trò kỹ thuật, không chia theo chức năng hoặc người thực hiện.
+
+## Vai trò từng file
+
+| File | Nội dung |
+| --- | --- |
+| `models.ts` | DTO và enum nghiệp vụ: tài khoản, phòng, bài làm, câu hỏi, media, ngân hàng và phân trang |
+| `protocol.ts` | Kiểu request/response/event và hằng số giao thức giữa client với server C; gồm contract admin BANK_* |
+| `errors.ts` | Danh sách mã lỗi và cấu trúc lỗi dùng chung |
+| `ipc.ts` | Kiểu kết quả IPC, trạng thái kết nối/xác thực, callback và kiểu lời gọi API |
+| `desktop.ts` | Chữ ký các phương thức Preload cung cấp cho Renderer |
+| `channels.ts` | Tên các kênh IPC, tránh lặp chuỗi giữa Main và Preload |
+| `validation.ts` | Helper kiểm tra dữ liệu dùng chung, hiện có kiểm tra số nguyên an toàn và phân trang |
+
+`DesktopAPI` mô tả API đã được nối vào Preload. `PlannedDesktopAPI` và `PlannedBankDesktopAPI` là hợp đồng cho các task tiếp theo; chỉ đưa phương thức vào DesktopAPI khi Main/Preload đã nối đầy đủ. BANK_* thuộc cùng Action/RequestPayloads/ResponsePayloads/RequestMessage/ResponseMessage với các lệnh khác, tổng 44 action; helper nhận diện tên phía C đã có đủ 44 lệnh. Handler, router, codec kiểm tra payload và IPC runtime vẫn triển khai theo task; chưa có API quản trị chạy thật.
+
+Upload mặc định 100 MiB/file (104857600 byte), 48 KiB/chunk; server chờ tối đa 120 giây giữa các chunk và nhận tối đa 2 upload đồng thời. `DEFAULT_BANK_MAX_FILE_BYTES` trong protocol.ts dùng để kiểm tra trước khi client đọc file; server vẫn kiểm tra giới hạn thực tế. Main điều phối upload/preview, Renderer không gọi các lệnh chunk trực tiếp qua IPC.
+
+## Khi thêm một chức năng
+
+Ví dụ đăng nhập:
+
+1. `models.ts` định nghĩa `User` và dữ liệu phiên.
+2. `protocol.ts` định nghĩa payload request/response `LOGIN` trên mạng.
+3. `desktop.ts` khai báo phương thức `login()` cho Renderer; kết quả chỉ có User, không có token.
+4. `ipc.ts` cung cấp kiểu kết quả/lời gọi; `channels.ts` đặt tên kênh IPC.
+5. Code thực thi nằm ở `main/`, `preload/` và `renderer/`.
+
+Các chức năng phòng thi, luyện tập và admin cũng tổ chức theo cách này. Không cần tạo một file TypeScript ứng với mỗi header C; những API nội bộ server như SQLite, băm mật khẩu hoặc bộ ghép đề không có bản sao phía client.
+
+## Quy ước
+
+- DTO nghiệp vụ đặt ở `models.ts`; payload/envelope ở `protocol.ts`; API Renderer ở `desktop.ts`. Không định nghĩa lại cùng một kiểu ở nhiều file.
+- Dùng `import type` khi chỉ nhập kiểu. `models.ts` không phụ thuộc tầng giao thức/IPC/UI; `protocol.ts` dùng model, `ipc.ts` dùng model/protocol, `desktop.ts` dùng các kiểu chung đó.
+- Kiểu TypeScript chỉ kiểm tra lúc biên dịch. Dữ liệu nhận từ mạng hoặc IPC vẫn phải kiểm tra lúc chạy; không chỉ ép kiểu bằng `as`.
+- Shared không chứa socket, SQL, xử lý file, component React hoặc logic nghiệp vụ. Không nhập trực tiếp Electron/Node.js vào các module dùng chung với Renderer.
+- Main giữ socket và token; Preload cung cấp phương thức cụ thể. Không expose token, raw IPC hoặc API gửi action tùy ý cho Renderer.
+- Khi bổ sung hoặc đổi contract, đồng bộ [protocol](../../../docs/protocol.md) (gồm API admin ở mục 7.4), kiểu C và test liên quan.
+
+Từ thư mục `client/`, chạy `npm run typecheck` và `npm run test:contracts` để kiểm tra kiểu và các helper dùng chung.
