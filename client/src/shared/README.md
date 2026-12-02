@@ -14,7 +14,7 @@ Thư mục này chứa kiểu dữ liệu, hằng số và helper dùng chung ch
 | `channels.ts` | Tên các kênh IPC, tránh lặp chuỗi giữa Main và Preload |
 | `validation.ts` | Helper kiểm tra dữ liệu dùng chung, hiện có kiểm tra số nguyên an toàn và phân trang |
 
-`DesktopAPI` mô tả API đã được nối vào Preload. `PlannedDesktopAPI` và `PlannedBankDesktopAPI` là hợp đồng cho các task tiếp theo; chỉ đưa phương thức vào DesktopAPI khi Main/Preload đã nối đầy đủ. BANK_* thuộc cùng Action/RequestPayloads/ResponsePayloads/RequestMessage/ResponseMessage với các lệnh khác, tổng 44 action; helper nhận diện tên phía C đã có đủ 44 lệnh. Handler, router, codec kiểm tra payload và IPC runtime vẫn triển khai theo task; chưa có API quản trị chạy thật.
+`DesktopAPI` mô tả API đã được nối vào Preload. `PlannedDesktopAPI` và `PlannedBankDesktopAPI` là hợp đồng cho các task tiếp theo; chỉ đưa phương thức vào DesktopAPI khi Main/Preload đã nối đầy đủ. BANK_* thuộc cùng Action/RequestPayloads/ResponsePayloads/RequestMessage/ResponseMessage với các lệnh khác, tổng 44 action; helper nhận diện tên phía C đã có đủ 44 lệnh. T03 có codec/parser và kiểm tra dữ liệu trên dây trong `main/network/codec.ts`/`wireValidation.ts`; handler, router, transport và IPC runtime tiếp tục theo task, chưa có API quản trị chạy thật.
 
 Upload mặc định 100 MiB/file (104857600 byte), 48 KiB/chunk; server chờ tối đa 120 giây giữa các chunk và nhận tối đa 2 upload đồng thời. `DEFAULT_BANK_MAX_FILE_BYTES` trong protocol.ts dùng để kiểm tra trước khi client đọc file; server vẫn kiểm tra giới hạn thực tế. Main điều phối upload/preview, Renderer không gọi các lệnh chunk trực tiếp qua IPC.
 
@@ -40,3 +40,5 @@ Các chức năng phòng thi, luyện tập và admin cũng tổ chức theo cá
 - Khi bổ sung hoặc đổi contract, đồng bộ [protocol](../../../docs/protocol.md) (gồm API admin ở mục 7.4), kiểu C và test liên quan.
 
 Từ thư mục `client/`, chạy `npm run typecheck` và `npm run test:contracts` để kiểm tra kiểu và các helper dùng chung.
+
+`npm run test:protocol` kiểm tra codec T03. `parseServerMessage` trả response/event đã kiểm tra kiểu lúc chạy; trả null khi gặp event mở rộng được bỏ qua, ném ProtocolError với thông báo không chứa đầu vào khi dữ liệu sai. Kiểm tra wire đặt trong Main vì dùng Buffer/UTF-8; shared tiếp tục giữ DTO/hằng số và helper độc lập môi trường.

@@ -20,7 +20,7 @@ V1 gốc bao gồm 29 lệnh tại mục 7.1–7.3: tài khoản, danh mục đ�
 
 Phần thi/luyện tập có 29 action tại mục 7.1–7.3. Mục 7.4 định nghĩa 15 action mở rộng BANK_* cho admin quản lý ngân hàng: nhóm/câu hỏi, lựa chọn/đáp án đúng, chủ đề, danh mục và media. Tổng đặc tả là 44 action; server triển khai module admin phải hỗ trợ đủ 15 action đó. Client V1 cũ vẫn dùng được 29 action gốc.
 
-Thay đổi role qua mạng, đổi mật khẩu và xem lại đáp án đúng/transcript dành cho người thi vẫn ngoài phạm vi này. Role admin được cấp tại server, không do client tự chọn. T01 thống nhất đủ 44 action trong ProtocolAction/NQ_ACTIONS của C và Action/RequestPayloads/ResponsePayloads của TypeScript; helper đổi tên/nhận diện action cũng bao gồm BANK_*. Codec kiểm tra payload lúc chạy thuộc T03; handler, đăng ký router và IPC admin triển khai ở T09.2. Có contract không đồng nghĩa API đã được nối và chạy.
+Thay đổi role qua mạng, đổi mật khẩu và xem lại đáp án đúng/transcript dành cho người thi vẫn ngoài phạm vi này. Role admin được cấp tại server, không do client tự chọn. T01 thống nhất đủ 44 action trong ProtocolAction/NQ_ACTIONS của C và Action/RequestPayloads/ResponsePayloads của TypeScript; helper đổi tên/nhận diện action cũng bao gồm BANK_*. T03 cung cấp codec và kiểm tra kiểu dữ liệu trên dây lúc chạy, không thay thế kiểm tra nghiệp vụ/quyền/DB. Socket/router nối ở T04; handler và IPC admin triển khai ở T09.2. Có codec/contract không đồng nghĩa API đã được nối và chạy.
 
 ### 1.2. Tương thích và thay đổi phiên bản
 

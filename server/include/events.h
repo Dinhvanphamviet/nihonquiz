@@ -39,7 +39,15 @@ typedef struct {
 } DomainEvent;
 typedef struct { DomainEvent *items; size_t count; } EventBatch;
 typedef struct { int version; int64_t server_time; EventPayload payload; } ProtocolEvent;
+/**
+ * Giải phóng dữ liệu sở hữu trong payload và đặt toàn bộ event về 0.
+ * @param value Event thuộc bên gọi hoặc NULL; gọi lại an toàn.
+ */
 void protocol_event_free(ProtocolEvent *value);
+/**
+ * Giải phóng payload từng sự kiện, mảng items và đặt batch về 0; không phát sự kiện.
+ * @param value Batch thuộc bên gọi hoặc NULL; gọi lại an toàn.
+ */
 void event_batch_free(EventBatch *value);
 
 #endif

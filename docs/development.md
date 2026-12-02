@@ -89,3 +89,34 @@ npm run build
 `test:contracts` kiểm tra kiểu request/response/IPC, bao gồm các trường hợp bắt buộc phải bị TypeScript từ chối, và chạy kiểm tra helper số/phân trang. Chưa có kết nối TCP, auth runtime hoặc API Preload mới trong T01; các chữ ký đó là hợp đồng để triển khai các task sau.
 
 Bộ kiểm tra cũng đối chiếu 44 action chung (29 gốc + 15 admin) giữa protocol/header C/shared TypeScript, 30 mã lỗi, 8 event, tên kênh IPC và mặc định upload 100 MiB/file giữa C/TypeScript. RequestMessage/ResponseMessage dùng chung cho cả admin và thi/luyện tập; có kiểm tra kiểu để payload admin sai action và lời gọi chunk từ Renderer bị từ chối. Có contract và helper nhận diện tên không có nghĩa action đã được đăng ký hoặc có handler nghiệp vụ chạy thật.
+
+## 5. Kiểm tra và sử dụng codec T03
+
+Từ gốc repo trong WSL:
+
+```sh
+make -C server
+make -C server test
+make -C server sanitize
+```
+
+Test C T03 chạy thêm binary `server/build/protocol-test`, gồm frame/JSON/request/response/event và quyền sở hữu output. Fixture request ở `server/tests/protocol_cases.json` được C và TypeScript dùng chung. Các file dữ liệu và test chỉ phục vụ kiểm tra, không được nạp vào server khi chạy bình thường.
+
+Trong PowerShell ở `client/`:
+
+```powershell
+npm run test:protocol
+npm run build
+```
+
+Codec Main chưa nối vào socket. Khi T05 tích hợp: tạo FrameDecoder cho mỗi kết nối, gọi feed để nhận payload đầy đủ, parseServerMessage cho từng payload; bỏ qua null (event mở rộng). ProtocolError làm đóng kết nối để đồng bộ lại; finish kiểm tra EOF giữa frame và reset được dùng khi bắt đầu kết nối mới. Request broker T05 chịu trách nhiệm ghép request_id/action, timeout và nhận diện response đến muộn.
+
+Kiểm tra chéo response/event do C encode và request do TypeScript encode, chạy từ gốc repo trong WSL với Node/dependency client sẵn có:
+
+```sh
+./server/build/protocol-test --emit-messages > /tmp/nihonquiz-t03-messages.jsonl
+node client/tests/protocol.test.cjs /tmp/nihonquiz-t03-messages.jsonl /tmp/nihonquiz-t03-requests.bin
+./server/build/protocol-test --read-frames /tmp/nihonquiz-t03-requests.bin
+```
+
+Nếu Node nằm trên Windows, sinh file JSONL ở thư mục tạm Windows được WSL truy cập, rồi truyền đường dẫn Windows đó cho lệnh node. Không đặt fixture sinh ra vào Git. Timer frame 15 giây, hàng đợi gửi 4 MiB và đóng socket sau response lỗi do T04/T05 quản lý; codec không tự mở mạng hoặc đọc đồng hồ.
