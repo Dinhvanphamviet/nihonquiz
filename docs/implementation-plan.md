@@ -160,7 +160,7 @@ Lệnh kiểm tra T01 nằm trong [development.md](development.md#4-kiểm-tra-t
 
 ## T02 — Config, logger và vòng đời server
 
-**Phụ trách:** Quân. **File:** `server/src/logger/logger.c`, `src/config.c`, cập nhật `src/main.c`; header tương ứng.
+**Phụ trách:** Quân. **File:** `server/src/logger/logger.c`, `src/config.c`, `src/common/clock.c`, `src/app.c`, `src/main.c` và các header tương ứng.
 
 | Hàm | Việc cần làm |
 | --- | --- |
@@ -179,6 +179,15 @@ Lệnh kiểm tra T01 nằm trong [development.md](development.md#4-kiểm-tra-t
 - [ ] Ghi cả event nội bộ: kết nối đóng, resume, deadline, tự nộp và lỗi lưu DB.
 
 **Xong khi:** khởi động/dừng không rò tài nguyên; log đối chiếu được request với kết quả.
+
+**Bàn giao T02 — nền server đã triển khai**
+
+- [x] Đọc cấu hình từ dòng lệnh, kiểm tra cổng, giới hạn client và cặp đường dẫn TLS. Có đồng hồ Unix UTC và đồng hồ đơn điệu.
+- [x] Logger ghi JSON theo dòng, có metadata để đối chiếu request với kết quả. Kết quả dùng mã ổn định; các điểm gọi T02 chỉ ghi thông báo cố định.
+- [x] `app_init` sở hữu bản sao cấu hình, logger và DB v6. `app_run` kiểm tra khởi động; `app_shutdown` giải phóng tài nguyên và hỗ trợ gọi lại an toàn. Lỗi mở DB được ghi bằng mã sự kiện cố định.
+- [x] Trên WSL, build và kiểm thử C, ASan/UBSan, 16 test SQLite, chạy với DB v6 thật và kiểm tra lỗi cấu hình/log/DB.
+
+T04 tích hợp khởi tạo TLS, vòng I/O và đóng kết nối qua API ở trên. Các module phiên và bài thi sẽ gọi logger cho resume, deadline, tự nộp và lỗi ghi DB nghiệp vụ khi có phần xử lý tương ứng.
 
 ## T03 — Codec và envelope hai phía
 

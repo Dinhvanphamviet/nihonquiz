@@ -75,4 +75,27 @@ make -C server run
 
 `make -C server clean` xóa thư mục `build/`. Khi thêm module C, bổ sung đường dẫn vào `SOURCES` trong `Makefile`. Make theo dõi các file header tự động.
 
+## Cấu hình server T02
+
+Chạy `./server/build/nihonquiz-server --help` từ gốc repo để xem các tham số. Có thể truyền đường dẫn DB ở vị trí đầu tiên thay cho `--db`. Đường dẫn tương đối được tính từ thư mục làm việc. `make -C server run` chạy từ `server/`.
+
+| Tham số | Mặc định |
+| --- | --- |
+| `--host HOST` | `127.0.0.1` |
+| `--port PORT` | `8443`, chấp nhận 1–65535 |
+| `--db PATH` | `data/nihonquiz.sqlite` |
+| `--log PATH` | Ghi vào stderr. File chỉ định được mở ở chế độ ghi nối tiếp. |
+| `--media-root PATH` | `sql` |
+| `--tls-cert PATH --tls-key PATH` | Bỏ cả hai hoặc truyền đủ cặp. T04 sẽ nạp chứng chỉ và khóa. |
+| `--max-clients COUNT` | `50`, chấp nhận 1–50 |
+
+Ví dụ cấu hình và kiểm tra khởi động từ gốc repo sau khi build.
+
+```sh
+./server/build/nihonquiz-server --db server/data/nihonquiz.sqlite \
+  --port 8443 --media-root server/sql --log server/data/server.log
+```
+
+T02 ghi `server_ready` rồi `server_stopped` khi khởi động và đóng tài nguyên thành công. Lỗi mở DB ghi `database_open_failed`. Mỗi bản ghi là một dòng JSON, dùng Unix timestamp UTC theo giây và chứa mức log, nhóm sự kiện, thông báo, cùng request ID, action và các ID liên quan nếu có. Kết quả request ghi mã `OK` hoặc mã lỗi ổn định. Module gọi logger chỉ truyền metadata đã xác thực và thông báo do server định nghĩa. Socket, TLS và các module nghiệp vụ sẽ phát log qua API này khi được tích hợp.
+
 Server khởi tạo kết nối qua `database_open()` trong `src/database/database.c`. API này mở database ở chế độ đọc/ghi và bật khóa ngoại trên kết nối. [Cài đặt database và chạy dữ liệu mẫu](sql/README.md)
