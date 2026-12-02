@@ -9,6 +9,7 @@ Tài liệu quy định cách client Electron và server C trao đổi dữ li�
 - Tên lệnh/sự kiện dùng `UPPER_SNAKE_CASE`; tên trường dùng `snake_case`. Tên trường và giá trị enum phân biệt hoa/thường.
 - JSON dùng UTF-8, không BOM. Nội dung là object/array JSON thực, không phải chuỗi chứa JSON đã escape.
 - ID và số đếm là số nguyên JSON. ID/vị trí dương nằm trong `1..9007199254740991`; số đếm, revision, cursor/offset và timestamp không âm nằm trong `0..9007199254740991` để C và JavaScript trao đổi chính xác. Thời lượng là số nguyên dương trong cùng miền. Kiểm tra tràn cả khi cộng tổng câu, thời lượng và tính deadline. Không dùng chuỗi số, số có phần lẻ hoặc boolean thay cho số nguyên.
+- Các trường bắt buộc là số nguyên JSON, kể cả version, phải có token số nguyên trong JSON gốc: `1` hợp lệ, `1.0` và `1e0` không hợp lệ. JavaScript phải đối chiếu token gốc khi kiểm tra kiểu, không chỉ dùng Number.isSafeInteger sau JSON.parse vì `1.0000000000000001` có thể đã bị làm tròn thành `1`, hoặc `1e-400` thành `0`. Quy tắc này áp dụng theo schema của trường đã biết; không áp đặt kiểu số nguyên cho trường mở rộng chưa biết.
 - Thời gian là Unix timestamp UTC theo **giây**; thời lượng là số nguyên giây. `null` biểu thị chưa có giá trị. Client chỉ đổi múi giờ khi hiển thị.
 - Vị trí phần thi, nhóm, câu và lựa chọn bắt đầu từ **1**. `position` của câu là số thứ tự toàn đề, không đánh lại từ 1 khi đổi phần.
 - Bên nhận bỏ qua trường chưa biết; vẫn kiểm tra trường bắt buộc, kiểu và enum. Không phụ thuộc thứ tự key trong object.
@@ -131,6 +132,8 @@ Client chỉ áp response khi cả `request_id` và `action` khớp request gố
 ```
 
 `ok: false` có `error`, không có `payload`. `code` ổn định để client xử lý; `message` dùng hiển thị và có thể thay đổi. `details` luôn là object, dùng `{}` khi không có thông tin bổ sung. Không trả SQL, stack trace, password hash hoặc đường dẫn nội bộ.
+
+Payload `{}` của PING, LOGOUT, BANK_UPLOAD_ABORT và ROOM_LIST_UPDATED nghĩa là không có trường bắt buộc trong V1, không cấm trường bổ sung tương thích. Bên gửi hiện dùng `{}`; bên nhận chấp nhận object có trường chưa biết và bỏ qua chúng theo mục 1.2. Payload vẫn phải là object, không nhận null, array hoặc kiểu nguyên thủy.
 
 Nếu gặp mã lỗi mở rộng chưa biết, client hiển thị `message` hoặc thông báo lỗi chung, không tự retry thao tác ghi chỉ vì chưa nhận diện code. Lỗi nghiệp vụ không phải lỗi cấu trúc response.
 
@@ -538,7 +541,7 @@ interface AssetChunk {
   data_base64: string // Có thể rỗng ở EOF.
   eof: boolean
 }
-type EmptyPayload = Record<string, never> // Chính xác {} cho lệnh không trả dữ liệu.
+type EmptyPayload = Record<string, unknown> // Object không có trường bắt buộc; bỏ qua trường mở rộng chưa biết.
 
 // Các kiểu dưới đây là payload, chưa bao gồm envelope response.
 interface ResponsePayloads {

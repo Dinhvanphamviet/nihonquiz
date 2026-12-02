@@ -20,7 +20,6 @@ const text = (min = 1, max = 1048576): Check => v => typeof v === 'string' && Bu
 const bool: Check = v => typeof v === 'boolean'
 const pattern = (expression: RegExp): Check => v => typeof v === 'string' && expression.test(v)
 const empty = shape({})
-const emptyResponse: Check = v => record(v) && Object.keys(v).length === 0
 const level = literal('N1', 'N2', 'N3', 'N4', 'N5')
 const questionType = literal('kanji_reading', 'orthography', 'word_formation', 'contextual_expression',
   'paraphrase', 'usage', 'grammar_form', 'sentence_composition', 'text_grammar', 'reading_short',
@@ -149,9 +148,9 @@ export const requestChecks: Record<Action, Check> = {
 
 export const responseChecks: Record<Action, Check> = {
   HELLO: shape({ protocol_version: literal(1), max_frame_bytes: literal(1048576), heartbeat_interval_seconds: literal(20), idle_timeout_seconds: literal(60) }),
-  PING: emptyResponse, REGISTER: shape({ user }), LOGIN: shape({ user, session: shape({ resume_token: hex, expires_at: nonnegative }) }),
+  PING: empty, REGISTER: shape({ user }), LOGIN: shape({ user, session: shape({ resume_token: hex, expires_at: nonnegative }) }),
   RESUME_SESSION: all(shape({ user, session: all(shape({ expires_at: nonnegative }), absent('resume_token')) })),
-  LOGOUT: emptyResponse, GET_PROFILE: shape({ user }), UPDATE_PROFILE: shape({ user }), LIST_TOPICS: page(topic),
+  LOGOUT: empty, GET_PROFILE: shape({ user }), UPDATE_PROFILE: shape({ user }), LIST_TOPICS: page(topic),
   LIST_QUESTION_TYPES: page(availableType), CREATE_ROOM: shape({ room, config: config(false) }), LIST_ROOMS: page(room),
   JOIN_ROOM: shape({ room }), GET_ROOM: shape({ room, config: config(false) }), LIST_ROOM_MEMBERS: page(member),
   LEAVE_ROOM: examId, START_ROOM: shape({ exam }), CLOSE_ROOM: shape({ exam_id: positive, closed_at: nonnegative }),
@@ -166,11 +165,11 @@ export const responseChecks: Record<Action, Check> = {
   BANK_LIST_GROUPS: page(bankSummary), BANK_GET_GROUP: shape({ group: bankDetail }), BANK_CREATE_GROUP: bankWrite,
   BANK_UPDATE_GROUP: bankWrite, BANK_SET_GROUP_ACTIVE: shape({ group: bankSummary }), BANK_LIST_ASSETS: page(asset),
   BANK_GET_ASSET_CHUNK: chunk, BANK_UPLOAD_BEGIN: uploadState, BANK_UPLOAD_CHUNK: uploadState,
-  BANK_UPLOAD_FINISH: shape({ asset }), BANK_UPLOAD_ABORT: emptyResponse
+  BANK_UPLOAD_FINISH: shape({ asset }), BANK_UPLOAD_ABORT: empty
 }
 
 export const eventChecks: Record<EventName, Check> = {
-  ROOM_LIST_UPDATED: emptyResponse, ROOM_UPDATED: examId,
+  ROOM_LIST_UPDATED: empty, ROOM_UPDATED: examId,
   EXAM_STARTED: shape({ exam_id: positive, started_at: nonnegative, deadline_at: nonnegative }),
   SECTION_CHANGED: shape({ exam_id: positive, section_position: positive, section_started_at: nonnegative, section_deadline_at: nonnegative }),
   ATTEMPT_UPDATED: shape({ exam_id: positive, answers_revision: nonnegative }), ATTEMPT_SUBMITTED: shape({ result }),

@@ -102,6 +102,8 @@ make -C server sanitize
 
 Test C T03 chạy thêm binary `server/build/protocol-test`, gồm frame/JSON/request/response/event và quyền sở hữu output. Fixture request ở `server/tests/protocol_cases.json` được C và TypeScript dùng chung. Các file dữ liệu và test chỉ phục vụ kiểm tra, không được nạp vào server khi chạy bình thường.
 
+Test hồi quy bao gồm object có trường bổ sung cho PING/LOGOUT/BANK_UPLOAD_ABORT/ROOM_LIST_UPDATED, đồng thời từ chối payload không phải object. Kiểm tra số nguyên dùng token JSON gốc: từ chối số thập phân bị làm tròn, số mũ/underflow và số vượt miền an toàn tại timestamp, ID/revision và trường lồng nhau. Số nguyên biên hợp lệ vẫn được nhận; số ở trường mở rộng chưa biết không bị ép theo schema và không bị thay đổi bởi bước kiểm tra.
+
 Trong PowerShell ở `client/`:
 
 ```powershell

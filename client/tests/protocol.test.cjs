@@ -145,6 +145,62 @@ invalid(() => parse(response('GET_EXAM', { exam: { ...exam, attempt: { ...exam.a
 invalid(() => parse(response('GET_ASSET', { ...responses.GET_ASSET, data_base64: 'YR==' })))
 invalid(() => parse({ ...failure, error: { code: 'ANSWERS_CHANGED', message: 'Changed', details: {} } }))
 
+for (const action of ['PING', 'LOGOUT', 'BANK_UPLOAD_ABORT']) {
+  const extended = response(action, { future: { enabled: true }, server_time: 1.5 })
+  assert.deepEqual(parse(extended), extended)
+  for (const payload of [null, [], 'text', 1, true]) invalid(() => parse(response(action, payload)))
+}
+const extendedRoomList = event('ROOM_LIST_UPDATED', { future: { enabled: true }, exam_id: 1.5 })
+assert.deepEqual(parse(extendedRoomList), extendedRoomList)
+for (const payload of [null, [], 'text', 1, true]) invalid(() => parse(event('ROOM_LIST_UPDATED', payload)))
+
+const rawNumber = (message, field, token) => {
+  const json = JSON.stringify(message)
+  const changed = json.replace(new RegExp(`("${field}":)-?\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?`), (_, prefix) => prefix + token)
+  assert.notEqual(changed, json)
+  return Buffer.from(changed)
+}
+const integerFields = [
+  [response('PING', {}), 'version'],
+  [response('PING', {}), 'server_time'],
+  [event('ROOM_UPDATED', { exam_id: 1 }), 'exam_id'],
+  [event('ATTEMPT_UPDATED', { exam_id: 1, answers_revision: 1 }), 'answers_revision'],
+  [event('SECTION_CHANGED', events.SECTION_CHANGED), 'section_position'],
+  [response('HELLO', responses.HELLO), 'protocol_version'],
+  [response('GET_EXAM', responses.GET_EXAM), 'created_at'],
+  [response('GET_EXAM', responses.GET_EXAM), 'duration_seconds'],
+  [response('LIST_TOPICS', responses.LIST_TOPICS), 'id'],
+  [response('GET_EXAM_ANSWERS', responses.GET_EXAM_ANSWERS), 'position'],
+  [response('GET_ASSET', responses.GET_ASSET), 'offset'],
+  [response('BANK_GET_GROUP', responses.BANK_GET_GROUP), 'correct_option_position'],
+  [response('BANK_UPLOAD_BEGIN', responses.BANK_UPLOAD_BEGIN), 'byte_size'],
+  [{ ...failure, error: { code: 'ANSWERS_CHANGED', message: 'Changed', details: { answers_revision: 1 } } }, 'answers_revision']
+]
+for (const token of ['1.0000000000000001', '0.99999999999999999', '1e-400', '1.0', '1e0', '1e+0', '1E0',
+  '9007199254740990.999999999999999999', '9007199254740992', '9007199254740993']) {
+  for (const [message, field] of integerFields) invalid(() => parseServerMessage(rawNumber(message, field, token)))
+}
+assert.equal(parse({ ...response('PING', {}), server_time: Number.MAX_SAFE_INTEGER }).server_time, Number.MAX_SAFE_INTEGER)
+assert.equal(parse(event('ROOM_UPDATED', { exam_id: Number.MAX_SAFE_INTEGER })).payload.exam_id, Number.MAX_SAFE_INTEGER)
+assert.equal(parse(event('ATTEMPT_UPDATED', { exam_id: 1, answers_revision: 0 })).payload.answers_revision, 0)
+const escapedTimestamp = rawNumber(response('PING', {}), 'server_time', '1.0000000000000001').toString().replace('"server_time"', '"\\u0073erver_time"')
+invalid(() => parseServerMessage(Buffer.from(escapedTimestamp)))
+for (const message of [
+  response('PING', { future: { server_time: 1.5 } }),
+  event('ROOM_LIST_UPDATED', { future: [{ exam_id: 1.5 }, 1.5] }),
+  { ...response('REGISTER', { user }), future: { version: 1.5 } },
+  event('FUTURE_EVENT', { server_time: 1.5 })
+]) {
+  const json = JSON.stringify(message).replace('1.5', '1.0000000000000001')
+  const parsed = parseServerMessage(Buffer.from(json))
+  assert.deepEqual(parsed, message.event === 'FUTURE_EVENT' ? null : JSON.parse(json))
+}
+for (const json of [
+  '{"version":1,"type":"event","event":"ROOM_LIST_UPDATED","server_time":100,"payload":{"future":[1.5,{"id":1e0},[1e-400],0.99999999999999999]}}',
+  '{"version":1,"type":"response","request_id":"r-1","action":"PING","ok":true,"server_time":100,"payload":{"__proto__":1.0000000000000001,"future":{"constructor":1e-400,"server_time":1.0}}}',
+  '{"version":1,"type":"response","request_id":"r-1","action":"PING","ok":true,"server_time":100,"payload":{"version":1.0}}'
+]) assert.deepEqual(parseServerMessage(Buffer.from(json)), JSON.parse(json))
+
 for (const raw of [
   '[]', '{} trailing', '\ufeff{}',
   '{"version":1,"version":1}', '{"future":{"a":1,"\\u0061":2}}',

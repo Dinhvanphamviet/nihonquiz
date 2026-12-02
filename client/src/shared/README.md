@@ -42,3 +42,5 @@ Các chức năng phòng thi, luyện tập và admin cũng tổ chức theo cá
 Từ thư mục `client/`, chạy `npm run typecheck` và `npm run test:contracts` để kiểm tra kiểu và các helper dùng chung.
 
 `npm run test:protocol` kiểm tra codec T03. `parseServerMessage` trả response/event đã kiểm tra kiểu lúc chạy; trả null khi gặp event mở rộng được bỏ qua, ném ProtocolError với thông báo không chứa đầu vào khi dữ liệu sai. Kiểm tra wire đặt trong Main vì dùng Buffer/UTF-8; shared tiếp tục giữ DTO/hằng số và helper độc lập môi trường.
+
+`EmptyPayload` là object không có trường bắt buộc; parser vẫn nhận trường bổ sung tương thích, không nhận null/array/kiểu nguyên thủy. Các trường số nguyên được đối chiếu token JSON gốc để tránh nhận số thập phân/số mũ đã bị JSON.parse làm tròn. Bộ quét giữ vị trí object/key hoặc chỉ số mảng của các token số thực, tạm đánh dấu chúng trong cây JSON nội bộ khi chạy validator và phục hồi giá trị sau kiểm tra; trường chưa biết vẫn được bỏ qua, message trả về không chứa dấu đánh dấu nội bộ. Không thêm dữ liệu này vào DTO wire.

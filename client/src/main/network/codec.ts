@@ -15,17 +15,27 @@ const actionPattern = /^[A-Z][A-Z0-9_]{0,63}$/
 const owns = (value: object, key: PropertyKey): boolean => Object.hasOwn(value, key)
 const isTime = (v: unknown): boolean => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0
 
-function parseJson(bytes: Uint8Array): unknown {
+function parseJson<T>(bytes: Uint8Array, consume: (value: unknown) => T): T {
   if (bytes.byteLength === 0 || bytes.byteLength > MAX_FRAME_BYTES) throw new ProtocolError('Invalid JSON byte length', 'PAYLOAD_TOO_LARGE')
   const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
   if (text.charCodeAt(0) === 0xfeff) throw new ProtocolError('JSON must not contain a BOM')
   const value: unknown = JSON.parse(text)
-  const stack: Array<{ keys: Set<string> | null; expectsKey: boolean }> = []
+  const stack: Array<{ keys: Set<string> | null; expectsKey: boolean; container: object; key: string | number }> = []
+  const realNumbers: Array<{ container: object; key: string | number; value: unknown }> = []
+  const nonInteger = Symbol()
   for (let i = 0; i < text.length; i++) {
     const c = text[i]
-    if (c === '{' || c === '[') stack.push({ keys: c === '{' ? new Set() : null, expectsKey: c === '{' })
+    if (c === '{' || c === '[') {
+      const parent = stack.at(-1)
+      const container = parent ? Reflect.get(parent.container, parent.key) : value
+      stack.push({ keys: c === '{' ? new Set() : null, expectsKey: c === '{', container: container as object, key: c === '[' ? 0 : '' })
+    }
     else if (c === '}' || c === ']') stack.pop()
-    else if (c === ',') { const top = stack.at(-1); if (top?.keys) top.expectsKey = true }
+    else if (c === ',') {
+      const top = stack.at(-1)!
+      if (top.keys) top.expectsKey = true
+      else top.key = (top.key as number) + 1
+    }
     else if (c === '"') {
       const start = i++
       while (i < text.length && text[i] !== '"') { if (text[i] === '\\') i++; i++ }
@@ -43,14 +53,24 @@ function parseJson(bytes: Uint8Array): unknown {
         if (top.keys.has(token)) throw new ProtocolError('Duplicate JSON key')
         top.keys.add(token)
         top.expectsKey = false
+        top.key = token
       }
     } else if (c === '-' || (c >= '0' && c <= '9')) {
       const number = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/.exec(text.slice(i))![0]
       if (!Number.isFinite(Number(number))) throw new ProtocolError('Non-finite JSON number')
+      const parent = stack.at(-1)
+      if (parent && /[.eE]/.test(number)) {
+        realNumbers.push({ container: parent.container, key: parent.key, value: Reflect.get(parent.container, parent.key) })
+        Reflect.set(parent.container, parent.key, nonInteger)
+      }
       i += number.length - 1
     }
   }
-  return value
+  try {
+    return consume(value)
+  } finally {
+    for (const number of realNumbers) Reflect.set(number.container, number.key, number.value)
+  }
 }
 
 function safely<T>(operation: () => T): T {
@@ -68,23 +88,23 @@ export function encodeFrame(message: RequestMessage): Buffer {
     const length = Buffer.byteLength(json, 'utf8')
     if (length === 0 || length > MAX_FRAME_BYTES) throw new ProtocolError('Request exceeds frame limit', 'PAYLOAD_TOO_LARGE')
     const payload = Buffer.from(json, 'utf8')
-    const parsed = parseJson(payload)
-    if (!record(parsed) || parsed.version !== PROTOCOL_VERSION || parsed.type !== 'request'
-      || typeof parsed.request_id !== 'string' || !idPattern.test(parsed.request_id)
-      || typeof parsed.action !== 'string' || !owns(requestChecks, parsed.action)
-      || !record(parsed.payload) || !requestChecks[parsed.action as Action](parsed.payload)) {
-      throw new ProtocolError('Invalid request fields', 'INVALID_PAYLOAD')
-    }
-    const frame = Buffer.allocUnsafe(length + 4)
-    frame.writeUInt32BE(length, 0)
-    payload.copy(frame, 4)
-    return frame
+    return parseJson(payload, parsed => {
+      if (!record(parsed) || parsed.version !== PROTOCOL_VERSION || parsed.type !== 'request'
+        || typeof parsed.request_id !== 'string' || !idPattern.test(parsed.request_id)
+        || typeof parsed.action !== 'string' || !owns(requestChecks, parsed.action)
+        || !record(parsed.payload) || !requestChecks[parsed.action as Action](parsed.payload)) {
+        throw new ProtocolError('Invalid request fields', 'INVALID_PAYLOAD')
+      }
+      const frame = Buffer.allocUnsafe(length + 4)
+      frame.writeUInt32BE(length, 0)
+      payload.copy(frame, 4)
+      return frame
+    })
   })
 }
 
 export function parseServerMessage(bytes: Uint8Array): ResponseMessage | EventMessage | null {
-  return safely(() => {
-    const message = parseJson(bytes)
+  return safely(() => parseJson(bytes, message => {
     if (!record(message) || message.version !== PROTOCOL_VERSION || !isTime(message.server_time)) throw new ProtocolError('Invalid server envelope')
     if (message.type === 'response') {
       if (typeof message.request_id !== 'string' || !idPattern.test(message.request_id)
@@ -107,7 +127,7 @@ export function parseServerMessage(bytes: Uint8Array): ResponseMessage | EventMe
     if (!owns(eventChecks, message.event)) return null
     if (!eventChecks[message.event as EventName](message.payload)) throw new ProtocolError('Invalid event payload')
     return message as EventMessage
-  })
+  }))
 }
 
 export class FrameDecoder {
