@@ -350,11 +350,119 @@ static void test_bank_ownership(void)
     asset_chunk_data_free(NULL);
 }
 
+static void test_server_foundation(void)
+{
+    char log_path[] = "/tmp/nihonquiz-log-XXXXXX";
+    int fd = mkstemp(log_path);
+    assert(fd >= 0 && close(fd) == 0);
+
+    ServerConfig config = {0};
+    AppError error = {0};
+    char *defaults[] = { "server" };
+    assert(config_load(1, defaults, &config, &error) == APP_OK);
+    assert(strcmp(config.host.data, "127.0.0.1") == 0 && config.port == 8443);
+    assert(config.max_clients == NQ_MAX_CLIENTS && config.log_path.data == NULL);
+    config_free(&config);
+
+    char *invalid_port[] = { "server", "--port", "65536" };
+    char *missing_key[] = { "server", "--tls-cert", "cert.pem" };
+    assert(config_load(3, invalid_port, &config, &error) == APP_INVALID_PAYLOAD);
+    assert(config_load(3, missing_key, &config, &error) == APP_INVALID_PAYLOAD);
+    assert(config.host.data == NULL);
+
+    char *argv[] = { "server", "db.sqlite", "--log", log_path, "--port", "65535",
+                     "--max-clients", "1", "--tls-cert", "cert.pem", "--tls-key", "key.pem" };
+    assert(config_load(sizeof argv / sizeof argv[0], argv, &config, &error) == APP_OK);
+    assert(strcmp(config.database_path.data, "db.sqlite") == 0);
+    assert(config.port == 65535 && config.max_clients == 1);
+    assert(strcmp(config.private_key_path.data, "key.pem") == 0);
+
+    Logger *logger = NULL;
+    assert(logger_open(&config, &logger, &error) == APP_OK);
+    config_free(&config);
+    LogContext context = {
+        .timestamp = 123,
+        .connection = { .id = 10, .generation = 2 },
+        .request_id = { "request-1", sizeof "request-1" - 1 },
+        .action = { "LOGIN", sizeof "LOGIN" - 1 },
+        .user_id = { .has_value = true, .value = 7 },
+        .exam_id = { .has_value = true, .value = 11 },
+    };
+    assert(logger_request_result(logger, &context, APP_INVALID_CREDENTIALS) == APP_OK);
+    context.request_id = (StringView){ "invalid\nrequest", sizeof "invalid\nrequest" - 1 };
+    const char text[] = "line one\nline two";
+    assert(logger_write(logger, LOG_INFO, LOG_SESSION, &context,
+                        (StringView){ text, sizeof text - 1 }) == APP_OK);
+    logger_close(&logger);
+    logger_close(&logger);
+
+    FILE *log = fopen(log_path, "r");
+    assert(log != NULL);
+    char line[1024];
+    assert(fgets(line, sizeof line, log) != NULL);
+    json_t *record = json_loads(line, 0, NULL);
+    assert(record != NULL);
+    assert(json_integer_value(json_object_get(record, "timestamp")) == 123);
+    assert(json_integer_value(json_object_get(record, "connection_id")) == 10);
+    assert(json_integer_value(json_object_get(record, "user_id")) == 7);
+    assert(json_integer_value(json_object_get(record, "exam_id")) == 11);
+    assert(strcmp(json_string_value(json_object_get(record, "request_id")), "request-1") == 0);
+    assert(strcmp(json_string_value(json_object_get(record, "action")), "LOGIN") == 0);
+    assert(strcmp(json_string_value(json_object_get(record, "message")), "INVALID_CREDENTIALS") == 0);
+    json_decref(record);
+
+    assert(fgets(line, sizeof line, log) != NULL);
+    record = json_loads(line, 0, NULL);
+    assert(record != NULL && json_object_get(record, "request_id") == NULL);
+    assert(strcmp(json_string_value(json_object_get(record, "message")), text) == 0);
+    json_decref(record);
+    assert(fgets(line, sizeof line, log) == NULL);
+    assert(fclose(log) == 0 && unlink(log_path) == 0);
+
+    assert(clock_unix_seconds() > 0);
+    int64_t monotonic = clock_monotonic_ms();
+    assert(monotonic >= 0 && clock_monotonic_ms() >= monotonic);
+}
+
+static void test_application_lifecycle(void)
+{
+    char db_path[] = "/tmp/nihonquiz-app-db-XXXXXX";
+    char log_path[] = "/tmp/nihonquiz-app-log-XXXXXX";
+    int db_fd = mkstemp(db_path);
+    int log_fd = mkstemp(log_path);
+    assert(db_fd >= 0 && log_fd >= 0);
+    assert(close(db_fd) == 0 && close(log_fd) == 0);
+
+    sqlite3 *db = NULL;
+    assert(sqlite3_open(db_path, &db) == SQLITE_OK);
+    assert(sqlite3_exec(db, "PRAGMA user_version = 6", NULL, NULL, NULL) == SQLITE_OK);
+    assert(sqlite3_close(db) == SQLITE_OK);
+
+    char *args[] = { "server", "--db", db_path, "--log", log_path };
+    AppError error = {0};
+    Application *app = NULL;
+    ServerConfig config = {0};
+    assert(config_load(5, args, &config, &error) == APP_OK);
+    assert(app_init(&config, &app, &error) == APP_OK);
+    config_free(&config);
+    assert(app_run(app, &error) == APP_OK);
+    assert(app_run(app, &error) == APP_INVALID_STATE);
+    app_shutdown(&app);
+    app_shutdown(&app);
+    assert(app == NULL);
+
+    assert(unlink(db_path) == 0);
+    assert(config_load(5, args, &config, &error) == APP_OK);
+    assert(app_init(&config, &app, &error) == APP_INTERNAL_ERROR && app == NULL);
+    config_free(&config);
+    assert(unlink(log_path) == 0);
+}
+
 int main(void)
 {
     test_wire_names(); test_validation(); test_owned_outputs();
     test_quan_outputs(); test_transactions();
-    test_bank_ownership();
-    puts("T01 C interfaces: handlers, validation, ownership, transactions OK");
+    test_bank_ownership(); test_server_foundation(); test_application_lifecycle();
+    puts("C interfaces and server foundation: OK");
     return 0;
 }

@@ -27,7 +27,21 @@ struct RequestContext {
 };
 
 typedef struct Application Application;
+/**
+ * Sao chép cấu hình, mở logger và DB, chuẩn bị context dịch vụ.
+ * @param config Cấu hình nguồn có thể giải phóng sau lời gọi.
+ * @param out Ứng dụng sở hữu tài nguyên sau khi khởi tạo thành công.
+ * @param error Mô tả lỗi tĩnh, có thể truyền NULL.
+ * @return APP_OK hoặc mã lỗi khởi tạo.
+ */
 AppErrorCode app_init(const ServerConfig *, Application **out, AppError *);
+/**
+ * Chạy kiểm tra khởi động một lần. Vòng I/O được nối tại đây trong T04.
+ * @param app Ứng dụng đã khởi tạo.
+ * @param error Mô tả lỗi tĩnh, có thể truyền NULL.
+ * @return APP_OK hoặc lỗi trạng thái/ghi log.
+ */
 AppErrorCode app_run(Application *, AppError *);
+/** Giải phóng các tài nguyên đã mở. @param value Con trỏ ứng dụng hoặc NULL. */
 void app_shutdown(Application **value);
 #endif

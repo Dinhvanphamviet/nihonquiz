@@ -10,6 +10,8 @@
 #define NIHONQUIZ_CLOCK_H
 #include <stdint.h>
 
+/** Lấy thời gian UTC. @return Giây Unix hoặc -1 khi lỗi. */
 int64_t clock_unix_seconds(void);
+/** Lấy thời gian đơn điệu. @return Mili giây hoặc -1 khi lỗi. */
 int64_t clock_monotonic_ms(void);
 #endif
