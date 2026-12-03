@@ -79,7 +79,7 @@ export type RequestMessage<A extends Action = Action> = {
 export type ResponseFor<A extends Action> = Extract<SuccessResponse, { action: A }> | ErrorResponse
 export type EventName = keyof EventPayloads
 
-export type EmptyPayload = Record<string, never> /* Chính xác {} cho lệnh không trả dữ liệu. */
+export type EmptyPayload = Record<string, unknown>
 
 /* Các kiểu dưới đây là payload, chưa bao gồm envelope response. */
 export interface ResponsePayloads {

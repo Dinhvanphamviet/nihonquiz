@@ -1,25 +1,34 @@
-# Kiểm tra API T01 và vòng đời server T02.
+# Kiểm tra API T01, vòng đời T02 và codec T03.
 CC = gcc
 PACKAGES := sqlite3 jansson libsodium
 CPPFLAGS += -I../include $(shell pkg-config --cflags $(PACKAGES))
 CFLAGS := -std=c11 -Wall -Wextra -Werror -pedantic -g
 LDLIBS += $(shell pkg-config --libs $(PACKAGES))
-SOURCES := interfaces_test.c ../src/common/errors.c ../src/common/models.c \
+COMMON_SOURCES := ../src/common/errors.c ../src/common/models.c \
            ../src/protocol/message_types.c ../src/protocol/validation.c \
+           ../src/protocol/codec.c ../src/protocol/message.c \
            ../src/database/database.c ../src/config.c \
            ../src/common/clock.c ../src/logger/logger.c ../src/app.c
-HEADERS := $(wildcard ../include/*.h)
+HEADERS := $(wildcard ../include/*.h ../src/protocol/*.h)
 TARGET := ../build/interfaces-test
+PROTOCOL_TARGET := ../build/protocol-test
 
 .PHONY: test sanitize
-test: $(TARGET)
+test: $(TARGET) $(PROTOCOL_TARGET)
 	./$(TARGET)
+	./$(PROTOCOL_TARGET)
 
-$(TARGET): $(SOURCES) $(HEADERS)
+$(TARGET): interfaces_test.c $(COMMON_SOURCES) $(HEADERS)
 	mkdir -p ../build
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(SOURCES) $(LDLIBS) -o $@
+	$(CC) $(CPPFLAGS) $(CFLAGS) interfaces_test.c $(COMMON_SOURCES) $(LDLIBS) -o $@
+
+$(PROTOCOL_TARGET): protocol_test.c $(COMMON_SOURCES) $(HEADERS)
+	mkdir -p ../build
+	$(CC) $(CPPFLAGS) $(CFLAGS) protocol_test.c $(COMMON_SOURCES) $(LDLIBS) -o $@
 
 sanitize:
 	mkdir -p ../build
-	$(CC) $(CPPFLAGS) $(CFLAGS) -fsanitize=address,undefined -fno-omit-frame-pointer $(SOURCES) $(LDLIBS) -o $(TARGET)-asan
+	$(CC) $(CPPFLAGS) $(CFLAGS) -fsanitize=address,undefined -fno-omit-frame-pointer interfaces_test.c $(COMMON_SOURCES) $(LDLIBS) -o $(TARGET)-asan
 	ASAN_OPTIONS=detect_leaks=1 ./$(TARGET)-asan
+	$(CC) $(CPPFLAGS) $(CFLAGS) -fsanitize=address,undefined -fno-omit-frame-pointer protocol_test.c $(COMMON_SOURCES) $(LDLIBS) -o $(PROTOCOL_TARGET)-asan
+	ASAN_OPTIONS=detect_leaks=1 ./$(PROTOCOL_TARGET)-asan

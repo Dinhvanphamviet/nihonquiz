@@ -14,7 +14,7 @@ Thư mục này chứa kiểu dữ liệu, hằng số và helper dùng chung ch
 | `channels.ts` | Tên các kênh IPC, tránh lặp chuỗi giữa Main và Preload |
 | `validation.ts` | Helper kiểm tra dữ liệu dùng chung, hiện có kiểm tra số nguyên an toàn và phân trang |
 
-`DesktopAPI` mô tả API đã được nối vào Preload. `PlannedDesktopAPI` và `PlannedBankDesktopAPI` là hợp đồng cho các task tiếp theo; chỉ đưa phương thức vào DesktopAPI khi Main/Preload đã nối đầy đủ. BANK_* thuộc cùng Action/RequestPayloads/ResponsePayloads/RequestMessage/ResponseMessage với các lệnh khác, tổng 44 action; helper nhận diện tên phía C đã có đủ 44 lệnh. Handler, router, codec kiểm tra payload và IPC runtime vẫn triển khai theo task; chưa có API quản trị chạy thật.
+`DesktopAPI` mô tả API đã được nối vào Preload. `PlannedDesktopAPI` và `PlannedBankDesktopAPI` là hợp đồng cho các task tiếp theo; chỉ đưa phương thức vào DesktopAPI khi Main/Preload đã nối đầy đủ. BANK_* thuộc cùng Action/RequestPayloads/ResponsePayloads/RequestMessage/ResponseMessage với các lệnh khác, tổng 44 action; helper nhận diện tên phía C đã có đủ 44 lệnh. T03 có codec/parser và kiểm tra dữ liệu trên dây trong `main/network/codec.ts`/`wireValidation.ts`; handler, router, transport và IPC runtime tiếp tục theo task, chưa có API quản trị chạy thật.
 
 Upload mặc định 100 MiB/file (104857600 byte), 48 KiB/chunk; server chờ tối đa 120 giây giữa các chunk và nhận tối đa 2 upload đồng thời. `DEFAULT_BANK_MAX_FILE_BYTES` trong protocol.ts dùng để kiểm tra trước khi client đọc file; server vẫn kiểm tra giới hạn thực tế. Main điều phối upload/preview, Renderer không gọi các lệnh chunk trực tiếp qua IPC.
 
@@ -40,3 +40,13 @@ Các chức năng phòng thi, luyện tập và admin cũng tổ chức theo cá
 - Khi bổ sung hoặc đổi contract, đồng bộ [protocol](../../../docs/protocol.md) (gồm API admin ở mục 7.4), kiểu C và test liên quan.
 
 Từ thư mục `client/`, chạy `npm run typecheck` và `npm run test:contracts` để kiểm tra kiểu và các helper dùng chung.
+
+`npm run test:protocol` kiểm tra codec T03. `parseServerMessage` trả response/event đã kiểm tra kiểu lúc chạy; trả null khi gặp event mở rộng được bỏ qua, ném ProtocolError với thông báo không chứa đầu vào khi dữ liệu sai. Kiểm tra wire đặt trong Main vì dùng Buffer/UTF-8; shared tiếp tục giữ DTO/hằng số và helper độc lập môi trường.
+
+`EmptyPayload` là object không có trường bắt buộc; parser vẫn nhận trường bổ sung tương thích, không nhận null/array/kiểu nguyên thủy. Các trường số nguyên được đối chiếu token JSON gốc để tránh nhận số thập phân/số mũ đã bị JSON.parse làm tròn. Bộ quét giữ vị trí object/key hoặc chỉ số mảng của các token số thực, tạm đánh dấu chúng trong cây JSON nội bộ khi chạy validator và phục hồi giá trị sau kiểm tra; trường chưa biết vẫn được bỏ qua, message trả về không chứa dấu đánh dấu nội bộ. Không thêm dữ liệu này vào DTO wire.
+
+`encodeFrame` kiểm tra envelope/payload trên object đầu vào trước `JSON.stringify`, rồi kiểm tra lại byte JSON sau serialize. Nhờ đó `NaN`/`Infinity` ở trường đã biết không bị đổi thành `null` hợp lệ, và trường tùy chọn có mặt nhưng sai kiểu không bị bỏ qua; `null` vẫn hợp lệ ở trường nullable.
+
+Validator `ExamState` kiểm tra quan hệ trạng thái với thời điểm, phần thi, số câu/đáp án và kết quả theo mục 5 của protocol. Phòng `running` vẫn có thể chứa bài cá nhân đã nộp cùng `result` và phần hiện tại; luyện tập đã nộp thì đề phải `finished`. Parser không có danh tính phiên để đối chiếu `result.user_id`; phần này do service phía server bảo đảm, không lấy từ request client.
+
+Response `START_ROOM` bổ sung ràng buộc `mode: room`, `status: running`; `START_PRACTICE` bổ sung `mode: practice`, `status: running`. `GET_EXAM` dùng validator chung để nhận trạng thái hiện tại, gồm phòng chờ, bài đang chạy và bài đã kết thúc.

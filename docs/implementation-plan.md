@@ -210,6 +210,31 @@ T04 tích hợp khởi tạo TLS, vòng I/O và đóng kết nối qua API ở t
 
 **Xong khi:** test header/payload bị chia, nhiều frame, tiếng Nhật, frame quá cỡ, JSON lỗi và buffer còn dở đều đúng.
 
+### Bàn giao T03 — codec và envelope của Việt
+
+- [x] C: `codec.c` thực thi create/feed/destroy, frame_encode và helper has_pending cho T04; header 4 byte big-endian, giới hạn payload 1 MiB, giữ byte dở, giao frame theo thứ tự và ngừng khi lỗi không phục hồi.
+- [x] C: `message.c` parse request bằng Jansson với kiểm tra key trùng/Unicode/envelope; giữ ID/action để trả lỗi khi hợp lệ, trả must_close đúng nhóm lỗi. `validation.c` kiểm tra payload wire cho 44 action, gồm BANK_*, không truy vấn DB hoặc thay thế validator nghiệp vụ.
+- [x] C: build/deep-copy success và event, build error với details object và answers_revision cho ANSWERS_CHANGED; serialize response/8 event, kiểm tra kích thước toàn envelope. Hàm free T01 tiếp tục dùng cho output.
+- [x] Client: `main/network/codec.ts` có FrameDecoder/feed/reset/finish, encodeFrame và parseServerMessage; `wireValidation.ts` kiểm tra 44 payload request/response, 8 event và DTO lồng nhau ở runtime. JSON/UTF-8/key trùng/NUL/surrogate được kiểm tra trước khi dùng DTO; event mở rộng trả null, mã lỗi mở rộng vẫn được nhận.
+- [x] Bên nhận chấp nhận trường bổ sung ở payload không có trường bắt buộc. Client đối chiếu token JSON gốc cho trường số nguyên, gồm timestamp, ID/revision, trường lồng trong mảng và số cố định của envelope; không để JSON.parse làm tròn số thực rồi lọt validator. Trường chưa biết vẫn được bỏ qua và giá trị gốc sau parse được giữ khi trả message.
+- [x] Client kiểm tra request trước `JSON.stringify` và kiểm tra lại JSON thực gửi: chặn `NaN`/`Infinity` tại trường đã biết trước khi bị đổi thành `null`, vẫn nhận `null` đúng schema. `ExamState` kiểm tra liên trường trạng thái/thời điểm/phần thi/số câu/attempt/result; nhận trường hợp nộp sớm khi phòng còn `running`, luyện tập đã nộp phải `finished`.
+- [x] Response bắt đầu kiểm tra riêng theo action: `START_ROOM` chỉ nhận `room/running`, `START_PRACTICE` chỉ nhận `practice/running`; `GET_EXAM` dùng validator trạng thái tổng quát. Fixture bắt đầu phòng dùng bài `room`; test từ chối sai mode và trạng thái trước/sau khi chạy, vẫn nhận trường mở rộng V1.
+- [x] Kiểm thử frame chia nhỏ/dính nhau, EOF, lỗi JSON/Unicode/envelope, giới hạn byte, request/response/event, dữ liệu nullable và quyền sở hữu bộ nhớ. Có fixture request dùng chung; C `--emit-messages` kiểm tra response/event C → TypeScript, `--read-frames` kiểm tra request TypeScript → C.
+- [x] Makefile/build và hướng dẫn bàn giao cập nhật; không triển khai socket/TLS/router, hàng đợi gửi, timer hoặc nghiệp vụ của Quân.
+
+T04 của Quân tích hợp decoder/serializer vào vòng I/O. T05 của Việt nối transport/client broker, kiểm tra ID/action của response với request đang chờ và timeout; T03 không giữ pending request hoặc tự retry thao tác ghi.
+
+#### Bàn giao codec T03 cho T04
+
+- Mỗi kết nối sở hữu một FrameDecoder, tạo bằng `frame_decoder_create` và hủy bằng `frame_decoder_destroy` khi EOF/đóng kết nối. Decoder chỉ giữ byte frame dở và cấp phát tối đa 1 MiB payload sau khi kiểm tra header. `frame_decoder_has_pending` cho biết có header/payload dở; T04 dùng đồng hồ đơn điệu để quản lý hạn 15 giây, không đặt timer trong codec.
+- `frame_decoder_feed` gọi FrameConsumer đồng bộ cho từng payload hoàn chỉnh, theo thứ tự nhận. Byte callback được mượn trong lời gọi; callback không được hủy decoder hoặc feed đệ quy. Callback gọi `protocol_parse_request` để kiểm tra JSON/envelope/payload trên dây trước khi giao router.
+- Lỗi frame làm decoder ngừng. Parser trả `must_close=true` cho JSON/Unicode lỗi, thiếu cặp ID/action hợp lệ hoặc sai phiên bản. Lỗi envelope có ID/action hợp lệ, UNKNOWN_ACTION và INVALID_PAYLOAD có thể dựng error response bằng request đầu ra; luôn gọi `protocol_request_free`, kể cả khi parse thất bại. Với sai phiên bản, xếp response UNSUPPORTED_VERSION rồi đóng theo T04.
+- Callback đã xử lý lỗi có thể phục hồi phải trả APP_OK để codec tiếp tục frame sau. Callback trả mã khác APP_OK làm decoder ngừng và không được dùng tiếp; T04 đóng kết nối, hủy decoder. Codec không gọi router, ghi log hoặc thao tác socket.
+- `protocol_build_success` deep-copy JSON payload; `protocol_build_event` sao chép các trường sở hữu bộ nhớ của event. AppError.message trong response lỗi mượn chuỗi tĩnh đã làm sạch của service. Bộ encode xuất byte JSON không có NUL/header; sau đó gọi `frame_encode` và API queue của Quân. Buffer encode/frame thuộc caller, giải phóng bằng `owned_bytes_free` sau khi queue đã sao chép.
+- Bộ encode đo toàn bộ JSON envelope; vượt 1 MiB trả PAYLOAD_TOO_LARGE và không có frame đầu ra. Bên gọi dựng error response nhỏ; riêng thao tác ghi/bắt đầu đề phải kiểm tra khả năng encode trước commit theo protocol. Codec không mở transaction hoặc rollback thay service.
+- Kiểm tra request ở T03 chỉ bao gồm kiểu, trường, enum, miền số, biến thể cấu hình/nội dung và định dạng base64. Quyền, trim/chuẩn hóa tên, kiểm tra DB/catalog, cặp quota trùng, tham chiếu asset/target, khả năng ghép đề và vòng đời bài/upload thuộc service ở T07/T09/T10/T12.
+- Parser không nhận RequestContext và không biết kết nối đã HELLO/gắn phiên hay chưa. T04/T07 kiểm tra trạng thái handshake/phiên theo protocol trước khi thực hiện nghiệp vụ; parse thành công không cấp quyền cho request. Frame/JSON lỗi vẫn đóng ngay theo mục 2.2.
+
 ## T04 — Socket/TLS, router và HELLO/PING server
 
 **Phụ trách:** Quân, Việt hỗ trợ ghép codec. **File:** `src/net/server.c`, `connection.c`, `tls_transport.c`, `event_bus.c`, `src/router.c`, `src/protocol/system_handler.c`.
@@ -399,7 +424,8 @@ Không giả định có `updated_at`, revision ngân hàng, lịch sử phiên 
 - [x] Đặc tả 15 action quản trị nhóm, chủ đề, danh mục dạng và upload/xem trước media riêng. GET_ASSET của Quân vẫn cần exam_id/phần thi; không dùng nó để xem trước nhóm chưa đưa vào đề.
 - [x] Chốt mã lỗi theo contract; dùng mã sẵn có, không lộ SQL.
 - [x] T01 chốt đủ 44 tên action trong protocol.h và helper đổi tên/nhận diện; request/response admin gộp vào kiểu chung TypeScript. Mặc định upload đã có ở NQ_BANK_UPLOAD_DEFAULT_LIMITS: 100 MiB/file, chờ 120 giây giữa các chunk, tối đa 2 upload đồng thời.
-- [ ] T03 triển khai kiểm tra payload runtime theo contract; T09.2.7 hoàn thiện validator/handler admin và đăng ký router khi có handler thực tế, rồi nối Main/Preload/UI và kiểm thử runtime/IPC. Không tạo handler giả trả thành công; chỉ thêm phương thức vào DesktopAPI khi Main/Preload đã nối đầy đủ.
+- [x] T03 có kiểm tra kiểu/trường payload runtime cho BANK_* theo contract chung, chưa kiểm tra quyền hoặc dữ liệu DB.
+- [ ] T09.2.7 hoàn thiện validator nghiệp vụ/handler admin và đăng ký router khi có handler thực tế, rồi nối Main/Preload/UI và kiểm thử runtime/IPC. Không tạo handler giả trả thành công; chỉ thêm phương thức vào DesktopAPI khi Main/Preload đã nối đầy đủ.
 
 **Xong khi:** header C include/compile được; DTO TypeScript typecheck được; chữ ký và contract khớp cột DB v6, khai báo rõ mọi action cần admin. Test kiểm tra dữ liệu runtime ở codec/handler và test chặn user thường hoàn thiện cùng các task nghiệp vụ tiếp theo. Không đánh dấu đã có API chạy thật chỉ vì đã khai báo tên hàm/action.
 

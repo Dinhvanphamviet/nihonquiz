@@ -1,0 +1,116 @@
+#include "protocol.h"
+#include <stdlib.h>
+#include <string.h>
+
+struct FrameDecoder {
+    unsigned char header[4];
+    size_t header_used, expected, received;
+    unsigned char *payload;
+    bool failed, feeding;
+};
+
+AppErrorCode frame_decoder_create(FrameDecoder **out)
+{
+    if (out == NULL) return APP_INVALID_PAYLOAD;
+    *out = calloc(1, sizeof **out);
+    return *out != NULL ? APP_OK : APP_INTERNAL_ERROR;
+}
+
+bool frame_decoder_has_pending(const FrameDecoder *decoder)
+{
+    return decoder != NULL && decoder->header_used != 0;
+}
+
+void frame_decoder_destroy(FrameDecoder **decoder)
+{
+    if (decoder == NULL || *decoder == NULL) return;
+    free((*decoder)->payload);
+    free(*decoder);
+    *decoder = NULL;
+}
+
+AppErrorCode frame_decoder_feed(FrameDecoder *decoder, const unsigned char *bytes, size_t length,
+                               FrameConsumer consumer, void *context, AppError *error)
+{
+    /* Bước 1: Kiểm tra tham số và chặn dùng lại decoder đã lỗi hoặc feed đệ quy từ callback. */
+    AppErrorCode code = APP_OK;
+    if (decoder == NULL || consumer == NULL || (length != 0 && bytes == NULL)) {
+        app_error_set(error, APP_INVALID_PAYLOAD);
+        return APP_INVALID_PAYLOAD;
+    }
+    if (decoder->failed || decoder->feeding) {
+        app_error_set(error, APP_INVALID_STATE);
+        return APP_INVALID_STATE;
+    }
+    decoder->feeding = true;
+    while (length != 0) {
+        if (decoder->header_used < 4) {
+            /* Bước 2: Ghép đủ 4 byte header; nếu thiếu thì giữ trạng thái cho lần feed sau. */
+            size_t take = 4 - decoder->header_used;
+            if (take > length) take = length;
+            memcpy(decoder->header + decoder->header_used, bytes, take);
+            decoder->header_used += take;
+            bytes += take;
+            length -= take;
+            if (decoder->header_used < 4) break;
+            /* Bước 3: Đọc độ dài big-endian và kiểm tra giới hạn trước khi cấp phát payload. */
+            decoder->expected = ((uint32_t)decoder->header[0] << 24)
+                | ((uint32_t)decoder->header[1] << 16)
+                | ((uint32_t)decoder->header[2] << 8) | decoder->header[3];
+            if (decoder->expected == 0 || decoder->expected > NQ_MAX_FRAME_BYTES) {
+                code = decoder->expected == 0 ? APP_INVALID_PAYLOAD : APP_PAYLOAD_TOO_LARGE;
+                break;
+            }
+            decoder->payload = malloc(decoder->expected);
+            if (decoder->payload == NULL) { code = APP_INTERNAL_ERROR; break; }
+        }
+        /* Bước 4: Chép số byte còn thiếu của payload; không lấy lẫn byte của frame kế tiếp. */
+        size_t take = decoder->expected - decoder->received;
+        if (take > length) take = length;
+        if (take != 0) memcpy(decoder->payload + decoder->received, bytes, take);
+        decoder->received += take;
+        bytes += take;
+        length -= take;
+        if (decoder->received == decoder->expected) {
+            /* Bước 5: Giao payload đủ cho callback, thu hồi buffer rồi nhận frame kế tiếp nếu còn byte. */
+            code = consumer(decoder->payload, decoder->expected, context);
+            free(decoder->payload);
+            decoder->payload = NULL;
+            decoder->header_used = decoder->received = decoder->expected = 0;
+            if (code != APP_OK) break;
+        }
+    }
+    /* Bước 6: Giữ frame dở khi thành công; khi lỗi thì dọn buffer và khóa decoder đến lúc hủy. */
+    decoder->feeding = false;
+    if (code != APP_OK) {
+        free(decoder->payload);
+        decoder->payload = NULL;
+        decoder->failed = true;
+    }
+    app_error_set(error, code);
+    return code;
+}
+
+AppErrorCode frame_encode(const unsigned char *payload, size_t length, OwnedBytes *out, AppError *error)
+{
+    /* Bước 1: Kiểm tra length là số byte payload hợp lệ, chưa tính header 4 byte. */
+    AppErrorCode code = APP_OK;
+    if (out == NULL || payload == NULL || length == 0) code = APP_INVALID_PAYLOAD;
+    else if (length > NQ_MAX_FRAME_BYTES) code = APP_PAYLOAD_TOO_LARGE;
+    if (code == APP_OK) {
+        /* Bước 2: Cấp một buffer chứa cả header và payload; caller sẽ sở hữu buffer này. */
+        unsigned char *bytes = malloc(length + 4);
+        if (bytes == NULL) code = APP_INTERNAL_ERROR;
+        else {
+            /* Bước 3: Ghi byte cao trước theo big-endian, rồi nối nguyên byte payload phía sau. */
+            bytes[0] = (unsigned char)(length >> 24);
+            bytes[1] = (unsigned char)(length >> 16);
+            bytes[2] = (unsigned char)(length >> 8);
+            bytes[3] = (unsigned char)length;
+            memcpy(bytes + 4, payload, length);
+            *out = (OwnedBytes){bytes, length + 4};
+        }
+    }
+    app_error_set(error, code);
+    return code;
+}

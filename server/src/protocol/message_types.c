@@ -32,6 +32,7 @@ void protocol_response_free(ProtocolResponse *value)
     json_decref(value->payload);
     *value = (ProtocolResponse){0};
 }
+/** Giải phóng dữ liệu sở hữu theo loại event và đặt payload về 0. @param value Payload khác NULL, thuộc bên gọi. */
 static void event_payload_free(EventPayload *value)
 {
     if (value->type == EVENT_ATTEMPT_SUBMITTED) result_free(&value->data.attempt_submitted);
