@@ -81,20 +81,25 @@ function safely<T>(operation: () => T): T {
   }
 }
 
+function validateRequest(message: unknown): void {
+  if (!record(message) || message.version !== PROTOCOL_VERSION || message.type !== 'request'
+    || typeof message.request_id !== 'string' || !idPattern.test(message.request_id)
+    || typeof message.action !== 'string' || !owns(requestChecks, message.action)
+    || !record(message.payload) || !requestChecks[message.action as Action](message.payload)) {
+    throw new ProtocolError('Invalid request fields', 'INVALID_PAYLOAD')
+  }
+}
+
 export function encodeFrame(message: RequestMessage): Buffer {
   return safely(() => {
+    validateRequest(message)
     const json = JSON.stringify(message)
     if (typeof json !== 'string') throw new ProtocolError('Invalid request')
     const length = Buffer.byteLength(json, 'utf8')
     if (length === 0 || length > MAX_FRAME_BYTES) throw new ProtocolError('Request exceeds frame limit', 'PAYLOAD_TOO_LARGE')
     const payload = Buffer.from(json, 'utf8')
     return parseJson(payload, parsed => {
-      if (!record(parsed) || parsed.version !== PROTOCOL_VERSION || parsed.type !== 'request'
-        || typeof parsed.request_id !== 'string' || !idPattern.test(parsed.request_id)
-        || typeof parsed.action !== 'string' || !owns(requestChecks, parsed.action)
-        || !record(parsed.payload) || !requestChecks[parsed.action as Action](parsed.payload)) {
-        throw new ProtocolError('Invalid request fields', 'INVALID_PAYLOAD')
-      }
+      validateRequest(parsed)
       const frame = Buffer.allocUnsafe(length + 4)
       frame.writeUInt32BE(length, 0)
       payload.copy(frame, 4)

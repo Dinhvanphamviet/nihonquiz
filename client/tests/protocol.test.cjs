@@ -77,6 +77,32 @@ const maximumChunk = Buffer.alloc(49152, 1).toString('base64')
 assert.doesNotThrow(() => encodeFrame(request('BANK_UPLOAD_CHUNK', { upload_id: 'u', offset: 0, data_base64: maximumChunk })))
 invalid(() => encodeFrame(request('START_PRACTICE', { config: { ...cases.START_PRACTICE.config, duration_seconds: 1 } })))
 
+const byTypeConfig = { exam_format: 'custom', selection_mode: 'by_type', topic_id: null, jlpt_level: 'N3',
+  duration_seconds: 900, type_quotas: [{ question_type: 'reading_short', difficulty: null, quantity: 1 }] }
+for (const bad of [NaN, Infinity, -Infinity]) {
+  for (const action of ['CREATE_ROOM', 'START_PRACTICE']) {
+    for (const field of ['topic_id', 'jlpt_level']) {
+      invalid(() => encodeFrame(request(action, { config: { ...cases.CREATE_ROOM.config, [field]: bad } })))
+    }
+    invalid(() => encodeFrame(request(action, { config: { ...byTypeConfig,
+      type_quotas: [{ ...byTypeConfig.type_quotas[0], difficulty: bad }] } })))
+  }
+  invalid(() => encodeFrame(request('LIST_QUESTION_TYPES', { jlpt_level: 'N5', topic_id: bad })))
+  invalid(() => encodeFrame(request('BANK_LIST_GROUPS', { group_difficulty: bad })))
+  invalid(() => encodeFrame(request('BANK_CREATE_GROUP', { group: { ...cases.BANK_CREATE_GROUP.group, difficulty: bad } })))
+}
+for (const action of ['CREATE_ROOM', 'START_PRACTICE']) {
+  const nullableRequest = request(action, { config: structuredClone(byTypeConfig) })
+  assert.deepEqual(JSON.parse(encodeFrame(nullableRequest).subarray(4).toString()), nullableRequest)
+}
+assert.doesNotThrow(() => encodeFrame(request('CREATE_ROOM', { config: { ...cases.CREATE_ROOM.config, topic_id: 1 } })))
+invalid(() => encodeFrame(request('LIST_ROOMS', { limit: undefined })))
+invalid(() => encodeFrame(request('CREATE_ROOM', { config: { ...cases.CREATE_ROOM.config, topic_id: { toJSON: () => null } } })))
+const rewrittenPayload = { ...cases.GET_EXAM, toJSON: () => ({ exam_id: null }) }
+invalid(() => encodeFrame(request('GET_EXAM', rewrittenPayload)))
+const extendedRequest = { ...request('PING'), future: { number: NaN } }
+assert.deepEqual(JSON.parse(encodeFrame(extendedRequest).subarray(4).toString()), JSON.parse(JSON.stringify(extendedRequest)))
+
 const user = { id: 1, username: 'viet', display_name: '日本語', role: 'user' }
 const topic = { id: 1, name: '日本語' }
 const cfg = cases.CREATE_ROOM.config
@@ -144,6 +170,88 @@ invalid(() => parse(response('RESUME_SESSION', responses.LOGIN)))
 invalid(() => parse(response('GET_EXAM', { exam: { ...exam, attempt: { ...exam.attempt, answers_revision: '0' } } })))
 invalid(() => parse(response('GET_ASSET', { ...responses.GET_ASSET, data_base64: 'YR==' })))
 invalid(() => parse({ ...failure, error: { code: 'ANSWERS_CHANGED', message: 'Changed', details: {} } }))
+
+const runningRoom = { ...exam, mode: 'room' }
+const waitingRoom = { ...runningRoom, status: 'waiting', started_at: null, deadline_at: null, closed_at: null,
+  sections: [], current_section_position: null }
+const earlyResult = { ...result, question_count: runningRoom.question_count }
+const submittedRoom = { ...runningRoom, attempt: { ...runningRoom.attempt, submitted_at: 200, submit_reason: 'manual' }, result: earlyResult }
+const finishedRoom = { ...submittedRoom, status: 'finished', closed_at: 300, current_section_position: null }
+const waitingByType = { ...waitingRoom, config: byTypeConfig, question_count: null }
+const finishedPractice = { ...finishedRoom, mode: 'practice', result: { ...earlyResult, mode: 'practice', room_code: null } }
+const timeoutRoom = { ...finishedRoom, closed_at: 1002,
+  attempt: { ...finishedRoom.attempt, submitted_at: 1000, submit_reason: 'timeout' },
+  result: { ...earlyResult, submitted_at: 1000, submit_reason: 'timeout' } }
+const runningByType = { ...runningRoom, config: byTypeConfig, question_count: 3 }
+const extendedExam = { ...runningRoom, future: { enabled: true },
+  config: { ...runningRoom.config, difficulty_quotas: { ...runningRoom.config.difficulty_quotas, future: 1.5 } },
+  attempt: { ...runningRoom.attempt, future: 1.5 }, sections: [{ ...section, future: 1.5 }] }
+const zeroTimestampExam = { ...runningRoom, created_at: 0, started_at: 0, deadline_at: 900,
+  attempt: { ...runningRoom.attempt, joined_at: 0 } }
+for (const valid of [waitingRoom, waitingByType, runningRoom, submittedRoom, finishedRoom, exam, finishedPractice,
+  timeoutRoom, runningByType, extendedExam, zeroTimestampExam]) {
+  const message = response('GET_EXAM', { exam: valid })
+  assert.deepEqual(parse(message), message)
+}
+assert.equal(parse(response('GET_EXAM', { exam: submittedRoom })).payload.exam.current_section_position, 1)
+const protocolExamples = [...fs.readFileSync(path.join(__dirname, '../../docs/protocol.md'), 'utf8').matchAll(/```json\s*([\s\S]*?)```/g)]
+  .flatMap(match => {
+    try { const message = JSON.parse(match[1]); return message.action === 'GET_EXAM' && message.ok === true ? [message] : [] }
+    catch { return [] }
+  })
+assert.ok(protocolExamples.length >= 3)
+for (const message of protocolExamples) assert.deepEqual(parse(message), message)
+
+const inconsistentExams = [
+  ['waiting with started_at', { ...waitingRoom, started_at: 100 }],
+  ['waiting with deadline_at', { ...waitingRoom, deadline_at: 1000 }],
+  ['waiting with closed_at', { ...waitingRoom, closed_at: 200 }],
+  ['waiting with sections', { ...waitingRoom, sections: [section] }],
+  ['waiting with current section', { ...waitingRoom, current_section_position: 1 }],
+  ['waiting with answers', { ...waitingRoom, attempt: { ...waitingRoom.attempt, answer_count: 1 } }],
+  ['waiting with submission', { ...waitingRoom, attempt: submittedRoom.attempt, result: earlyResult }],
+  ['waiting total without count', { ...waitingRoom, question_count: null }],
+  ['waiting by_type with published count', { ...waitingByType, question_count: 2 }],
+  ['total count differs from quotas', { ...runningRoom, question_count: 2 }],
+  ['running without started_at', { ...runningRoom, started_at: null }],
+  ['running without deadline_at', { ...runningRoom, deadline_at: null }],
+  ['running with closed_at', { ...runningRoom, closed_at: 200 }],
+  ['running without count', { ...runningRoom, question_count: null }],
+  ['running by_type without count', { ...runningByType, question_count: null }],
+  ['running without sections', { ...runningRoom, sections: [] }],
+  ['running without current section', { ...runningRoom, current_section_position: null }],
+  ['running with nonexistent section', { ...runningRoom, current_section_position: 2 }],
+  ['started before creation', { ...runningRoom, created_at: 101 }],
+  ['deadline differs from duration', { ...runningRoom, deadline_at: 999 }],
+  ['deadline addition overflows', { ...runningRoom, config: { ...runningRoom.config, duration_seconds: Number.MAX_SAFE_INTEGER } }],
+  ['finished without started_at', { ...finishedRoom, started_at: null }],
+  ['finished without deadline_at', { ...finishedRoom, deadline_at: null }],
+  ['finished without closed_at', { ...finishedRoom, closed_at: null }],
+  ['finished with current section', { ...finishedRoom, current_section_position: 1 }],
+  ['closed before start', { ...finishedRoom, closed_at: 99 }],
+  ['finished without submission', { ...finishedRoom, attempt: runningRoom.attempt, result: null }],
+  ['submitted_at without reason', { ...submittedRoom, attempt: { ...submittedRoom.attempt, submit_reason: null } }],
+  ['reason without submitted_at', { ...runningRoom, attempt: { ...runningRoom.attempt, submit_reason: 'manual' } }],
+  ['submitted without result', { ...submittedRoom, result: null }],
+  ['result without submission', { ...runningRoom, result: earlyResult }],
+  ['answer count exceeds total', { ...runningRoom, attempt: { ...runningRoom.attempt, answer_count: 2 } }],
+  ['practice submitted while running', { ...submittedRoom, mode: 'practice', result: finishedPractice.result }],
+  ['room has practice result', { ...submittedRoom, result: finishedPractice.result }],
+  ['submission before start', { ...submittedRoom, attempt: { ...submittedRoom.attempt, submitted_at: 99 },
+    result: { ...earlyResult, submitted_at: 99 } }]
+]
+for (const [field, value] of Object.entries({ exam_id: 2, mode: 'practice', room_code: null, started_at: 99,
+  submitted_at: 201, submit_reason: 'timeout', question_count: 2 })) {
+  inconsistentExams.push([`result mismatch: ${field}`, { ...submittedRoom, result: { ...earlyResult, [field]: value } }])
+}
+for (const [label, value] of inconsistentExams) {
+  assert.throws(() => parse(response('GET_EXAM', { exam: value })), ProtocolError, label)
+}
+for (const [action, value] of [['START_ROOM', runningRoom], ['START_PRACTICE', exam]]) {
+  const message = response(action, { exam: value })
+  assert.deepEqual(parse(message), message)
+  invalid(() => parse(response(action, { exam: { ...value, started_at: null } })))
+}
 
 for (const action of ['PING', 'LOGOUT', 'BANK_UPLOAD_ABORT']) {
   const extended = response(action, { future: { enabled: true }, server_time: 1.5 })

@@ -1,4 +1,5 @@
 import type { Action, EventName } from '../../shared/protocol'
+import type { ExamState } from '../../shared/models'
 
 type Check = (value: unknown) => boolean
 type RecordValue = Record<string, unknown>
@@ -89,9 +90,39 @@ const roomResult = all(result, shape({ mode: literal('room'), room_code: text(),
 const section = shape({ position: positive, section_code: literal('custom', 'knowledge_reading', 'vocabulary', 'grammar_reading', 'listening'),
   duration_seconds: positive, start_offset_seconds: nonnegative })
 const attempt = shape({ joined_at: nonnegative, submitted_at: nullable(nonnegative), submit_reason: nullable(reason), answer_count: nonnegative, answers_revision: nonnegative })
-const exam = shape({ exam_id: positive, mode, status, config: config(false), question_count: nullable(positive), created_at: nonnegative,
+const exam = all(shape({ exam_id: positive, mode, status, config: config(false), question_count: nullable(positive), created_at: nonnegative,
   started_at: nullable(nonnegative), deadline_at: nullable(nonnegative), closed_at: nullable(nonnegative), sections: array(section),
-  current_section_position: nullable(positive), attempt, result: nullable(result) })
+  current_section_position: nullable(positive), attempt, result: nullable(result) }), v => {
+  const p = v as ExamState
+  const submitted = p.attempt.submitted_at !== null
+  if (submitted !== (p.attempt.submit_reason !== null) || submitted !== (p.result !== null)) return false
+  if (p.config.selection_mode === 'total') {
+    const quotas = p.config.difficulty_quotas
+    const total = (['1', '2', '3', '4', '5'] as const).reduce((sum, key) => sum + quotas[key], 0)
+    if (p.question_count !== total) return false
+  } else if ((p.status === 'waiting') !== (p.question_count === null)) return false
+  if (p.question_count !== null && p.attempt.answer_count > p.question_count) return false
+
+  if (p.status === 'waiting') {
+    return p.started_at === null && p.deadline_at === null && p.closed_at === null
+      && p.current_section_position === null && p.sections.length === 0 && !submitted && p.attempt.answer_count === 0
+  }
+  if (p.started_at === null || p.deadline_at === null || p.started_at < p.created_at || p.sections.length === 0) return false
+  const deadline = p.started_at + p.config.duration_seconds
+  if (!Number.isSafeInteger(deadline) || p.deadline_at !== deadline) return false
+  if (p.status === 'running') {
+    if (p.closed_at !== null || !p.sections.some(item => item.position === p.current_section_position)) return false
+    if (p.mode === 'practice' && submitted) return false
+  } else if (p.closed_at === null || p.closed_at < p.started_at || p.current_section_position !== null || !submitted) return false
+
+  if (p.result !== null) {
+    return p.result.exam_id === p.exam_id && p.result.mode === p.mode
+      && p.result.started_at === p.started_at && p.result.question_count === p.question_count
+      && p.result.submitted_at === p.attempt.submitted_at && p.result.submit_reason === p.attempt.submit_reason
+      && p.result.submitted_at >= p.started_at
+  }
+  return true
+})
 const room = shape({ exam_id: positive, room_code: text(), owner_id: positive, owner_name: string, status,
   member_count: positive, question_count: nullable(positive), duration_seconds: positive, deadline_at: nullable(nonnegative),
   exam_format: literal('custom', 'jlpt'), jlpt_level: nullable(level), selection_mode: literal('total', 'by_type') })
