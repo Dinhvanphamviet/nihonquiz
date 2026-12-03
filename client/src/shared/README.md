@@ -48,3 +48,5 @@ Từ thư mục `client/`, chạy `npm run typecheck` và `npm run test:contract
 `encodeFrame` kiểm tra envelope/payload trên object đầu vào trước `JSON.stringify`, rồi kiểm tra lại byte JSON sau serialize. Nhờ đó `NaN`/`Infinity` ở trường đã biết không bị đổi thành `null` hợp lệ, và trường tùy chọn có mặt nhưng sai kiểu không bị bỏ qua; `null` vẫn hợp lệ ở trường nullable.
 
 Validator `ExamState` kiểm tra quan hệ trạng thái với thời điểm, phần thi, số câu/đáp án và kết quả theo mục 5 của protocol. Phòng `running` vẫn có thể chứa bài cá nhân đã nộp cùng `result` và phần hiện tại; luyện tập đã nộp thì đề phải `finished`. Parser không có danh tính phiên để đối chiếu `result.user_id`; phần này do service phía server bảo đảm, không lấy từ request client.
+
+Response `START_ROOM` bổ sung ràng buộc `mode: room`, `status: running`; `START_PRACTICE` bổ sung `mode: practice`, `status: running`. `GET_EXAM` dùng validator chung để nhận trạng thái hiện tại, gồm phòng chờ, bài đang chạy và bài đã kết thúc.

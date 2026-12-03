@@ -850,6 +850,8 @@ Response thành công giữ nguyên hạn dùng ban đầu, không phát hành t
 | `CLOSE_ROOM` | `{exam_id}` | `{exam_id, closed_at}` | Chủ phòng, đã bắt đầu; gọi lặp trả thời điểm đóng cũ |
 | `GET_ROOM_RESULTS` | `{exam_id, limit?, offset?}` | `{exam_id, question_count, items: [Result kèm display_name], limit, offset, has_more}` | Thành viên, phòng đã kết thúc |
 
+Response thành công của `START_ROOM` trả `exam.mode = room`, `exam.status = running`. Điều kiện phòng đang chờ áp dụng trước khi bắt đầu; không trả phòng `waiting` hoặc bài `practice` trong response thành công.
+
 Một mục `LIST_QUESTION_TYPES` có `question_type`, `category`, `selection_unit`, `available_count`, `level_1_count` đến `level_5_count`, `unrated_count`. Chỉ đếm nhóm sẵn sàng, hoạt động, đúng cấp/chủ đề và đơn vị chọn như `exam_available_types`. Thông tin này để tham khảo; tạo/bắt đầu vẫn kiểm tra kho lại.
 
 Mã phòng mới gồm 6 ký tự từ `ABCDEFGHJKLMNPQRSTUVWXYZ23456789`; server sinh ngẫu nhiên, thử lại nếu trùng. Client trim/chuyển chữ hoa, server kiểm tra lại. Vẫn chấp nhận mã demo có trong DB như `JP-102`; chuẩn 6 ký tự áp dụng cho mã sinh mới. Mã phòng không thay kiểm tra phiên/quyền.
@@ -870,6 +872,8 @@ V1 chưa có lệnh đổi cấu hình hoặc hủy phòng đang chờ. Chủ ph
 | `CLEAR_ANSWER` | `{exam_id, position}` | `{exam_id, position, selected_option_position: null, answers_revision}` | Như sửa đáp án; chưa có lựa chọn vẫn thành công |
 | `SUBMIT_EXAM` | `{exam_id}` | `{result: Result}` | Chính người làm; đề đã bắt đầu |
 | `GET_HISTORY` | `{mode?, limit?, offset?}` | Trang `items: [Result]` | Chỉ bài đã nộp của người dùng; `mode`: `room` hoặc `practice` |
+
+Response thành công của `START_PRACTICE` trả `exam.mode = practice`, `exam.status = running`. Hai lệnh bắt đầu phải kiểm tra thêm mode/status theo action bên cạnh validator `ExamState` chung; `GET_EXAM` tiếp tục trả trạng thái hiện tại của bài theo mục 5.
 
 `GET_EXAM_ANSWERS` phân trang bằng vị trí câu, không dùng offset trên tập đáp án có thể thêm/xóa. `after_position` là số nguyên không âm, mặc định 0; `limit` là số nguyên trong `1..100`, mặc định 100. `answers_revision` bắt buộc, là số nguyên không âm lấy từ `GET_EXAM`. `items` gồm `{position, selected_option_position}`, chỉ các câu có lựa chọn đã lưu, mỗi vị trí xuất hiện một lần, xếp `position ASC` và lớn hơn cursor. Không có lựa chọn ở một vị trí không đồng nghĩa phải trả một phần tử `null`.
 

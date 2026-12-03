@@ -114,6 +114,7 @@ const section = { position: 1, section_code: 'custom', duration_seconds: 900, st
 const exam = { exam_id: 1, mode: 'practice', status: 'running', config: cfg, question_count: 1, created_at: 100,
   started_at: 100, deadline_at: 1000, closed_at: null, sections: [section], current_section_position: 1,
   attempt: { joined_at: 100, submitted_at: null, submit_reason: null, answer_count: 0, answers_revision: 0 }, result: null }
+const runningRoom = { ...exam, mode: 'room' }
 const asset = { id: 'asset-v1', kind: 'image', media_type: 'image/png', sha256: 'a'.repeat(64), byte_size: 1 }
 const chunk = { asset_id: asset.id, offset: 0, byte_size: 1, data_base64: 'YQ==', eof: true }
 const bankGroup = cases.BANK_CREATE_GROUP.group
@@ -129,7 +130,7 @@ const responses = {
     level_1_count: 1, level_2_count: 0, level_3_count: 0, level_4_count: 0, level_5_count: 0, unrated_count: 0 }),
   CREATE_ROOM: { room, config: cfg }, LIST_ROOMS: page(room), JOIN_ROOM: { room }, GET_ROOM: { room, config: cfg },
   LIST_ROOM_MEMBERS: page({ user_id: 1, display_name: 'Việt', is_owner: true, joined_at: 100, submitted_at: null }),
-  LEAVE_ROOM: { exam_id: 1 }, START_ROOM: { exam }, CLOSE_ROOM: { exam_id: 1, closed_at: 200 },
+  LEAVE_ROOM: { exam_id: 1 }, START_ROOM: { exam: runningRoom }, CLOSE_ROOM: { exam_id: 1, closed_at: 200 },
   GET_ROOM_RESULTS: { ...page({ ...result, display_name: 'Việt' }), exam_id: 1, question_count: 2 }, START_PRACTICE: { exam },
   LIST_MY_EXAMS: page({ exam_id: 1, mode: 'practice', room_code: null, status: 'running', started_at: 100, deadline_at: 1000, submitted_at: null }),
   GET_EXAM: { exam }, GET_EXAM_ANSWERS: { exam_id: 1, answers_revision: 0, answer_count: 1, items: [{ position: 1, selected_option_position: 1 }], next_after_position: null },
@@ -171,7 +172,6 @@ invalid(() => parse(response('GET_EXAM', { exam: { ...exam, attempt: { ...exam.a
 invalid(() => parse(response('GET_ASSET', { ...responses.GET_ASSET, data_base64: 'YR==' })))
 invalid(() => parse({ ...failure, error: { code: 'ANSWERS_CHANGED', message: 'Changed', details: {} } }))
 
-const runningRoom = { ...exam, mode: 'room' }
 const waitingRoom = { ...runningRoom, status: 'waiting', started_at: null, deadline_at: null, closed_at: null,
   sections: [], current_section_position: null }
 const earlyResult = { ...result, question_count: runningRoom.question_count }
@@ -251,6 +251,16 @@ for (const [action, value] of [['START_ROOM', runningRoom], ['START_PRACTICE', e
   const message = response(action, { exam: value })
   assert.deepEqual(parse(message), message)
   invalid(() => parse(response(action, { exam: { ...value, started_at: null } })))
+  for (const candidate of [waitingRoom, runningRoom, finishedRoom, exam, finishedPractice, { ...waitingRoom, mode: 'practice' }]) {
+    const candidateMessage = response(action, { exam: candidate })
+    if (candidate.mode === value.mode && candidate.status === 'running') {
+      assert.deepEqual(parse(candidateMessage), candidateMessage)
+    } else {
+      assert.throws(() => parse(candidateMessage), ProtocolError, `${action} rejects ${candidate.mode}/${candidate.status}`)
+    }
+  }
+  const extended = response(action, { exam: { ...value, future: { enabled: true } }, future: 1.5 })
+  assert.deepEqual(parse(extended), extended)
 }
 
 for (const action of ['PING', 'LOGOUT', 'BANK_UPLOAD_ABORT']) {
