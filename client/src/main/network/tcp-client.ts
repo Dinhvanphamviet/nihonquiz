@@ -1,0 +1,252 @@
+import { isIP } from 'node:net'
+import { performance } from 'node:perf_hooks'
+import { checkServerIdentity, connect } from 'node:tls'
+import type { TLSSocket } from 'node:tls'
+import type { ConnectionConfig } from '../config'
+import type { Action, EventName, RequestPayloads, ResponsePayloads } from '../../shared/protocol'
+import { HEARTBEAT_INTERVAL_MS, MAX_SEND_QUEUE_BYTES, REQUEST_TIMEOUT_MS } from '../../shared/protocol'
+import { FrameDecoder, parseServerMessage, ProtocolError } from './codec'
+import { ProtocolEvents } from './events'
+import type { EventListener } from './events'
+import { RequestBroker, RequestError } from './request'
+import type { RequestMetadata } from './request'
+
+interface Transport {
+  generation: number
+  socket: TLSSocket
+  decoder: FrameDecoder
+  broker: RequestBroker
+  secure: boolean
+  ready: boolean
+  blocked: boolean
+  queue: { frame: Buffer; requestId: string }[]
+  queuedBytes: number
+  lastSent: number
+  heartbeatEnabled: boolean
+  heartbeatPending: boolean
+  heartbeatTimer?: ReturnType<typeof setTimeout>
+  connectTimer?: ReturnType<typeof setTimeout>
+  frameTimer?: ReturnType<typeof setTimeout>
+  resolve: (hello: ResponsePayloads['HELLO']) => void
+  reject: (error: RequestError) => void
+}
+
+export class TcpClient {
+  private generation = 0
+  private transport: Transport | null = null
+  private readonly events = new ProtocolEvents()
+  private uncertain: Readonly<RequestMetadata>[] = []
+
+  constructor(private readonly hello: RequestPayloads['HELLO']) {}
+
+  get state(): 'disconnected' | 'connecting' | 'connected' {
+    return !this.transport ? 'disconnected' : this.transport.ready ? 'connected' : 'connecting'
+  }
+
+  connectTransport(config: ConnectionConfig): Promise<ResponsePayloads['HELLO']> {
+    if (this.transport) return Promise.reject(new RequestError('INVALID_STATE', 'Disconnect before connecting again'))
+    const generation = ++this.generation
+    return new Promise((resolve, reject) => {
+      let socket: TLSSocket
+      try {
+        socket = connect({ host: config.host, port: config.port, ca: config.ca, minVersion: 'TLSv1.2',
+          rejectUnauthorized: true, servername: isIP(config.serverName) ? undefined : config.serverName,
+          checkServerIdentity: (_hostname, certificate) => checkServerIdentity(config.serverName, certificate) })
+      } catch {
+        reject(new RequestError('TLS_ERROR', 'Cannot establish a verified TLS connection'))
+        return
+      }
+      const connection: Transport = {
+        generation, socket, decoder: new FrameDecoder(),
+        broker: new RequestBroker(generation, (frame, requestId) => this.queueFrame(connection, frame, requestId)),
+        secure: false, ready: false, blocked: false, queue: [], queuedBytes: 0, lastSent: performance.now(),
+        heartbeatEnabled: false, heartbeatPending: false, resolve, reject,
+      }
+      this.transport = connection
+      connection.connectTimer = setTimeout(() => {
+        if (this.isCurrent(connection)) this.handleTransportFailure(new RequestError('CONNECT_TIMEOUT', 'TLS connection timed out'))
+      }, REQUEST_TIMEOUT_MS)
+      socket.once('secureConnect', () => {
+        if (!this.isCurrent(connection)) return
+        if (!socket.authorized) {
+          this.handleTransportFailure(new RequestError('TLS_ERROR', 'Server certificate verification failed'))
+          return
+        }
+        clearTimeout(connection.connectTimer)
+        connection.connectTimer = undefined
+        connection.secure = true
+        socket.setNoDelay(true)
+        this.performHello(connection)
+      })
+      socket.on('data', bytes => this.receive(connection, bytes))
+      socket.on('drain', () => {
+        if (!this.isCurrent(connection)) return
+        connection.blocked = false
+        this.flush(connection)
+      })
+      socket.on('error', () => {
+        if (this.isCurrent(connection)) this.handleTransportFailure(new RequestError(
+          connection.secure ? 'CONNECTION_ERROR' : 'TLS_ERROR', 'Secure connection failed'))
+      })
+      socket.once('end', () => {
+        if (!this.isCurrent(connection)) return
+        try { connection.decoder.finish() } catch {
+          this.handleTransportFailure(new RequestError('PROTOCOL_ERROR', 'Connection ended during a frame'))
+          return
+        }
+        this.handleTransportFailure(new RequestError('CONNECTION_CLOSED', 'Server closed the connection'))
+      })
+      socket.once('close', () => {
+        if (this.isCurrent(connection)) this.handleTransportFailure(new RequestError('CONNECTION_CLOSED', 'Connection closed'))
+      })
+    })
+  }
+
+  sendRequest<A extends Action>(action: A, payload: RequestPayloads[A]): Promise<ResponsePayloads[A]> {
+    const connection = this.transport
+    if (!connection?.ready || action === 'HELLO') {
+      return Promise.reject(new RequestError('INVALID_STATE', 'A completed HELLO is required'))
+    }
+    return connection.broker.sendRequest(action, payload)
+  }
+
+  subscribeEvent<E extends EventName>(name: E, listener: EventListener<E>): () => void {
+    return this.events.subscribeEvent(name, listener)
+  }
+
+  getUncertainRequests(): Readonly<RequestMetadata>[] {
+    return [...this.uncertain.map(item => ({ ...item })), ...(this.transport?.broker.getUncertainRequests() ?? [])]
+  }
+
+  startHeartbeat(): void {
+    const connection = this.transport
+    if (!connection?.ready) return
+    connection.heartbeatEnabled = true
+    this.armHeartbeat(connection)
+  }
+
+  stopHeartbeat(): void {
+    const connection = this.transport
+    if (!connection) return
+    connection.heartbeatEnabled = false
+    clearTimeout(connection.heartbeatTimer)
+    connection.heartbeatTimer = undefined
+  }
+
+  disconnectTransport(reason: 'user' | 'shutdown' = 'user'): void {
+    this.handleTransportFailure(new RequestError('CONNECTION_CLOSED', reason === 'shutdown' ? 'Application is shutting down' : 'Client disconnected'))
+  }
+
+  handleTransportFailure(error: unknown): void {
+    const connection = this.transport
+    if (!connection) return
+    const failure = error instanceof RequestError ? error : new RequestError(
+      error instanceof ProtocolError ? 'PROTOCOL_ERROR' : 'CONNECTION_ERROR', 'Secure connection failed')
+    this.stopHeartbeat()
+    this.transport = null
+    ++this.generation
+    clearTimeout(connection.connectTimer)
+    clearTimeout(connection.frameTimer)
+    this.uncertain.push(...connection.broker.close(failure))
+    connection.decoder.reset()
+    connection.queue = []
+    connection.queuedBytes = 0
+    connection.reject(failure)
+    connection.socket.destroy()
+  }
+
+  dispose(): void { this.disconnectTransport('shutdown'); this.events.clear(); this.uncertain = [] }
+
+  private isCurrent(connection: Transport): boolean {
+    return this.transport === connection && this.generation === connection.generation
+  }
+
+  private performHello(connection: Transport): void {
+    void connection.broker.sendRequest('HELLO', this.hello).then(hello => {
+      if (!this.isCurrent(connection)) return
+      this.startHeartbeat()
+      connection.resolve(hello)
+    }, error => {
+      if (this.isCurrent(connection)) this.handleTransportFailure(error)
+    })
+  }
+
+  private receive(connection: Transport, bytes: Buffer): void {
+    if (!this.isCurrent(connection)) return
+    try {
+      if (!connection.secure) throw new ProtocolError('Application data received before verified TLS')
+      const frames = connection.decoder.feed(bytes)
+      if (frames.length > 0 || !connection.decoder.hasPending) {
+        clearTimeout(connection.frameTimer)
+        connection.frameTimer = undefined
+      }
+      if (connection.decoder.hasPending && !connection.frameTimer) {
+        connection.frameTimer = setTimeout(() => {
+          if (this.isCurrent(connection)) this.handleTransportFailure(new RequestError('FRAME_TIMEOUT', 'Incomplete frame timed out'))
+        }, REQUEST_TIMEOUT_MS)
+      }
+      for (const frame of frames) {
+        if (!this.isCurrent(connection)) return
+        const message = parseServerMessage(frame)
+        if (!message) continue
+        if (message.type === 'response') {
+          const outcome = connection.broker.handleResponse(message)
+          if (message.action === 'HELLO' && message.ok && outcome === 'settled') connection.ready = true
+        } else {
+          if (!connection.ready) throw new ProtocolError('Event received before HELLO')
+          this.events.handleEvent(message)
+        }
+      }
+    } catch (error) {
+      this.handleTransportFailure(error)
+    }
+  }
+
+  private queueFrame(connection: Transport, frame: Buffer, requestId: string): void {
+    if (!this.isCurrent(connection) || !connection.secure) throw new RequestError('CONNECTION_CLOSED', 'TLS connection is not ready')
+    connection.queue = connection.queue.filter(item => connection.broker.isPending(item.requestId))
+    connection.queuedBytes = connection.queue.reduce((total, item) => total + item.frame.length, 0)
+    if (connection.queuedBytes + connection.socket.writableLength + frame.length > MAX_SEND_QUEUE_BYTES) {
+      this.handleTransportFailure(new RequestError('QUEUE_OVERFLOW', 'Connection send queue is full'))
+      throw new RequestError('QUEUE_OVERFLOW', 'Connection send queue is full')
+    }
+    connection.queue.push({ frame, requestId })
+    connection.queuedBytes += frame.length
+    this.flush(connection)
+  }
+
+  private flush(connection: Transport): void {
+    while (this.isCurrent(connection) && !connection.blocked && connection.queue.length > 0) {
+      const item = connection.queue.shift()!
+      connection.queuedBytes -= item.frame.length
+      if (!connection.broker.markSent(item.requestId)) continue
+      try {
+        const writable = connection.socket.write(item.frame, error => {
+          if (error && this.isCurrent(connection)) this.handleTransportFailure(new RequestError('CONNECTION_ERROR', 'Cannot write to TLS socket'))
+        })
+        connection.lastSent = performance.now()
+        if (!writable) connection.blocked = true
+        if (connection.ready && connection.heartbeatEnabled && !connection.heartbeatPending) this.armHeartbeat(connection)
+      } catch (error) {
+        this.handleTransportFailure(error)
+      }
+    }
+  }
+
+  private armHeartbeat(connection: Transport): void {
+    clearTimeout(connection.heartbeatTimer)
+    connection.heartbeatTimer = undefined
+    if (!connection.heartbeatEnabled || connection.heartbeatPending || !this.isCurrent(connection)) return
+    connection.heartbeatTimer = setTimeout(() => {
+      if (!this.isCurrent(connection) || !connection.heartbeatEnabled) return
+      connection.heartbeatPending = true
+      void this.sendRequest('PING', {}).then(() => {
+        if (!this.isCurrent(connection)) return
+        connection.heartbeatPending = false
+        this.armHeartbeat(connection)
+      }, error => {
+        if (this.isCurrent(connection)) this.handleTransportFailure(error)
+      })
+    }, Math.max(0, HEARTBEAT_INTERVAL_MS - (performance.now() - connection.lastSent)))
+  }
+}

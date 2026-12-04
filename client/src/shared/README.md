@@ -16,6 +16,8 @@ Thư mục này chứa kiểu dữ liệu, hằng số và helper dùng chung ch
 
 `DesktopAPI` mô tả API đã được nối vào Preload. `PlannedDesktopAPI` và `PlannedBankDesktopAPI` là hợp đồng cho các task tiếp theo; chỉ đưa phương thức vào DesktopAPI khi Main/Preload đã nối đầy đủ. BANK_* thuộc cùng Action/RequestPayloads/ResponsePayloads/RequestMessage/ResponseMessage với các lệnh khác, tổng 44 action; helper nhận diện tên phía C đã có đủ 44 lệnh. T03 có codec/parser và kiểm tra dữ liệu trên dây trong `main/network/codec.ts`/`wireValidation.ts`; handler, router, transport và IPC runtime tiếp tục theo task, chưa có API quản trị chạy thật.
 
+T05 đã nối TLS transport, request broker và event listener trong Main, dùng trực tiếp kiểu wire và hằng số của shared. Cấu hình `.env` được đọc riêng trong Main; shared/Renderer không đọc file hoặc nhận các biến cấu hình này. Lỗi mạng/timeout cục bộ không phải mã lỗi mới trên dây. Preload vẫn chỉ cung cấp API đã có; các lời gọi và event Renderer được nối ở T06 trở đi. Hướng dẫn cấu hình/test ở [development.md](../../../docs/development.md#6-client-network-t05).
+
 Upload mặc định 100 MiB/file (104857600 byte), 48 KiB/chunk; server chờ tối đa 120 giây giữa các chunk và nhận tối đa 2 upload đồng thời. `DEFAULT_BANK_MAX_FILE_BYTES` trong protocol.ts dùng để kiểm tra trước khi client đọc file; server vẫn kiểm tra giới hạn thực tế. Main điều phối upload/preview, Renderer không gọi các lệnh chunk trực tiếp qua IPC.
 
 ## Khi thêm một chức năng
