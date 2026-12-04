@@ -75,7 +75,7 @@ make -C server run
 
 `make -C server clean` xóa thư mục `build/`. Khi thêm module C, bổ sung đường dẫn vào `SOURCES` trong `Makefile`. Make theo dõi các file header tự động.
 
-## Cấu hình server T02
+## Cấu hình server
 
 Chạy `./server/build/nihonquiz-server --help` từ gốc repo để xem các tham số. Có thể truyền đường dẫn DB ở vị trí đầu tiên thay cho `--db`. Đường dẫn tương đối được tính từ thư mục làm việc. `make -C server run` chạy từ `server/`.
 
@@ -86,7 +86,7 @@ Chạy `./server/build/nihonquiz-server --help` từ gốc repo để xem các t
 | `--db PATH` | `data/nihonquiz.sqlite` |
 | `--log PATH` | Ghi vào stderr. File chỉ định được mở ở chế độ ghi nối tiếp. |
 | `--media-root PATH` | `sql` |
-| `--tls-cert PATH --tls-key PATH` | Bỏ cả hai hoặc truyền đủ cặp. T04 sẽ nạp chứng chỉ và khóa. |
+| `--tls-cert PATH --tls-key PATH` | Bỏ cả hai để kiểm tra DB rồi thoát. Truyền đủ cặp để mở cổng TLS. |
 | `--max-clients COUNT` | `50`, chấp nhận 1–50 |
 
 Ví dụ cấu hình và kiểm tra khởi động từ gốc repo sau khi build.
@@ -96,6 +96,25 @@ Ví dụ cấu hình và kiểm tra khởi động từ gốc repo sau khi build
   --port 8443 --media-root server/sql --log server/data/server.log
 ```
 
-T02 ghi `server_ready` rồi `server_stopped` khi khởi động và đóng tài nguyên thành công. Lỗi mở DB ghi `database_open_failed`. Mỗi bản ghi là một dòng JSON, dùng Unix timestamp UTC theo giây và chứa mức log, nhóm sự kiện, thông báo, cùng request ID, action và các ID liên quan nếu có. Kết quả request ghi mã `OK` hoặc mã lỗi ổn định. Module gọi logger chỉ truyền metadata đã xác thực và thông báo do server định nghĩa. Socket, TLS và các module nghiệp vụ sẽ phát log qua API này khi được tích hợp.
+Server ghi `server_ready` khi khởi động, `server_listening` khi bắt đầu nhận kết nối TLS và `server_stopped` khi đóng tài nguyên. Lỗi mở DB ghi `database_open_failed`. Mỗi bản ghi là một dòng JSON, dùng Unix timestamp UTC theo giây và chứa mức log, nhóm sự kiện, thông báo, cùng request ID, action và các ID liên quan nếu có. Kết quả request ghi mã `OK` hoặc mã lỗi ổn định. Module gọi logger chỉ truyền metadata đã xác thực và thông báo do server định nghĩa. T04 ghi kết quả HELLO/PING và lý do đóng kết nối. Các module nghiệp vụ sẽ dùng cùng logger khi được tích hợp.
+
+## Chạy T04 qua TLS trên máy phát triển
+
+Chạy từ gốc repo trong Ubuntu/WSL. Dùng DB v6 đã tạo hoặc đã nâng cấp và cặp chứng chỉ/khóa TLS. Ví dụ dưới đây tạo chứng chỉ tự ký riêng cho loopback trong thư mục tạm. Chỉ những client được cấu hình tin chứng chỉ này và kết nối tới tên `localhost` mới xác minh được server.
+
+```sh
+tls_dir=$(mktemp -d)
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
+  -subj /CN=localhost -addext 'subjectAltName=DNS:localhost' \
+  -keyout "$tls_dir/server-key.pem" -out "$tls_dir/server-cert.pem"
+
+./server/build/nihonquiz-server --host 127.0.0.1 --port 8443 \
+  --db server/data/nihonquiz.sqlite \
+  --tls-cert "$tls_dir/server-cert.pem" --tls-key "$tls_dir/server-key.pem"
+```
+
+Dừng server bằng Ctrl+C. Để thử đầy đủ mà không phải chuẩn bị DB/chứng chỉ thủ công, chạy `make -C server test-network`. Bộ test khởi động server bằng DB tạm và xác minh TLS rồi gửi HELLO/PING theo đúng định dạng frame. Các client thử nghiệm chỉ kết nối qua loopback.
+
+T04 nhận nhiều kết nối đồng thời, giữ riêng decoder và hàng đợi gửi của mỗi client. Một frame dở có tối đa 15 giây kể từ byte đầu tiên. Kết nối không có frame hoàn chỉnh trong 60 giây sẽ bị đóng. Hàng đợi cho mỗi client giữ tối đa 4 MiB dữ liệu chưa gửi. HELLO mở phiên giao thức trên socket, chưa đăng nhập tài khoản. Đăng nhập, phục hồi phiên và lọc người nhận event nghiệp vụ sẽ nối vào các task tiếp theo.
 
 Server khởi tạo kết nối qua `database_open()` trong `src/database/database.c`. API này mở database ở chế độ đọc/ghi và bật khóa ngoại trên kết nối. [Cài đặt database và chạy dữ liệu mẫu](sql/README.md)
