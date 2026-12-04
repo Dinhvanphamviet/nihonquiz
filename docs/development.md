@@ -36,7 +36,7 @@ make -C server run
 
 DB nằm tại `server/data/nihonquiz.sqlite`. Script tạo DB từ chối ghi đè file cũ. Nếu đang có DB v5, nâng cấp theo [SQL README](../server/sql/README.md).
 
-Server khởi tạo cấu hình, logger và kết nối DB v6. Khi kiểm tra khởi động thành công, chương trình hiện `NihonQuiz database ready` rồi thoát. [Cấu hình server và cách đọc log](../server/README.md#cấu-hình-server-t02)
+Server khởi tạo cấu hình, logger và kết nối DB v6. Khi kiểm tra khởi động thành công, chương trình hiện `NihonQuiz database ready` rồi thoát. [Cấu hình server và cách đọc log](../server/README.md#cấu-hình-server)
 
 Muốn dùng file DB khác, truyền đường dẫn trực tiếp từ gốc repo:
 
@@ -49,6 +49,16 @@ Kiểm tra DB khi cần:
 ```bash
 python3 -B -m unittest discover -s server/sql -v
 ```
+
+### Kiểm tra mạng TLS T04
+
+Cần lệnh `openssl` và Python 3 trong WSL. Chạy từ thư mục gốc repo.
+
+```sh
+make -C server test-network
+```
+
+Bộ test tự tạo DB/chứng chỉ tạm, kiểm HELLO/PING, các lỗi protocol, xác minh chứng chỉ, frame bị chia/ghép, client rớt giữa frame, timeout và dừng server. Để chạy server qua TLS thủ công, xem [README server](../server/README.md#chạy-t04-qua-tls-trên-máy-phát-triển).
 
 ## 3. Chạy client trên Windows
 

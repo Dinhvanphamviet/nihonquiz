@@ -1,0 +1,256 @@
+#include "net_internal.h"
+
+#include "clock.h"
+#include "router.h"
+
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+NetConnection *connection_find(NetServer *server, ConnectionKey key)
+{
+    for (size_t i = 0; i < server->capacity; ++i) {
+        NetConnection *connection = server->clients[i];
+        if (connection != NULL && connection->request.connection.id == key.id &&
+            connection->request.connection.generation == key.generation) return connection;
+    }
+    return NULL;
+}
+
+void connection_destroy(NetConnection *connection)
+{
+    if (connection == NULL) return;
+    while (connection->head != NULL) {
+        OutboundFrame *frame = connection->head;
+        connection->head = frame->next;
+        free(frame);
+    }
+    frame_decoder_destroy(&connection->decoder);
+    SSL_free(connection->ssl);
+    close(connection->fd);
+    free(connection);
+}
+
+void connection_close(NetServer *server, ConnectionKey key, DisconnectReason reason)
+{
+    static const char *const reasons[] = {
+        "connection_eof", "connection_io_error", "connection_protocol_error",
+        "connection_timeout", "connection_queue_full", "connection_session_ended",
+        "connection_shutdown"
+    };
+    NetConnection *connection = connection_find(server, key);
+    if (connection == NULL) return;
+
+    for (size_t i = 0; i < server->capacity; ++i) {
+        if (server->clients[i] == connection) {
+            server->clients[i] = NULL;
+            break;
+        }
+    }
+    if (connection->secure && (reason == DISCONNECT_EOF || reason == DISCONNECT_SHUTDOWN ||
+        (connection->close_after_write && connection->head == NULL))) {
+        /* Best effort: notify the peer without waiting for its close alert. */
+        SSL_shutdown(connection->ssl);
+    }
+    const char *message = reasons[reason];
+    LogContext log = { .connection = key };
+    logger_write(server->services->logger, LOG_INFO, LOG_CONNECTION, &log,
+                 (StringView){ message, strlen(message) });
+    connection_destroy(connection);
+}
+
+AppErrorCode connection_queue_frame(NetServer *server, ConnectionKey key, const OwnedBytes *frame, AppError *error)
+{
+    NetConnection *connection = connection_find(server, key);
+    if (connection == NULL)
+        return net_error(error, APP_INVALID_STATE, "Connection is closed");
+    if (frame == NULL || frame->data == NULL || frame->length == 0)
+        return net_error(error, APP_INVALID_PAYLOAD, "Outgoing frame is empty");
+    if (frame->length > NET_QUEUE_LIMIT - connection->queued_bytes) {
+        connection->close_reason = DISCONNECT_QUEUE_FULL;
+        return net_error(error, APP_PAYLOAD_TOO_LARGE, "Connection output queue is full");
+    }
+    OutboundFrame *entry = malloc(sizeof *entry + frame->length);
+    if (entry == NULL) return net_error(error, APP_INTERNAL_ERROR, "Cannot allocate outgoing frame");
+    *entry = (OutboundFrame){ .length = frame->length };
+    memcpy(entry->bytes, frame->data, frame->length);
+    if (connection->tail != NULL) connection->tail->next = entry;
+    else connection->head = entry;
+    connection->tail = entry;
+    connection->queued_bytes += frame->length;
+    return net_error(error, APP_OK, NULL);
+}
+
+static bool remember_request(NetConnection *connection, const char *id)
+{
+    for (size_t i = 0; i < NET_RECENT_REQUESTS; ++i) {
+        if (strcmp(connection->recent_ids[i], id) == 0) return false;
+    }
+    memcpy(connection->recent_ids[connection->recent_next], id, strlen(id) + 1);
+    connection->recent_next = (connection->recent_next + 1) % NET_RECENT_REQUESTS;
+    return true;
+}
+
+static AppErrorCode respond(const unsigned char *bytes, size_t length, void *context)
+{
+    NetConnection *connection = context;
+    NetServer *server = connection->server;
+    if (connection->close_after_write) return APP_INVALID_STATE;
+
+    connection->last_request_ms = connection->received_ms;
+    connection->frame_started_ms = -1;
+    ProtocolRequest request = {0};
+    ProtocolResponse response = {0};
+    EventBatch events = {0};
+    OwnedBytes json = {0}, framed = {0};
+    bool close_after = false;
+    AppError rejection = {0};
+    AppErrorCode outcome = protocol_parse_request(bytes, length, &request, &close_after, &rejection);
+    AppErrorCode code = outcome;
+
+    if (request.request_id[0] == '\0' || !remember_request(connection, request.request_id)) {
+        code = APP_INVALID_ENVELOPE;
+        connection->close_reason = DISCONNECT_PROTOCOL;
+        goto done;
+    }
+
+    const int64_t now = clock_unix_seconds();
+    if (now < 0) {
+        code = APP_INTERNAL_ERROR;
+        goto done;
+    }
+    if (outcome == APP_UNKNOWN_ACTION || outcome == APP_INVALID_PAYLOAD) {
+        const AppErrorCode prior = router_rejection(&connection->request, &request);
+        if (prior != APP_OK) outcome = prior;
+        app_error_set(&rejection, outcome);
+    } else if (outcome == APP_OK) {
+        outcome = router_dispatch(server->services, &connection->request, &request, now,
+                                  &response, &events, &rejection);
+    }
+    if (outcome != APP_OK)
+        code = protocol_build_error(&request, &rejection, now, &response, NULL);
+    else code = APP_OK;
+    if (code == APP_OK) code = protocol_response_encode(&response, &json, NULL);
+    if (code == APP_PAYLOAD_TOO_LARGE) {
+        protocol_response_free(&response);
+        outcome = APP_PAYLOAD_TOO_LARGE;
+        app_error_set(&rejection, outcome);
+        code = protocol_build_error(&request, &rejection, now, &response, NULL);
+        if (code == APP_OK) code = protocol_response_encode(&response, &json, NULL);
+    }
+    if (code == APP_OK) code = frame_encode(json.data, json.length, &framed, NULL);
+    if (code == APP_OK) code = connection_queue_frame(server, connection->request.connection, &framed, NULL);
+
+    LogContext log = {
+        .timestamp = now,
+        .connection = connection->request.connection,
+        .request_id = { request.request_id, strlen(request.request_id) },
+        .action = { request.action_name, strlen(request.action_name) }
+    };
+    logger_request_result(server->services->logger, &log, code == APP_OK ? outcome : code);
+
+    if (code == APP_OK && request.action == ACTION_HELLO && outcome == APP_OK)
+        connection->request.hello_complete = true;
+    if (code == APP_OK && close_after) {
+        connection->close_after_write = true;
+        connection->close_reason = DISCONNECT_PROTOCOL;
+        connection->close_deadline_ms = connection->received_ms + NET_FRAME_TIMEOUT_MS;
+    }
+    if (code == APP_OK && events.count != 0) event_bus_publish(server, &events, now, NULL);
+
+done:
+    owned_bytes_free(&framed);
+    owned_bytes_free(&json);
+    event_batch_free(&events);
+    protocol_response_free(&response);
+    protocol_request_free(&request);
+    return code;
+}
+
+AppErrorCode connection_on_readable(NetServer *server, ConnectionKey key, AppError *error)
+{
+    NetConnection *connection = connection_find(server, key);
+    if (connection == NULL) return net_error(error, APP_INVALID_STATE, "Connection is closed");
+    if (connection->close_after_write) return APP_OK;
+
+    const IoResult result = tls_read(connection, connection->read_buffer, sizeof connection->read_buffer, error);
+    connection->read_wait = result.status;
+    if (result.status == IO_CLOSED || result.status == IO_ERROR) {
+        const bool pending = frame_decoder_has_pending(connection->decoder);
+        connection_close(server, key, pending ? DISCONNECT_PROTOCOL :
+                         (result.status == IO_CLOSED ? DISCONNECT_EOF : DISCONNECT_IO_ERROR));
+        return APP_OK;
+    }
+    if (result.status != IO_OK) return APP_OK;
+
+    connection->received_ms = clock_monotonic_ms();
+    if (connection->received_ms < 0) {
+        connection_close(server, key, DISCONNECT_IO_ERROR);
+        return net_error(error, APP_INTERNAL_ERROR, "Cannot read the monotonic clock");
+    }
+    const AppErrorCode code = frame_decoder_feed(connection->decoder, connection->read_buffer,
+                                                  result.count, respond, connection, error);
+    if (code != APP_OK && !connection->close_after_write) {
+        DisconnectReason reason = connection->close_reason;
+        if (reason == DISCONNECT_IO_ERROR && code != APP_INTERNAL_ERROR) reason = DISCONNECT_PROTOCOL;
+        connection_close(server, key, reason);
+        return APP_OK;
+    }
+    if (frame_decoder_has_pending(connection->decoder) && connection->frame_started_ms < 0)
+        connection->frame_started_ms = connection->received_ms;
+    return APP_OK;
+}
+
+AppErrorCode connection_on_writable(NetServer *server, ConnectionKey key, AppError *error)
+{
+    NetConnection *connection = connection_find(server, key);
+    if (connection == NULL) return net_error(error, APP_INVALID_STATE, "Connection is closed");
+    OutboundFrame *frame = connection->head;
+    if (frame == NULL) return APP_OK;
+
+    const IoResult result = tls_write(connection, frame->bytes + frame->sent, frame->length - frame->sent, error);
+    connection->write_wait = result.status;
+    if (result.status == IO_CLOSED || result.status == IO_ERROR) {
+        connection_close(server, key, result.status == IO_CLOSED ? DISCONNECT_EOF : DISCONNECT_IO_ERROR);
+        return APP_OK;
+    }
+    if (result.status != IO_OK) return APP_OK;
+
+    frame->sent += result.count;
+    connection->queued_bytes -= result.count;
+    if (frame->sent == frame->length) {
+        connection->head = frame->next;
+        free(frame);
+        if (connection->head == NULL) {
+            connection->tail = NULL;
+            if (connection->close_after_write) connection_close(server, key, connection->close_reason);
+        }
+    }
+    return APP_OK;
+}
+
+int64_t connection_deadline(const NetConnection *connection)
+{
+    if (connection->close_after_write) return connection->close_deadline_ms;
+    int64_t deadline = connection->last_request_ms + (connection->secure ? NET_IDLE_TIMEOUT_MS : NET_FRAME_TIMEOUT_MS);
+    if (connection->frame_started_ms >= 0 && connection->frame_started_ms + NET_FRAME_TIMEOUT_MS < deadline)
+        deadline = connection->frame_started_ms + NET_FRAME_TIMEOUT_MS;
+    return deadline;
+}
+
+void connection_check_timeouts(NetServer *server, int64_t monotonic_ms)
+{
+    for (size_t i = 0; i < server->capacity; ++i) {
+        NetConnection *connection = server->clients[i];
+        if (connection != NULL && connection_deadline(connection) <= monotonic_ms)
+            connection_close(server, connection->request.connection, DISCONNECT_TIMEOUT);
+    }
+}
+
+AppErrorCode connection_refresh_session(NetServer *server, ConnectionKey key, AppError *error)
+{
+    if (connection_find(server, key) == NULL)
+        return net_error(error, APP_INVALID_STATE, "Connection is closed");
+    /* T07 supplies validated session bindings. T04 never authorizes a session. */
+    return net_error(error, APP_AUTH_REQUIRED, "No authenticated session");
+}

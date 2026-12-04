@@ -10,6 +10,8 @@
 #define NIHONQUIZ_ROUTER_H
 #include "protocol.h"
 
+/* Apply handshake/action/auth precedence before payload errors are reported. */
+AppErrorCode router_rejection(const RequestContext *, const ProtocolRequest *);
 AppErrorCode router_dispatch(ServiceContext *, const RequestContext *, const ProtocolRequest *,
                               int64_t now, ProtocolResponse *out, EventBatch *events, AppError *);
 

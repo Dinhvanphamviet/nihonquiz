@@ -266,6 +266,14 @@ Quân viết các hàm ở T04; Việt cung cấp codec/serializer T03, quy ư�
 
 **Xong khi:** công cụ client gọi được HELLO/PING qua TLS, xử lý được gửi thiếu và client đóng giữa frame.
 
+### Bàn giao T04 — TCP/TLS và HELLO/PING
+
+- [x] Nối OpenSSL và listener TCP không chặn vào vòng đời ứng dụng. Chạy `select()` theo timer gần nhất, giới hạn kết nối và dọn socket/TLS khi dừng.
+- [x] Mỗi kết nối có decoder, timer và hàng đợi riêng. Xử lý frame bị chia, nhiều frame chung một lần đọc, EOF giữa frame, gửi tiếp từ offset cũ và giới hạn hàng đợi. Giữ danh sách 64 request ID gần nhất để phát hiện việc dùng lại ID trong cửa sổ này.
+- [x] Router xử lý HELLO/PING thật, bảo toàn thứ tự ưu tiên lỗi của protocol và gửi UNSUPPORTED_VERSION trước khi đóng. Kiểm thử thực qua TLS bằng `make -C server test-network`. Cả 8 ca đạt trên bản build thường và bản có ASan/UBSan. Bộ test C hiện có và 16 ca SQLite cũng đạt.
+- [ ] Nối kiểm tra/gỡ session thật ở T07. Event bus đã có đường encode/xếp frame nhưng chưa phát sự kiện nghiệp vụ khi chưa có kiểm tra phiên và membership.
+- [ ] Đo tải kết hợp nghiệp vụ chọn đề/băm mật khẩu ở T16 khi các module tương ứng có mặt.
+
 ## T05 — Client network và request broker
 
 **Phụ trách:** Việt. **File:** `main/config.ts`, `main/network/tcp-client.ts`, `request.ts`, `events.ts`.

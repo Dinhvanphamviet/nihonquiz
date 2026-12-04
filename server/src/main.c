@@ -30,8 +30,9 @@ int main(int argc, char **argv)
 
     AppErrorCode code = app_init(&config, &app, &error);
     if (code == APP_OK) code = app_run(app, &error);
-    if (code == APP_OK) printf("NihonQuiz database ready: %s\n", config.database_path.data);
-    else fprintf(stderr, "%s\n", error.message);
+    if (code != APP_OK) fprintf(stderr, "%s\n", error.message);
+    else if (config.certificate_path.data == NULL)
+        printf("NihonQuiz database ready: %s\n", config.database_path.data);
 
     app_shutdown(&app);
     config_free(&config);
