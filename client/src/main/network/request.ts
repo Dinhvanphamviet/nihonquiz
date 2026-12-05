@@ -5,6 +5,8 @@ import { PROTOCOL_VERSION, REQUEST_TIMEOUT_MS } from '../../shared/protocol'
 import type { Action, RequestMessage, RequestPayloads, ResponseMessage, ResponsePayloads } from '../../shared/protocol'
 import { encodeFrame, ProtocolError } from './codec'
 
+export const MAX_TRACKED_REQUESTS = 256
+
 export interface RequestMetadata { requestId: string; action: Action; generation: number }
 
 export class RequestError extends Error {
@@ -45,6 +47,10 @@ export class RequestBroker {
 
   sendRequest<A extends Action>(action: A, payload: RequestPayloads[A]): Promise<ResponsePayloads[A]> {
     if (!this.active) return Promise.reject(new RequestError('CONNECTION_CLOSED', 'Connection is closed'))
+    this.expirePendingRequests(this.now())
+    if (this.pending.size + this.uncertain.size >= MAX_TRACKED_REQUESTS) {
+      return Promise.reject(new RequestError('REQUEST_LIMIT', 'Wait for outstanding responses or open a new connection'))
+    }
     if (this.sequence === Number.MAX_SAFE_INTEGER) return Promise.reject(new RequestError('INVALID_STATE', 'Request IDs exhausted'))
     const requestId = `${this.prefix}_${(++this.sequence).toString(36)}`
     const metadata = { requestId, action, generation: this.generation }

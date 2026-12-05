@@ -75,13 +75,13 @@ function setup(t) {
   }
   const root = path.join(__dirname, '../src/main')
   const { TcpClient, MAX_UNCERTAIN_HISTORY } = load(path.join(root, 'network/tcp-client.ts'))
-  const { RequestBroker, RequestError } = load(path.join(root, 'network/request.ts'))
+  const { RequestBroker, RequestError, MAX_TRACKED_REQUESTS } = load(path.join(root, 'network/request.ts'))
   const { ProtocolError } = load(path.join(root, 'network/codec.ts'))
   const { loadConnectionConfig } = load(path.join(root, 'config.ts'))
   const client = new TcpClient({ client_name: 'Test', client_version: '1' })
   const config = { host: '127.0.0.1', port: 8443, ca: Buffer.from(tls.rootCertificates[0]), serverName: 'localhost' }
   t.after(() => { client.dispose(); assert.equal(time.count(), 0) })
-  return { client, config, sockets, options, time, RequestBroker, RequestError, ProtocolError, loadConnectionConfig, MAX_UNCERTAIN_HISTORY }
+  return { client, config, sockets, options, time, RequestBroker, RequestError, ProtocolError, loadConnectionConfig, MAX_UNCERTAIN_HISTORY, MAX_TRACKED_REQUESTS }
 }
 
 const hello = { protocol_version: 1, max_frame_bytes: 1048576, heartbeat_interval_seconds: 20, idle_timeout_seconds: 60 }
@@ -500,4 +500,70 @@ test('a listener replacing the connection stops decoding the old chunk without c
   assert.equal(env.client.state, 'connected')
   const socket = env.sockets.at(-1), ping = env.client.sendRequest('PING', {})
   reply(socket, request(socket)); assert.deepEqual(await ping, {})
+})
+
+test('active connection bounds pending plus late-response IDs and rejects excess requests before sending', async t => {
+  const env = setup(t), socket = await connect(env), before = socket.writes.length
+  assert.equal(env.MAX_TRACKED_REQUESTS, 256)
+  const requests = Array.from({ length: 260 }, () => env.client.sendRequest('GET_PROFILE', {}))
+  const settled = Promise.allSettled(requests)
+  assert.equal(socket.writes.length - before, env.MAX_TRACKED_REQUESTS)
+  await env.time.advance(15000)
+  const results = await settled
+  assert.equal(results.slice(0, 256).every(item => item.status === 'rejected'
+    && item.reason.code === 'REQUEST_TIMEOUT' && item.reason.outcomeUnknown), true)
+  assert.equal(results.slice(256).every(item => item.status === 'rejected'
+    && item.reason.code === 'REQUEST_LIMIT' && !item.reason.outcomeUnknown && item.reason.request === undefined), true)
+  const records = env.client.getUncertainRequests()
+  assert.equal(records.length, env.MAX_TRACKED_REQUESTS)
+  env.client.acknowledgeUncertainRequests(records)
+  assert.deepEqual(env.client.getUncertainRequests(), [])
+  assert.equal(env.client.transport.broker.uncertain.size, env.MAX_TRACKED_REQUESTS)
+  assert.equal(env.client.transport.broker.acknowledged.size, env.MAX_TRACKED_REQUESTS)
+  const count = socket.writes.length
+  await assert.rejects(env.client.sendRequest('PING', {}), { code: 'REQUEST_LIMIT', outcomeUnknown: false })
+  assert.equal(socket.writes.length, count); assert.equal(env.client.state, 'connected')
+  const late = request(socket, before)
+  reply(socket, late, { user })
+  assert.equal(env.client.state, 'connected')
+  const next = env.client.sendRequest('PING', {}), nextReq = request(socket)
+  assert.notEqual(late.request_id, nextReq.request_id)
+  assert.equal(env.client.transport.broker.pending.size + env.client.transport.broker.uncertain.size, env.MAX_TRACKED_REQUESTS)
+  reply(socket, nextReq); assert.deepEqual(await next, {})
+  for (let i = before + 1; i < before + env.MAX_TRACKED_REQUESTS; ++i) reply(socket, request(socket, i), { user })
+  assert.equal(env.client.transport.broker.uncertain.size, 0)
+  assert.equal(env.client.transport.broker.acknowledged.size, 0)
+})
+
+test('tracking capacity is reused over repeated acknowledged timeout batches on one connection', async t => {
+  const env = setup(t), socket = await connect(env)
+  assert.equal(env.MAX_TRACKED_REQUESTS, 256)
+  for (let batch = 0; batch < 3; ++batch) {
+    const before = socket.writes.length
+    const settled = Promise.allSettled(Array.from({ length: env.MAX_TRACKED_REQUESTS }, () => env.client.sendRequest('GET_PROFILE', {})))
+    await env.time.advance(15000)
+    assert.equal((await settled).every(item => item.status === 'rejected' && item.reason.code === 'REQUEST_TIMEOUT'), true)
+    env.client.acknowledgeUncertainRequests(env.client.getUncertainRequests())
+    await assert.rejects(env.client.sendRequest('PING', {}), { code: 'REQUEST_LIMIT', outcomeUnknown: false })
+    for (let i = before; i < before + env.MAX_TRACKED_REQUESTS; ++i) reply(socket, request(socket, i), { user })
+    assert.equal(env.client.state, 'connected')
+    assert.equal(env.client.transport.broker.uncertain.size, 0)
+    assert.equal(env.client.transport.broker.acknowledged.size, 0)
+    assert.equal(env.sockets.length, 1)
+  }
+})
+
+test('heartbeat closes a tracking-saturated connection without dropping IDs on a live socket', async t => {
+  const env = setup(t), socket = await connect(env), before = socket.writes.length
+  assert.equal(env.MAX_TRACKED_REQUESTS, 256)
+  const settled = Promise.allSettled(Array.from({ length: env.MAX_TRACKED_REQUESTS }, () => env.client.sendRequest('GET_PROFILE', {})))
+  await env.time.advance(15000); await settled
+  const broker = env.client.transport.broker
+  assert.equal(broker.uncertain.size, env.MAX_TRACKED_REQUESTS)
+  await env.time.advance(5000)
+  assert.equal(env.client.state, 'disconnected'); assert.equal(socket.destroyed, true)
+  assert.equal(socket.writes.length - before, env.MAX_TRACKED_REQUESTS)
+  assert.equal(env.client.getUncertainRequests().length, env.MAX_UNCERTAIN_HISTORY)
+  assert.equal(broker.uncertain.size, 0); assert.equal(broker.acknowledged.size, 0)
+  assert.equal(env.time.count(), 0)
 })

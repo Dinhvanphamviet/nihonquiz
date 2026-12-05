@@ -9,7 +9,7 @@ import { ERROR_CODES } from '../shared/errors'
 let network: TcpClient | undefined
 let shuttingDown = false
 const networkLogCodes = new Set<string>([...ERROR_CODES, 'CONFIGURATION_ERROR', 'TLS_ERROR', 'CONNECT_TIMEOUT',
-  'CONNECTION_ERROR', 'CONNECTION_CLOSED', 'REQUEST_TIMEOUT', 'FRAME_TIMEOUT', 'PROTOCOL_ERROR', 'QUEUE_OVERFLOW'])
+  'CONNECTION_ERROR', 'CONNECTION_CLOSED', 'REQUEST_TIMEOUT', 'FRAME_TIMEOUT', 'PROTOCOL_ERROR', 'QUEUE_OVERFLOW', 'REQUEST_LIMIT'])
 
 async function createWindow(): Promise<void> {
   const window = new BrowserWindow({
