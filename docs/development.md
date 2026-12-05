@@ -121,7 +121,7 @@ npm run test:protocol
 npm run build
 ```
 
-T05 đã nối codec Main vào TLS: mỗi kết nối có FrameDecoder riêng, feed nhận payload đầy đủ và parseServerMessage kiểm tra từng payload; null là event mở rộng được bỏ qua. ProtocolError làm đóng kết nối để đồng bộ lại; finish kiểm tra EOF giữa frame và reset dọn decoder. Request broker T05 ghép request_id/action, quản lý timeout và nhận diện response đến muộn.
+T05 đã nối codec Main vào TLS: mỗi kết nối có FrameDecoder riêng, `feed(chunk, onFrame)` gọi callback đồng bộ cho từng payload hoàn chỉnh theo thứ tự; parseServerMessage kiểm tra ngay từng payload, null là event mở rộng được bỏ qua. Response hợp lệ trước frame lỗi được giao broker trước khi đóng kết nối; cách chia chunk TCP không làm mất response này. Callback ném lỗi thì dừng và khóa decoder đến khi reset; trả false để dừng đọc phần chunk còn lại khi kết nối đã bị đóng/thay thế. Không gọi feed đệ quy trên cùng decoder. Dạng `feed(chunk)` không có callback vẫn trả mảng để giữ tương thích API codec cũ; transport dùng callback. finish kiểm tra EOF giữa frame và reset dọn decoder. Request broker T05 ghép request_id/action, quản lý timeout và nhận diện response đến muộn.
 
 Kiểm tra chéo response/event do C encode và request do TypeScript encode, chạy từ gốc repo trong WSL với Node/dependency client sẵn có:
 
@@ -200,3 +200,7 @@ Test integration gửi HELLO và nhiều PING tới server C thật, kiểm tra 
 Test độc lập kiểm tra timeout request và frame, response muộn/sai ID/action, callback generation cũ, hàng đợi/backpressure, request chưa gửi đã hết hạn, heartbeat và cleanup. `write()` trả false không có nghĩa gửi thất bại: Node đã nhận frame, client chỉ chờ drain để gửi tiếp. Quy tắc này theo [Node.js net.Socket.write](https://nodejs.org/docs/latest-v22.x/api/net.html#socketwritedata-encoding-callback).
 
 `RequestError` của Main có `code`, `outcomeUnknown`, metadata request khi có và details cho lỗi server. Mã lỗi cục bộ như `TLS_ERROR`, `REQUEST_TIMEOUT`, `CONNECTION_CLOSED`, `QUEUE_OVERFLOW` không bổ sung vào danh sách lỗi wire V1. Khi `outcomeUnknown = true`, dùng API đọc để đối chiếu ở task chức năng; không tự phát lại request. Chỉ metadata ID/action/generation được lưu để đối chiếu, không lưu mật khẩu/token/payload trong lịch sử request. T06 sẽ ánh xạ lỗi/trạng thái này sang DTO IPC an toàn.
+
+`TcpClient.getUncertainRequests()` trả snapshot các mục chưa được xác nhận đối soát. Sau khi task chức năng đã dùng API đọc để xác định trạng thái thực tế, gọi `acknowledgeUncertainRequests(records)` với những metadata đã xử lý; hàm khớp đủ requestId/action/generation, không xóa nhầm request khác và gọi lặp an toàn. Xác nhận chỉ dọn danh sách đối soát, không giải quyết lại Promise đã timeout và không gửi lại request.
+
+Lịch sử từ các kết nối đã đóng chỉ giữ 256 mục gần nhất (`MAX_UNCERTAIN_HISTORY`), bỏ mục cũ nhất khi vượt trần; đây là bộ nhớ hỗ trợ đối soát, không phải lịch sử bền vững. Bảng nhận diện response muộn trên kết nối hiện tại được giữ riêng: xác nhận một timeout không xóa khóa ghép response muộn. Khóa này được dọn khi response tới hoặc kết nối đóng; mục đã xác nhận không được đưa lại vào lịch sử kết nối cũ. Giới hạn 256 chỉ áp dụng lịch sử kết nối đã đóng, không cắt bảng ghép response trên kết nối hiện tại. Các API xác nhận này chỉ dùng nội bộ Main; IPC/UI tiếp tục thuộc T06/T08.

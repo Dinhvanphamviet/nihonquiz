@@ -57,6 +57,18 @@ for (const size of [0, 1048577, 0xffffffff]) {
   decoder.reset()
   assert.equal(decoder.feed(frame).length, 1)
 }
+const streamed = [], callbackDecoder = new FrameDecoder()
+invalid(() => callbackDecoder.feed(Buffer.concat([frame, Buffer.alloc(4), frame]), payload => { streamed.push(payload) }))
+assert.deepEqual(streamed, [frame.subarray(4)])
+invalid(() => callbackDecoder.feed(frame, () => {}))
+callbackDecoder.reset()
+let callbacks = 0
+assert.deepEqual(callbackDecoder.feed(Buffer.concat([frame, frame]), () => { callbacks++; return false }), [])
+assert.equal(callbacks, 1)
+callbackDecoder.reset()
+invalid(() => callbackDecoder.feed(frame, () => { callbackDecoder.feed(frame) }))
+callbackDecoder.reset()
+assert.deepEqual(callbackDecoder.feed(frame), [frame.subarray(4)])
 const boundary = { ...request('PING'), padding: '' }
 boundary.padding = 'x'.repeat(1048576 - bytes(boundary).length)
 const maximum = encodeFrame(boundary)

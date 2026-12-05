@@ -11,6 +11,8 @@ import type { EventListener } from './events'
 import { RequestBroker, RequestError } from './request'
 import type { RequestMetadata } from './request'
 
+export const MAX_UNCERTAIN_HISTORY = 256
+
 interface Transport {
   generation: number
   socket: TLSSocket
@@ -118,6 +120,12 @@ export class TcpClient {
     return [...this.uncertain.map(item => ({ ...item })), ...(this.transport?.broker.getUncertainRequests() ?? [])]
   }
 
+  acknowledgeUncertainRequests(requests: readonly Readonly<RequestMetadata>[]): void {
+    this.uncertain = this.uncertain.filter(item => !requests.some(request => request.requestId === item.requestId
+      && request.generation === item.generation && request.action === item.action))
+    this.transport?.broker.acknowledgeUncertainRequests(requests)
+  }
+
   startHeartbeat(): void {
     const connection = this.transport
     if (!connection?.ready) return
@@ -147,7 +155,7 @@ export class TcpClient {
     ++this.generation
     clearTimeout(connection.connectTimer)
     clearTimeout(connection.frameTimer)
-    this.uncertain.push(...connection.broker.close(failure))
+    this.uncertain = this.uncertain.concat(connection.broker.close(failure)).slice(-MAX_UNCERTAIN_HISTORY)
     connection.decoder.reset()
     connection.queue = []
     connection.queuedBytes = 0
@@ -175,8 +183,23 @@ export class TcpClient {
     if (!this.isCurrent(connection)) return
     try {
       if (!connection.secure) throw new ProtocolError('Application data received before verified TLS')
-      const frames = connection.decoder.feed(bytes)
-      if (frames.length > 0 || !connection.decoder.hasPending) {
+      let completed = 0
+      connection.decoder.feed(bytes, frame => {
+        if (!this.isCurrent(connection)) return false
+        ++completed
+        const message = parseServerMessage(frame)
+        if (!message) return true
+        if (message.type === 'response') {
+          const outcome = connection.broker.handleResponse(message)
+          if (message.action === 'HELLO' && message.ok && outcome === 'settled') connection.ready = true
+        } else {
+          if (!connection.ready) throw new ProtocolError('Event received before HELLO')
+          this.events.handleEvent(message)
+        }
+        return this.isCurrent(connection)
+      })
+      if (!this.isCurrent(connection)) return
+      if (completed > 0 || !connection.decoder.hasPending) {
         clearTimeout(connection.frameTimer)
         connection.frameTimer = undefined
       }
@@ -185,20 +208,8 @@ export class TcpClient {
           if (this.isCurrent(connection)) this.handleTransportFailure(new RequestError('FRAME_TIMEOUT', 'Incomplete frame timed out'))
         }, REQUEST_TIMEOUT_MS)
       }
-      for (const frame of frames) {
-        if (!this.isCurrent(connection)) return
-        const message = parseServerMessage(frame)
-        if (!message) continue
-        if (message.type === 'response') {
-          const outcome = connection.broker.handleResponse(message)
-          if (message.action === 'HELLO' && message.ok && outcome === 'settled') connection.ready = true
-        } else {
-          if (!connection.ready) throw new ProtocolError('Event received before HELLO')
-          this.events.handleEvent(message)
-        }
-      }
     } catch (error) {
-      this.handleTransportFailure(error)
+      if (this.isCurrent(connection)) this.handleTransportFailure(error)
     }
   }
 

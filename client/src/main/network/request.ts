@@ -34,6 +34,7 @@ export class RequestBroker {
   private active = true
   private readonly pending = new Map<string, PendingRequest>()
   private readonly uncertain = new Map<string, RequestMetadata>()
+  private readonly acknowledged = new Set<string>()
   private timer: ReturnType<typeof setTimeout> | undefined
 
   constructor(
@@ -91,6 +92,7 @@ export class RequestBroker {
     }
     if (!item) {
       this.uncertain.delete(message.request_id)
+      this.acknowledged.delete(message.request_id)
       return 'late'
     }
     this.pending.delete(message.request_id)
@@ -111,7 +113,17 @@ export class RequestBroker {
     this.scheduleExpiry()
   }
 
-  getUncertainRequests(): Readonly<RequestMetadata>[] { return [...this.uncertain.values()].map(item => ({ ...item })) }
+  getUncertainRequests(): Readonly<RequestMetadata>[] {
+    return [...this.uncertain.values()].filter(item => !this.acknowledged.has(item.requestId)).map(item => ({ ...item }))
+  }
+
+  acknowledgeUncertainRequests(requests: readonly Readonly<RequestMetadata>[]): void {
+    for (const request of requests) {
+      if (request.generation === this.generation && this.uncertain.get(request.requestId)?.action === request.action) {
+        this.acknowledged.add(request.requestId)
+      }
+    }
+  }
 
   close(error: RequestError): Readonly<RequestMetadata>[] {
     this.active = false
@@ -124,6 +136,7 @@ export class RequestBroker {
     const requests = this.getUncertainRequests()
     this.pending.clear()
     this.uncertain.clear()
+    this.acknowledged.clear()
     return requests
   }
 

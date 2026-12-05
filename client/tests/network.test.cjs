@@ -74,14 +74,14 @@ function setup(t) {
     return module.exports
   }
   const root = path.join(__dirname, '../src/main')
-  const { TcpClient } = load(path.join(root, 'network/tcp-client.ts'))
+  const { TcpClient, MAX_UNCERTAIN_HISTORY } = load(path.join(root, 'network/tcp-client.ts'))
   const { RequestBroker, RequestError } = load(path.join(root, 'network/request.ts'))
   const { ProtocolError } = load(path.join(root, 'network/codec.ts'))
   const { loadConnectionConfig } = load(path.join(root, 'config.ts'))
   const client = new TcpClient({ client_name: 'Test', client_version: '1' })
   const config = { host: '127.0.0.1', port: 8443, ca: Buffer.from(tls.rootCertificates[0]), serverName: 'localhost' }
   t.after(() => { client.dispose(); assert.equal(time.count(), 0) })
-  return { client, config, sockets, options, time, RequestBroker, RequestError, ProtocolError, loadConnectionConfig }
+  return { client, config, sockets, options, time, RequestBroker, RequestError, ProtocolError, loadConnectionConfig, MAX_UNCERTAIN_HISTORY }
 }
 
 const hello = { protocol_version: 1, max_frame_bytes: 1048576, heartbeat_interval_seconds: 20, idle_timeout_seconds: 60 }
@@ -396,4 +396,108 @@ test('broker rejects a response for a request that has not been handed to the so
   const pending = broker.sendRequest('PING', {}), rejected = assert.rejects(pending, { outcomeUnknown: false })
   assert.throws(() => broker.handleResponse(response(unsent)), env.ProtocolError)
   broker.close(new env.RequestError('CONNECTION_CLOSED', 'Closed')); await rejected
+})
+
+test('reconciled historical requests can be acknowledged by exact identity, idempotently', async t => {
+  const env = setup(t), socket = await connect(env)
+  const pending = env.client.sendRequest('GET_PROFILE', {}), rejected = assert.rejects(pending, { outcomeUnknown: true })
+  socket.emit('error', new Error('Disconnected')); await rejected
+  const [metadata] = env.client.getUncertainRequests()
+  env.client.acknowledgeUncertainRequests([{ ...metadata, generation: metadata.generation + 1 }, { ...metadata, action: 'PING' }])
+  assert.equal(env.client.getUncertainRequests().length, 1)
+  env.client.acknowledgeUncertainRequests([metadata])
+  env.client.acknowledgeUncertainRequests([metadata])
+  assert.deepEqual(env.client.getUncertainRequests(), [])
+})
+
+test('acknowledging a timeout keeps late-response matching on the current connection', async t => {
+  const env = setup(t), socket = await connect(env)
+  const old = env.client.sendRequest('GET_PROFILE', {}), req = request(socket)
+  const rejected = assert.rejects(old, { code: 'REQUEST_TIMEOUT', outcomeUnknown: true })
+  await env.time.advance(15000); await rejected
+  const records = env.client.getUncertainRequests()
+  env.client.acknowledgeUncertainRequests([{ ...records[0], generation: records[0].generation + 1 }, { ...records[0], action: 'PING' }])
+  assert.equal(env.client.getUncertainRequests().length, 1)
+  env.client.acknowledgeUncertainRequests(records)
+  assert.deepEqual(env.client.getUncertainRequests(), [])
+  const next = env.client.sendRequest('PING', {}), nextReq = request(socket)
+  reply(socket, req, { user }); reply(socket, nextReq)
+  assert.deepEqual(await next, {}); assert.equal(env.client.state, 'connected')
+  env.client.disconnectTransport()
+  assert.deepEqual(env.client.getUncertainRequests(), [])
+})
+
+test('acknowledged timeouts without a late response are not archived again on disconnect', async t => {
+  const env = setup(t), socket = await connect(env)
+  const pending = env.client.sendRequest('PING', {}), rejected = assert.rejects(pending, { code: 'REQUEST_TIMEOUT' })
+  await env.time.advance(15000); await rejected
+  env.client.acknowledgeUncertainRequests(env.client.getUncertainRequests())
+  env.client.disconnectTransport()
+  assert.deepEqual(env.client.getUncertainRequests(), [])
+})
+
+test('closed-connection history stays bounded and retains the most recent requests', async t => {
+  const env = setup(t), ids = []
+  assert.equal(env.MAX_UNCERTAIN_HISTORY, 256)
+  for (let i = 0; i < env.MAX_UNCERTAIN_HISTORY + 3; ++i) {
+    const socket = await connect(env)
+    const pending = env.client.sendRequest('GET_PROFILE', {}), req = request(socket)
+    const rejected = assert.rejects(pending, { outcomeUnknown: true })
+    ids.push(req.request_id); socket.emit('error', new Error('Disconnected')); await rejected
+  }
+  const records = env.client.getUncertainRequests()
+  assert.equal(records.length, env.MAX_UNCERTAIN_HISTORY)
+  assert.deepEqual(records.map(item => item.requestId), ids.slice(3))
+  env.client.acknowledgeUncertainRequests(records)
+  assert.deepEqual(env.client.getUncertainRequests(), [])
+})
+
+test('valid responses before a bad frame have identical outcomes for every chunk split', async t => {
+  const env = setup(t), oversized = Buffer.alloc(4)
+  oversized.writeUInt32BE(1048577)
+  for (const bad of [Buffer.alloc(4), oversized, frame('invalid envelope')]) {
+    for (const split of ['coalesced', 'separate', 'split-valid', 'split-invalid']) {
+      const socket = await connect(env)
+      const first = env.client.sendRequest('PING', {}), firstReq = request(socket)
+      const second = env.client.sendRequest('GET_PROFILE', {}), secondReq = request(socket)
+      const third = env.client.sendRequest('PING', {}), thirdReq = request(socket)
+      const settled = Promise.allSettled([first, second, third])
+      const valid = Buffer.concat([frame(response(firstReq)), frame(response(secondReq, { user }))])
+      const afterError = frame(response(thirdReq))
+      const chunks = split === 'coalesced' ? [Buffer.concat([valid, bad, afterError])]
+        : split === 'separate' ? [valid, bad, afterError]
+        : split === 'split-valid' ? [valid.subarray(0, 2), Buffer.concat([valid.subarray(2), bad, afterError])]
+        : [Buffer.concat([valid, bad.subarray(0, 2)]), Buffer.concat([bad.subarray(2), afterError])]
+      for (const chunk of chunks) socket.emit('data', chunk)
+      const results = await settled
+      assert.deepEqual(results[0], { status: 'fulfilled', value: {} }, split)
+      assert.deepEqual(results[1], { status: 'fulfilled', value: { user } }, split)
+      assert.equal(results[2].status, 'rejected'); assert.equal(results[2].reason.code, 'PROTOCOL_ERROR')
+      assert.equal(results[2].reason.outcomeUnknown, true)
+      assert.equal(env.client.state, 'disconnected')
+      const unresolvedIds = env.client.getUncertainRequests().map(item => item.requestId)
+      assert.equal(unresolvedIds.includes(firstReq.request_id), false)
+      assert.equal(unresolvedIds.includes(secondReq.request_id), false)
+      assert.equal(unresolvedIds.includes(thirdReq.request_id), true)
+    }
+  }
+})
+
+test('a listener replacing the connection stops decoding the old chunk without closing the new socket', async t => {
+  const env = setup(t), old = await connect(env)
+  let opening
+  env.client.subscribeEvent('ROOM_UPDATED', () => {
+    env.client.disconnectTransport()
+    opening = env.client.connectTransport(env.config)
+    const socket = env.sockets.at(-1)
+    socket.emit('secureConnect'); reply(socket, request(socket), hello)
+  })
+  old.emit('data', Buffer.concat([
+    frame({ version: 1, type: 'event', event: 'ROOM_UPDATED', server_time: 100, payload: { exam_id: 1 } }),
+    Buffer.alloc(4),
+  ]))
+  await opening
+  assert.equal(env.client.state, 'connected')
+  const socket = env.sockets.at(-1), ping = env.client.sendRequest('PING', {})
+  reply(socket, request(socket)); assert.deepEqual(await ping, {})
 })
