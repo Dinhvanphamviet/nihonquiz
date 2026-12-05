@@ -12,6 +12,9 @@
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "test:contracts": "tsc --noEmit -p tsconfig.contracts.json && node tests/contracts.test.cjs",
     "test:protocol": "npm run typecheck && node tests/protocol.test.cjs",
+    "test:network": "npm run typecheck && node --test tests/network.test.cjs",
+    "test:network:integration": "node tests/network.integration.cjs",
+    "test:network:electron": "electron tests/network.integration.cjs",
     "build": "npm run typecheck && electron-vite build",
     "start": "electron-vite preview"
   },

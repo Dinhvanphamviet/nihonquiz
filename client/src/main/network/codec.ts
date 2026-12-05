@@ -141,14 +141,16 @@ export class FrameDecoder {
   private payload: Buffer | null = null
   private received = 0
   private failed = false
+  private feeding = false
 
   get hasPending(): boolean { return this.headerUsed !== 0 }
 
-  feed(chunk: Uint8Array): Buffer[] {
-    if (this.failed) throw new ProtocolError('Reset decoder before reuse', 'INVALID_STATE')
+  feed(chunk: Uint8Array, onFrame?: (frame: Buffer) => void | boolean): Buffer[] {
+    if (this.failed || this.feeding) throw new ProtocolError('Reset decoder before reuse or avoid recursive feed', 'INVALID_STATE')
     const frames: Buffer[] = []
     const bytes = Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength)
     let offset = 0
+    this.feeding = true
     try {
       while (offset < bytes.length) {
         if (this.headerUsed < 4) {
@@ -166,9 +168,12 @@ export class FrameDecoder {
         this.received += take
         offset += take
         if (this.received === this.payload!.length) {
-          frames.push(this.payload!)
+          const frame = this.payload!
           this.headerUsed = this.received = 0
           this.payload = null
+          if (onFrame) {
+            if (onFrame(frame) === false) return frames
+          } else frames.push(frame)
         }
       }
       return frames
@@ -176,6 +181,8 @@ export class FrameDecoder {
       this.reset()
       this.failed = true
       throw error
+    } finally {
+      this.feeding = false
     }
   }
 
