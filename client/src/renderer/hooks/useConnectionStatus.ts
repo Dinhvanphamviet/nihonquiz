@@ -7,23 +7,24 @@ export function useConnectionStatus() {
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const action = useRef(0)
+  const statusRevision = useRef(0)
   const mounted = useRef(false)
 
   useEffect(() => {
     mounted.current = true
     let active = true
-    let receivedEvent = false
+    const initialRevision = statusRevision.current
     const unsubscribe = window.desktop.onConnectionStatus(next => {
       if (!active) return
-      receivedEvent = true
+      ++statusRevision.current
       setStatus(next)
       setLoading(false)
       setError(null)
     })
     void window.desktop.getConnectionStatus().then(initial => {
-      if (active && !receivedEvent) { setStatus(initial); setLoading(false) }
+      if (active && statusRevision.current === initialRevision) { setStatus(initial); setLoading(false) }
     }, () => {
-      if (active && !receivedEvent) {
+      if (active && statusRevision.current === initialRevision) {
         setError('Không thể đọc trạng thái kết nối. Hãy mở lại ứng dụng.')
         setLoading(false)
       }
@@ -33,13 +34,22 @@ export function useConnectionStatus() {
 
   const run = async (method: 'connect' | 'disconnect'): Promise<void> => {
     const current = ++action.current
+    const revision = statusRevision.current
     setPending(true)
     setError(null)
     try {
       const result = await window.desktop[method]()
-      if (mounted.current && current === action.current && !result.ok) setError(result.error.message)
+      if (!mounted.current || current !== action.current || revision !== statusRevision.current) return
+      if (result.ok) {
+        ++statusRevision.current
+        setStatus(result.data)
+        setLoading(false)
+        setError(null)
+      } else setError(result.error.message)
     } catch {
-      if (mounted.current && current === action.current) setError('Không thể thực hiện thao tác kết nối. Hãy thử lại.')
+      if (mounted.current && current === action.current && revision === statusRevision.current) {
+        setError('Không thể thực hiện thao tác kết nối. Hãy thử lại.')
+      }
     } finally {
       if (mounted.current && current === action.current) setPending(false)
     }

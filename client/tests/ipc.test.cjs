@@ -210,9 +210,9 @@ test('preload exposes only the five implemented APIs, strips IPC events and supp
   assert.throws(() => api.onConnectionStatus(null), TypeError)
 })
 
-test('renderer hook ignores a stale initial snapshot, cleans subscriptions and ignores stale actions after unmount', async t => {
+function mountConnectionHook(t, desktop) {
   const states = [], refs = [], effects = []
-  let stateIndex = 0, refIndex = 0, renderCount = 0, listener, unsubscribeCount = 0, resolveInitial, resolveConnect
+  let stateIndex = 0, refIndex = 0, renderCount = 0
   const react = {
     useState(initial) {
       const index = stateIndex++
@@ -222,17 +222,23 @@ test('renderer hook ignores a stale initial snapshot, cleans subscriptions and i
     useRef(initial) { const index = refIndex++; return refs[index] ??= { current: initial } },
     useEffect(effect) { if (renderCount === 0) effects.push(effect) },
   }
-  const desktop = {
-    getConnectionStatus: () => new Promise(resolve => { resolveInitial = resolve }),
-    onConnectionStatus: callback => { listener = callback; return () => { ++unsubscribeCount } },
-    connect: () => new Promise(resolve => { resolveConnect = resolve }),
-    disconnect: async () => ({ ok: true, data: { state: 'disconnected', message: null } }),
-  }
   const previous = global.window; global.window = { desktop }
   t.after(() => { if (previous === undefined) delete global.window; else global.window = previous })
   const { useConnectionStatus } = loader({ react })('renderer/hooks/useConnectionStatus.ts')
   const render = () => { stateIndex = refIndex = 0; const value = useConnectionStatus(); ++renderCount; return value }
   render(); const unmount = effects[0]()
+  t.after(unmount)
+  return { render, unmount, states }
+}
+
+test('renderer hook ignores a stale initial snapshot, cleans subscriptions and ignores stale actions after unmount', async t => {
+  let listener, unsubscribeCount = 0, resolveInitial, resolveConnect
+  const { render, unmount, states } = mountConnectionHook(t, {
+    getConnectionStatus: () => new Promise(resolve => { resolveInitial = resolve }),
+    onConnectionStatus: callback => { listener = callback; return () => { ++unsubscribeCount } },
+    connect: () => new Promise(resolve => { resolveConnect = resolve }),
+    disconnect: async () => ({ ok: true, data: { state: 'disconnected', message: null } }),
+  })
   listener({ state: 'connected', message: null })
   resolveInitial({ state: 'disconnected', message: 'old snapshot' }); await Promise.resolve()
   assert.equal(render().status.state, 'connected')
@@ -243,4 +249,83 @@ test('renderer hook ignores a stale initial snapshot, cleans subscriptions and i
   const before = [...states]
   unmount(); listener({ state: 'disconnected', message: 'after unmount' })
   assert.deepEqual(states, before); assert.equal(unsubscribeCount, 1)
+})
+
+test('hook recovers from failed initial read using an already-connected controller result without a new event', async t => {
+  const env = setup(t), opening = env.controller.connect()
+  await Promise.resolve(); env.succeed(); await opening
+  let events = 0
+  const { render } = mountConnectionHook(t, {
+    getConnectionStatus: async () => { throw new Error('initial IPC read failed') },
+    onConnectionStatus: listener => env.controller.onConnectionStatus(status => { ++events; listener(status) }),
+    connect: () => env.controller.connect(),
+    disconnect: async () => env.controller.disconnect(),
+  })
+  await Promise.resolve()
+  assert.equal(render().status.state, 'disconnected'); assert.ok(render().error)
+  await render().connect()
+  assert.equal(events, 0); assert.equal(env.opens.length, 1)
+  assert.deepEqual(render().status, env.controller.getConnectionStatus())
+  assert.equal(render().status.state, 'connected')
+  assert.equal(render().error, null); assert.equal(render().loading, false); assert.equal(render().pending, false)
+})
+
+test('hook uses successful connect/disconnect snapshots without events and ignores a later initial read', async t => {
+  let resolveInitial
+  const { render } = mountConnectionHook(t, {
+    getConnectionStatus: () => new Promise(resolve => { resolveInitial = resolve }),
+    onConnectionStatus: () => () => {},
+    connect: async () => ({ ok: true, data: { state: 'connected', message: null } }),
+    disconnect: async () => ({ ok: true, data: { state: 'disconnected', message: null } }),
+  })
+  await render().connect()
+  assert.equal(render().status.state, 'connected'); assert.equal(render().loading, false)
+  resolveInitial({ state: 'disconnected', message: 'stale initial read' }); await Promise.resolve()
+  assert.deepEqual(render().status, { state: 'connected', message: null })
+  await render().disconnect()
+  assert.deepEqual(render().status, { state: 'disconnected', message: null })
+})
+
+test('a status event during an IPC action takes precedence over its later success, failure or rejection', async t => {
+  let listener, resolveConnect, rejectConnect
+  const { render } = mountConnectionHook(t, {
+    getConnectionStatus: async () => ({ state: 'disconnected', message: null }),
+    onConnectionStatus: callback => { listener = callback; return () => {} },
+    connect: () => new Promise((resolve, reject) => { resolveConnect = resolve; rejectConnect = reject }),
+    disconnect: async () => ({ ok: true, data: { state: 'disconnected', message: null } }),
+  })
+  await Promise.resolve()
+  for (const outcome of ['success', 'failure', 'rejection']) {
+    const operation = render().connect()
+    const newer = { state: 'disconnected', message: `newer event: ${outcome}` }
+    listener(newer)
+    if (outcome === 'success') resolveConnect({ ok: true, data: { state: 'connected', message: null } })
+    else if (outcome === 'failure') resolveConnect({ ok: false, error: { code: 'TLS_ERROR', message: 'stale error', details: {} } })
+    else rejectConnect(new Error('stale IPC rejection'))
+    await operation
+    assert.deepEqual(render().status, newer)
+    assert.equal(render().error, null); assert.equal(render().pending, false)
+  }
+  const operation = render().connect()
+  resolveConnect({ ok: true, data: { state: 'connected', message: null } }); await operation
+  assert.deepEqual(render().status, { state: 'connected', message: null })
+})
+
+test('successful IPC fallback cannot update after a newer action or after unmount', async t => {
+  let resolveConnect
+  const { render, unmount, states } = mountConnectionHook(t, {
+    getConnectionStatus: async () => ({ state: 'disconnected', message: null }),
+    onConnectionStatus: () => () => {},
+    connect: () => new Promise(resolve => { resolveConnect = resolve }),
+    disconnect: async () => ({ ok: true, data: { state: 'disconnected', message: null } }),
+  })
+  await Promise.resolve()
+  let operation = render().connect()
+  await render().disconnect()
+  resolveConnect({ ok: true, data: { state: 'connected', message: null } }); await operation
+  assert.equal(render().status.state, 'disconnected'); assert.equal(render().pending, false)
+  operation = render().connect()
+  unmount(); const before = [...states]
+  resolveConnect({ ok: true, data: { state: 'connected', message: null } }); await operation
+  assert.deepEqual(states, before)
 })

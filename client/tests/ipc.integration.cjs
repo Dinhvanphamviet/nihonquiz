@@ -73,9 +73,26 @@ async function run() {
     assert.equal((await window.webContents.executeJavaScript('connectionEvents')).length, 2)
     const results = await window.webContents.executeJavaScript('Promise.all([window.desktop.connect(), window.desktop.connect()])')
     assert.equal(results.every(result => result.ok), true)
+    const readStatus = connection.getConnectionStatus.bind(connection)
+    let failInitialRead = true
+    connection.getConnectionStatus = () => {
+      if (failInitialRead) { failInitialRead = false; throw new Error('Simulated initial status read failure') }
+      return readStatus()
+    }
     window.webContents.reload()
     await new Promise(resolve => window.webContents.once('did-finish-load', resolve))
+    await waitFor(window, `document.querySelector('[role="alert"]')?.textContent.includes('Không thể đọc trạng thái')`)
+    assert.equal(network.state, 'connected')
+    await window.webContents.executeJavaScript(`
+      globalThis.recoveryEvents = [];
+      globalThis.offRecovery = window.desktop.onConnectionStatus(status => recoveryEvents.push(status));
+      document.querySelector('button').click();
+    `)
     await waitFor(window, `document.querySelector('[role="status"]')?.textContent.includes('Đã kết nối')`)
+    assert.deepEqual(await window.webContents.executeJavaScript('recoveryEvents'), [])
+    await window.webContents.executeJavaScript('offRecovery()')
+    assert.equal(await window.webContents.executeJavaScript(`document.querySelector('[role="alert"]') === null`), true)
+    connection.getConnectionStatus = readStatus
     foreign = new BrowserWindow(options)
     await foreign.loadURL(rendererUrl)
     assert.equal(await foreign.webContents.executeJavaScript(`window.desktop.getConnectionStatus().then(() => false, () => true)`), true)
@@ -102,7 +119,7 @@ async function run() {
     network.handleTransportFailure(new Error('private transport details'))
     await waitFor(window, `document.querySelector('[role="status"]')?.textContent.includes('Chưa kết nối')`)
     assert.doesNotMatch(await window.webContents.executeJavaScript('document.body.textContent'), /private transport details/)
-    console.log('T06 Renderer → sandboxed Preload → trusted IPC → Main → C: TLS/HELLO, UI buttons, events/unsubscribe, reload, foreign sender, connection refusal vs TLS failure/retry and network loss OK')
+    console.log('T06 Renderer → sandboxed Preload → trusted IPC → Main → C: TLS/HELLO, UI buttons, events/unsubscribe, recovery from failed initial read without a new event, foreign sender, connection refusal vs TLS failure/retry and network loss OK')
   } finally {
     cleanup(); connection.dispose(); network.dispose()
     foreign?.destroy(); window.destroy()
