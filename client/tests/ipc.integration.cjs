@@ -1,0 +1,115 @@
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const path = require('node:path')
+const { pathToFileURL } = require('node:url')
+const { createServer } = require('node:net')
+const ts = require('typescript')
+const { app, BrowserWindow } = require('electron')
+
+const modules = new Map()
+function load(file) {
+  file = path.resolve(__dirname, '../src', file)
+  if (modules.has(file)) return modules.get(file).exports
+  const module = { exports: {} }; modules.set(file, module)
+  const source = ts.transpileModule(fs.readFileSync(file, 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText
+  const localRequire = name => name.startsWith('@shared/') ? load(`shared/${name.slice(8)}.ts`)
+    : name.startsWith('.') ? load(path.resolve(path.dirname(file), `${name}.ts`)) : require(name)
+  new Function('exports', 'require', 'module', source)(module.exports, localRequire, module)
+  return module.exports
+}
+
+async function waitFor(window, expression) {
+  const end = Date.now() + 20000
+  while (Date.now() < end) {
+    if (await window.webContents.executeJavaScript(expression)) return
+    await new Promise(resolve => setTimeout(resolve, 25))
+  }
+  throw new Error(`UI condition timed out: ${expression}`)
+}
+
+async function run() {
+  const { loadConnectionConfig } = load('main/config.ts')
+  const { TcpClient } = load('main/network/tcp-client.ts')
+  const { ConnectionController } = load('main/network/connection.ts')
+  const { registerIpcHandlers } = load('main/ipc/handlers.ts')
+  let config = loadConnectionConfig(process.env, path.join(__dirname, '../.env'))
+  assert.ok(config, 'Configure client/.env and run the C server before this test')
+  const validConfig = config
+  const rendererUrl = pathToFileURL(path.join(__dirname, '../out/renderer/index.html')).href
+  const options = {
+    show: false, width: 1180, height: 800,
+    webPreferences: { preload: path.join(__dirname, '../out/preload/index.js'),
+      contextIsolation: true, nodeIntegration: false, sandbox: true },
+  }
+  const window = new BrowserWindow(options), network = new TcpClient({ client_name: 'T06 integration', client_version: '1' })
+  const connection = new ConnectionController(network, () => config)
+  const cleanup = registerIpcHandlers(connection, () => window, rendererUrl)
+  let foreign
+  try {
+    await window.loadURL(rendererUrl)
+    await waitFor(window, `document.querySelector('[role="status"]')?.textContent.includes('Chưa kết nối')`)
+    assert.deepEqual(await window.webContents.executeJavaScript('Object.keys(window.desktop).sort()'),
+      ['connect', 'disconnect', 'getAppInfo', 'getConnectionStatus', 'onConnectionStatus'])
+    assert.equal(await window.webContents.executeJavaScript('typeof window.require'), 'undefined')
+    assert.equal(await window.webContents.executeJavaScript('typeof window.process'), 'undefined')
+    assert.equal((await window.webContents.executeJavaScript('window.desktop.getAppInfo()')).name, 'NihonQuiz')
+    await window.webContents.executeJavaScript(`
+      globalThis.connectionEvents = [];
+      globalThis.offConnection = window.desktop.onConnectionStatus((...args) => connectionEvents.push(args));
+      document.querySelector('button').click();
+    `)
+    await waitFor(window, `document.querySelector('[role="status"]')?.textContent.includes('Đã kết nối')`)
+    assert.equal(network.state, 'connected')
+    assert.deepEqual(await network.sendRequest('PING', {}), {})
+    assert.match(await window.webContents.executeJavaScript('document.body.textContent'), /Bạn chưa đăng nhập/)
+    const events = await window.webContents.executeJavaScript('connectionEvents')
+    assert.deepEqual(events.map(args => args[0].state), ['connecting', 'connected'])
+    assert.equal(events.every(args => args.length === 1), true)
+    await window.webContents.executeJavaScript('offConnection(); offConnection();')
+    await window.webContents.executeJavaScript(`document.querySelectorAll('button')[1].click()`)
+    await waitFor(window, `document.querySelector('[role="status"]')?.textContent.includes('Chưa kết nối')`)
+    assert.equal((await window.webContents.executeJavaScript('connectionEvents')).length, 2)
+    const results = await window.webContents.executeJavaScript('Promise.all([window.desktop.connect(), window.desktop.connect()])')
+    assert.equal(results.every(result => result.ok), true)
+    window.webContents.reload()
+    await new Promise(resolve => window.webContents.once('did-finish-load', resolve))
+    await waitFor(window, `document.querySelector('[role="status"]')?.textContent.includes('Đã kết nối')`)
+    foreign = new BrowserWindow(options)
+    await foreign.loadURL(rendererUrl)
+    assert.equal(await foreign.webContents.executeJavaScript(`window.desktop.getConnectionStatus().then(() => false, () => true)`), true)
+    await window.webContents.executeJavaScript('window.desktop.disconnect()')
+    const probe = createServer()
+    await new Promise((resolve, reject) => { probe.once('error', reject); probe.listen(0, '127.0.0.1', resolve) })
+    const closedPort = probe.address().port
+    await new Promise((resolve, reject) => probe.close(error => error ? reject(error) : resolve()))
+    config = { ...validConfig, host: '127.0.0.1', port: closedPort }
+    const refused = await window.webContents.executeJavaScript('window.desktop.connect()')
+    assert.equal(refused.error.code, 'CONNECTION_ERROR')
+    await waitFor(window, `document.querySelector('[role="alert"]')?.textContent.includes('mạng và server')`)
+    assert.doesNotMatch(await window.webContents.executeJavaScript(`document.querySelector('[role="alert"]').textContent`), /chứng chỉ/)
+    config = { ...validConfig, serverName: 'wrong.nihonquiz.invalid' }
+    const failure = await window.webContents.executeJavaScript('window.desktop.connect()')
+    assert.equal(failure.error.code, 'TLS_ERROR')
+    await waitFor(window, `document.querySelector('[role="alert"]')?.textContent.includes('bảo mật')`)
+    config = validConfig
+    await window.webContents.executeJavaScript(`document.querySelector('button').click()`)
+    await waitFor(window, `document.querySelector('[role="status"]')?.textContent.includes('Đã kết nối')`)
+    if (process.env.NIHONQUIZ_IPC_SCREENSHOT) {
+      fs.writeFileSync(process.env.NIHONQUIZ_IPC_SCREENSHOT, (await window.webContents.capturePage()).toPNG())
+    }
+    network.handleTransportFailure(new Error('private transport details'))
+    await waitFor(window, `document.querySelector('[role="status"]')?.textContent.includes('Chưa kết nối')`)
+    assert.doesNotMatch(await window.webContents.executeJavaScript('document.body.textContent'), /private transport details/)
+    console.log('T06 Renderer → sandboxed Preload → trusted IPC → Main → C: TLS/HELLO, UI buttons, events/unsubscribe, reload, foreign sender, connection refusal vs TLS failure/retry and network loss OK')
+  } finally {
+    cleanup(); connection.dispose(); network.dispose()
+    foreign?.destroy(); window.destroy()
+  }
+}
+
+app.whenReady().then(run).then(() => app.quit(), error => {
+  console.error('T06 Electron IPC integration failed:', error.name, error.message)
+  app.exit(1)
+})

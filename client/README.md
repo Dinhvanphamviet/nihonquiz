@@ -104,4 +104,6 @@ features/rooms/
 
 Main đã có TLS transport và request broker, dùng codec T03 để gửi HELLO/PING tới server C T04. Sao chép `.env.example` thành `.env`, cấu hình host/port/CA theo [hướng dẫn T05](../docs/development.md#6-client-network-t05), rồi chạy `npm run dev`. `.env` được Git bỏ qua; biến môi trường nếu đã đặt sẽ ghi đè file. Không cấu hình mạng thì app vẫn mở giao diện; có cấu hình hợp lệ thì Main tự thử HELLO/PING một lần, giữ heartbeat và đóng transport khi thoát.
 
-Chạy `npm run test:network` để kiểm tra client độc lập. `npm run test:network:integration` và `npm run test:network:electron` kiểm tra Node/Electron Main với server C đang chạy. Chưa có IPC/UI kết nối T06 hoặc tự reconnect/resume T08.
+T06 đã nối IPC/Preload và màn hình kết nối thật: ứng dụng tự thử kết nối lúc khởi động, có nút kết nối/thử lại, hủy/ngắt và báo lỗi. Main giữ cấu hình và một transport; Renderer chỉ nhận DTO, không nhận socket/token. Connected chỉ sau TLS/HELLO, chưa có đăng nhập hoặc tự reconnect/resume T08.
+
+Chạy `npm run test:network` và `npm run test:ipc` để kiểm tra độc lập. `npm run test:network:integration` và `npm run test:network:electron` kiểm tra Node/Electron Main với server C đang chạy. Sau `npm run build`, chạy `npm run test:ipc:electron` để kiểm tra cả Renderer production/Preload sandbox/IPC/UI với server C. Hướng dẫn chạy và bàn giao ở [development.md](../docs/development.md#7-ipcpreload-và-ui-kết-nối-t06) và [implementation-plan.md](../docs/implementation-plan.md#bàn-giao-t06--ipcpreload-và-màn-hình-kết-nối-của-việt).

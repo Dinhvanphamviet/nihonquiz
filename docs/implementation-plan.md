@@ -304,23 +304,36 @@ Quân viết các hàm ở T04; Việt cung cấp codec/serializer T03, quy ư�
 - [x] Transport dùng `FrameDecoder.feed(chunk, onFrame)` để giao từng payload ngay khi hoàn chỉnh. Response hợp lệ trước frame lỗi vẫn được ghép; dừng tại frame lỗi, không xử lý phần phía sau. Test cùng luồng byte với nhiều cách chia chunk và đổi generation trong callback cho kết quả nhất quán.
 - [x] Hàng đợi giới hạn 4 MiB, tính cả `TLSSocket.writableLength`; `write()` trả false nghĩa frame đã được Node nhận, chờ drain rồi gửi frame kế tiếp, không gửi lại frame cũ. Frame nhận dở có hạn 15 giây từ byte đầu tiên; heartbeat PING sau 20 giây không gửi request, tối đa một heartbeat đang chờ.
 - [x] `main/network/events.ts` phân phối event đã qua codec cho listener nội bộ Main, trả unsubscribe và cô lập lỗi sync/async của listener. Event chưa biết tên tiếp tục được bỏ qua theo V1.
-- [x] Main khởi động HELLO/PING khi có cấu hình mạng, giữ app chạy nếu chưa cấu hình hoặc kết nối lỗi; khi thoát dọn transport. Chưa thêm IPC/Preload/UI T06 hoặc token/reconnect/resume T08; không sửa code server của Quân.
+- [x] Ở T05, Main khởi động HELLO/PING khi có cấu hình mạng, giữ app chạy nếu chưa cấu hình hoặc kết nối lỗi; khi thoát dọn transport. IPC/Preload/UI được bổ sung tại T06 bên dưới; token/reconnect/resume vẫn thuộc T08. Không sửa code server của Quân.
 - [x] Kiểm thử client với socket/đồng hồ điều khiển được; Node và Electron Main Windows gọi server C T04 thật trong WSL qua TLS. Hướng dẫn cấu hình và các lệnh test ở [development.md](development.md#6-client-network-t05).
 
 ## T06 — IPC/Preload và UI kết nối tối thiểu
 
-**Phụ trách:** Việt. **File:** `shared/channels.ts`, `desktop.ts`, `main/ipc/handlers.ts`, `preload/index.ts`, UI kết nối/app shell.
+**Phụ trách:** Việt. **File:** `shared/channels.ts`, `desktop.ts`, `main/ipc/handlers.ts`, `main/network/connection.ts`, `preload/index.ts`, `renderer/hooks/useConnectionStatus.ts`, UI kết nối/app shell. Tái sử dụng transport T05; không sửa server C/DB/router của Quân.
 
 | Hàm | Việc cần làm |
 | --- | --- |
 | `assertTrustedIpcSender(event)` | Tái sử dụng kiểm tra cửa sổ/mainFrame đang có cho mọi handler |
-| `registerIpcHandlers()` | Đăng ký IPC theo chức năng, không expose ipcRenderer trực tiếp |
+| `registerIpcHandlers(connection, getWindow, rendererUrl)` | Đăng ký IPC theo chức năng, trả hàm cleanup; không expose ipcRenderer trực tiếp |
 | `getConnectionStatus()` | DTO connecting/connected/reconnecting/disconnected và lỗi hiển thị |
 | `onConnectionStatus(listener)` | Trả unsubscribe, không rò listener khi đổi màn hình |
 | `connect()` / `disconnect()` | Thao tác kết nối do UI yêu cầu, không nhận token từ Renderer |
-| `createDesktopApi()` | Xây các API cụ thể liệt kê ở bảng cuối tài liệu |
+| `createDesktopApi()` | Nối API kết nối của T06; API nghiệp vụ trong bảng cuối tài liệu được nối ở task tương ứng, chỉ đưa vào DesktopAPI khi chạy thật |
 
 **Xong khi:** UI có trạng thái kết nối thực và báo lỗi đúng; Renderer không truy cập socket/token.
+
+### Bàn giao T06 — IPC/Preload và màn hình kết nối của Việt
+
+- [x] Main khởi tạo một `TcpClient` và một `ConnectionController` trước cửa sổ; khởi động và nút UI cùng dùng controller này. `connect()` đồng thời dùng chung Promise; khi đã kết nối không mở thêm socket. Mỗi lần thử mới đọc lại cấu hình ở Main.
+- [x] `TcpClient.subscribeStatus()` thông báo connecting/connected/disconnected, kể cả mất mạng và lỗi heartbeat/frame. Chỉ connected sau TLS đã xác minh và response HELLO hợp lệ; callback socket cũ vẫn được chặn bằng generation T05. Listener không được làm gián đoạn transport.
+- [x] IPC kiểm tra đúng cửa sổ do Main quản lý, mainFrame và URL Renderer đã cấu hình cho cả bốn handler; từ chối đối số thừa. Sự kiện trạng thái chỉ gửi tới cửa sổ hợp lệ còn sống; cleanup gỡ handler và listener khi thoát ứng dụng.
+- [x] `DesktopAPI`/Preload có đúng năm phương thức: `getAppInfo`, `connect`, `disconnect`, `getConnectionStatus`, `onConnectionStatus`. Không expose IPC thô, action tùy ý, cấu hình TLS hoặc token. API nghiệp vụ còn ở PlannedDesktopAPI/PlannedBankDesktopAPI.
+- [x] `onConnectionStatus` chỉ truyền DTO, loại event Electron và trả unsubscribe gọi lặp an toàn. Hook đăng ký trước khi đọc snapshot, không để snapshot cũ ghi đè event mới; cleanup khi unmount, bỏ qua kết quả thao tác cũ.
+- [x] App.tsx giữ cấu trúc div tối thiểu, thêm trạng thái thật, lỗi và hai button HTML kết nối/ngắt kết nối (có thể ngắt để hủy khi đang kết nối). Connected chỉ có nghĩa server sẵn sàng, chưa có đăng nhập. Lỗi cấu hình/TLS/giao thức dùng thông báo cố định; không chuyển message/details/stack của thư viện sang Renderer.
+- [x] Phân biệt lỗi mạng/DNS (`CONNECTION_ERROR`) với lỗi chứng chỉ/bắt tay TLS (`TLS_ERROR`) dựa trên mã lỗi Node/OpenSSL, không suy ra từ việc secureConnect đã xảy ra hay chưa. ETIMEDOUT khi mở kết nối và timer mở kết nối trả CONNECT_TIMEOUT; lỗi không nhận diện dùng CONNECTION_ERROR. Áp dụng cho lỗi đồng bộ khi tạo socket và sự kiện error; giữ nguyên xác minh CA/tên server, cleanup và metadata request T05.
+- [x] 10 test IPC/controller/Preload/hook và 36 test mạng đạt; contract, codec, typecheck và build đạt. Electron thật chạy UI production với Preload sandbox qua server C trong WSL, kiểm tra nút bấm, sự kiện/unsubscribe, reload, cửa sổ lạ, cổng không có server trả CONNECTION_ERROR khác lỗi chứng chỉ TLS_ERROR, thử lại và mất kết nối. Hướng dẫn ở [development.md](development.md#7-ipcpreload-và-ui-kết-nối-t06).
+
+**T08 dùng lại:** `ConnectionController` sở hữu trạng thái kết nối hiện tại; Main giữ instance `network`/`connection` và `.env`, hook `useConnectionStatus` đã có. `ConnectionStatus` giữ enum reconnecting để tương thích contract nhưng T06 chưa phát trạng thái này và không tự reconnect. T08 bổ sung backoff/resume/kho token và trạng thái xác thực, không tạo transport thứ hai. Ngắt kết nối không gửi LOGOUT hoặc thu hồi phiên. Đối soát request chưa rõ kết quả vẫn ở Main qua API T05 và task nghiệp vụ, không mở API chung cho Renderer ở T06. Không thay đổi wire protocol hoặc xử lý quyền/DB/server của Quân.
 
 ## T07 — Auth, phiên và quyền server
 
@@ -374,7 +387,7 @@ Quân viết các hàm ở T04; Việt cung cấp codec/serializer T03, quy ư�
 | `resumeSession()` | Main tự gửi token, chỉ trả trạng thái/User cho Renderer |
 | `scheduleReconnect()` / `cancelReconnect()` | Backoff và jitter, một vòng duy nhất |
 | `recoverAuthenticatedState()` | Sau resume khôi phục User/trạng thái đăng nhập; gọi hook phục hồi feature đã đăng ký, không tự viết logic đọc bài/phòng ở auth |
-| `useAuth()` / `useConnectionStatus()` | State UI và listener có cleanup |
+| `useAuth()` / `useConnectionStatus()` | State UI và listener có cleanup; tái sử dụng hook kết nối đã làm ở T06 |
 
 **Xong khi:** ngắt mạng rồi có lại tự xác thực và phục hồi trạng thái tài khoản; token không xuất hiện ở IPC/Renderer/log; callback socket cũ không làm logout socket mới. Phục hồi phòng chờ thuộc T13, phục hồi bài/đáp án thuộc T14 sau khi T15.1 có API đọc lượt; không chờ các phần đó mới nghiệm thu T08.
 

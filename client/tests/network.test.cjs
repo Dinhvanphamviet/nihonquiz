@@ -52,7 +52,7 @@ class Socket extends EventEmitter {
   }
 }
 
-function setup(t) {
+function setup(t, connectError) {
   const time = clock(), sockets = [], options = [], modules = new Map()
   function load(file) {
     file = path.resolve(file)
@@ -65,7 +65,9 @@ function setup(t) {
       if (name.startsWith('.')) return load(path.resolve(path.dirname(file), `${name}.ts`))
       if (name === 'node:perf_hooks') return { performance: { now: time.now } }
       if (name === 'node:tls') return { ...tls, connect: config => {
-        options.push(config); const socket = new Socket(); sockets.push(socket); return socket
+        options.push(config)
+        if (connectError) throw connectError
+        const socket = new Socket(); sockets.push(socket); return socket
       } }
       return require(name)
     }
@@ -96,6 +98,44 @@ function response(req, payload = {}) {
   return { version: 1, type: 'response', request_id: req.request_id, action: req.action, ok: true, server_time: 100, payload }
 }
 const reply = (socket, req, payload = {}) => socket.emit('data', frame(response(req, payload)))
+
+test('status observers follow verified HELLO, report remote failure once and ignore old sockets', async t => {
+  const env = setup(t), states = []
+  env.client.subscribeStatus(() => { throw new Error('observer failure') })
+  const off = env.client.subscribeStatus((state, error) => states.push([state, error?.code]))
+  const opening = env.client.connectTransport(env.config), socket = env.sockets.at(-1)
+  assert.deepEqual(states, [['connecting', undefined]])
+  socket.emit('secureConnect')
+  assert.equal(states.length, 1)
+  reply(socket, request(socket), hello); await opening
+  assert.deepEqual(states.at(-1), ['connected', undefined])
+  socket.emit('error', new Error('private TLS details'))
+  assert.deepEqual(states.at(-1), ['disconnected', 'CONNECTION_ERROR'])
+  const count = states.length
+  socket.emit('close'); socket.emit('secureConnect'); assert.equal(states.length, count)
+  await connect(env)
+  socket.emit('error', new Error('stale')); assert.equal(states.at(-1)[0], 'connected')
+  off(); off(); const after = states.length
+  env.client.disconnectTransport(); assert.equal(states.length, after)
+})
+
+test('status observer can cancel opening or close after HELLO without retaining timers or decoding further', async t => {
+  const env = setup(t)
+  const off = env.client.subscribeStatus(state => { if (state === 'connecting') env.client.disconnectTransport() })
+  await assert.rejects(env.client.connectTransport(env.config), { code: 'CONNECTION_CLOSED' })
+  assert.equal(env.time.count(), 0); off()
+  const opening = env.client.connectTransport(env.config), socket = env.sockets.at(-1)
+  socket.emit('secureConnect')
+  let events = 0
+  env.client.subscribeEvent('ROOM_LIST_UPDATED', () => { ++events })
+  env.client.subscribeStatus(state => { if (state === 'connected') env.client.disconnectTransport() })
+  socket.emit('data', Buffer.concat([frame(response(request(socket), hello)), frame({
+    version: 1, type: 'event', event: 'ROOM_LIST_UPDATED', server_time: 100, payload: {},
+  })]))
+  await assert.rejects(opening, { code: 'CONNECTION_CLOSED' })
+  assert.equal(events, 0); assert.equal(env.time.count(), 0)
+})
+
 async function connect(env) {
   const opening = env.client.connectTransport(env.config), socket = env.sockets.at(-1)
   socket.emit('secureConnect')
@@ -175,6 +215,72 @@ test('TLS failure and both TLS/HELLO timeout reject opening and clean all timers
   await env.time.advance(15000); await rejected
   assert.equal(env.client.state, 'disconnected')
   assert.equal(env.time.count(), 0)
+})
+
+test('network and DNS failures before verified TLS are connection errors, not certificate failures', async t => {
+  const env = setup(t), observed = []
+  env.client.subscribeStatus((state, error) => { if (error) observed.push(error.code) })
+  const failures = ['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'ENETUNREACH', 'EHOSTUNREACH', 'ECONNRESET', 'EPIPE', undefined]
+  for (const code of failures) {
+    const opening = env.client.connectTransport(env.config), socket = env.sockets.at(-1)
+    const rejected = assert.rejects(opening, error => error.code === 'CONNECTION_ERROR'
+      && !error.outcomeUnknown && !error.message.includes('private'))
+    socket.emit('error', Object.assign(new Error('private host and certificate'), { code }))
+    await rejected
+    assert.equal(socket.writes.length, 0); assert.equal(socket.destroyed, true)
+    assert.equal(env.client.state, 'disconnected'); assert.equal(env.time.count(), 0)
+  }
+  const opening = env.client.connectTransport(env.config), rejected = assert.rejects(opening, { code: 'CONNECTION_ERROR' })
+  env.sockets.at(-1).emit('error', new AggregateError([
+    Object.assign(new Error('private IPv4'), { code: 'ECONNREFUSED' }),
+    Object.assign(new Error('private IPv6'), { code: 'ENETUNREACH' }),
+  ]))
+  await rejected
+  assert.equal(observed.every(code => code === 'CONNECTION_ERROR'), true)
+  await connect(env)
+})
+
+test('certificate, hostname and TLS negotiation errors remain TLS_ERROR before and after secureConnect', async t => {
+  const env = setup(t)
+  const codes = ['CERT_HAS_EXPIRED', 'CERT_NOT_YET_VALID', 'DEPTH_ZERO_SELF_SIGNED_CERT',
+    'SELF_SIGNED_CERT_IN_CHAIN', 'UNABLE_TO_GET_ISSUER_CERT_LOCALLY', 'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
+    'INVALID_CA', 'HOSTNAME_MISMATCH', 'ERR_TLS_CERT_ALTNAME_INVALID', 'ERR_TLS_CERT_ALTNAME_FORMAT',
+    'ERR_SSL_WRONG_VERSION_NUMBER', 'ERR_OSSL_PEM_NO_START_LINE']
+  for (const secure of [false, true]) {
+    for (const code of codes) {
+      const opening = env.client.connectTransport(env.config), socket = env.sockets.at(-1)
+      const rejected = assert.rejects(opening, error => error.code === 'TLS_ERROR'
+        && !error.message.includes('private') && !error.outcomeUnknown)
+      if (secure) socket.emit('secureConnect')
+      socket.emit('error', Object.assign(new Error('private certificate details'), { code }))
+      await rejected
+      assert.equal(socket.destroyed, true); assert.equal(env.client.state, 'disconnected')
+      assert.equal(env.time.count(), 0)
+    }
+  }
+})
+
+test('system timeout during opening stays CONNECT_TIMEOUT, but a later socket timeout is a connection error', async t => {
+  const env = setup(t)
+  const opening = env.client.connectTransport(env.config), rejected = assert.rejects(opening, { code: 'CONNECT_TIMEOUT' })
+  env.sockets.at(-1).emit('error', Object.assign(new Error('private endpoint'), { code: 'ETIMEDOUT' }))
+  await rejected
+  const socket = await connect(env), ping = env.client.sendRequest('PING', {})
+  const failed = assert.rejects(ping, { code: 'CONNECTION_ERROR', outcomeUnknown: true })
+  socket.emit('error', Object.assign(new Error('private endpoint'), { code: 'ETIMEDOUT' }))
+  await failed
+  assert.equal(env.time.count(), 0)
+})
+
+test('synchronous TLS setup and connection errors use the same safe classification', async t => {
+  for (const [code, expected] of [['ERR_OSSL_PEM_NO_START_LINE', 'TLS_ERROR'], ['ECONNREFUSED', 'CONNECTION_ERROR'],
+    ['ETIMEDOUT', 'CONNECT_TIMEOUT'], [undefined, 'CONNECTION_ERROR']]) {
+    const env = setup(t, Object.assign(new Error('private CA and host'), { code }))
+    await assert.rejects(env.client.connectTransport(env.config), error => error.code === expected
+      && !error.message.includes('private') && !error.outcomeUnknown)
+    assert.equal(env.client.state, 'disconnected'); assert.equal(env.time.count(), 0)
+    assert.equal(env.sockets.length, 0)
+  }
 })
 
 test('interleaved events and responses correlate by ID/action, including remote errors', async t => {
@@ -382,7 +488,7 @@ test('failure metadata retains only ID/action/generation across later connection
   const req = request(socket), rejected = assert.rejects(pending, { outcomeUnknown: true })
   socket.emit('error', new Error(password)); await rejected
   const opening = env.client.connectTransport(env.config), failed = assert.rejects(opening, { code: 'TLS_ERROR' })
-  env.sockets.at(-1).emit('error', new Error('next failure')); await failed
+  env.sockets.at(-1).emit('error', Object.assign(new Error('next failure'), { code: 'CERT_HAS_EXPIRED' })); await failed
   const records = env.client.getUncertainRequests()
   assert.equal(records.some(item => item.requestId === req.request_id), true)
   assert.equal(JSON.stringify(records).includes(password), false)

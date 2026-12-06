@@ -1,17 +1,18 @@
 import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { app, BrowserWindow, Menu } from 'electron'
 import { registerIpcHandlers } from './ipc/handlers'
 import { loadConnectionConfig } from './config'
 import { TcpClient } from './network/tcp-client'
-import { RequestError } from './network/request'
-import { ERROR_CODES } from '../shared/errors'
+import { ConnectionController } from './network/connection'
 
 let network: TcpClient | undefined
+let connection: ConnectionController | undefined
+let mainWindow: BrowserWindow | null = null
+let unregisterIpc: (() => void) | undefined
 let shuttingDown = false
-const networkLogCodes = new Set<string>([...ERROR_CODES, 'CONFIGURATION_ERROR', 'TLS_ERROR', 'CONNECT_TIMEOUT',
-  'CONNECTION_ERROR', 'CONNECTION_CLOSED', 'REQUEST_TIMEOUT', 'FRAME_TIMEOUT', 'PROTOCOL_ERROR', 'QUEUE_OVERFLOW', 'REQUEST_LIMIT'])
 
-async function createWindow(): Promise<void> {
+async function createWindow(rendererUrl: string): Promise<void> {
   const window = new BrowserWindow({
     width: 1180, height: 800, minWidth: 900, minHeight: 650,
     title: 'NihonQuiz', backgroundColor: '#f7f7f5', show: false,
@@ -20,37 +21,34 @@ async function createWindow(): Promise<void> {
       contextIsolation: true, nodeIntegration: false, sandbox: true,
     },
   })
+  mainWindow = window
+  window.once('closed', () => { if (mainWindow === window) mainWindow = null })
   window.once('ready-to-show', () => window.show())
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   window.webContents.on('will-navigate', (event) => event.preventDefault())
-  if (!app.isPackaged && process.env.ELECTRON_RENDERER_URL) {
-    await window.loadURL(process.env.ELECTRON_RENDERER_URL)
-  } else {
-    await window.loadFile(join(__dirname, '../renderer/index.html'))
-  }
+  await window.loadURL(rendererUrl)
 }
 
 app.whenReady().then(async () => {
   Menu.setApplicationMenu(null)
-  registerIpcHandlers()
-  await createWindow()
-  if (shuttingDown) return
+  const rendererUrl = !app.isPackaged && process.env.ELECTRON_RENDERER_URL
+    ? new URL(process.env.ELECTRON_RENDERER_URL).href
+    : pathToFileURL(join(__dirname, '../renderer/index.html')).href
   network = new TcpClient({ client_name: 'NihonQuiz', client_version: app.getVersion() })
-  const reportFailure = (error: unknown): void => {
-    if (!shuttingDown) console.error('Client network:', error instanceof RequestError && networkLogCodes.has(error.code) ? error.code : 'CONNECTION_ERROR')
-  }
-  try {
-    const config = loadConnectionConfig(process.env, join(app.isPackaged ? app.getPath('userData') : app.getAppPath(), '.env'))
-    if (config) {
-      void network.connectTransport(config).then(async () => {
-        await network!.sendRequest('PING', {})
-        console.info('Client network: HELLO/PING ready')
-      }).catch(reportFailure)
+  connection = new ConnectionController(network, () => loadConnectionConfig(process.env,
+    join(app.isPackaged ? app.getPath('userData') : app.getAppPath(), '.env')))
+  unregisterIpc = registerIpcHandlers(connection, () => mainWindow, rendererUrl)
+  void connection.connect().then(result => {
+    if (!shuttingDown) {
+      if (result.ok) console.info('Client network: HELLO ready')
+      else console.error('Client network:', result.error.code)
     }
-  } catch (error) { reportFailure(error) }
+  })
+  await createWindow(rendererUrl)
+  if (shuttingDown) return
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
-      void createWindow().catch(console.error)
+      void createWindow(rendererUrl).catch(console.error)
     }
   })
 }).catch((error: unknown) => {
@@ -64,5 +62,7 @@ app.on('window-all-closed', () => {
 
 app.on('before-quit', () => {
   shuttingDown = true
+  unregisterIpc?.()
+  connection?.dispose()
   network?.dispose()
 })
