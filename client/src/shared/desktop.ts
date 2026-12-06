@@ -10,17 +10,18 @@ export interface AppInfo {
 /* API do Preload cung cấp; IPC thô và Node.js được giữ riêng. */
 export interface DesktopAPI {
   getAppInfo: () => Promise<AppInfo>
+  connect(): Promise<IpcResult<ConnectionStatus>>
+  disconnect(): Promise<IpcResult<ConnectionStatus>>
+  getConnectionStatus(): Promise<ConnectionStatus>
+  onConnectionStatus(listener: (status: ConnectionStatus) => void): Unsubscribe
 }
 
 /*
- * API định nghĩa ở T01 để triển khai tại T06/T08/T13–T15; chưa được Preload cung cấp.
+ * API nghiệp vụ định nghĩa ở T01 để triển khai tại các task sau; chưa được Preload cung cấp.
  * DesktopAPI chỉ khai báo phương thức đã thực thi. Không cung cấp token, IPC thô,
  * HELLO, PING hoặc RESUME_SESSION cho Renderer.
  */
 export interface PlannedDesktopAPI extends DesktopAPI {
-  connect(): Promise<IpcResult<ConnectionStatus>>
-  disconnect(): Promise<IpcResult<ConnectionStatus>>
-  getConnectionStatus(): Promise<ConnectionStatus>
   getAuthState(): Promise<AuthState>
   login(input: RequestPayloads['LOGIN']): Promise<IpcResult<User>>
   register(input: RequestPayloads['REGISTER']): Promise<IpcResult<User>>
@@ -48,7 +49,6 @@ export interface PlannedDesktopAPI extends DesktopAPI {
   submitExam: PublicCall<'SUBMIT_EXAM'>
   getHistory: PublicCall<'GET_HISTORY'>
   downloadAsset(input: { exam_id: number; asset_id: string }): Promise<IpcResult<AssetResource>>
-  onConnectionStatus(listener: (status: ConnectionStatus) => void): Unsubscribe
   onAuthState(listener: (state: AuthState) => void): Unsubscribe
   onRoomListUpdated(listener: PublicEventListener<'ROOM_LIST_UPDATED'>): Unsubscribe
   onRoomUpdated(listener: PublicEventListener<'ROOM_UPDATED'>): Unsubscribe

@@ -135,7 +135,7 @@ Nếu Node nằm trên Windows, sinh file JSONL ở thư mục tạm Windows đ�
 
 ## 6. Client network T05
 
-T05 chạy trong Electron Main, dùng TLS và codec T03 để gọi server T04. Main đọc `client/.env` khi phát triển; biến môi trường của tiến trình được ưu tiên hơn giá trị trong file. `.env` là cấu hình cục bộ đã được Git bỏ qua; `.env.example` là mẫu được commit. Không đọc cấu hình qua Renderer hoặc đưa các giá trị này vào `import.meta.env` của giao diện. Chưa có UI/nút kết nối ở T05; phần đó thuộc T06. Nếu không có cấu hình mạng ở cả file lẫn biến môi trường, ứng dụng vẫn mở giao diện nhưng chưa kết nối server.
+T05 chạy trong Electron Main, dùng TLS và codec T03 để gọi server T04. Main đọc `client/.env` khi phát triển; biến môi trường của tiến trình được ưu tiên hơn giá trị trong file. `.env` là cấu hình cục bộ đã được Git bỏ qua; `.env.example` là mẫu được commit. Không đọc cấu hình qua Renderer hoặc đưa các giá trị này vào `import.meta.env` của giao diện. T06 đã bổ sung UI/nút kết nối ở mục 7. Nếu không có cấu hình mạng ở cả file lẫn biến môi trường, ứng dụng vẫn mở và hiển thị hướng dẫn cấu hình.
 
 | Biến môi trường | Ý nghĩa |
 | --- | --- |
@@ -172,9 +172,9 @@ if (!(Test-Path .env)) { Copy-Item .env.example .env }
 npm run dev
 ```
 
-Mẫu `.env.example` đã cấu hình `127.0.0.1:8443`, xác minh tên `localhost` và dùng chứng chỉ `../server/data/tls/server-cert.pem`. Có thể sửa `.env` theo server thực tế; sau khi sửa cần khởi động lại app. Nếu trước đó đã đặt `$env:NIHONQUIZ_*` trong PowerShell, các giá trị đó vẫn ghi đè `.env`; dùng terminal mới hoặc bỏ từng biến khi muốn dùng hoàn toàn cấu hình file.
+Mẫu `.env.example` đã cấu hình `127.0.0.1:8443`, xác minh tên `localhost` và dùng chứng chỉ `../server/data/tls/server-cert.pem`. Có thể sửa `.env` theo server thực tế; T06 đọc lại file khi mở một lần kết nối mới: ngắt kết nối rồi bấm Kết nối. Nếu trước đó đã đặt `$env:NIHONQUIZ_*` trong PowerShell, các giá trị đó vẫn ghi đè `.env`; dùng terminal mới hoặc bỏ từng biến khi muốn dùng hoàn toàn cấu hình file.
 
-Main ghi `Client network: HELLO/PING ready` sau khi xác minh TLS, HELLO và PING đầu tiên thành công. Lỗi cấu hình/kết nối chỉ ghi mã lỗi cố định, không ghi payload hoặc lỗi thư viện chứa dữ liệu đầu vào. App vẫn mở để T06 nối trạng thái/UI sau. Main giữ transport đến khi thoát app; T05 không tự reconnect, đăng nhập hoặc resume.
+Main ghi `Client network: HELLO ready` sau khi kết nối khởi động xác minh TLS và HELLO thành công. Heartbeat PING của T05 chạy sau 20 giây không gửi request. Lỗi cấu hình/kết nối chỉ ghi mã lỗi cố định, không ghi payload hoặc lỗi thư viện chứa dữ liệu đầu vào. T06 đã nối trạng thái/UI; không tự reconnect, đăng nhập hoặc resume ở bước này.
 
 Chứng chỉ mẫu chỉ dành cho phát triển và có tên `localhost`. Khi nối qua LAN, dùng host và CA/tên chứng chỉ phù hợp server đó; không tắt xác minh TLS. Biến `NIHONQUIZ_SERVER_NAME` chọn danh tính phải khớp chứng chỉ, không bỏ qua kiểm tra CA.
 
@@ -199,12 +199,60 @@ Test integration gửi HELLO và nhiều PING tới server C thật, kiểm tra 
 
 Test độc lập kiểm tra timeout request và frame, response muộn/sai ID/action, callback generation cũ, hàng đợi/backpressure, request chưa gửi đã hết hạn, heartbeat và cleanup. `write()` trả false không có nghĩa gửi thất bại: Node đã nhận frame, client chỉ chờ drain để gửi tiếp. Quy tắc này theo [Node.js net.Socket.write](https://nodejs.org/docs/latest-v22.x/api/net.html#socketwritedata-encoding-callback).
 
-`RequestError` của Main có `code`, `outcomeUnknown`, metadata request khi có và details cho lỗi server. Mã lỗi cục bộ như `TLS_ERROR`, `REQUEST_TIMEOUT`, `CONNECTION_CLOSED`, `QUEUE_OVERFLOW`, `REQUEST_LIMIT` không bổ sung vào danh sách lỗi wire V1. Khi `outcomeUnknown = true`, dùng API đọc để đối chiếu ở task chức năng; không tự phát lại request. Chỉ metadata ID/action/generation được lưu để đối chiếu, không lưu mật khẩu/token/payload trong lịch sử request. T06 sẽ ánh xạ lỗi/trạng thái này sang DTO IPC an toàn.
+`RequestError` của Main có `code`, `outcomeUnknown`, metadata request khi có và details cho lỗi server. Mã lỗi cục bộ như `TLS_ERROR`, `REQUEST_TIMEOUT`, `CONNECTION_CLOSED`, `QUEUE_OVERFLOW`, `REQUEST_LIMIT` không bổ sung vào danh sách lỗi wire V1. Khi `outcomeUnknown = true`, dùng API đọc để đối chiếu ở task chức năng; không tự phát lại request. Chỉ metadata ID/action/generation được lưu để đối chiếu, không lưu mật khẩu/token/payload trong lịch sử request. T06 chỉ ánh xạ lỗi mở/đóng kết nối sang DTO cố định; chưa expose IPC nghiệp vụ hoặc danh sách đối soát. Task nghiệp vụ sau phải bảo toàn ý nghĩa outcomeUnknown khi thiết kế DTO lỗi cho thao tác ghi.
 
 `TcpClient.getUncertainRequests()` trả snapshot các mục chưa được xác nhận đối soát. Sau khi task chức năng đã dùng API đọc để xác định trạng thái thực tế, gọi `acknowledgeUncertainRequests(records)` với những metadata đã xử lý; hàm khớp đủ requestId/action/generation, không xóa nhầm request khác và gọi lặp an toàn. Xác nhận chỉ dọn danh sách đối soát, không giải quyết lại Promise đã timeout và không gửi lại request.
 
-Lịch sử từ các kết nối đã đóng chỉ giữ 256 mục gần nhất (`MAX_UNCERTAIN_HISTORY`), bỏ mục cũ nhất khi vượt trần; đây là bộ nhớ hỗ trợ đối soát, không phải lịch sử bền vững. Bảng nhận diện response muộn trên kết nối hiện tại được giữ riêng: xác nhận một timeout không xóa khóa ghép response muộn. Khóa này được dọn khi response tới hoặc kết nối đóng; mục đã xác nhận không được đưa lại vào lịch sử kết nối cũ. Các API xác nhận này chỉ dùng nội bộ Main; IPC/UI tiếp tục thuộc T06/T08.
+Lịch sử từ các kết nối đã đóng chỉ giữ 256 mục gần nhất (`MAX_UNCERTAIN_HISTORY`), bỏ mục cũ nhất khi vượt trần; đây là bộ nhớ hỗ trợ đối soát, không phải lịch sử bền vững. Bảng nhận diện response muộn trên kết nối hiện tại được giữ riêng: xác nhận một timeout không xóa khóa ghép response muộn. Khóa này được dọn khi response tới hoặc kết nối đóng; mục đã xác nhận không được đưa lại vào lịch sử kết nối cũ. Các API xác nhận này chỉ dùng nội bộ Main; T06 cung cấp IPC/UI kết nối, T08 và task nghiệp vụ gọi API đọc để khôi phục/đối soát sau.
 
 Trên mỗi kết nối đang mở, tổng số ID trong pending và bảng response muộn không vượt 256 (`MAX_TRACKED_REQUESTS`). Tập acknowledged chỉ chứa ID thuộc bảng response muộn nên cũng không vượt trần này. Request đã timeout vẫn chiếm chỗ kể cả khi đã xác nhận đối soát, vì response muộn còn có thể tới. Khi hết chỗ, broker trả lỗi cục bộ `REQUEST_LIMIT` trước khi cấp ID hoặc gửi frame; request mới có `outcomeUnknown = false`. Giữ nguyên ID/action cũ để nhận diện phản hồi; không âm thầm loại ID cũ rồi coi response hợp lệ là ID lạ. Chỗ được giải phóng khi nhận response, khi request chưa gửi hết hạn hoặc khi đóng kết nối.
 
 Bên gọi có thể chờ response muộn giải phóng chỗ, hoặc chủ động đóng rồi mở kết nối mới và đồng bộ bằng API đọc. Nếu heartbeat không gửi được PING vì hết chỗ theo dõi, transport đóng theo luồng xử lý lỗi hiện có, giải phóng broker và lưu các mục chưa đối soát trong lịch sử có giới hạn. T05 không tự reconnect/resume hoặc phát lại request; các bước đó vẫn theo T08 và quy tắc khôi phục của feature.
+
+## 7. IPC/Preload và UI kết nối T06
+
+T06 nối Renderer → Preload → IPC Main → transport T05, không thay đổi giao thức mạng hoặc server. Chạy server/cấu hình `.env` theo mục 6 rồi `npm run dev` trong PowerShell tại `client/`. Main tự thử kết nối khi khởi động; khi chưa cấu hình hoặc server chưa chạy, app vẫn mở và hiển thị lỗi để thử lại.
+
+### Thử trên giao diện
+
+1. Khi server hoạt động và chứng chỉ hợp lệ, UI chuyển từ Đang kết nối sang Đã kết nối. Dòng Bạn chưa đăng nhập là đúng: HELLO chỉ thiết lập giao thức, chưa xác thực tài khoản.
+2. Bấm Ngắt kết nối: UI chuyển Chưa kết nối, không gửi LOGOUT. Bấm Kết nối để mở lại. Trong lúc chờ, nút Ngắt kết nối dùng để hủy; thao tác cũ không được đổi trạng thái của lần thử mới.
+3. Dừng server: UI báo mất kết nối, không tự thử lại ở T06. Khởi động lại server rồi bấm Kết nối. Tự reconnect/backoff/resume thuộc T08.
+4. Thử sai `NIHONQUIZ_SERVER_NAME` trong `.env`, ngắt và mở kết nối mới: UI báo lỗi bảo mật và không hạ xuống TCP thuần. Sửa lại giá trị rồi thử lại. Mỗi lần mở kết nối mới Main đọc lại file; biến môi trường tiến trình vẫn có độ ưu tiên cao hơn.
+5. Tải lại Renderer: trạng thái ban đầu được đọc từ Main, không mở thêm transport và không làm tăng listener sau mỗi lần reload. Thoát app sẽ dọn IPC, observer và transport.
+
+App.tsx giữ cấu trúc div tối thiểu, chỉ thêm trạng thái, lỗi và hai button HTML kết nối/ngắt kết nối; chưa thiết kế giao diện nghiệp vụ. Renderer chỉ có `getAppInfo`, `connect`, `disconnect`, `getConnectionStatus`, `onConnectionStatus`. Hai thao tác kết nối trả `{ok, data/error}`; lỗi dùng code/message cố định và details rỗng, không đưa message/stack/details của thư viện vào Renderer. `onConnectionStatus` trả unsubscribe và không truyền event Electron. Main chỉ chấp nhận IPC từ cửa sổ app, mainFrame, URL Renderer đã cấu hình; API hiện tại không nhận đối số cấu hình/token.
+
+Hook `useConnectionStatus` đăng ký listener trước khi lấy snapshot. Khi connect/disconnect trả thành công, hook dùng result.data làm trạng thái dự phòng nếu thao tác còn hiện hành và chưa nhận event mới trong lúc chờ IPC. Bộ đếm cập nhật ưu tiên event mới hơn; lỗi/kết quả IPC cũ, snapshot ban đầu về sau event hoặc fallback thành công, và callback sau unmount/lần thao tác khác đều bị bỏ qua. Vì vậy đọc trạng thái đầu bị lỗi vẫn có thể khôi phục bằng nút Kết nối khi Main đã connected và không phát event mới. `ConnectionController` dùng chung Promise trong một lần mở kết nối; chỉ có một instance transport trong Main. `ConnectionStatus.reconnecting` được giữ trong contract cho T08, chưa có vòng reconnect trong T06.
+
+### Kiểm thử T06
+
+Phân loại lỗi kết nối theo mã lỗi Node/OpenSSL, không dựa riêng vào thời điểm xảy ra trước/sau secureConnect:
+
+| Trường hợp | Mã lỗi cục bộ | UI |
+| --- | --- | --- |
+| Server chưa chạy/từ chối kết nối, DNS lỗi, không tới được mạng hoặc socket bị reset | CONNECTION_ERROR | Kiểm tra mạng và server |
+| Chứng chỉ hết hạn/chưa có hiệu lực, sai CA/tên chứng chỉ, lỗi bắt tay TLS/OpenSSL | TLS_ERROR | Kiểm tra chứng chỉ và cấu hình TLS |
+| ETIMEDOUT trước khi TLS được xác minh hoặc hết timer mở kết nối 15 giây | CONNECT_TIMEOUT | Kết nối quá thời gian chờ |
+| Lỗi socket sau xác minh TLS không có mã TLS/X509, gồm ETIMEDOUT | CONNECTION_ERROR | Kiểm tra mạng và server |
+
+Lỗi không nhận diện được mã dùng CONNECTION_ERROR; không phân loại bằng message thư viện. Timer chờ HELLO vẫn là REQUEST_TIMEOUT. Cùng một cách phân loại áp dụng cho lỗi ném đồng bộ khi tạo socket và sự kiện error. Không đưa mã lỗi gốc/message/đường dẫn/chứng chỉ vào IPC hoặc log; vẫn đóng transport khi lỗi, không bỏ xác minh TLS hoặc tự retry. Tham khảo [mã lỗi hệ thống Node.js](https://nodejs.org/docs/latest-v22.x/api/errors.html#common-system-errors) và [mã lỗi chứng chỉ X509](https://nodejs.org/docs/latest-v22.x/api/tls.html#x509-certificate-error-codes).
+
+Trong PowerShell tại `client/`:
+
+```powershell
+# Không cần server: controller, bảo vệ IPC, Preload và race/cleanup của hook.
+npm run test:ipc
+npm run test:network
+npm run test:contracts
+npm run test:protocol
+npm run build
+
+# Cần server C đang chạy và cấu hình .env như mục 6; dùng output production vừa build.
+$env:ELECTRON_RUN_AS_NODE = $null
+npm run test:ipc:electron
+```
+
+Test Electron mở cửa sổ ẩn, chạy Renderer production và Preload sandbox thật. Test kiểm tra API qua contextBridge, nút kết nối/ngắt, TLS/HELLO và PING tới server C, event không kèm đối tượng IPC, unsubscribe, reload rồi khôi phục UI sau lỗi đọc trạng thái đầu bằng kết quả connect thành công không có event mới, cửa sổ khác bị từ chối IPC, cổng không có server báo lỗi kết nối (không báo lỗi chứng chỉ), sai tên chứng chỉ báo lỗi TLS rồi thử lại, và UI khi transport bị ngắt. Các dòng Simulated initial status read failure và Invalid IPC sender trong test là kết quả mong đợi của ca giả lập lỗi đọc đầu và cửa sổ không được phép. Test không thay đổi `.env`, không cần dữ liệu tài khoản và không ghi nghiệp vụ vào DB. Có thể đặt `NIHONQUIZ_IPC_SCREENSHOT` là đường dẫn PNG trong thư mục tạm để lưu ảnh giao diện đang kết nối.
+
+Bàn giao và ranh giới T06/T08 nằm tại [implementation-plan.md](implementation-plan.md#bàn-giao-t06--ipcpreload-và-màn-hình-kết-nối-của-việt). API tài khoản/phòng/bài/media/admin vẫn triển khai theo task tương ứng; không có handler thành công giả và không expose `sendRequest(action, payload)` cho Renderer.

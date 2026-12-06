@@ -12,6 +12,28 @@ import { RequestBroker, RequestError } from './request'
 import type { RequestMetadata } from './request'
 
 export const MAX_UNCERTAIN_HISTORY = 256
+type TransportState = 'disconnected' | 'connecting' | 'connected'
+type StatusListener = (state: TransportState, error?: RequestError) => void
+
+const certificateErrors = new Set([
+  'UNABLE_TO_GET_ISSUER_CERT', 'UNABLE_TO_GET_CRL', 'UNABLE_TO_DECRYPT_CERT_SIGNATURE',
+  'UNABLE_TO_DECRYPT_CRL_SIGNATURE', 'UNABLE_TO_DECODE_ISSUER_PUBLIC_KEY',
+  'CERT_SIGNATURE_FAILURE', 'CRL_SIGNATURE_FAILURE', 'CERT_NOT_YET_VALID', 'CERT_HAS_EXPIRED',
+  'CRL_NOT_YET_VALID', 'CRL_HAS_EXPIRED', 'ERROR_IN_CERT_NOT_BEFORE_FIELD', 'ERROR_IN_CERT_NOT_AFTER_FIELD',
+  'ERROR_IN_CRL_LAST_UPDATE_FIELD', 'ERROR_IN_CRL_NEXT_UPDATE_FIELD', 'OUT_OF_MEM',
+  'DEPTH_ZERO_SELF_SIGNED_CERT', 'SELF_SIGNED_CERT_IN_CHAIN', 'UNABLE_TO_GET_ISSUER_CERT_LOCALLY',
+  'UNABLE_TO_VERIFY_LEAF_SIGNATURE', 'CERT_CHAIN_TOO_LONG', 'CERT_REVOKED', 'INVALID_CA',
+  'PATH_LENGTH_EXCEEDED', 'INVALID_PURPOSE', 'CERT_UNTRUSTED', 'CERT_REJECTED', 'HOSTNAME_MISMATCH',
+])
+
+function transportError(error: unknown, secure = false): RequestError {
+  const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined
+  if (typeof code === 'string' && (certificateErrors.has(code) || /^(ERR_TLS_|ERR_SSL_|ERR_OSSL_)/.test(code))) {
+    return new RequestError('TLS_ERROR', 'Cannot establish or maintain a verified TLS connection')
+  }
+  if (code === 'ETIMEDOUT' && !secure) return new RequestError('CONNECT_TIMEOUT', 'Connection timed out')
+  return new RequestError('CONNECTION_ERROR', 'Cannot connect to or communicate with the server')
+}
 
 interface Transport {
   generation: number
@@ -38,11 +60,23 @@ export class TcpClient {
   private transport: Transport | null = null
   private readonly events = new ProtocolEvents()
   private uncertain: Readonly<RequestMetadata>[] = []
+  private readonly statusListeners = new Set<StatusListener>()
 
   constructor(private readonly hello: RequestPayloads['HELLO']) {}
 
-  get state(): 'disconnected' | 'connecting' | 'connected' {
+  get state(): TransportState {
     return !this.transport ? 'disconnected' : this.transport.ready ? 'connected' : 'connecting'
+  }
+
+  subscribeStatus(listener: StatusListener): () => void {
+    this.statusListeners.add(listener)
+    return () => { this.statusListeners.delete(listener) }
+  }
+
+  private notifyStatus(error?: RequestError): void {
+    for (const listener of [...this.statusListeners]) {
+      try { listener(this.state, error) } catch { /* An observer cannot interrupt transport cleanup. */ }
+    }
   }
 
   connectTransport(config: ConnectionConfig): Promise<ResponsePayloads['HELLO']> {
@@ -54,8 +88,8 @@ export class TcpClient {
         socket = connect({ host: config.host, port: config.port, ca: config.ca, minVersion: 'TLSv1.2',
           rejectUnauthorized: true, servername: isIP(config.serverName) ? undefined : config.serverName,
           checkServerIdentity: (_hostname, certificate) => checkServerIdentity(config.serverName, certificate) })
-      } catch {
-        reject(new RequestError('TLS_ERROR', 'Cannot establish a verified TLS connection'))
+      } catch (error) {
+        reject(transportError(error))
         return
       }
       const connection: Transport = {
@@ -86,9 +120,8 @@ export class TcpClient {
         connection.blocked = false
         this.flush(connection)
       })
-      socket.on('error', () => {
-        if (this.isCurrent(connection)) this.handleTransportFailure(new RequestError(
-          connection.secure ? 'CONNECTION_ERROR' : 'TLS_ERROR', 'Secure connection failed'))
+      socket.on('error', error => {
+        if (this.isCurrent(connection)) this.handleTransportFailure(transportError(error, connection.secure))
       })
       socket.once('end', () => {
         if (!this.isCurrent(connection)) return
@@ -101,6 +134,7 @@ export class TcpClient {
       socket.once('close', () => {
         if (this.isCurrent(connection)) this.handleTransportFailure(new RequestError('CONNECTION_CLOSED', 'Connection closed'))
       })
+      this.notifyStatus()
     })
   }
 
@@ -161,9 +195,10 @@ export class TcpClient {
     connection.queuedBytes = 0
     connection.reject(failure)
     connection.socket.destroy()
+    this.notifyStatus(failure)
   }
 
-  dispose(): void { this.disconnectTransport('shutdown'); this.events.clear(); this.uncertain = [] }
+  dispose(): void { this.disconnectTransport('shutdown'); this.statusListeners.clear(); this.events.clear(); this.uncertain = [] }
 
   private isCurrent(connection: Transport): boolean {
     return this.transport === connection && this.generation === connection.generation
@@ -191,7 +226,10 @@ export class TcpClient {
         if (!message) return true
         if (message.type === 'response') {
           const outcome = connection.broker.handleResponse(message)
-          if (message.action === 'HELLO' && message.ok && outcome === 'settled') connection.ready = true
+          if (message.action === 'HELLO' && message.ok && outcome === 'settled') {
+            connection.ready = true
+            this.notifyStatus()
+          }
         } else {
           if (!connection.ready) throw new ProtocolError('Event received before HELLO')
           this.events.handleEvent(message)
