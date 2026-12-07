@@ -24,6 +24,8 @@ Các header DTO do Việt giữ chỉ định nghĩa kiểu dữ liệu và help
 
 ## Comment
 
+T07 của Việt đã triển khai sáu handler tài khoản và các API `auth.h`, `users.h`, `password.h`, `session.h`, `permissions.h`; xem [bàn giao T07](../../docs/implementation-plan.md#bàn-giao-t07--phần-authsessionquyền-của-việt). App/router/net/event bus của Quân còn phải tạo/hủy registry, đăng ký route, xác minh phiên và xử lý SESSION_ENDED theo key ngay cả khi binding đã mất quyền. Chưa coi là auth TCP chạy đầy đủ chỉ vì module đã build. Phần T07 không sửa schema v6 hoặc API nghiệp vụ thi/phòng.
+
 - Đầu mỗi `.h` giữ tên file, người phụ trách, người phối hợp nếu có và tổng quan ngắn.
 - Viết bằng tiếng Việt, giữ nguyên tên hàm, kiểu và mã lỗi.
 - Khi triển khai, tài liệu từng hàm dùng Doxygen `/** ... */`, mô tả `@param`, `@return` và điều riêng của hàm. Không lặp lại quy ước chung dưới đây.
