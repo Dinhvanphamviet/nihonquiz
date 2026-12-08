@@ -12,7 +12,23 @@
 #define NQ_PASSWORD_MIN_BYTES 8u
 #define NQ_PASSWORD_MAX_BYTES 128u
 
-AppErrorCode password_hash(StringView password, OwnedString *out_encoded, AppError *);
-AppErrorCode password_verify(StringView password, StringView encoded, bool *out_matches, AppError *);
+/**
+ * Băm mật khẩu UTF-8 8–128 byte bằng Argon2id, salt ngẫu nhiên của libsodium.
+ * @param password Chuỗi mượn, không trim; cấm NUL ẩn.
+ * @param out_encoded Hash encoded thuộc caller; xóa bằng password_hash_clear.
+ * @param error Lỗi tĩnh, có thể NULL.
+ * @return APP_OK, INVALID_PAYLOAD hoặc INTERNAL_ERROR khi thư viện/cấp phát lỗi.
+ */
+AppErrorCode password_hash(StringView password, OwnedString *out_encoded, AppError *error);
+/**
+ * Xác minh theo tham số trong hash encoded, không tự đổi hash trong DB.
+ * @param password Mật khẩu mượn, giữ nguyên khoảng trắng.
+ * @param encoded Hash mượn; không yêu cầu NUL kết thúc.
+ * @param out_matches true khi khớp, false khi sai; đặt false trước kiểm tra.
+ * @param error Lỗi tĩnh, có thể NULL.
+ * @return APP_OK kể cả sai mật khẩu; hash hỏng trả INTERNAL_ERROR.
+ */
+AppErrorCode password_verify(StringView password, StringView encoded, bool *out_matches, AppError *error);
+/** Xóa hash trước giải phóng. @param value Chuỗi sở hữu hoặc NULL; gọi lặp an toàn. */
 void password_hash_clear(OwnedString *value);
 #endif

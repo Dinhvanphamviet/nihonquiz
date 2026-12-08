@@ -188,7 +188,7 @@ AppErrorCode protocol_event_encode(const ProtocolEvent *event, OwnedBytes *out_j
  */
 typedef AppErrorCode (*ProtocolHandler)(ServiceContext *services, const RequestContext *context,
     const ProtocolRequest *request, int64_t now, ProtocolResponse *out, EventBatch *events, AppError *error);
-/** Danh sách handler của Việt mới có khai báo; nghiệp vụ triển khai ở T07/T10/T11/T15. */
+/** Handler của Việt: sáu action tài khoản đã triển khai T07; các action còn lại ở T10/T11/T15. */
 #define NQ_VIET_HANDLERS(X) \
     X(register) X(login) X(resume_session) X(logout) X(get_profile) X(update_profile) \
     X(start_practice) X(list_my_exams) \

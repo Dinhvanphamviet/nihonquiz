@@ -14,11 +14,13 @@ SOURCES := src/main.c src/app.c src/config.c src/router.c \
            src/common/errors.c src/common/models.c \
            src/protocol/message_types.c src/protocol/validation.c \
            src/protocol/codec.c src/protocol/message.c src/protocol/system_handler.c \
-           src/net/server.c src/net/connection.c src/net/tls_transport.c src/net/event_bus.c
+           src/net/server.c src/net/connection.c src/net/tls_transport.c src/net/event_bus.c \
+           src/auth/password.c src/auth/auth_repository.c src/auth/session.c \
+           src/auth/permissions.c src/auth/auth_service.c src/auth/auth_handler.c
 OBJECTS := $(patsubst src/%.c,$(BUILD_DIR)/%.o,$(SOURCES))
 DEPS := $(OBJECTS:.o=.d)
 
-.PHONY: all run clean check-deps test test-network sanitize
+.PHONY: all run clean check-deps test test-auth test-network sanitize
 
 all: check-deps $(TARGET)
 
@@ -40,6 +42,9 @@ clean:
 
 test:
 	$(MAKE) -C tests test
+
+test-auth:
+	$(MAKE) -C tests test-auth
 
 test-network: $(TARGET)
 	python3 -B tests/network_test.py --server $(TARGET)

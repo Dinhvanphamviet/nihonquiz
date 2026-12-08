@@ -256,3 +256,31 @@ npm run test:ipc:electron
 Test Electron mở cửa sổ ẩn, chạy Renderer production và Preload sandbox thật. Test kiểm tra API qua contextBridge, nút kết nối/ngắt, TLS/HELLO và PING tới server C, event không kèm đối tượng IPC, unsubscribe, reload rồi khôi phục UI sau lỗi đọc trạng thái đầu bằng kết quả connect thành công không có event mới, cửa sổ khác bị từ chối IPC, cổng không có server báo lỗi kết nối (không báo lỗi chứng chỉ), sai tên chứng chỉ báo lỗi TLS rồi thử lại, và UI khi transport bị ngắt. Các dòng Simulated initial status read failure và Invalid IPC sender trong test là kết quả mong đợi của ca giả lập lỗi đọc đầu và cửa sổ không được phép. Test không thay đổi `.env`, không cần dữ liệu tài khoản và không ghi nghiệp vụ vào DB. Có thể đặt `NIHONQUIZ_IPC_SCREENSHOT` là đường dẫn PNG trong thư mục tạm để lưu ảnh giao diện đang kết nối.
 
 Bàn giao và ranh giới T06/T08 nằm tại [implementation-plan.md](implementation-plan.md#bàn-giao-t06--ipcpreload-và-màn-hình-kết-nối-của-việt). API tài khoản/phòng/bài/media/admin vẫn triển khai theo task tương ứng; không có handler thành công giả và không expose `sendRequest(action, payload)` cho Renderer.
+
+## 8. Auth, phiên và quyền server T07
+
+T07 của Việt nằm ở `server/src/auth/`: password, repository user, service tài khoản, registry/session, permissions và sáu handler. Dùng schema v6 hiện có, không cần migration hoặc thêm dữ liệu demo. Chạy trong WSL tại gốc repo:
+
+```bash
+make -C server
+make -C server test-auth
+make -C server test
+make -C server sanitize
+python3 -B -m unittest discover -s server/sql -v
+```
+
+`test-auth` chạy `auth_test.c` với schema.sql v6 thật trong SQLite RAM; chỉ ca DB bị khóa dùng file tạm riêng trong /tmp rồi tự xóa. Không mở `server/data/nihonquiz.sqlite`, không cần mở server hoặc client. Regression marker nạp nguyên demo.sql vào DB RAM riêng để kiểm tra ba tài khoản demo bị từ chối, không tạo phiên/binding. Test cả service và handler qua request parser/response encoder: mật khẩu Argon2id/salt/UTF-8, username lower và trim tên Unicode, trùng tài khoản, role, token BLOB/TTL, phiên độc lập, resume/đăng xuất, hết hạn/thu hồi, commit lỗi, DB busy, transaction lồng, khôi phục sau tạo lại registry và quyền chủ/thành viên. Sanitizer dùng ASan/UBSan và kiểm tra leak, gồm cả test T01/T02/T03 cũ.
+
+Mật khẩu dùng libsodium Argon2id13 với mức interactive (64 MiB, opslimit 2 với libsodium đang dùng); salt và tham số nằm trong hash encoded. Không trim mật khẩu. Khi username không có, dùng dummy hash để thực hiện xác minh rồi vẫn trả INVALID_CREDENTIALS; không phân biệt sai username với sai mật khẩu bằng mã lỗi. Tầng auth nhận đúng marker `disabled-demo-account` của dữ liệu mẫu: dùng dummy hash rồi luôn trả INVALID_CREDENTIALS, không tạo phiên/binding. Chỉ marker khớp hoàn toàn theo byte có ý nghĩa vô hiệu hóa; chuỗi gần giống hoặc hash Argon2id thật bị hỏng vẫn trả INTERNAL_ERROR. password_verify giữ nguyên kiểm tra hash encoded; không sửa dữ liệu demo, không cấp mật khẩu mặc định và không bỏ qua xác minh. Tài khoản có username bắt đầu demo_ nhưng hash hợp lệ vẫn đăng nhập bình thường.
+
+Token dùng randombytes_buf của libsodium, 32 byte ngẫu nhiên → 64 hex thường. Hàm CSPRNG mặc định tự dừng tiến trình nếu không lấy được nguồn ngẫu nhiên an toàn; không có fallback rand()/timestamp. DB chỉ giữ SHA-256 của chính chuỗi ASCII token dưới dạng BLOB 32 byte. LOGIN tạo token mới hạn tuyệt đối 24 giờ; resume giữ nguyên token/hạn. Caller xóa output credentials/hash bằng hàm clear đã có. Không ghi password/hash/token hoặc lỗi thư viện/SQL chứa đầu vào vào log. Tham khảo [libsodium password hashing](https://doc.libsodium.org/password_hashing/default_phf) và [random data](https://doc.libsodium.org/generating_random_data).
+
+Service tự quản lý transaction; repository/helper _tx dùng transaction caller. Băm/xác minh ngoài transaction ghi. Cấp phát slot registry/event trước commit để sau commit chuyển binding không có bước cấp phát mới. Commit lỗi giữ map cũ, rollback thay đổi DB và không trả event. SESSION_REPLACED/EXPIRED/REVOKED chỉ là event batch theo key, module auth không trực tiếp gửi frame hoặc đóng socket. Role luôn đọc lại từ DB; admin không vượt quyền chủ/thành viên/sở hữu bài.
+
+Trước REGISTER/LOGIN/RESUME, nếu key còn binding, service mở snapshot đọc để xác minh phiên trong DB. Chỉ phiên còn hiệu lực mới trả ALREADY_AUTHENTICATED; hết hạn/thu hồi trả INVALID_SESSION ngay cả khi net chưa sweep hoặc has_session trong context bị cũ. LOGIN/RESUME dùng now truyền vào; REGISTER không đổi chữ ký T01, dùng clock_unix_seconds khi cần kiểm tra binding. Guard không tự gỡ map, tạo phiên thay thế hoặc phát event; lỗi DB được trả đúng mã và không rollback transaction đã có của caller. Net vẫn chịu trách nhiệm trả INVALID_SESSION rồi đóng/gỡ key và chạy sweep định kỳ.
+
+Regression trong test-auth gồm cả bound hết hạn/thu hồi trước sweep, has_session=true/false, key mất binding nhưng snapshot còn has_session, lỗi đọc DB và không rollback transaction caller. Kiểm tra output/batch rỗng, DB/map không đổi và phiên độc lập không bị chuyển; ca phiên hợp lệ vẫn trả ALREADY_AUTHENTICATED. Hiện có 15 nhóm test T07 trên schema v6, gồm cả regression marker demo và hash bị hỏng.
+
+**Chạy qua TCP cần Quân tích hợp:** code hiện tại mới build/link handler T07. Router vẫn chưa đăng ký sáu action; app/net chưa tạo registry, cập nhật RequestContext, gọi detach/sweep và phát SESSION_ENDED cho key mất quyền. Vì vậy `npm run dev` hiện chỉ chứng minh HELLO/connection của T05–T06, chưa thử đăng nhập T07 qua UI. Quân làm các điểm tại [bàn giao T07](implementation-plan.md#bàn-giao-t07--phần-authsessionquyền-của-việt); không thêm handler giả vào router để báo thành công. T08 mới nối API tài khoản/Preload, kho token và reconnect.
+
+Registry dành cho cùng một luồng select, không tự thêm thread/socket/worker. Argon2id là công việc tốn CPU/RAM; khi Quân nối vào vòng I/O, cần đo tải theo T16 và phối hợp cách điều phối để không bỏ lỡ timer. Nếu dùng worker, không gọi SQLite/registry/service đồng thời với vòng select; phải trả kết quả về vòng I/O, kiểm tra lại key/generation rồi mới lưu/bind.
