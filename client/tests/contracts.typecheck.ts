@@ -2,6 +2,7 @@ import type { PlannedDesktopAPI, PlannedBankDesktopAPI } from '../src/shared/des
 import type { QuestionOption, BankQuestionInput } from '../src/shared/models'
 import type { Action, ExamConfigInput, RequestMessage, ResponsePayloads, BankAction, ResponseMessage, ResponseFor } from '../src/shared/protocol'
 import type { PublicCall } from '../src/shared/ipc'
+import type { DesktopAPI } from '../src/shared/desktop'
 import type { IPC_CHANNELS } from '../src/shared/channels'
 
 type Assert<T extends true> = T
@@ -39,6 +40,19 @@ const request: RequestMessage = {
   payload: { exam_id: 1, answers_revision: 0, limit: 100 }
 }
 void request
+async function authContract(api: DesktopAPI): Promise<void> {
+  const result = await api.login({ username: 'viet', password: 'password123' })
+  if (result.ok) {
+    const displayName: string = result.data.display_name
+    // @ts-expect-error Renderer chỉ nhận User, không nhận token đăng nhập.
+    result.data.session.resume_token
+    void displayName
+  }
+  await api.getAuthState()
+  // @ts-expect-error Main tự gửi token, không expose RESUME_SESSION.
+  api.resumeSession('token')
+}
+void authContract
 // @ts-expect-error Bắt buộc có revision; payload phải khớp action.
 const missingRevision: RequestMessage = { version: 1, type: 'request', request_id: '1', action: 'GET_EXAM_ANSWERS', payload: { exam_id: 1 } }
 // @ts-expect-error Lựa chọn number_only bắt buộc có content=null.

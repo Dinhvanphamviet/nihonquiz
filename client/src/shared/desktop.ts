@@ -14,6 +14,13 @@ export interface DesktopAPI {
   disconnect(): Promise<IpcResult<ConnectionStatus>>
   getConnectionStatus(): Promise<ConnectionStatus>
   onConnectionStatus(listener: (status: ConnectionStatus) => void): Unsubscribe
+  getAuthState(): Promise<AuthState>
+  onAuthState(listener: (state: AuthState) => void): Unsubscribe
+  login(input: RequestPayloads['LOGIN']): Promise<IpcResult<User>>
+  register(input: RequestPayloads['REGISTER']): Promise<IpcResult<User>>
+  logout: PublicCall<'LOGOUT'>
+  getProfile: PublicCall<'GET_PROFILE'>
+  updateProfile: PublicCall<'UPDATE_PROFILE'>
 }
 
 /*
@@ -22,12 +29,6 @@ export interface DesktopAPI {
  * HELLO, PING hoặc RESUME_SESSION cho Renderer.
  */
 export interface PlannedDesktopAPI extends DesktopAPI {
-  getAuthState(): Promise<AuthState>
-  login(input: RequestPayloads['LOGIN']): Promise<IpcResult<User>>
-  register(input: RequestPayloads['REGISTER']): Promise<IpcResult<User>>
-  logout: PublicCall<'LOGOUT'>
-  getProfile: PublicCall<'GET_PROFILE'>
-  updateProfile: PublicCall<'UPDATE_PROFILE'>
   listTopics: PublicCall<'LIST_TOPICS'>
   listQuestionTypes: PublicCall<'LIST_QUESTION_TYPES'>
   createRoom: PublicCall<'CREATE_ROOM'>
@@ -49,7 +50,6 @@ export interface PlannedDesktopAPI extends DesktopAPI {
   submitExam: PublicCall<'SUBMIT_EXAM'>
   getHistory: PublicCall<'GET_HISTORY'>
   downloadAsset(input: { exam_id: number; asset_id: string }): Promise<IpcResult<AssetResource>>
-  onAuthState(listener: (state: AuthState) => void): Unsubscribe
   onRoomListUpdated(listener: PublicEventListener<'ROOM_LIST_UPDATED'>): Unsubscribe
   onRoomUpdated(listener: PublicEventListener<'ROOM_UPDATED'>): Unsubscribe
   onExamStarted(listener: PublicEventListener<'EXAM_STARTED'>): Unsubscribe

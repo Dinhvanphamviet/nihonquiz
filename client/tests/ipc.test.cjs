@@ -188,14 +188,15 @@ test('IPC returns real results, only broadcasts to the trusted live window, and 
   const count = env.sends.length; env.emit('connected'); assert.equal(env.sends.length, count)
 })
 
-test('preload exposes only the five implemented APIs, strips IPC events and supports independent idempotent unsubscribe', async () => {
+test('preload exposes implemented connection/auth APIs, strips IPC events and supports independent idempotent unsubscribe', async () => {
   const ipcRenderer = new EventEmitter(), calls = [], exposed = []
   ipcRenderer.invoke = async (...args) => { calls.push(args); return { state: 'connected', message: null } }
   const load = loader({ electron: { ipcRenderer, contextBridge: { exposeInMainWorld: (...args) => exposed.push(args) } } })
   load('preload/index.ts')
   assert.equal(exposed[0][0], 'desktop')
   const api = exposed[0][1]
-  assert.deepEqual(Object.keys(api).sort(), ['connect', 'disconnect', 'getAppInfo', 'getConnectionStatus', 'onConnectionStatus'])
+  assert.deepEqual(Object.keys(api).sort(), ['connect', 'disconnect', 'getAppInfo', 'getAuthState', 'getConnectionStatus',
+    'getProfile', 'login', 'logout', 'onAuthState', 'onConnectionStatus', 'register', 'updateProfile'])
   await api.connect({ token: 'secret', host: 'untrusted' }); await api.disconnect(); await api.getAppInfo(); await api.getConnectionStatus()
   assert.deepEqual(calls, [['connection:connect'], ['connection:disconnect'], ['app:get-info'], ['connection:get-status']])
   const received = [], other = []

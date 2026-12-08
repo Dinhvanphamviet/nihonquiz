@@ -3,6 +3,7 @@ import type { ConnectionStatus, IpcResult, Unsubscribe } from '../../shared/ipc'
 import type { AppError } from '../../shared/errors'
 import type { TcpClient } from './tcp-client'
 import { RequestError } from './request'
+import { serverIdentity } from '../auth/session-store'
 
 const messages: Record<string, string> = {
   CONFIGURATION_ERROR: 'Chưa có cấu hình kết nối hợp lệ. Hãy kiểm tra file .env của ứng dụng.',
@@ -31,6 +32,7 @@ export class ConnectionController {
   private stopping = false
   private disposed = false
   private readonly unsubscribe: Unsubscribe
+  private activeConfig: ConnectionConfig | null = null
 
   constructor(private readonly network: Pick<TcpClient, 'connectTransport' | 'disconnectTransport' | 'subscribeStatus'>,
     private readonly loadConfig: () => ConnectionConfig | null) {
@@ -41,6 +43,23 @@ export class ConnectionController {
 
   getConnectionStatus(): ConnectionStatus { return { ...this.status } }
 
+  getServerIdentity(): string | null {
+    return this.status.state === 'connected' ? this.getAttemptedServerIdentity() : null
+  }
+
+  getAttemptedServerIdentity(): string | null {
+    return this.activeConfig ? serverIdentity(this.activeConfig) : null
+  }
+
+  getConfiguredServerIdentity(): string | null {
+    const config = this.loadConfig()
+    return config ? serverIdentity(config) : null
+  }
+
+  setReconnecting(): void {
+    if (!this.disposed && this.status.state === 'disconnected') this.publish({ state: 'reconnecting', message: null })
+  }
+
   onConnectionStatus(listener: (status: ConnectionStatus) => void): Unsubscribe {
     this.listeners.add(listener)
     return () => { this.listeners.delete(listener) }
@@ -50,12 +69,14 @@ export class ConnectionController {
     if (this.disposed) return Promise.resolve({ ok: false, error: publicError(new RequestError('CONNECTION_CLOSED', '')) })
     if (this.pending) return this.pending
     if (this.status.state === 'connected') return Promise.resolve({ ok: true, data: this.getConnectionStatus() })
+    this.activeConfig = null
     const operation = ++this.operation
     const pending = Promise.resolve().then(async (): Promise<IpcResult<ConnectionStatus>> => {
       try {
         if (operation !== this.operation) throw new RequestError('CONNECTION_CLOSED', '')
         const config = this.loadConfig()
         if (!config) throw new RequestError('CONFIGURATION_ERROR', '')
+        this.activeConfig = { ...config, ca: config.ca && Buffer.from(config.ca) }
         await this.network.connectTransport(config)
         if (operation !== this.operation || this.status.state !== 'connected') throw new RequestError('CONNECTION_CLOSED', '')
         return { ok: true, data: this.getConnectionStatus() }

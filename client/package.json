@@ -17,6 +17,8 @@
     "test:network:electron": "electron tests/network.integration.cjs",
     "test:ipc": "npm run typecheck && node --test tests/ipc.test.cjs",
     "test:ipc:electron": "electron tests/ipc.integration.cjs",
+    "test:auth": "npm run typecheck && node --test tests/auth.test.cjs",
+    "test:auth:electron": "electron tests/auth.integration.cjs",
     "build": "npm run typecheck && electron-vite build",
     "start": "electron-vite preview"
   },
