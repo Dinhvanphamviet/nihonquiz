@@ -20,6 +20,10 @@ AppErrorCode router_dispatch(ServiceContext *services, const RequestContext *con
     if (code == APP_OK) {
         if (request->action == ACTION_HELLO) return handle_hello(services, context, request, now, out, events, error);
         if (request->action == ACTION_PING) return handle_ping(services, context, request, now, out, events, error);
+        if (request->action == ACTION_LIST_TOPICS)
+            return handle_list_topics(services, context, request, now, out, events, error);
+        if (request->action == ACTION_LIST_QUESTION_TYPES)
+            return handle_list_question_types(services, context, request, now, out, events, error);
 
         /* T07 and later tasks register their handlers when their services are available. */
         code = APP_INTERNAL_ERROR;
