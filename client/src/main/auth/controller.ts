@@ -56,6 +56,7 @@ export class AuthController {
   private readonly reconnect = new ReconnectScheduler()
   private identity: string | null = null
   private credentials: SessionCredentials | null = null
+  private confirmedSession: Pick<Operation, 'generation' | 'identity'> | null = null
   private enabled = true
   private disposed = false
   private epoch = 0
@@ -125,18 +126,24 @@ export class AuthController {
     if (this.disposed) return { ok: false, error: publicError(new RequestError('CONNECTION_CLOSED', '')) }
     if (this.loggingOut) return { ok: false, error: publicError(new RequestError('INVALID_STATE', '')) }
     this.loggingOut = true
-    const online = this.network.state === 'connected' && this.state.status === 'authenticated'
-    const identity = this.logoutServerIdentity(online)
+    const session = this.confirmedSession
+    const generation = this.network.connectionGeneration
+    const online = this.network.state === 'connected' && session?.generation === generation
+      && session.identity === this.connection.getServerIdentity()
+    const identity = online ? session!.identity : this.logoutServerIdentity()
     this.enabled = false
     this.reconnect.cancelReconnect(true)
     this.invalidate()
-    const generation = this.network.connectionGeneration
     this.publish('unauthenticated')
     try {
-      await this.clearCredentials(identity)
-      if (!online) throw new RequestError('CONNECTION_CLOSED', '')
-      if (generation !== this.network.connectionGeneration) throw new RequestError('CONNECTION_CLOSED', '')
-      await this.network.sendRequest('LOGOUT', {})
+      const revoke = async (): Promise<void> => {
+        if (!online || this.network.state !== 'connected' || generation !== this.network.connectionGeneration
+          || identity !== this.connection.getServerIdentity()) throw new RequestError('CONNECTION_CLOSED', '')
+        await this.network.sendRequest('LOGOUT', {})
+      }
+      const [cleared, revoked] = await Promise.allSettled([this.clearCredentials(identity), revoke()])
+      if (cleared.status === 'rejected') throw cleared.reason
+      if (revoked.status === 'rejected') throw revoked.reason
       return { ok: true, data: {} }
     } catch (error) {
       return { ok: false, error: publicError(error) }
@@ -175,6 +182,7 @@ export class AuthController {
       const response = await this.network.sendRequest(action, input)
       this.assertCurrent(operation)
       if (action === 'LOGIN') {
+        this.confirmedSession = { generation: operation.generation, identity: operation.identity }
         const session = (response as ResponsePayloads['LOGIN']).session
         if (session.expires_at <= (this.network.serverTime ?? 0)) throw new RequestError('INVALID_SESSION', '')
         const credentials = { resume_token: session.resume_token, expires_at: session.expires_at }
@@ -232,6 +240,7 @@ export class AuthController {
       if (credentials.expires_at <= (this.network.serverTime ?? 0)) throw new RequestError('INVALID_SESSION', '')
       const response = await this.network.sendRequest('RESUME_SESSION', { resume_token: credentials.resume_token })
       this.assertCurrent(operation)
+      this.confirmedSession = { generation: operation.generation, identity: operation.identity }
       if (response.session.expires_at !== credentials.expires_at) throw new RequestError('PROTOCOL_ERROR', '')
       this.publish('authenticated', response.user)
       this.armExpiry()
@@ -313,8 +322,7 @@ export class AuthController {
     this.connection.disconnect()
   }
 
-  private logoutServerIdentity(online: boolean): string | null {
-    if (online) return this.identity
+  private logoutServerIdentity(): string | null {
     const attempted = this.connection.getAttemptedServerIdentity()
     if (attempted) return attempted
     try { return this.connection.getConfiguredServerIdentity() ?? this.identity } catch { return this.identity }
@@ -343,6 +351,7 @@ export class AuthController {
   private invalidate(): void {
     ++this.epoch
     this.busy = null
+    this.confirmedSession = null
   }
 
   private setCredentials(credentials: SessionCredentials | null): void {

@@ -80,7 +80,7 @@ function frame(message) {
   return Buffer.concat([header, payload])
 }
 
-function setup(t, initialCredentials = null, secure = encryption) {
+function setup(t, initialCredentials = null, secure = encryption, fileSystem = fs) {
   const time = clock(), sockets = [], requests = [], responses = new Map(), handlers = new Map()
   const listeners = new EventEmitter()
   let connectError, currentConfig = config, connectionAttempts = 0
@@ -116,6 +116,7 @@ function setup(t, initialCredentials = null, secure = encryption) {
   const window = { isDestroyed: () => false, webContents: { isDestroyed: () => false, mainFrame: windowFrame,
     send: (channel, data) => listeners.emit(channel, { hidden: true }, data) } }
   const load = loader(time, {
+    'node:fs': fileSystem,
     'node:tls': { ...tls, connect: () => {
       ++connectionAttempts
       if (connectError) throw connectError
@@ -210,7 +211,7 @@ test('corrupt and oversized encrypted files are discarded, invalid credentials n
   assert.throws(() => env.store.saveSessionCredentials(env.identity, { ...credentials, resume_token: 'bad' }))
 })
 
-test('logout during asynchronous token encryption cannot recreate a persisted session', async t => {
+test('logout during asynchronous token encryption revokes the confirmed session on its socket exactly once', async t => {
   let finishEncryption
   const secure = { ...encryption, encryptStringAsync: text => new Promise(resolve => {
     finishEncryption = async () => resolve(await encryption.encryptStringAsync(text))
@@ -218,12 +219,19 @@ test('logout during asynchronous token encryption cannot recreate a persisted se
   const env = setup(t, null, secure); await env.open()
   const login = env.api.login(loginInput); await flush()
   assert.equal(typeof finishEncryption, 'function')
+  assert.equal(env.auth.getAuthState().status, 'unauthenticated')
   const logout = env.api.logout(); await flush()
+  const logouts = env.requests.filter(request => request.action === 'LOGOUT')
   await finishEncryption(); await flush()
-  assert.equal((await login).ok, false); assert.equal((await logout).ok, false)
+  assert.equal(logouts.length, 1)
+  assert.equal(logouts[0].socket, env.requests.find(request => request.action === 'LOGIN').socket)
+  assert.equal((await login).ok, false); assert.equal((await logout).ok, true)
   assert.equal(await env.store.loadSessionCredentials(env.identity), null)
   assert.deepEqual(fs.readdirSync(env.directory), [])
   assert.equal(env.auth.getAuthState().status, 'unauthenticated')
+  await env.time.advance(60000)
+  assert.equal(env.requests.filter(request => request.action === 'LOGOUT').length, 1)
+  assert.equal(env.sockets.length, 1)
 })
 
 test('clearing a token while decrypting does not restore it into RAM or disk', async t => {
@@ -407,6 +415,90 @@ test('logout online is confirmed, offline clears locally without claiming server
   assert.equal(offline.requests.filter(request => request.action === 'LOGOUT').length, 0)
 })
 
+test('online logout still revokes its session when removing ciphertext fails and reports the storage error', async t => {
+  let failDeletion = false
+  const env = setup(t, null, encryption, { ...fs, unlinkSync(file) {
+    if (failDeletion && file.endsWith('.bin')) throw Object.assign(new Error('private filesystem path'), { code: 'EACCES' })
+    return fs.unlinkSync(file)
+  } })
+  await env.open(); await env.api.login(loginInput)
+  failDeletion = true
+  const result = await env.api.logout()
+  assert.equal(result.error.code, 'SESSION_STORAGE_ERROR')
+  assert.deepEqual(result.error.details, {})
+  assert.doesNotMatch(JSON.stringify(result), /private|filesystem|resume_token|password/)
+  const logouts = env.requests.filter(request => request.action === 'LOGOUT')
+  assert.equal(logouts.length, 1)
+  assert.equal(logouts[0].socket, env.requests.find(request => request.action === 'LOGIN').socket)
+  assert.equal(fs.existsSync(path.join(env.directory, `${env.identity}.bin`)), true)
+  assert.equal(await env.store.loadSessionCredentials(env.identity), null)
+  assert.equal(env.auth.getAuthState().status, 'unauthenticated')
+  assert.equal(env.network.state, 'disconnected')
+  await env.time.advance(60000); assert.equal(env.sockets.length, 1)
+})
+
+test('a LOGIN confirmed on a lost generation is not treated as an online session during logout', async t => {
+  let finishEncryption
+  const env = setup(t, null, { ...encryption, encryptStringAsync: text => new Promise(resolve => {
+    finishEncryption = async () => resolve(await encryption.encryptStringAsync(text))
+  }) })
+  await env.open()
+  const login = env.api.login(loginInput); await flush(); await env.lose()
+  const logout = env.api.logout(); await flush()
+  await finishEncryption(); await flush()
+  assert.equal((await login).ok, false)
+  assert.equal((await logout).error.code, 'CONNECTION_CLOSED')
+  assert.equal(env.requests.filter(request => request.action === 'LOGOUT').length, 0)
+  assert.equal(await env.store.loadSessionCredentials(env.identity), null)
+  await env.time.advance(60000); assert.equal(env.sockets.length, 1)
+})
+
+test('logout after confirmed resume revokes the resumed socket even when triggered by an auth event', async t => {
+  const env = setup(t, credentials)
+  let logout
+  const off = env.auth.onAuthState(state => {
+    if (state.status === 'authenticated' && !logout) logout = env.auth.logout()
+  })
+  await env.open(); await flush()
+  assert.equal((await logout).ok, true)
+  const resumes = env.requests.filter(request => request.action === 'RESUME_SESSION')
+  const logouts = env.requests.filter(request => request.action === 'LOGOUT')
+  assert.equal(resumes.length, 1); assert.equal(logouts.length, 1)
+  assert.equal(resumes[0].socket, logouts[0].socket)
+  assert.equal(await env.store.loadSessionCredentials(env.identity), null)
+  assert.equal(env.auth.getAuthState().status, 'unauthenticated')
+  off()
+})
+
+test('logout after reconnect revokes only the new generation confirmed by resume', async t => {
+  const env = setup(t); await env.open(); await env.api.login(loginInput)
+  const original = env.sockets[0]
+  await env.lose(); await env.time.advance(1500)
+  assert.equal(env.auth.getAuthState().status, 'authenticated')
+  const current = env.sockets.at(-1)
+  assert.notEqual(current, original)
+  assert.equal((await env.api.logout()).ok, true)
+  const logouts = env.requests.filter(request => request.action === 'LOGOUT')
+  assert.equal(logouts.length, 1); assert.equal(logouts[0].socket, current)
+  assert.equal(await env.store.loadSessionCredentials(env.identity), null)
+})
+
+test('logout never sends to or closes a replacement generation created during local cleanup', async t => {
+  const env = setup(t); await env.open(); await env.api.login(loginInput)
+  const clear = env.store.clearSessionCredentials.bind(env.store)
+  env.store.clearSessionCredentials = async identity => {
+    const clearing = clear(identity)
+    env.network.disconnectTransport()
+    await env.network.connectTransport(config)
+    await clearing
+  }
+  assert.equal((await env.api.logout()).error.code, 'CONNECTION_CLOSED')
+  assert.equal(env.requests.filter(request => request.action === 'LOGOUT').length, 0)
+  assert.equal(env.network.state, 'connected')
+  assert.equal(env.sockets.at(-1).destroyed, false)
+  assert.equal(env.auth.getAuthState().status, 'unauthenticated')
+})
+
 test('logout immediately after startup removes persisted credentials even before a successful connection', async t => {
   const env = setup(t, credentials)
   env.setConnectError({ code: 'ECONNREFUSED' })
@@ -493,6 +585,7 @@ test('stale login completion after logout cannot restore User or credentials', a
   assert.equal((await login).ok, false)
   assert.equal(env.auth.getAuthState().status, 'unauthenticated')
   assert.equal(await env.store.loadSessionCredentials(env.identity), null)
+  assert.equal(env.requests.filter(request => request.action === 'LOGOUT').length, 0)
 })
 
 test('switching server identity never sends another servers token', async t => {
