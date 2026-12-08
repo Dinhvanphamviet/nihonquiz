@@ -29,14 +29,21 @@ typedef struct {
     int64_t question_count, difficulty_counts[5];
 } ExamPlan;
 
+/** Đọc ứng viên hợp lệ theo cấu hình và phần thi trong cùng transaction với lần ghép. */
 AppErrorCode question_candidates_load_tx(ServiceContext *, const ExamConfig *, const SectionList *,
                                           CandidateList *out, AppError *);
+/** Khớp tổng mỗi độ khó, giữ nguyên nhóm và chọn ít nhất một nhóm cho mỗi phần. */
 AppErrorCode select_groups_total(const CandidateList *, const int64_t quotas[5], size_t section_count,
                                   GroupSelection *out, AppError *);
+/** Chọn theo dạng và đơn vị kho; dùng quota độ khó trước quota wildcard. */
 AppErrorCode select_groups_by_type(const CandidateList *, const TypeQuota *, size_t quota_count,
                                     GroupSelection *out, AppError *);
+/** Đọc kho hiện tại, ghép đề và tạo snapshot. Caller giữ transaction và sở hữu out khi thành công. */
 AppErrorCode exam_plan_build_tx(ServiceContext *, const ExamConfig *, ExamPlan *out, AppError *);
+/** Kiểm tra mỗi nhóm vừa một frame GET_EXAM_SECTION của người thi. */
 AppErrorCode exam_plan_validate_payload_sizes(const ExamPlan *, AppError *);
+/** Thay snapshot của đề chưa bắt đầu trong transaction ghi của caller.
+ *  Giữ nguyên snapshot cũ nếu lỗi. Caller có thể bắt đầu kỳ thi rồi commit trong cùng transaction. */
 AppErrorCode exam_plan_store_tx(ServiceContext *, int64_t exam_id, const ExamPlan *, AppError *);
 void candidate_list_free(CandidateList *value);
 void group_selection_free(GroupSelection *value);

@@ -12,17 +12,29 @@ COMMON_SOURCES := ../src/common/errors.c ../src/common/models.c \
            ../src/protocol/system_handler.c ../src/net/server.c ../src/net/connection.c \
            ../src/net/tls_transport.c ../src/net/event_bus.c \
            ../src/auth/password.c ../src/auth/auth_repository.c ../src/auth/session.c \
-           ../src/auth/permissions.c ../src/auth/auth_service.c ../src/auth/auth_handler.c
-HEADERS := $(wildcard ../include/*.h ../src/protocol/*.h ../src/net/*.h ../src/auth/*.h)
+           ../src/auth/permissions.c ../src/auth/auth_service.c ../src/auth/auth_handler.c \
+           ../src/questions/catalog_handler.c ../src/questions/question_repository.c \
+           ../src/questions/exam_selection.c ../src/questions/exam_plan.c
+HEADERS := $(wildcard ../include/*.h ../src/protocol/*.h ../src/net/*.h ../src/auth/*.h ../src/questions/*.h)
 TARGET := ../build/interfaces-test
 PROTOCOL_TARGET := ../build/protocol-test
 AUTH_TARGET := ../build/auth-test
 
-.PHONY: test test-auth sanitize
-test: $(TARGET) $(PROTOCOL_TARGET) $(AUTH_TARGET)
+EXAM_PLAN_TARGET := ../build/exam-plan-test
+
+.PHONY: test test-auth test-exam-plan sanitize
+test: $(TARGET) $(PROTOCOL_TARGET) $(AUTH_TARGET) $(EXAM_PLAN_TARGET)
 	./$(TARGET)
 	./$(PROTOCOL_TARGET)
 	./$(AUTH_TARGET)
+	./$(EXAM_PLAN_TARGET)
+
+test-exam-plan: $(EXAM_PLAN_TARGET)
+	./$(EXAM_PLAN_TARGET)
+
+$(EXAM_PLAN_TARGET): exam_plan_test.c $(COMMON_SOURCES) $(HEADERS) ../sql/schema.sql ../sql/demo.sql
+	mkdir -p ../build
+	$(CC) $(CPPFLAGS) $(CFLAGS) exam_plan_test.c $(COMMON_SOURCES) $(LDLIBS) -o $@
 
 test-auth: $(AUTH_TARGET)
 	./$(AUTH_TARGET)
@@ -47,3 +59,5 @@ sanitize:
 	ASAN_OPTIONS=detect_leaks=1 ./$(PROTOCOL_TARGET)-asan
 	$(CC) $(CPPFLAGS) $(CFLAGS) -fsanitize=address,undefined -fno-omit-frame-pointer auth_test.c $(COMMON_SOURCES) $(LDLIBS) -o $(AUTH_TARGET)-asan
 	ASAN_OPTIONS=detect_leaks=1 ./$(AUTH_TARGET)-asan
+	$(CC) $(CPPFLAGS) $(CFLAGS) -fsanitize=address,undefined -fno-omit-frame-pointer exam_plan_test.c $(COMMON_SOURCES) $(LDLIBS) -o $(EXAM_PLAN_TARGET)-asan
+	ASAN_OPTIONS=detect_leaks=1 ./$(EXAM_PLAN_TARGET)-asan

@@ -22,11 +22,16 @@ typedef struct {
 typedef struct { JlptLevel jlpt_level; NullableInt topic_id; Pagination page; } CatalogFilter;
 typedef struct { Section *items; size_t count; } SectionList;
 
+/** Đọc trang chủ đề cho kết nối có phiên hợp lệ. Caller giải phóng out bằng topic_page_free. */
 AppErrorCode topic_list(ServiceContext *, const RequestContext *, const Pagination *, TopicPage *out, AppError *);
+/** Đếm kho sẵn sàng theo cấp, chủ đề và đơn vị chọn của từng dạng. */
 AppErrorCode question_type_list_available(ServiceContext *, const RequestContext *, const CatalogFilter *,
                                           QuestionTypePage *out, AppError *);
 
+/** Chuẩn hóa cấu hình và kiểm tra catalog trong transaction của caller.
+ *  out sở hữu bản sao quota; dùng exam_config_free. Số lượng trong kho được kiểm tra khi ghép đề. */
 AppErrorCode exam_config_validate_tx(ServiceContext *, const ExamConfig *, ExamConfig *out, AppError *);
+/** Dựng thứ tự phần thi từ cấu hình custom hoặc catalog JLPT trong transaction của caller. */
 AppErrorCode exam_sections_build_tx(ServiceContext *, const ExamConfig *, SectionList *out, AppError *);
 void topic_page_free(TopicPage *value);
 void topic_free(Topic *value);

@@ -446,8 +446,15 @@ Phạm vi là đọc danh mục và kho hợp lệ để cấu hình/chọn đ�
 
 **Bàn giao cho Việt:** toàn bộ API trong `questions.h`/`exam_plan.h`, gồm config/section, chọn/ghép/lưu snapshot và các hàm free. `practice_start` mở transaction rồi gọi các helper `_tx`; không gọi lại dịch vụ tự mở transaction. Hai API LIST_TOPICS/LIST_QUESTION_TYPES dành cho cấu hình thi/luyện tập vẫn thuộc nhóm 29 action gốc; không dùng chúng làm API quản trị.
 
-- [ ] Không gọi CLI Python qua subprocess cho từng request trên server. Python hiện tại là tài liệu tham chiếu thuật toán và dữ liệu test.
-- [ ] CREATE_ROOM kiểm tra khả năng ghép; START_ROOM kiểm tra/ghép lại trong transaction để chống kho đổi giữa hai thời điểm.
+- [x] Bộ ghép chạy trực tiếp trong server C. Python là tài liệu tham chiếu thuật toán và dữ liệu test.
+- [ ] T12 gọi bộ ghép từ CREATE_ROOM để kiểm tra khả năng ghép. START_ROOM kiểm tra và ghép lại trong transaction vì kho có thể thay đổi giữa hai thao tác.
+
+### Bàn giao T09.1
+
+- Router xử lý `LIST_TOPICS` và `LIST_QUESTION_TYPES` khi có phiên hợp lệ. Hai route đã được kiểm tra với registry T07 trong test C. Gọi qua TCP/TLS cần nối auth/session vào vòng net theo phần tích hợp T07.
+- Để kiểm tra kho, gọi `exam_plan_build_tx` trong transaction đọc hoặc ghi rồi giải phóng kết quả bằng `exam_plan_free`. Hàm trả `INSUFFICIENT_QUESTIONS` nếu không thể ghép đúng quota và phủ các phần. Nếu một nhóm đã chọn vượt giới hạn frame dành cho người thi, hàm trả `PAYLOAD_TOO_LARGE`.
+- Khi bắt đầu luyện tập hoặc thi phòng, mở transaction ghi bằng `database_begin_immediate`, gọi lại `exam_plan_build_tx`, rồi dùng `exam_plan_store_tx` để lưu các phần và snapshot vào đề chưa bắt đầu. T11/T12 tiếp tục gọi lõi T10 để bắt đầu kỳ thi và commit. Nếu một bước lỗi, caller rollback transaction.
+- Chạy `make -C server test-exam-plan` để kiểm tra danh mục, ghép đề custom/JLPT, thiếu kho, giới hạn kích thước và rollback snapshot với DB v6.
 
 **Xong khi:** C ghép được total/by_type giống các ràng buộc của test SQL/Python, báo thiếu kho và rollback đúng.
 
