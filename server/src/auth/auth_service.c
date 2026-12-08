@@ -94,18 +94,25 @@ AppErrorCode auth_register(ServiceContext *services, const RequestContext *conte
     return auth_error(error, code);
 }
 
-/** Kiểm tra mật khẩu cho username không tồn tại với hash dummy, cùng mã lỗi khi sai. */
+/**
+ * Xác minh bằng hash thật hoặc dummy cho username không có/marker demo bị vô hiệu hóa.
+ * Chỉ nhận đúng marker đã dùng trong demo.sql; hash khác bị hỏng vẫn là lỗi nội bộ.
+ */
 static AppErrorCode verify_credentials(StringView password, const UserAuthRecord *record, bool found, bool *matches, AppError *error)
 {
+    const char disabled_marker[] = "disabled-demo-account";
+    const bool disabled = found && record->password_hash.length == sizeof disabled_marker - 1
+        && memcmp(record->password_hash.data, disabled_marker, sizeof disabled_marker - 1) == 0;
+    const bool can_authenticate = found && !disabled;
     static OwnedString dummy;
-    if (!found && !dummy.data) {
+    if (!can_authenticate && !dummy.data) {
         const char text[] = "dummy-password-not-an-account";
         AppErrorCode code = password_hash((StringView){text, sizeof text - 1}, &dummy, error);
         if (code != APP_OK) return code;
     }
-    const OwnedString *hash = found ? &record->password_hash : &dummy;
+    const OwnedString *hash = can_authenticate ? &record->password_hash : &dummy;
     AppErrorCode code = password_verify(password, (StringView){hash->data, hash->length}, matches, error);
-    if (!found) *matches = false;
+    if (!can_authenticate) *matches = false;
     return code;
 }
 

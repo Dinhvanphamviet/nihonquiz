@@ -47,7 +47,9 @@ AppErrorCode auth_register(ServiceContext *services, const RequestContext *conte
  * @param error Lỗi tĩnh, có thể NULL.
  * @note Binding hiện có chỉ trả ALREADY_AUTHENTICATED khi DB xác nhận còn hiệu lực
  *       tại now; hết hạn/thu hồi trả INVALID_SESSION, không tự detach/đổi phiên.
- * @return APP_OK, INVALID_CREDENTIALS cho sai username/password, hoặc lỗi trạng thái/DB.
+ * @note Marker disabled-demo-account trong dữ liệu mẫu dùng dummy hash rồi bị từ chối;
+ *       không coi các hash khác bị hỏng là tài khoản bị vô hiệu hóa.
+ * @return APP_OK, INVALID_CREDENTIALS cho sai username/password hoặc marker demo, lỗi trạng thái/DB.
  */
 AppErrorCode auth_login(ServiceContext *services, const RequestContext *context, const LoginInput *input,
                         int64_t now, LoginResult *out, EventBatch *events, AppError *error);

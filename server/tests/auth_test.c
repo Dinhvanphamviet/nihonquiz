@@ -43,13 +43,18 @@ static int64_t scalar(const char *text)
     sqlite3_finalize(stmt); return result;
 }
 
-static void init(void)
+static void load_sql_file(const char *path)
 {
-    assert(sqlite3_open(":memory:", &services.db) == SQLITE_OK);
-    FILE *file = fopen("../sql/schema.sql", "rb"); assert(file);
+    FILE *file = fopen(path, "rb"); assert(file);
     assert(fseek(file, 0, SEEK_END) == 0); long length = ftell(file); assert(length > 0); rewind(file);
     char *text = calloc((size_t)length + 1, 1); assert(text);
     assert(fread(text, 1, (size_t)length, file) == (size_t)length); fclose(file); sql(text); free(text);
+}
+
+static void init(void)
+{
+    assert(sqlite3_open(":memory:", &services.db) == SQLITE_OK);
+    load_sql_file("../sql/schema.sql");
     OK(session_registry_create(&services.sessions, &error));
 }
 
@@ -430,12 +435,64 @@ static void test_handlers(void)
     protocol_response_free(&response); protocol_request_free(&req); ++tests;
 }
 
+static void test_disabled_demo_accounts(void)
+{
+    /* Nạp nguyên dữ liệu demo thật trong DB RAM riêng, không đổi fixture của các test khác. */
+    ServiceContext saved = services;
+    services = (ServiceContext){0}; init(); load_sql_file("../sql/demo.sql");
+    RequestContext client = {.hello_complete = true, .connection = {100, 1}};
+    const char *usernames[] = {"demo_host", "DEMO_MEMBER", "demo_learner"};
+    const char *passwords[] = {"Password123", "dummy-password-not-an-account"};
+    assert(scalar("SELECT count(*) FROM users WHERE password_hash='disabled-demo-account'") == 3);
+    for (size_t i = 0; i < sizeof usernames / sizeof usernames[0]; ++i) {
+        for (size_t j = 0; j < sizeof passwords / sizeof passwords[0]; ++j) {
+            LoginInput input = {{usernames[i], strlen(usernames[i])}, {passwords[j], strlen(passwords[j])}};
+            LoginResult result = {0}; EventBatch events = {0};
+            EXPECT(auth_login(&services, &client, &input, now, &result, &events, &error), APP_INVALID_CREDENTIALS);
+            assert(error.code == APP_INVALID_CREDENTIALS && !result.user.username.data && !result.session.resume_token[0]);
+            assert(!events.count && !events.items && sqlite3_get_autocommit(services.db));
+            SessionRecord bound = {0}; bool found = true;
+            OK(session_binding_lookup(services.sessions, client.connection, &found, &bound, &error)); assert(!found);
+            assert(scalar("SELECT count(*) FROM user_sessions") == 0);
+        }
+    }
+    /* Kiểm tra cả handler; marker chỉ được nhận diện tại auth, không tại password_verify. */
+    ProtocolRequest req = request("LOGIN", "{\"username\":\"demo_host\",\"password\":\"Password123\"}");
+    ProtocolResponse response = {0}; EventBatch events = {0};
+    EXPECT(handle_login(&services, &client, &req, now, &response, &events, &error), APP_INVALID_CREDENTIALS);
+    assert(!response.payload && !events.count); protocol_response_free(&response); protocol_request_free(&req);
+    bool matches = true;
+    EXPECT(password_verify(VIEW("Password123"), VIEW("disabled-demo-account"), &matches, &error), APP_INTERNAL_ERROR);
+    assert(!matches);
+    /* Chuỗi gần giống marker và hash Argon2id thật bị hỏng không được che thành lỗi xác thực. */
+    sql("UPDATE users SET password_hash='disabled-demo-account-extra' WHERE username='demo_host'");
+    LoginInput corrupt = {VIEW("demo_host"), VIEW("Password123")}; LoginResult denied = {0};
+    EXPECT(auth_login(&services, &client, &corrupt, now, &denied, &events, &error), APP_INTERNAL_ERROR);
+    OwnedString hash = {0}; OK(password_hash(VIEW("Password123"), &hash, &error)); hash.data[0] = '!';
+    sqlite3_stmt *stmt = NULL;
+    assert(sqlite3_prepare_v2(services.db, "UPDATE users SET password_hash=?1 WHERE username='demo_host'", -1, &stmt, NULL) == SQLITE_OK);
+    assert(sqlite3_bind_text(stmt, 1, hash.data, (int)hash.length, SQLITE_TRANSIENT) == SQLITE_OK);
+    assert(sqlite3_step(stmt) == SQLITE_DONE); sqlite3_finalize(stmt); password_hash_clear(&hash);
+    EXPECT(auth_login(&services, &client, &corrupt, now, &denied, &events, &error), APP_INTERNAL_ERROR);
+    assert(!denied.user.username.data && !denied.session.resume_token[0] && !events.count);
+    assert(scalar("SELECT count(*) FROM user_sessions") == 0);
+    /* Không chặn username có tiền tố demo_ nếu tài khoản có hash hợp lệ. */
+    RegisterInput enabled = {VIEW("demo_enabled"), VIEW("Enabled"), VIEW("Password123")}; User user = {0};
+    OK(auth_register(&services, &client, &enabled, &user, &error)); user_free(&user);
+    LoginInput credentials = {VIEW("demo_enabled"), VIEW("Password123")}; LoginResult valid = {0};
+    OK(auth_login(&services, &client, &credentials, now, &valid, &events, &error));
+    assert(valid.session.resume_token[0]); OK(auth_logout(&services, &client, now, &error)); login_result_free(&valid);
+    session_registry_destroy(&services.sessions); assert(sqlite3_close(services.db) == SQLITE_OK);
+    services = saved; ++tests;
+}
+
 int main(void)
 {
     init(); test_password(); test_register(); test_login_token(); test_resume_and_logout(); test_rollback();
     test_expiry_and_sweep(); test_permissions_and_profile(); test_registry_generation();
     test_db_busy_and_transaction_contract(); test_restart_and_time_bounds(); test_failed_sweep_preserves_map();
     test_bound_invalid_session_before_sweep(); test_unbound_stale_context_and_db_error_guard(); test_handlers();
+    test_disabled_demo_accounts();
     assert(sqlite3_get_autocommit(services.db));
     session_registry_destroy(&services.sessions); assert(sqlite3_close(services.db) == SQLITE_OK);
     printf("T07: %d test groups on DB v6, auth handlers, password, sessions, rollback and permissions OK\n", tests);
