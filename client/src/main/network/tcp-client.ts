@@ -61,11 +61,19 @@ export class TcpClient {
   private readonly events = new ProtocolEvents()
   private uncertain: Readonly<RequestMetadata>[] = []
   private readonly statusListeners = new Set<StatusListener>()
+  private serverClock: { seconds: number; received: number } | null = null
 
   constructor(private readonly hello: RequestPayloads['HELLO']) {}
 
   get state(): TransportState {
     return !this.transport ? 'disconnected' : this.transport.ready ? 'connected' : 'connecting'
+  }
+
+  get connectionGeneration(): number { return this.generation }
+
+  get serverTime(): number | null {
+    return this.state === 'connected' && this.serverClock
+      ? this.serverClock.seconds + Math.floor((performance.now() - this.serverClock.received) / 1000) : null
   }
 
   subscribeStatus(listener: StatusListener): () => void {
@@ -82,6 +90,7 @@ export class TcpClient {
   connectTransport(config: ConnectionConfig): Promise<ResponsePayloads['HELLO']> {
     if (this.transport) return Promise.reject(new RequestError('INVALID_STATE', 'Disconnect before connecting again'))
     const generation = ++this.generation
+    this.serverClock = null
     return new Promise((resolve, reject) => {
       let socket: TLSSocket
       try {
@@ -226,6 +235,7 @@ export class TcpClient {
         if (!message) return true
         if (message.type === 'response') {
           const outcome = connection.broker.handleResponse(message)
+          this.serverClock = { seconds: Math.max(this.serverTime ?? 0, message.server_time), received: performance.now() }
           if (message.action === 'HELLO' && message.ok && outcome === 'settled') {
             connection.ready = true
             this.notifyStatus()

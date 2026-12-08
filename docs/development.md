@@ -217,11 +217,11 @@ T06 nối Renderer → Preload → IPC Main → transport T05, không thay đổ
 
 1. Khi server hoạt động và chứng chỉ hợp lệ, UI chuyển từ Đang kết nối sang Đã kết nối. Dòng Bạn chưa đăng nhập là đúng: HELLO chỉ thiết lập giao thức, chưa xác thực tài khoản.
 2. Bấm Ngắt kết nối: UI chuyển Chưa kết nối, không gửi LOGOUT. Bấm Kết nối để mở lại. Trong lúc chờ, nút Ngắt kết nối dùng để hủy; thao tác cũ không được đổi trạng thái của lần thử mới.
-3. Dừng server: UI báo mất kết nối, không tự thử lại ở T06. Khởi động lại server rồi bấm Kết nối. Tự reconnect/backoff/resume thuộc T08.
+3. Dừng server: ở bản chỉ có T06, UI báo mất kết nối và phải bấm Kết nối để thử lại. Main hiện đã có logic T08 nên tự thử lại lỗi mạng theo backoff; Ngắt kết nối hủy vòng thử lại. Lỗi TLS/cấu hình/phiên bản không được tự retry. Xem mục 9.
 4. Thử sai `NIHONQUIZ_SERVER_NAME` trong `.env`, ngắt và mở kết nối mới: UI báo lỗi bảo mật và không hạ xuống TCP thuần. Sửa lại giá trị rồi thử lại. Mỗi lần mở kết nối mới Main đọc lại file; biến môi trường tiến trình vẫn có độ ưu tiên cao hơn.
 5. Tải lại Renderer: trạng thái ban đầu được đọc từ Main, không mở thêm transport và không làm tăng listener sau mỗi lần reload. Thoát app sẽ dọn IPC, observer và transport.
 
-App.tsx giữ cấu trúc div tối thiểu, chỉ thêm trạng thái, lỗi và hai button HTML kết nối/ngắt kết nối; chưa thiết kế giao diện nghiệp vụ. Renderer chỉ có `getAppInfo`, `connect`, `disconnect`, `getConnectionStatus`, `onConnectionStatus`. Hai thao tác kết nối trả `{ok, data/error}`; lỗi dùng code/message cố định và details rỗng, không đưa message/stack/details của thư viện vào Renderer. `onConnectionStatus` trả unsubscribe và không truyền event Electron. Main chỉ chấp nhận IPC từ cửa sổ app, mainFrame, URL Renderer đã cấu hình; API hiện tại không nhận đối số cấu hình/token.
+App.tsx giữ cấu trúc div tối thiểu, chỉ thêm trạng thái, lỗi và hai button HTML kết nối/ngắt kết nối; chưa thiết kế giao diện nghiệp vụ. UI này dùng `getAppInfo`, `connect`, `disconnect`, `getConnectionStatus`, `onConnectionStatus`; các API tài khoản được nối thêm ở logic T08, chưa có UI auth. Hai thao tác kết nối trả `{ok, data/error}`; lỗi dùng code/message cố định và details rỗng, không đưa message/stack/details của thư viện vào Renderer. `onConnectionStatus` trả unsubscribe và không truyền event Electron. Main chỉ chấp nhận IPC từ cửa sổ app, mainFrame, URL Renderer đã cấu hình; API kết nối không nhận đối số cấu hình/token.
 
 Hook `useConnectionStatus` đăng ký listener trước khi lấy snapshot. Khi connect/disconnect trả thành công, hook dùng result.data làm trạng thái dự phòng nếu thao tác còn hiện hành và chưa nhận event mới trong lúc chờ IPC. Bộ đếm cập nhật ưu tiên event mới hơn; lỗi/kết quả IPC cũ, snapshot ban đầu về sau event hoặc fallback thành công, và callback sau unmount/lần thao tác khác đều bị bỏ qua. Vì vậy đọc trạng thái đầu bị lỗi vẫn có thể khôi phục bằng nút Kết nối khi Main đã connected và không phát event mới. `ConnectionController` dùng chung Promise trong một lần mở kết nối; chỉ có một instance transport trong Main. `ConnectionStatus.reconnecting` được giữ trong contract cho T08, chưa có vòng reconnect trong T06.
 
@@ -281,6 +281,42 @@ Trước REGISTER/LOGIN/RESUME, nếu key còn binding, service mở snapshot đ
 
 Regression trong test-auth gồm cả bound hết hạn/thu hồi trước sweep, has_session=true/false, key mất binding nhưng snapshot còn has_session, lỗi đọc DB và không rollback transaction caller. Kiểm tra output/batch rỗng, DB/map không đổi và phiên độc lập không bị chuyển; ca phiên hợp lệ vẫn trả ALREADY_AUTHENTICATED. Hiện có 15 nhóm test T07 trên schema v6, gồm cả regression marker demo và hash bị hỏng.
 
-**Chạy qua TCP cần Quân tích hợp:** code hiện tại mới build/link handler T07. Router vẫn chưa đăng ký sáu action; app/net chưa tạo registry, cập nhật RequestContext, gọi detach/sweep và phát SESSION_ENDED cho key mất quyền. Vì vậy `npm run dev` hiện chỉ chứng minh HELLO/connection của T05–T06, chưa thử đăng nhập T07 qua UI. Quân làm các điểm tại [bàn giao T07](implementation-plan.md#bàn-giao-t07--phần-authsessionquyền-của-việt); không thêm handler giả vào router để báo thành công. T08 mới nối API tài khoản/Preload, kho token và reconnect.
+**Chạy qua TCP cần Quân tích hợp:** code hiện tại mới build/link handler T07. Router vẫn chưa đăng ký sáu action; app/net chưa tạo registry, cập nhật RequestContext, gọi detach/sweep và phát SESSION_ENDED cho key mất quyền. Vì vậy `npm run dev` hiện chỉ chứng minh HELLO/connection của T05–T06, chưa thử đăng nhập T07 qua UI. Quân làm các điểm tại [bàn giao T07](implementation-plan.md#bàn-giao-t07--phần-authsessionquyền-của-việt); không thêm handler giả vào router để báo thành công. Logic API tài khoản/Preload, kho token và reconnect của T08 đã được nối, UI auth để sau; xem mục 9.
 
 Registry dành cho cùng một luồng select, không tự thêm thread/socket/worker. Argon2id là công việc tốn CPU/RAM; khi Quân nối vào vòng I/O, cần đo tải theo T16 và phối hợp cách điều phối để không bỏ lỡ timer. Nếu dùng worker, không gọi SQLite/registry/service đồng thời với vòng select; phải trả kết quả về vòng I/O, kiểm tra lại key/generation rồi mới lưu/bind.
+
+## 9. Logic xác thực client T08
+
+Phạm vi đợt này là Main/IPC/Preload, kho token và reconnect/resume; chưa có page/component/hook auth. App.tsx và UI kết nối T06 giữ nguyên. Không coi dòng trạng thái tài khoản tĩnh ở UI T06 là kết quả xác thực thật; logic tài khoản đọc bằng getAuthState/onAuthState, để UI sau sử dụng.
+
+Từ thư mục client trong PowerShell, chạy:
+
+```powershell
+npm run test:auth
+npm run test:contracts
+npm run test:protocol
+npm run test:network
+npm run test:ipc
+npm run build
+npm run test:auth:electron
+```
+
+test:auth không cần mở server hoặc có .env. Test dùng schema wire/codec, TcpClient, ConnectionController, AuthController và cầu nối IPC/Preload thật trong bộ nạp test, thay socket/đồng hồ/safeStorage bằng giả lập. Bao gồm token theo server, backend không an toàn, file hỏng, đăng ký không tự login, User không lộ token, lỗi đã làm sạch, retry/resume, expired/revoked/replaced, logout online/offline, logout trước kết nối đầu tiên, callback cũ và race khi mã hóa/giải mã.
+
+Regression bổ sung: đổi cấu hình rồi kết nối thất bại vẫn logout đúng server; cấu hình sửa tiếp trong lúc HELLO chờ không đổi server của lần thử; logout online không xóa token của server khác chỉ vì .env đã sửa. Token hết hạn khi mạng chưa phục hồi hoặc sau Ngắt kết nối vẫn được xóa và không tiếp tục retry/resume. Timer của server cũ không được đóng socket/HELLO mới hoặc xóa token của server mới.
+
+Regression logout online kiểm tra đúng một LOGOUT trên socket đã được server xác nhận, gồm cả lúc LOGIN đã trả thành công nhưng safeStorage còn đang mã hóa nên AuthState chưa authenticated. Marker phiên được gắn với identity/generation, xóa khi socket mất/thay thế; logout sau resume dùng socket mới. Test cũ chấp nhận logout thất bại trong lúc mã hóa đã được sửa: nay phải thu hồi từ xa thành công, login đang chờ không được khôi phục token sau logout. Ca chưa nhận response LOGIN hoặc đã mất generation không được coi là có phiên online đã xác nhận.
+
+Xóa cục bộ và LOGOUT từ xa chạy độc lập: không chờ mã hóa/xóa file xong mới gửi yêu cầu thu hồi. Nếu xóa bản mã bị EACCES, Main vẫn chặn token trong RAM và yêu cầu server thu hồi trên socket hiện hành. Kết quả vẫn báo SESSION_STORAGE_ERROR để không khẳng định đã xóa bản mã; nếu cả hai bước thất bại thì lỗi lưu trữ được ưu tiên. Chỉ trả ok khi cả xóa cục bộ và server xác nhận LOGOUT đều thành công. Test xác nhận lỗi file không khiến LOGOUT bị bỏ qua và generation thay thế không nhận LOGOUT hoặc bị đóng bởi lần logout cũ.
+
+test:auth:electron cần build trước, mở cửa sổ ẩn và dùng IPC, sandbox Preload cùng safeStorage thật của Electron/Windows. Mạng trong test này là giả; không cần server C và không chứng minh auth TCP/TLS end-to-end. Thư mục hồ sơ thử nằm trong Temp, không dùng kho token ứng dụng đang chạy. Windows có thể giữ lại file cache Chromium của hồ sơ thử sau khi app thoát; test xóa token thử khi logout.
+
+**Điểm tích hợp cho UI sau:** dùng các phương thức cụ thể trên window.desktop: register/login/logout/getProfile/updateProfile, getAuthState và onAuthState. Login/register trả User; profile trả {user}; listener nhận {status,user} và trả unsubscribe. Đọc snapshot và đăng ký listener phải tránh snapshot cũ ghi đè event mới, tương tự hook kết nối T06. Connected chỉ nói TLS/HELLO đã xong; cần AuthState.authenticated để mở chức năng cần đăng nhập. Không lấy token, gọi RESUME_SESSION hoặc mở socket từ Renderer.
+
+Kho phiên là userData/sessions/<server-identity>.bin, với server-identity băm host/port/serverName và nội dung CA. Dùng isAsyncEncryptionAvailable/encryptStringAsync/decryptStringAsync theo Electron 45, không gọi API đồng bộ đã deprecated. Nếu backend không an toàn/không xác minh được hoặc không mã hóa/lưu được, chỉ giữ token trong RAM; nếu không thể xóa bản mã cũ thì báo SESSION_STORAGE_ERROR và chặn nạp lại trong tiến trình hiện tại. Lỗi quyền filesystem phải được khắc phục trước khi có thể bảo đảm token đã xóa khỏi đĩa. Không lưu mật khẩu hoặc token vào .env/localStorage/repo/log. API tham chiếu: [Electron safeStorage](https://www.electronjs.org/docs/latest/api/safe-storage).
+
+Main dùng server_time đã kiểm tra và đồng hồ đơn điệu để kiểm tra token hết hạn; đổi đồng hồ Windows không tự làm phiên hết hạn sớm. Mất mạng giữ token, reconnect dùng TLS/HELLO rồi resume cùng token; không chuyển pending request sang socket mới. Mất phản hồi resume phải đóng socket cũ. Lỗi chứng chỉ/phiên bản không retry; INVALID_SESSION và SESSION_ENDED expired/revoked xóa token, replaced dừng retry và giữ token. Ngắt kết nối chủ động dừng retry nhưng không logout. Logout offline xóa cục bộ và trả CONNECTION_CLOSED, chưa xác nhận thu hồi ở server. Request đã gửi nhưng không rõ kết quả trả OUTCOME_UNKNOWN, không tự phát lại.
+
+Sau khi đã có server_time tin cậy trong tiến trình, Main giữ deadline hết hạn ngay cả khi socket đóng hoặc đang thử kết nối lại; hết hạn xóa token và dừng phục hồi phiên đó. Chuyển sang token/server khác hủy deadline cũ; thoát app dọn timer. Khi mới mở app và chưa có thời gian server đã xác minh, không dùng đồng hồ Windows để kết luận token lưu sẵn hết hạn; đối chiếu sau TLS/HELLO. Logout online chọn server đã xác minh; offline chọn server của lần thử đang chờ/đã thất bại, hoặc cấu hình hiện tại nếu chưa từng thử, rồi xóa đúng kho phiên đó.
+
+Main có registerRecoveryHook để T13/T14 gắn logic đọc lại phòng/bài sau resume. Đợt T08 này chưa gọi LIST_MY_EXAMS/GET_EXAM/GET_EXAM_ANSWERS/GET_ROOM và không tạo lại tài nguyên. Quân vẫn phụ trách tích hợp server theo bàn giao T07; sau khi tích hợp mới thử các API tài khoản với server C rồi nghiệm thu xuyên suốt.

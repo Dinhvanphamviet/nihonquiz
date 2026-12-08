@@ -1,13 +1,16 @@
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { app, BrowserWindow, Menu } from 'electron'
+import { app, BrowserWindow, Menu, safeStorage } from 'electron'
 import { registerIpcHandlers } from './ipc/handlers'
 import { loadConnectionConfig } from './config'
 import { TcpClient } from './network/tcp-client'
 import { ConnectionController } from './network/connection'
+import { AuthController } from './auth/controller'
+import { SessionStore } from './auth/session-store'
 
 let network: TcpClient | undefined
 let connection: ConnectionController | undefined
+let auth: AuthController | undefined
 let mainWindow: BrowserWindow | null = null
 let unregisterIpc: (() => void) | undefined
 let shuttingDown = false
@@ -37,8 +40,9 @@ app.whenReady().then(async () => {
   network = new TcpClient({ client_name: 'NihonQuiz', client_version: app.getVersion() })
   connection = new ConnectionController(network, () => loadConnectionConfig(process.env,
     join(app.isPackaged ? app.getPath('userData') : app.getAppPath(), '.env')))
-  unregisterIpc = registerIpcHandlers(connection, () => mainWindow, rendererUrl)
-  void connection.connect().then(result => {
+  auth = new AuthController(network, connection, new SessionStore(join(app.getPath('userData'), 'sessions'), safeStorage))
+  unregisterIpc = registerIpcHandlers(connection, () => mainWindow, rendererUrl, auth)
+  void auth.connect().then(result => {
     if (!shuttingDown) {
       if (result.ok) console.info('Client network: HELLO ready')
       else console.error('Client network:', result.error.code)
@@ -63,6 +67,7 @@ app.on('window-all-closed', () => {
 app.on('before-quit', () => {
   shuttingDown = true
   unregisterIpc?.()
+  auth?.dispose()
   connection?.dispose()
   network?.dispose()
 })
