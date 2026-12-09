@@ -481,9 +481,9 @@ Phạm vi là đọc danh mục và kho hợp lệ để cấu hình/chọn đ�
 
 ## T09.2 — Admin quản lý ngân hàng câu hỏi
 
-**Phụ trách:** Việt, mục 15 và UI mục 17. Quân cung cấp bộ ghép T09.1 và helper đọc tệp của `assets.h`; Việt gọi lại khi xem trước media. **Trạng thái:** đã lập task theo [schema.sql](../server/sql/schema.sql) và DB cục bộ v6; chưa viết nghiệp vụ hoặc mở thêm action quản trị. Phần này không chặn T09.1/T11/T12. API DB cần T07; UI cần IPC T06; preview cần helper media của Quân ở T10. Upload ghi vào ngân hàng là nghiệp vụ admin của Việt, khác với API GET_ASSET cấp media bài thi của Quân.
+**Phụ trách:** Việt, mục 15 và UI mục 17. Quân cung cấp bộ ghép T09.1 và helper đọc tệp của `assets.h`; Việt gọi lại khi xem trước media. **Trạng thái:** T09.2.1 đã có contract; T09.2.2 đã triển khai repository/service/bốn handler danh mục admin trên DB v6, chưa đăng ký route hoặc nối client. Các phần nhóm/câu hỏi/media/upload/UI chưa triển khai. Phần này không chặn T09.1/T11/T12. API DB cần T07; UI cần IPC T06; preview cần helper media của Quân ở T10. Upload ghi vào ngân hàng là nghiệp vụ admin của Việt, khác với API GET_ASSET cấp media bài thi của Quân.
 
-**File khi triển khai:** `server/include/question_bank.h`; `src/question_bank/bank_handler.c`, `bank_service.c`, `bank_repository.c`, `bank_validation.c`, `bank_upload.c`; thêm kiểm tra admin vào `permissions.h`/`permissions.c`. Client dùng các file chung trong `shared/`: DTO ở `models.ts`, request/response ở `protocol.ts`, API Preload ở `desktop.ts`, kiểu lời gọi ở `ipc.ts`; triển khai API Main/Preload và page quản lý kho ở các task sau. Giữ comment tổng quan đầu header; Doxygen từng hàm bổ sung khi triển khai. Không đưa CRUD admin vào `questions.h` hoặc đổi chủ sở hữu `assets.h`.
+**File khi triển khai:** `server/include/question_bank.h`; `src/question_bank/bank_handler.c`, `bank_service.c`, `bank_repository.c`, `bank_validation.c`, `bank_upload.c`; tái sử dụng `require_admin_tx` đã có trong T07, không viết lại kiểm tra quyền. Client dùng các file chung trong `shared/`: DTO ở `models.ts`, request/response ở `protocol.ts`, API Preload ở `desktop.ts`, kiểu lời gọi ở `ipc.ts`; triển khai API Main/Preload và page quản lý kho ở các task sau. Giữ comment tổng quan đầu header; Doxygen từng hàm bổ sung khi triển khai. Không đưa CRUD admin vào `questions.h` hoặc đổi chủ sở hữu `assets.h`.
 
 ### Dữ liệu bắt buộc khớp DB v6
 
@@ -526,7 +526,7 @@ Không giả định có `updated_at`, revision ngân hàng, lịch sử phiên 
 
 | Hàm cần viết | Thao tác cụ thể |
 | --- | --- |
-| `require_admin_tx(context, request_context, now, out_user, error)` | Dùng transaction của caller, gọi kiểm tra phiên hiện tại rồi đọc `users.role`; chỉ chấp nhận admin. User đầu ra thuộc caller |
+| `require_admin_tx(context, request_context, now, out_user, error)` | Đã có ở T07, chỉ tái sử dụng. Dùng transaction của caller, gọi kiểm tra phiên hiện tại rồi đọc `users.role`; chỉ chấp nhận admin. User đầu ra thuộc caller |
 | `bank_topics_page_tx(db, page, out, error)` | SELECT từ topics, có phân trang |
 | `bank_topic_insert_tx(db, name, out, error)` | INSERT topics, lấy id mới; tên trùng/không hợp lệ là lỗi nhập |
 | `bank_topic_update_tx(db, topic_id, name, out, error)` | UPDATE name, giữ nguyên id và tham chiếu; id không có là lỗi nhập |
@@ -534,6 +534,20 @@ Không giả định có `updated_at`, revision ngân hàng, lịch sử phiên 
 | `bank_list_topics`, `bank_create_topic`, `bank_update_topic`, `bank_get_type_catalog` | Dịch vụ tự mở transaction đọc/ghi tương ứng, gọi require_admin_tx, gọi repository rồi commit |
 
 Đây là danh mục soạn câu hỏi, đọc được cả dạng chưa có câu nào trong kho. LIST_QUESTION_TYPES của Quân chỉ liệt kê kho sẵn sàng phục vụ chọn đề nên không thay thế danh mục admin. Không mở API sửa các bảng quy tắc JLPT/thời lượng ở task này. topics không có is_active; chỉ thêm/đổi tên, chưa giao chức năng tắt hoặc xóa chủ đề đang được questions/exams tham chiếu.
+
+#### Bàn giao T09.2.2 — danh mục admin phía server
+
+- [x] `src/question_bank/bank_repository.c`: bank_topics_page_tx, bank_topic_insert_tx, bank_topic_update_tx, bank_type_catalog_tx dùng statement có bind và transaction caller. Chủ đề id DESC, limit+1 để xác định has_more; đổi tên không thay ID hoặc tham chiếu. Danh mục lấy đủ 21 dạng/cấp từ hai bảng JLPT, theo position và levels N1..N5, không phụ thuộc câu hỏi sẵn sàng.
+- [x] `bank_service.c`: bốn service tự mở transaction đọc/ghi, gọi require_admin_tx của T07 để đọc lại phiên/role. Không tin user_id/role trong payload hoặc snapshot client. Commit lỗi rollback; BEGIN lồng bị từ chối và không rollback transaction caller. Chỉ chuyển quyền sở hữu DTO sau commit.
+- [x] `bank_validation.c`: kiểm tra UTF-8/NUL, trim khoảng trắng Unicode hai đầu, giữ nguyên hoa/thường và nội dung giữa tên; tên rỗng/sai/trùng hoặc ID thiếu trả INVALID_PAYLOAD. Không thêm giới hạn ký tự tùy ý; frame V1 vẫn là giới hạn byte. Tên trùng tuân theo UNIQUE của topics trong DB v6.
+- [x] Service dự trù kích thước response theo JSON escape, ID và envelope tối đa trước COMMIT. Vượt 1 MiB trả PAYLOAD_TOO_LARGE, rollback tạo/sửa; trang vượt frame trả lỗi, không tự cắt thiếu items. Test dùng codec thật với tên gần trần chứa Unicode, nháy, backslash và ký tự điều khiển.
+- [x] `bank_handler.c`: handle_bank_list_topics/create_topic/update_topic/get_type_catalog xuất đúng Page<Topic>, {topic} và {items: BankType[]}. Pagination chỉ mặc định khi omit; trường bổ sung bị bỏ qua. Kiểm tra envelope trước nghiệp vụ; không phát event danh mục, không có SQL trong handler.
+- [x] Doxygen cho tám API repository/service tại question_bank.h và bốn handler đã triển khai; hàm xử lý dài có chú thích các bước. Không đổi chữ ký T01, không sửa phần khai báo các API admin chưa triển khai.
+- [x] Makefile có test-bank-catalog; test chung/sanitizer bao gồm module này. bank_catalog_test.c có 13 nhóm kiểm thử trên schema.sql v6 thật: quyền hiện tại, phiên/generation/hết hạn/thu hồi, Unicode/duplicate, pagination, catalog khi kho rỗng, reference, request/response codec, frame, nested transaction, commit veto, BUSY/commit BUSY và lỗi SQL. DB mặc định trong RAM; chỉ test khóa DB dùng file tạm tự dọn, không dùng server/data.
+
+**Phần Quân tích hợp ở T09.2.7:** sau khi auth T07 đã được nối vào app/net, đăng ký bốn action BANK_LIST_TOPICS, BANK_CREATE_TOPIC, BANK_UPDATE_TOPIC, BANK_GET_TYPE_CATALOG đến handler tương ứng, giữ precedence HELLO/phiên/payload của protocol. Net serialize response và xử lý log/lỗi như các action khác. T09.2.2 không sửa router.c, app.c, net/*, bộ ghép questions/* hoặc schema. Chưa coi BANK_* chạy qua TCP chỉ vì handler đã build/link.
+
+**Còn lại của Việt:** T09.2.3 trở đi cho nhóm/câu hỏi, media/upload, API client và UI. Không thêm Main/Preload/Renderer hoặc chuyển PlannedBankDesktopAPI sang DesktopAPI ở T09.2.2. Hướng dẫn kiểm tra ở [development.md](development.md#10-danh-mục-admin-ngân-hàng).
 
 ### T09.2.3 — Đọc ngân hàng đầy đủ, kể cả nhóm bị tắt
 

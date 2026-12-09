@@ -320,3 +320,25 @@ Main dùng server_time đã kiểm tra và đồng hồ đơn điệu để ki�
 Sau khi đã có server_time tin cậy trong tiến trình, Main giữ deadline hết hạn ngay cả khi socket đóng hoặc đang thử kết nối lại; hết hạn xóa token và dừng phục hồi phiên đó. Chuyển sang token/server khác hủy deadline cũ; thoát app dọn timer. Khi mới mở app và chưa có thời gian server đã xác minh, không dùng đồng hồ Windows để kết luận token lưu sẵn hết hạn; đối chiếu sau TLS/HELLO. Logout online chọn server đã xác minh; offline chọn server của lần thử đang chờ/đã thất bại, hoặc cấu hình hiện tại nếu chưa từng thử, rồi xóa đúng kho phiên đó.
 
 Main có registerRecoveryHook để T13/T14 gắn logic đọc lại phòng/bài sau resume. Đợt T08 này chưa gọi LIST_MY_EXAMS/GET_EXAM/GET_EXAM_ANSWERS/GET_ROOM và không tạo lại tài nguyên. Quân vẫn phụ trách tích hợp server theo bàn giao T07; sau khi tích hợp mới thử các API tài khoản với server C rồi nghiệm thu xuyên suốt.
+
+## 10. Danh mục admin ngân hàng
+
+T09.2.2 triển khai bốn action BANK_LIST_TOPICS, BANK_CREATE_TOPIC, BANK_UPDATE_TOPIC và BANK_GET_TYPE_CATALOG ở repository/service/handler C. Phần này thuộc Việt, không sửa bộ ghép đề hoặc API danh mục phục vụ cấu hình bài thi của Quân. Chưa có route TCP, IPC/Preload hoặc giao diện admin; Quân nối router/app/net theo T07 và T09.2.7.
+
+Từ thư mục gốc dự án trong WSL Ubuntu:
+
+```bash
+make -C server
+make -C server test-bank-catalog
+make -C server test
+make -C server sanitize
+python3 -B -m unittest discover -s server/sql -v
+```
+
+Không cần khởi động server, seed admin hoặc sửa DB thật để chạy test-bank-catalog. Fixture nạp schema.sql v6 vào SQLite RAM, tạo tài khoản/phiên thử bằng API session của T07; không dùng mật khẩu thử để đăng nhập TCP. Test khóa DB dùng file /tmp riêng, đóng/unlink sau khi chạy. Makefile test/sanitize chạy thêm bank-catalog-test và kiểm tra ASan/UBSan/leak như các module trước.
+
+T09.2.2 có 13 nhóm test, bao gồm admin/user/anonymous, role đổi trong DB, hết hạn/thu hồi/key cũ, trang đầu/cuối/rỗng, dữ liệu độc lập bộ nhớ, trim Unicode, tên sai/trùng, ID thiếu, catalog đầy đủ dù kho chưa có câu, request/response codec và giữ FK khi đổi tên. Commit veto/BUSY/transaction lồng kiểm tra rollback hoặc bảo toàn transaction caller; response vượt frame bị chặn trước commit. Kiểm tra escape gần giới hạn dùng codec Jansson thật, không chỉ đếm số ký tự.
+
+Chủ đề admin dùng id DESC và pagination limit mặc định 20, miền 1..100, offset mặc định 0. LIST_TOPICS phục vụ thi của Quân vẫn giữ hành vi riêng. Danh mục admin đọc cả dạng chưa có kho từ jlpt_question_types/jlpt_level_question_types, trả code/category/position/option_count/selection_unit/levels; không cho sửa quy tắc catalog. Thêm/đổi tên chủ đề dùng UNIQUE hiện có, không lower-case tên và không thêm cột/status; giữ nguyên ID và tham chiếu của questions/exams.
+
+Service dùng require_admin_tx hiện có để kiểm tra phiên và role trong cùng transaction. Repository _tx không tự BEGIN/COMMIT/ROLLBACK; lỗi DB không lộ SQL/đường dẫn. Bốn handler không sửa socket hoặc event bus, không phát event mới; response thành công và lỗi tiếp tục theo envelope V1. API client, quản lý nhóm/câu, media/upload và UI nằm ngoài đợt này. Xem [bàn giao T09.2.2](implementation-plan.md#bàn-giao-t0922--danh-mục-admin-phía-server) trước khi tích hợp route.

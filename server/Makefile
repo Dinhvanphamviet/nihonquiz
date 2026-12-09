@@ -18,11 +18,13 @@ SOURCES := src/main.c src/app.c src/config.c src/router.c \
            src/auth/password.c src/auth/auth_repository.c src/auth/session.c \
            src/auth/permissions.c src/auth/auth_service.c src/auth/auth_handler.c \
            src/questions/catalog_handler.c src/questions/question_repository.c \
-           src/questions/exam_selection.c src/questions/exam_plan.c
+           src/questions/exam_selection.c src/questions/exam_plan.c \
+           src/question_bank/bank_repository.c src/question_bank/bank_service.c \
+           src/question_bank/bank_validation.c src/question_bank/bank_handler.c
 OBJECTS := $(patsubst src/%.c,$(BUILD_DIR)/%.o,$(SOURCES))
 DEPS := $(OBJECTS:.o=.d)
 
-.PHONY: all run clean check-deps test test-auth test-exam-plan test-network sanitize
+.PHONY: all run clean check-deps test test-auth test-exam-plan test-bank-catalog test-network sanitize
 
 all: check-deps $(TARGET)
 
@@ -50,6 +52,9 @@ test-auth:
 
 test-exam-plan:
 	$(MAKE) -C tests test-exam-plan
+
+test-bank-catalog:
+	$(MAKE) -C tests test-bank-catalog
 
 test-network: $(TARGET)
 	python3 -B tests/network_test.py --server $(TARGET)

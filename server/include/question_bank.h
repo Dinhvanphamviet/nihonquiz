@@ -108,10 +108,42 @@ void bank_asset_page_free(BankAssetPage *value);
 void bank_asset_chunk_free(BankAssetChunk *value);
 void bank_upload_state_free(BankUploadState *value);
 
-AppErrorCode bank_topics_page_tx(sqlite3 *, const Pagination *, TopicPage *out, AppError *);
-AppErrorCode bank_topic_insert_tx(sqlite3 *, StringView name, Topic *out, AppError *);
-AppErrorCode bank_topic_update_tx(sqlite3 *, int64_t topic_id, StringView name, Topic *out, AppError *);
-AppErrorCode bank_type_catalog_tx(sqlite3 *, BankTypeCatalog *out, AppError *);
+/**
+ * Đọc trang chủ đề admin theo id giảm dần, lấy thêm một dòng để xác định has_more.
+ * @param db DB trong transaction caller; không tự commit/rollback.
+ * @param page Limit 1..100 và offset không âm đã chuẩn hóa.
+ * @param out DTO thuộc caller; giải phóng bằng topic_page_free.
+ * @param error Lỗi tĩnh, có thể NULL.
+ * @return APP_OK, INVALID_PAYLOAD, INVALID_STATE hoặc lỗi DB/bộ nhớ.
+ */
+AppErrorCode bank_topics_page_tx(sqlite3 *db, const Pagination *page, TopicPage *out, AppError *error);
+/**
+ * Trim tên UTF-8, thêm chủ đề và đọc lại id/name bằng statement có bind.
+ * @param db DB trong transaction ghi caller.
+ * @param name Chuỗi mượn; không đổi hoa/thường hoặc khoảng trắng giữa tên.
+ * @param out Topic độc lập; caller dùng topic_free, vẫn cần commit transaction.
+ * @param error Lỗi tĩnh, có thể NULL.
+ * @return APP_OK; INVALID_PAYLOAD khi tên rỗng/sai/trùng; hoặc lỗi DB/trạng thái.
+ */
+AppErrorCode bank_topic_insert_tx(sqlite3 *db, StringView name, Topic *out, AppError *error);
+/**
+ * Đổi tên chủ đề, giữ nguyên ID và các tham chiếu trong câu hỏi/đề.
+ * @param db DB trong transaction ghi caller.
+ * @param topic_id ID an toàn của chủ đề tồn tại.
+ * @param name Tên UTF-8 mượn, được trim như khi thêm.
+ * @param out Topic thuộc caller; giải phóng bằng topic_free.
+ * @param error Lỗi tĩnh, có thể NULL.
+ * @return APP_OK, INVALID_PAYLOAD khi ID thiếu/tên sai hoặc trùng, hoặc lỗi DB.
+ */
+AppErrorCode bank_topic_update_tx(sqlite3 *db, int64_t topic_id, StringView name, Topic *out, AppError *error);
+/**
+ * Đọc quy tắc dạng/cấp từ catalog JLPT, không lọc theo kho câu hỏi sẵn sàng.
+ * @param db DB trong transaction đọc caller.
+ * @param out Catalog theo position; levels theo N1..N5; caller dùng bank_type_catalog_free.
+ * @param error Lỗi tĩnh, có thể NULL.
+ * @return APP_OK hoặc lỗi trạng thái/DB/dữ liệu catalog không hợp lệ.
+ */
+AppErrorCode bank_type_catalog_tx(sqlite3 *db, BankTypeCatalog *out, AppError *error);
 AppErrorCode bank_groups_page_tx(sqlite3 *, const BankFilter *, BankGroupPage *out, AppError *);
 AppErrorCode bank_group_load_tx(sqlite3 *, int64_t group_id, BankGroupDetail *out, AppError *);
 AppErrorCode bank_group_is_referenced_tx(sqlite3 *, int64_t group_id, bool *out, AppError *);
@@ -126,10 +158,54 @@ AppErrorCode bank_assets_page_tx(sqlite3 *, const Pagination *, BankAssetPage *o
 AppErrorCode bank_asset_find_tx(sqlite3 *, StringView asset_id, AssetAccess *out, AppError *);
 AppErrorCode bank_asset_insert_tx(sqlite3 *, const AssetAccess *version, AssetMetadata *out, AppError *);
 
-AppErrorCode bank_list_topics(ServiceContext *, const RequestContext *, const Pagination *, int64_t now, TopicPage *out, AppError *);
-AppErrorCode bank_create_topic(ServiceContext *, const RequestContext *, StringView name, int64_t now, Topic *out, AppError *);
-AppErrorCode bank_update_topic(ServiceContext *, const RequestContext *, int64_t topic_id, StringView name, int64_t now, Topic *out, AppError *);
-AppErrorCode bank_get_type_catalog(ServiceContext *, const RequestContext *, int64_t now, BankTypeCatalog *out, AppError *);
+/**
+ * Tự mở transaction đọc, xác minh admin và kiểm tra trang vừa frame V1.
+ * @param services DB/registry mượn; không có transaction caller đang mở.
+ * @param context Key kết nối; không lấy quyền từ payload hoặc cache role.
+ * @param page Trang đã chuẩn hóa.
+ * @param now Unix giây dùng kiểm tra hạn phiên.
+ * @param out DTO thuộc caller sau commit; giải phóng bằng topic_page_free.
+ * @param error Lỗi tĩnh, có thể NULL.
+ * @return APP_OK hoặc lỗi quyền/payload/DB/kích thước.
+ */
+AppErrorCode bank_list_topics(ServiceContext *services, const RequestContext *context, const Pagination *page,
+                              int64_t now, TopicPage *out, AppError *error);
+/**
+ * Thêm chủ đề admin bằng transaction ghi; kiểm tra kích thước response trước commit.
+ * @param services DB/registry mượn; dịch vụ tự BEGIN/COMMIT/ROLLBACK.
+ * @param context Phiên được kiểm tra với role hiện tại trong DB.
+ * @param name Tên UTF-8 mượn; trim hai đầu, không tự cắt tên hoặc thêm giới hạn ký tự.
+ * @param now Unix giây kiểm tra phiên.
+ * @param out Topic thuộc caller chỉ sau commit; dùng topic_free.
+ * @param error Lỗi tĩnh, có thể NULL.
+ * @return APP_OK hoặc lỗi quyền/nhập/DB/frame; lỗi không để lại chủ đề mới.
+ */
+AppErrorCode bank_create_topic(ServiceContext *services, const RequestContext *context, StringView name,
+                               int64_t now, Topic *out, AppError *error);
+/**
+ * Đổi tên chủ đề bằng quyền admin, giữ nguyên khóa và dữ liệu tham chiếu.
+ * @param services DB/registry mượn; tự quản lý transaction ghi.
+ * @param context Key phiên hiện hành.
+ * @param topic_id ID an toàn, thiếu trả INVALID_PAYLOAD.
+ * @param name Tên UTF-8 mượn; chuẩn hóa như khi thêm.
+ * @param now Unix giây kiểm tra phiên.
+ * @param out Topic thuộc caller; giải phóng bằng topic_free.
+ * @param error Lỗi tĩnh, có thể NULL.
+ * @return APP_OK hoặc lỗi quyền/nhập/DB/frame; commit lỗi giữ nguyên tên cũ.
+ */
+AppErrorCode bank_update_topic(ServiceContext *services, const RequestContext *context, int64_t topic_id,
+                               StringView name, int64_t now, Topic *out, AppError *error);
+/**
+ * Tự mở transaction đọc, xác minh admin rồi lấy toàn bộ catalog dạng/cấp JLPT.
+ * @param services DB/registry mượn, không có transaction đang mở.
+ * @param context Key phiên admin; role đọc lại từ DB.
+ * @param now Unix giây kiểm tra hạn/thu hồi phiên.
+ * @param out Catalog thuộc caller; dùng bank_type_catalog_free.
+ * @param error Lỗi tĩnh, có thể NULL.
+ * @return APP_OK hoặc lỗi quyền/trạng thái/DB.
+ */
+AppErrorCode bank_get_type_catalog(ServiceContext *services, const RequestContext *context, int64_t now,
+                                  BankTypeCatalog *out, AppError *error);
 AppErrorCode bank_list_groups(ServiceContext *, const RequestContext *, const BankFilter *, int64_t now, BankGroupPage *out, AppError *);
 AppErrorCode bank_get_group(ServiceContext *, const RequestContext *, int64_t group_id, int64_t now, BankGroupDetail *out, AppError *);
 AppErrorCode bank_create_group(ServiceContext *, const RequestContext *, const BankGroupInput *, int64_t now, BankWriteResult *out, AppError *);
