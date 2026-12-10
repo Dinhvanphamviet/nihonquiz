@@ -18,5 +18,5 @@ extern const char *const bank_units[2];
 extern const char *const bank_levels[6];
 AppErrorCode bank_name_normalize(StringView input, StringView *out);
 AppErrorCode bank_topic_fits(const Topic *topic);
-AppErrorCode bank_topics_fit(const TopicPage *page);
+AppErrorCode bank_topics_payload_fits(const TopicPage *page);
 #endif

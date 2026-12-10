@@ -25,13 +25,19 @@ static json_t *topic_json(const Topic *topic)
                      "name", topic->name.data, topic->name.length);
 }
 
-/** JSON đầu vào được helper này giải phóng; response nhận bản sao độc lập. */
+/** Đo toàn bộ response theo envelope thật; lỗi không để lại response thành công dở. */
 static AppErrorCode respond(const ProtocolRequest *request, int64_t now, json_t *payload,
                            ProtocolResponse *out, AppError *error)
 {
     if (!payload) return bank_error(error, APP_INTERNAL_ERROR);
-    AppErrorCode code = protocol_build_success(request, payload, now, out, error);
+    ProtocolResponse response = {0};
+    AppErrorCode code = protocol_build_success(request, payload, now, &response, error);
     json_decref(payload);
+    OwnedBytes encoded = {0};
+    if (code == APP_OK) code = protocol_response_encode(&response, &encoded, error);
+    owned_bytes_free(&encoded);
+    if (code == APP_OK) *out = response;
+    else protocol_response_free(&response);
     return code;
 }
 

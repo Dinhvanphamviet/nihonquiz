@@ -31,7 +31,7 @@ AppErrorCode bank_list_topics(ServiceContext *services, const RequestContext *co
     if (code != APP_OK) return code;
     TopicPage result = {0};
     code = bank_topics_page_tx(services->db, page, &result, error);
-    if (code == APP_OK) code = bank_topics_fit(&result);
+    if (code == APP_OK) code = bank_topics_payload_fits(&result);
     code = finish(services->db, code, error);
     if (code == APP_OK) *out = result;
     else topic_page_free(&result);

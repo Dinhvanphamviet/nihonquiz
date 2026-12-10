@@ -159,7 +159,8 @@ AppErrorCode bank_asset_find_tx(sqlite3 *, StringView asset_id, AssetAccess *out
 AppErrorCode bank_asset_insert_tx(sqlite3 *, const AssetAccess *version, AssetMetadata *out, AppError *);
 
 /**
- * Tự mở transaction đọc, xác minh admin và kiểm tra trang vừa frame V1.
+ * Tự mở transaction đọc, xác minh admin và chặn payload trang vượt trần V1.
+ * Handler kiểm tra toàn response bằng codec theo envelope thực tế của request.
  * @param services DB/registry mượn; không có transaction caller đang mở.
  * @param context Key kết nối; không lấy quyền từ payload hoặc cache role.
  * @param page Trang đã chuẩn hóa.

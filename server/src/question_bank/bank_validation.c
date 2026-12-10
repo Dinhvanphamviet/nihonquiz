@@ -86,11 +86,11 @@ AppErrorCode bank_topic_fits(const Topic *topic)
         ? APP_OK : APP_PAYLOAD_TOO_LARGE;
 }
 
-/** Không tự cắt trang khi vượt frame: trả lỗi để caller rollback snapshot. */
-AppErrorCode bank_topics_fit(const TopicPage *page)
+/** Chặn payload trang đã vượt trần; envelope thực tế được codec kiểm tra tại handler. */
+AppErrorCode bank_topics_payload_fits(const TopicPage *page)
 {
-    size_t size = envelope_size() + sizeof("{\"items\":[],\"limit\":,\"offset\":,\"has_more\":false}") - 1
-        + digits(page->page.limit) + digits(page->page.offset);
+    size_t size = sizeof("{\"items\":[],\"limit\":,\"offset\":,\"has_more\":}") - 1
+        + digits(page->page.limit) + digits(page->page.offset) + (page->has_more ? 4 : 5);
     for (size_t i = 0; i < page->count; ++i) {
         size += topic_size(&page->items[i]) + (i ? 1 : 0);
         if (size > NQ_MAX_FRAME_BYTES) return APP_PAYLOAD_TOO_LARGE;

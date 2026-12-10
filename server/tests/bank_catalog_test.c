@@ -348,6 +348,60 @@ static void test_escape_budget(void)
     }
 }
 
+static void test_created_topic_readable_at_frame_boundary(void)
+{
+    /* Ca PR #18: CREATE chấp nhận ở sát trần nhưng ước lượng envelope LIST từ chối. */
+    const unsigned char values[] = {'x', '"'};
+    for (size_t i = 0; i < sizeof values / sizeof *values; ++i) {
+        const size_t length = (NQ_MAX_FRAME_BYTES - 267u) / (values[i] == '"' ? 2u : 1u);
+        char *name = malloc(length + 1); assert(name);
+        memset(name, values[i], length); name[length] = 0;
+        json_t *input = json_pack("{s:s%}", "name", name, length); assert(input);
+        char *text = json_dumps(input, JSON_COMPACT); assert(text); json_decref(input);
+        ProtocolRequest create = request(ACTION_BANK_CREATE_TOPIC, text);
+        free(text);
+        ProtocolResponse response = {0}; EventBatch events = {0};
+        OK(handle_bank_create_topic(&services, &admin, &create, now, &response, &events, NULL));
+        encoded(&response);
+        const int64_t id = json_integer_value(json_object_get(json_object_get(response.payload, "topic"), "id"));
+        protocol_request_free(&create); protocol_response_free(&response);
+        ProtocolRequest list = request(ACTION_BANK_LIST_TOPICS, "{\"limit\":1}");
+        OK(handle_bank_list_topics(&services, &admin, &list, now, &response, &events, NULL));
+        const json_t *items = json_object_get(response.payload, "items");
+        const json_t *topic = json_array_get(items, 0), *returned = json_object_get(topic, "name");
+        assert(json_array_size(items) == 1 && json_integer_value(json_object_get(topic, "id")) == id);
+        assert(json_string_length(returned) == length && !memcmp(json_string_value(returned), name, length));
+        assert(json_integer_value(json_object_get(response.payload, "limit")) == 1);
+        assert(json_is_true(json_object_get(response.payload, "has_more")) == (i > 0));
+        encoded(&response); protocol_response_free(&response);
+        /* Metadata dài hơn vẫn được đo đúng theo request thực tế của lần đọc đó. */
+        memset(list.request_id, 'a', NQ_MAX_REQUEST_ID_BYTES); list.request_id[NQ_MAX_REQUEST_ID_BYTES] = 0;
+        OK(handle_bank_list_topics(&services, &admin, &list, now, &response, &events, NULL));
+        encoded(&response);
+        protocol_request_free(&list); protocol_response_free(&response); free(name);
+        assert(!events.count && sqlite3_get_autocommit(services.db));
+    }
+    assert(scalar("SELECT count(*) FROM topics") == 2);
+}
+
+static void test_actual_page_envelope_overflow(void)
+{
+    /* DB v6 có thể chứa tên được import trực tiếp: payload vừa nhưng cộng envelope sẽ vượt. */
+    const size_t length = NQ_MAX_FRAME_BYTES - 100u;
+    char *name = malloc(length); assert(name); memset(name, 'x', length);
+    Topic topic = {0};
+    OK(database_begin_immediate(services.db));
+    OK(bank_topic_insert_tx(services.db, (StringView){name,length}, &topic, NULL));
+    OK(database_commit(services.db)); topic_free(&topic); free(name);
+    ProtocolRequest req = request(ACTION_BANK_LIST_TOPICS, "{\"limit\":1}");
+    ProtocolResponse response = {0}; EventBatch events = {0}; AppError error = {0};
+    EXPECT(handle_bank_list_topics(&services, &admin, &req, now, &response, &events, &error), APP_PAYLOAD_TOO_LARGE);
+    assert(error.code == APP_PAYLOAD_TOO_LARGE && !response.payload && !response.ok);
+    assert(!events.count && !events.items && sqlite3_get_autocommit(services.db));
+    assert(scalar("SELECT count(*) FROM topics") == 1);
+    protocol_request_free(&req); protocol_response_free(&response);
+}
+
 static void test_busy(void)
 {
     char path[] = "/tmp/nihonquiz-bank-XXXXXX";
@@ -384,8 +438,9 @@ int main(void)
 {
     assert(sodium_init() >= 0);
     void (*const tests[])(void) = {test_repository, test_pagination, test_names, test_references,
-        test_catalog, test_permissions, test_handlers, test_bad_handlers, test_rollback, test_sizes, test_escape_budget, test_busy, test_db_errors};
+        test_catalog, test_permissions, test_handlers, test_bad_handlers, test_rollback, test_sizes, test_escape_budget,
+        test_created_topic_readable_at_frame_boundary, test_actual_page_envelope_overflow, test_busy, test_db_errors};
     for (size_t i = 0; i < sizeof tests / sizeof *tests; ++i) { setup(); tests[i](); teardown(); }
-    puts("T09.2.2: 13 groups, admin sessions, catalog, pagination, Unicode, references, frame sizing, rollback and busy DB OK");
+    puts("T09.2.2: 15 groups, admin sessions, catalog, pagination, Unicode, references, actual frame boundaries, rollback and busy DB OK");
     return 0;
 }
