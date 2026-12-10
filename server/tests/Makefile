@@ -14,20 +14,31 @@ COMMON_SOURCES := ../src/common/errors.c ../src/common/models.c \
            ../src/auth/password.c ../src/auth/auth_repository.c ../src/auth/session.c \
            ../src/auth/permissions.c ../src/auth/auth_service.c ../src/auth/auth_handler.c \
            ../src/questions/catalog_handler.c ../src/questions/question_repository.c \
-           ../src/questions/exam_selection.c ../src/questions/exam_plan.c
-HEADERS := $(wildcard ../include/*.h ../src/protocol/*.h ../src/net/*.h ../src/auth/*.h ../src/questions/*.h)
+           ../src/questions/exam_selection.c ../src/questions/exam_plan.c \
+           ../src/question_bank/bank_repository.c ../src/question_bank/bank_service.c \
+           ../src/question_bank/bank_validation.c ../src/question_bank/bank_handler.c
+HEADERS := $(wildcard ../include/*.h ../src/protocol/*.h ../src/net/*.h ../src/auth/*.h ../src/questions/*.h ../src/question_bank/*.h)
 TARGET := ../build/interfaces-test
 PROTOCOL_TARGET := ../build/protocol-test
 AUTH_TARGET := ../build/auth-test
 
 EXAM_PLAN_TARGET := ../build/exam-plan-test
+BANK_CATALOG_TARGET := ../build/bank-catalog-test
 
-.PHONY: test test-auth test-exam-plan sanitize
-test: $(TARGET) $(PROTOCOL_TARGET) $(AUTH_TARGET) $(EXAM_PLAN_TARGET)
+.PHONY: test test-auth test-exam-plan test-bank-catalog sanitize
+test: $(TARGET) $(PROTOCOL_TARGET) $(AUTH_TARGET) $(EXAM_PLAN_TARGET) $(BANK_CATALOG_TARGET)
 	./$(TARGET)
 	./$(PROTOCOL_TARGET)
 	./$(AUTH_TARGET)
 	./$(EXAM_PLAN_TARGET)
+	./$(BANK_CATALOG_TARGET)
+
+test-bank-catalog: $(BANK_CATALOG_TARGET)
+	./$(BANK_CATALOG_TARGET)
+
+$(BANK_CATALOG_TARGET): bank_catalog_test.c $(COMMON_SOURCES) $(HEADERS) ../sql/schema.sql
+	mkdir -p ../build
+	$(CC) $(CPPFLAGS) $(CFLAGS) bank_catalog_test.c $(COMMON_SOURCES) $(LDLIBS) -o $@
 
 test-exam-plan: $(EXAM_PLAN_TARGET)
 	./$(EXAM_PLAN_TARGET)
@@ -61,3 +72,5 @@ sanitize:
 	ASAN_OPTIONS=detect_leaks=1 ./$(AUTH_TARGET)-asan
 	$(CC) $(CPPFLAGS) $(CFLAGS) -fsanitize=address,undefined -fno-omit-frame-pointer exam_plan_test.c $(COMMON_SOURCES) $(LDLIBS) -o $(EXAM_PLAN_TARGET)-asan
 	ASAN_OPTIONS=detect_leaks=1 ./$(EXAM_PLAN_TARGET)-asan
+	$(CC) $(CPPFLAGS) $(CFLAGS) -fsanitize=address,undefined -fno-omit-frame-pointer bank_catalog_test.c $(COMMON_SOURCES) $(LDLIBS) -o $(BANK_CATALOG_TARGET)-asan
+	ASAN_OPTIONS=detect_leaks=1 ./$(BANK_CATALOG_TARGET)-asan
