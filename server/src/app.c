@@ -42,6 +42,12 @@ AppErrorCode app_init(const ServerConfig *config, Application **out, AppError *e
         goto fail;
     }
 
+    code = session_registry_create(&app->services.sessions, error);
+    if (code != APP_OK) {
+        app_shutdown(&app);
+        return code;
+    }
+
     if (app->config.certificate_path.data != NULL || app->config.private_key_path.data != NULL) {
         code = tls_context_create(&app->config, &app->tls, error);
         if (code == APP_OK)
@@ -129,6 +135,7 @@ void app_shutdown(Application **value)
     Application *app = *value;
     net_server_destroy(&app->network);
     tls_context_destroy(&app->tls);
+    session_registry_destroy(&app->services.sessions);
     if (app->services.db != NULL) {
         sqlite3_close_v2(app->services.db);
         logger_write(app->services.logger, LOG_INFO, LOG_APPLICATION, NULL,

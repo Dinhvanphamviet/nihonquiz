@@ -10,6 +10,9 @@
 #define NIHONQUIZ_ROUTER_H
 #include "protocol.h"
 
+/** Kiểm tra action có cần phiên đang hoạt động hay không. */
+bool router_requires_session(ProtocolAction action);
+
 /* Apply handshake/action/auth precedence before payload errors are reported. */
 AppErrorCode router_rejection(const RequestContext *, const ProtocolRequest *);
 AppErrorCode router_dispatch(ServiceContext *, const RequestContext *, const ProtocolRequest *,

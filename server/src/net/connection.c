@@ -1,6 +1,7 @@
 #include "net_internal.h"
 
 #include "clock.h"
+#include "permissions.h"
 #include "router.h"
 
 #include <stdlib.h>
@@ -41,6 +42,7 @@ void connection_close(NetServer *server, ConnectionKey key, DisconnectReason rea
     NetConnection *connection = connection_find(server, key);
     if (connection == NULL) return;
 
+    session_detach_connection(server->services->sessions, key);
     for (size_t i = 0; i < server->capacity; ++i) {
         if (server->clients[i] == connection) {
             server->clients[i] = NULL;
@@ -91,6 +93,28 @@ static bool remember_request(NetConnection *connection, const char *id)
     return true;
 }
 
+/* Binding chỉ cập nhật snapshot; quyền được đọc lại từ DB trước khi dùng. */
+static AppErrorCode sync_binding(NetConnection *connection, AppError *error)
+{
+    RequestContext *request = &connection->request;
+    bool found = false;
+    SessionRecord binding = {0};
+    AppErrorCode code = session_binding_lookup(connection->server->services->sessions,
+                                                request->connection, &found, &binding, error);
+    if (code != APP_OK) return code;
+    request->has_session = found;
+    request->session_id = found ? binding.id : 0;
+    request->user_id = found ? binding.user_id : 0;
+    return APP_OK;
+}
+
+void connection_close_after_reply(NetConnection *connection, DisconnectReason reason, int64_t ms)
+{
+    connection->close_after_write = true;
+    connection->close_reason = reason;
+    connection->close_deadline_ms = ms < 0 ? 0 : ms + NET_FRAME_TIMEOUT_MS;
+}
+
 static AppErrorCode respond(const unsigned char *bytes, size_t length, void *context)
 {
     NetConnection *connection = context;
@@ -119,13 +143,24 @@ static AppErrorCode respond(const unsigned char *bytes, size_t length, void *con
         code = APP_INTERNAL_ERROR;
         goto done;
     }
-    if (outcome == APP_UNKNOWN_ACTION || outcome == APP_INVALID_PAYLOAD) {
-        const AppErrorCode prior = router_rejection(&connection->request, &request);
-        if (prior != APP_OK) outcome = prior;
-        app_error_set(&rejection, outcome);
-    } else if (outcome == APP_OK) {
-        outcome = router_dispatch(server->services, &connection->request, &request, now,
-                                  &response, &events, &rejection);
+    const bool had_session = connection->request.has_session;
+    if (outcome == APP_OK || outcome == APP_UNKNOWN_ACTION || outcome == APP_INVALID_PAYLOAD) {
+        AppErrorCode prior = router_rejection(&connection->request, &request);
+        if (prior == APP_OK && router_requires_session(request.action))
+            prior = connection_check_session(connection, now, &rejection);
+        if (prior != APP_OK) {
+            outcome = prior;
+            app_error_set(&rejection, outcome);
+        } else if (outcome == APP_OK) {
+            outcome = router_dispatch(server->services, &connection->request, &request, now,
+                                      &response, &events, &rejection);
+        }
+    }
+    const bool invalid_binding = had_session && outcome == APP_INVALID_SESSION;
+    if (!invalid_binding &&
+        (request.action == ACTION_LOGIN || request.action == ACTION_RESUME_SESSION || request.action == ACTION_LOGOUT)) {
+        code = sync_binding(connection, NULL);
+        if (code != APP_OK) goto done;
     }
     if (outcome != APP_OK)
         code = protocol_build_error(&request, &rejection, now, &response, NULL);
@@ -151,12 +186,11 @@ static AppErrorCode respond(const unsigned char *bytes, size_t length, void *con
 
     if (code == APP_OK && request.action == ACTION_HELLO && outcome == APP_OK)
         connection->request.hello_complete = true;
-    if (code == APP_OK && close_after) {
-        connection->close_after_write = true;
-        connection->close_reason = DISCONNECT_PROTOCOL;
-        connection->close_deadline_ms = connection->received_ms + NET_FRAME_TIMEOUT_MS;
-    }
-    if (code == APP_OK && events.count != 0) event_bus_publish(server, &events, now, NULL);
+    if (code == APP_OK && (close_after || invalid_binding))
+        connection_close_after_reply(connection, invalid_binding ? DISCONNECT_SESSION : DISCONNECT_PROTOCOL,
+                                     connection->received_ms);
+    /* Thử xếp response trước; event của giao dịch đã commit vẫn cần phát nếu peer gọi bị lỗi. */
+    if (events.count != 0) event_bus_publish(server, &events, now, NULL);
 
 done:
     owned_bytes_free(&framed);
@@ -247,10 +281,24 @@ void connection_check_timeouts(NetServer *server, int64_t monotonic_ms)
     }
 }
 
+AppErrorCode connection_check_session(NetConnection *connection, int64_t now, AppError *error)
+{
+    if (connection->close_after_write)
+        return net_error(error, APP_INVALID_STATE, "Connection is closing");
+    if (!connection->request.has_session)
+        return net_error(error, APP_AUTH_REQUIRED, NULL);
+    User user = {0};
+    AppErrorCode code = require_authenticated(connection->server->services, &connection->request, now, &user, error);
+    user_free(&user);
+    if (code == APP_OK) code = sync_binding(connection, error);
+    return code;
+}
+
 AppErrorCode connection_refresh_session(NetServer *server, ConnectionKey key, AppError *error)
 {
-    if (connection_find(server, key) == NULL)
-        return net_error(error, APP_INVALID_STATE, "Connection is closed");
-    /* T07 supplies validated session bindings. T04 never authorizes a session. */
-    return net_error(error, APP_AUTH_REQUIRED, "No authenticated session");
+    NetConnection *connection = connection_find(server, key);
+    if (!connection) return net_error(error, APP_INVALID_STATE, "Connection is closed");
+    const int64_t now = clock_unix_seconds();
+    if (now < 0) return net_error(error, APP_INTERNAL_ERROR, "Cannot read the UTC clock");
+    return connection_check_session(connection, now, error);
 }

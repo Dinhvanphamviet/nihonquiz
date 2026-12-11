@@ -1,14 +1,28 @@
 #include "router.h"
+#include "question_bank.h"
 #include "service_context.h"
+
+bool router_requires_session(ProtocolAction action)
+{
+    switch (action) {
+    case ACTION_UNKNOWN:
+    case ACTION_HELLO:
+    case ACTION_PING:
+    case ACTION_REGISTER:
+    case ACTION_LOGIN:
+    case ACTION_RESUME_SESSION:
+        return false;
+    default:
+        return true;
+    }
+}
 
 AppErrorCode router_rejection(const RequestContext *context, const ProtocolRequest *request)
 {
     if (!context->hello_complete && request->action != ACTION_HELLO) return APP_HANDSHAKE_REQUIRED;
     if (request->action == ACTION_UNKNOWN) return APP_UNKNOWN_ACTION;
     if (request->action == ACTION_HELLO && context->hello_complete) return APP_INVALID_STATE;
-    if (request->action != ACTION_HELLO && request->action != ACTION_PING &&
-        request->action != ACTION_REGISTER && request->action != ACTION_LOGIN &&
-        request->action != ACTION_RESUME_SESSION && !context->has_session) return APP_AUTH_REQUIRED;
+    if (router_requires_session(request->action) && !context->has_session) return APP_AUTH_REQUIRED;
     return APP_OK;
 }
 
@@ -18,14 +32,25 @@ AppErrorCode router_dispatch(ServiceContext *services, const RequestContext *con
 {
     AppErrorCode code = router_rejection(context, request);
     if (code == APP_OK) {
-        if (request->action == ACTION_HELLO) return handle_hello(services, context, request, now, out, events, error);
-        if (request->action == ACTION_PING) return handle_ping(services, context, request, now, out, events, error);
-        if (request->action == ACTION_LIST_TOPICS)
-            return handle_list_topics(services, context, request, now, out, events, error);
-        if (request->action == ACTION_LIST_QUESTION_TYPES)
-            return handle_list_question_types(services, context, request, now, out, events, error);
-
-        /* T07 and later tasks register their handlers when their services are available. */
+        static const ProtocolHandler handlers[] = {
+            [ACTION_HELLO] = handle_hello,
+            [ACTION_PING] = handle_ping,
+            [ACTION_REGISTER] = handle_register,
+            [ACTION_LOGIN] = handle_login,
+            [ACTION_RESUME_SESSION] = handle_resume_session,
+            [ACTION_LOGOUT] = handle_logout,
+            [ACTION_GET_PROFILE] = handle_get_profile,
+            [ACTION_UPDATE_PROFILE] = handle_update_profile,
+            [ACTION_LIST_TOPICS] = handle_list_topics,
+            [ACTION_LIST_QUESTION_TYPES] = handle_list_question_types,
+            [ACTION_BANK_LIST_TOPICS] = handle_bank_list_topics,
+            [ACTION_BANK_CREATE_TOPIC] = handle_bank_create_topic,
+            [ACTION_BANK_UPDATE_TOPIC] = handle_bank_update_topic,
+            [ACTION_BANK_GET_TYPE_CATALOG] = handle_bank_get_type_catalog
+        };
+        const unsigned action = (unsigned)request->action;
+        if (action < sizeof handlers / sizeof handlers[0] && handlers[action])
+            return handlers[action](services, context, request, now, out, events, error);
         code = APP_INTERNAL_ERROR;
     }
     app_error_set(error, code);
