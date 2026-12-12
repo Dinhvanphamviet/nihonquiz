@@ -184,7 +184,7 @@ done:
  * @param result Kết quả được mượn, khác NULL.
  * @return Object JSON thuộc bên gọi; NULL khi dữ liệu sai hoặc tạo JSON thất bại.
  */
-static json_t *result_json(const Result *result)
+json_t *protocol_result_json(const Result *result)
 {
     /* Bước 1: Kiểm tra miền số, enum và số câu đúng; hàm chỉ chuyển DTO, không tính điểm. */
     if (!safe_positive(result->exam_id) || !safe_positive(result->user_id)
@@ -253,7 +253,7 @@ static json_t *event_json(const EventPayload *event, const char **name)
         return json_pack("{s:I,s:I}", "exam_id", (json_int_t)e->data.attempt_updated.exam_id,
                          "answers_revision", (json_int_t)e->data.attempt_updated.answers_revision);
     case EVENT_ATTEMPT_SUBMITTED: {
-        json_t *result = result_json(&e->data.attempt_submitted);
+        json_t *result = protocol_result_json(&e->data.attempt_submitted);
         if (result == NULL) break;
         *name = "ATTEMPT_SUBMITTED";
         json_t *payload = json_pack("{s:O}", "result", result);

@@ -186,6 +186,9 @@ AppErrorCode protocol_event_encode(const ProtocolEvent *event, OwnedBytes *out_j
  * @param error Mô tả lỗi tĩnh, có thể truyền NULL.
  * @return APP_OK hoặc mã lỗi xử lý theo contract của từng handler.
  */
+/** Encode a result DTO without querying SQLite. Caller owns the returned JSON. */
+json_t *protocol_result_json(const Result *);
+
 typedef AppErrorCode (*ProtocolHandler)(ServiceContext *services, const RequestContext *context,
     const ProtocolRequest *request, int64_t now, ProtocolResponse *out, EventBatch *events, AppError *error);
 /** Handler của Việt: sáu action tài khoản đã triển khai T07; các action còn lại ở T10/T11/T15. */

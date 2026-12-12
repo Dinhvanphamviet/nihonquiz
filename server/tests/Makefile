@@ -16,22 +16,34 @@ COMMON_SOURCES := ../src/common/errors.c ../src/common/models.c \
            ../src/questions/catalog_handler.c ../src/questions/question_repository.c \
            ../src/questions/exam_selection.c ../src/questions/exam_plan.c \
            ../src/question_bank/bank_repository.c ../src/question_bank/bank_service.c \
-           ../src/question_bank/bank_validation.c ../src/question_bank/bank_handler.c
-HEADERS := $(wildcard ../include/*.h ../src/protocol/*.h ../src/net/*.h ../src/auth/*.h ../src/questions/*.h ../src/question_bank/*.h)
+           ../src/question_bank/bank_validation.c ../src/question_bank/bank_handler.c \
+           ../src/exam/exam_repository.c ../src/exam/exam_groups.c ../src/exam/exam_service.c \
+           ../src/exam/exam_timer.c ../src/exam/exam_handler.c \
+           ../src/assets/asset_repository.c ../src/assets/asset_service.c ../src/assets/asset_handler.c
+HEADERS := $(wildcard ../include/*.h ../src/protocol/*.h ../src/net/*.h ../src/auth/*.h ../src/questions/*.h ../src/question_bank/*.h ../src/exam/*.h)
 TARGET := ../build/interfaces-test
 PROTOCOL_TARGET := ../build/protocol-test
 AUTH_TARGET := ../build/auth-test
 
 EXAM_PLAN_TARGET := ../build/exam-plan-test
 BANK_CATALOG_TARGET := ../build/bank-catalog-test
+EXAM_RUNTIME_TARGET := ../build/exam-runtime-test
 
-.PHONY: test test-auth test-exam-plan test-bank-catalog sanitize
-test: $(TARGET) $(PROTOCOL_TARGET) $(AUTH_TARGET) $(EXAM_PLAN_TARGET) $(BANK_CATALOG_TARGET)
+.PHONY: test test-auth test-exam-plan test-bank-catalog test-exam-runtime sanitize
+test: $(TARGET) $(PROTOCOL_TARGET) $(AUTH_TARGET) $(EXAM_PLAN_TARGET) $(BANK_CATALOG_TARGET) $(EXAM_RUNTIME_TARGET)
 	./$(TARGET)
 	./$(PROTOCOL_TARGET)
 	./$(AUTH_TARGET)
 	./$(EXAM_PLAN_TARGET)
 	./$(BANK_CATALOG_TARGET)
+	./$(EXAM_RUNTIME_TARGET)
+
+test-exam-runtime: $(EXAM_RUNTIME_TARGET)
+	./$(EXAM_RUNTIME_TARGET)
+
+$(EXAM_RUNTIME_TARGET): exam_runtime_test.c $(COMMON_SOURCES) $(HEADERS) ../sql/schema.sql ../sql/demo.sql
+	mkdir -p ../build
+	$(CC) $(CPPFLAGS) $(CFLAGS) exam_runtime_test.c $(COMMON_SOURCES) $(LDLIBS) -o $@
 
 test-bank-catalog: $(BANK_CATALOG_TARGET)
 	./$(BANK_CATALOG_TARGET)
@@ -74,3 +86,5 @@ sanitize:
 	ASAN_OPTIONS=detect_leaks=1 ./$(EXAM_PLAN_TARGET)-asan
 	$(CC) $(CPPFLAGS) $(CFLAGS) -fsanitize=address,undefined -fno-omit-frame-pointer bank_catalog_test.c $(COMMON_SOURCES) $(LDLIBS) -o $(BANK_CATALOG_TARGET)-asan
 	ASAN_OPTIONS=detect_leaks=1 ./$(BANK_CATALOG_TARGET)-asan
+	$(CC) $(CPPFLAGS) $(CFLAGS) -fsanitize=address,undefined -fno-omit-frame-pointer exam_runtime_test.c $(COMMON_SOURCES) $(LDLIBS) -o $(EXAM_RUNTIME_TARGET)-asan
+	ASAN_OPTIONS=detect_leaks=1 ./$(EXAM_RUNTIME_TARGET)-asan
