@@ -20,11 +20,14 @@ SOURCES := src/main.c src/app.c src/config.c src/router.c \
            src/questions/catalog_handler.c src/questions/question_repository.c \
            src/questions/exam_selection.c src/questions/exam_plan.c \
            src/question_bank/bank_repository.c src/question_bank/bank_service.c \
-           src/question_bank/bank_validation.c src/question_bank/bank_handler.c
+           src/question_bank/bank_validation.c src/question_bank/bank_handler.c \
+           src/exam/exam_repository.c src/exam/exam_groups.c src/exam/exam_service.c \
+           src/exam/exam_timer.c src/exam/exam_handler.c \
+           src/assets/asset_repository.c src/assets/asset_service.c src/assets/asset_handler.c
 OBJECTS := $(patsubst src/%.c,$(BUILD_DIR)/%.o,$(SOURCES))
 DEPS := $(OBJECTS:.o=.d)
 
-.PHONY: all run clean check-deps test test-auth test-exam-plan test-bank-catalog test-network sanitize
+.PHONY: all run clean check-deps test test-auth test-exam-plan test-bank-catalog test-exam-runtime test-network sanitize
 
 all: check-deps $(TARGET)
 
@@ -55,6 +58,9 @@ test-exam-plan:
 
 test-bank-catalog:
 	$(MAKE) -C tests test-bank-catalog
+
+test-exam-runtime:
+	$(MAKE) -C tests test-exam-runtime
 
 test-network: $(TARGET)
 	python3 -B tests/network_test.py --server $(TARGET)

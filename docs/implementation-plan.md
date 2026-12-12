@@ -681,9 +681,16 @@ Ranh giới từng nhóm hàm:
 Các dịch vụ đọc có thể hoàn tất bài quá hạn (`exam_get_answers`, `exam_get_asset`, `history_list_my_exams`, `history_get`) nhận thêm EventBatch đầu ra trong header để không mất sự kiện sau commit. Handler chuyển batch cho router/net như các thao tác ghi; dùng transaction ghi khi gọi `exam_finalize_due_tx`. Không phát sự kiện của transaction thất bại.
 
 - [ ] GET_EXAM_ANSWERS kiểm tra revision/count/page trong một read transaction; không giữ transaction giữa hai trang.
-- [ ] Khi đọc/ghi liên quan bài thi, xử lý quá hạn trước; timer không phụ thuộc client gửi request.
-- [ ] Chuyển phần chỉ phát metadata; client gọi lấy phần hiện tại. Không gửi transcript/đáp án đúng.
-- [ ] Event: ATTEMPT_UPDATED, ATTEMPT_SUBMITTED, SECTION_CHANGED, EXAM_CLOSED; ROOM_LIST_UPDATED khi đóng phòng.
+- [x] Các action T10 của Quân xử lý quá hạn trước; timer chạy từ vòng I/O. API đọc đáp án/lịch sử gọi lại helper khi Việt tích hợp.
+- [x] Chuyển phần chỉ phát metadata. GET_EXAM_SECTION trả nhóm công khai và cursor trong giới hạn 1 MiB.
+- [x] Event: ATTEMPT_UPDATED, ATTEMPT_SUBMITTED, SECTION_CHANGED, EXAM_CLOSED; ROOM_LIST_UPDATED khi đóng phòng.
+
+### Bàn giao T10 phần server
+
+- T11/T12 lưu đề bằng T09.1, gọi `exam_start_tx` và đọc trạng thái bằng `exam_get_state_tx` trong transaction ghi. Chỉ phát batch sau commit. Nếu bất kỳ bước nào lỗi, rollback và giải phóng batch. T11 tiếp tục điều phối tạo lượt luyện tập; T12 điều phối chủ phòng và thành viên.
+- Trước khi đọc lựa chọn hoặc lịch sử có thể thay đổi do hết hạn, service xác minh quyền rồi gọi `exam_finalize_due_tx` trong transaction ghi. Đưa batch đã commit về handler để router/net phát sự kiện.
+- Sáu route T10 của Quân đã đăng ký qua TLS. `GET_EXAM_ANSWERS` thuộc Việt; nội dung nhóm câu, quyền media và khôi phục bài ở client theo hợp đồng protocol.
+- `make -C server test-exam-runtime` kiểm thử schema v6, media mẫu, ghép trang theo frame, đáp án, mốc chuyển phần và timeout. `make -C server test-network` kiểm tra route và phạm vi nhận event qua TLS.
 
 **Xong khi:** repository/service kiểm thử được không cần socket; hai chế độ dùng cùng hàm lưu/nộp/chấm, không tăng revision thủ công ngoài trigger.
 

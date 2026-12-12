@@ -1,0 +1,317 @@
+#include "assets.h"
+#include "clock.h"
+#include "database.h"
+#include "exam.h"
+#include "router.h"
+#include "service_context.h"
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define CHECK(call, expected) do { \
+    AppErrorCode actual = (call); \
+    if (actual != (expected)) fprintf(stderr, "%d: expected %s, got %s\n", __LINE__, \
+        app_error_code_string(expected), app_error_code_string(actual)); \
+    assert(actual == (expected)); \
+} while (0)
+#define OK(call) CHECK(call, APP_OK)
+
+static ServiceContext services;
+static ServerConfig config = {.media_root = { "../sql", sizeof "../sql" - 1 }};
+
+static void sql(const char *statement)
+{
+    char *message = NULL;
+    int rc = sqlite3_exec(services.db, statement, NULL, NULL, &message);
+    if (rc != SQLITE_OK) fprintf(stderr, "%s\n%s\n", message, statement);
+    sqlite3_free(message);
+    assert(rc == SQLITE_OK);
+}
+
+static void load_sql(const char *path)
+{
+    FILE *file = fopen(path, "rb");
+    assert(file && fseek(file, 0, SEEK_END) == 0);
+    long length = ftell(file);
+    assert(length > 0);
+    rewind(file);
+    char *text = calloc((size_t)length + 1, 1);
+    assert(text && fread(text, 1, (size_t)length, file) == (size_t)length);
+    fclose(file);
+    sql(text);
+    free(text);
+}
+
+static void setup(void)
+{
+    services = (ServiceContext){ .config=&config };
+    assert(sqlite3_open(":memory:", &services.db) == SQLITE_OK);
+    load_sql("../sql/schema.sql");
+    load_sql("../sql/demo.sql");
+    OK(session_registry_create(&services.sessions, NULL));
+}
+
+static void teardown(void)
+{
+    session_registry_destroy(&services.sessions);
+    assert(sqlite3_close(services.db) == SQLITE_OK);
+}
+
+static RequestContext authenticate(int64_t user, int64_t now)
+{
+    RequestContext context = {.connection={(uint64_t)user,(uint64_t)user},.hello_complete=true,.has_session=true};
+    SessionRecord session = {0};
+    SessionCredentials credentials = {0};
+    SessionBindingChange change = {0};
+    OK(database_begin_immediate(services.db));
+    OK(session_create_tx(services.db, user, now, &session, &credentials, NULL));
+    OK(database_commit(services.db));
+    OK(session_bind_connection(services.sessions, &session, context.connection, &change, NULL));
+    session_credentials_clear(&credentials);
+    return context;
+}
+
+static void start(int64_t id, int64_t at, EventBatch *events)
+{
+    OK(database_begin_immediate(services.db));
+    OK(exam_start_tx(&services, id, at, events, NULL));
+    OK(database_commit(services.db));
+}
+
+static ProtocolResponse call(const RequestContext *context, const char *action, const char *payload, int64_t now)
+{
+    ProtocolRequest request = {0};
+    ProtocolResponse response = {0};
+    EventBatch events = {0};
+    bool close = false;
+    char wire[512];
+    int length = snprintf(wire, sizeof wire, "{\"version\":1,\"type\":\"request\",\"request_id\":\"test\","
+        "\"action\":\"%s\",\"payload\":%s}", action,payload);
+    assert(length > 0 && (size_t)length < sizeof wire);
+    OK(protocol_parse_request((const unsigned char *)wire, (size_t)length, &request, &close, NULL));
+    OK(router_dispatch(&services, context, &request, now, &response, &events, NULL));
+    assert(response.ok && !close);
+    protocol_request_free(&request);
+    event_batch_free(&events);
+    return response;
+}
+
+static void test_practice(void)
+{
+    int64_t now = clock_unix_seconds();
+    RequestContext learner = authenticate(3, now), other = authenticate(2, now);
+    EventBatch events = {0};
+    ExamState state = {0};
+    CHECK(exam_get_state(&services, &other, 21, now, &state, &events, NULL), APP_FORBIDDEN);
+    OK(exam_get_state(&services, &learner, 21, now, &state, &events, NULL));
+    assert(state.status == STATUS_WAITING && !state.section_count);
+    exam_state_free(&state);
+    start(21, now, &events);
+    assert(events.count == 0);
+    ProtocolResponse response = call(&learner, "GET_EXAM", "{\"exam_id\":21}", now);
+    assert(json_is_object(json_object_get(response.payload, "exam")));
+    protocol_response_free(&response);
+    response = call(&learner, "GET_EXAM_SECTION", "{\"exam_id\":21,\"section_position\":1,\"limit\":2}", now);
+    char *wire = json_dumps(response.payload, JSON_COMPACT);
+    assert(wire && !strstr(wire,"correct_option_position") && !strstr(wire,"transcript") && !strstr(wire,"storage_key"));
+    assert(json_array_size(json_object_get(response.payload,"groups")) == 2);
+    assert(json_integer_value(json_object_get(response.payload,"next_after_group_position")) == 2);
+    free(wire);
+    protocol_response_free(&response);
+    response = call(&learner, "GET_EXAM_SECTION",
+                    "{\"exam_id\":21,\"section_position\":1,\"after_group_position\":2}", now);
+    json_t *first = json_array_get(json_object_get(response.payload, "groups"), 0);
+    assert(json_integer_value(json_object_get(json_array_get(json_object_get(first,"questions"),0),"position")) == 4);
+    assert(json_is_null(json_object_get(response.payload,"next_after_group_position")));
+    protocol_response_free(&response);
+
+    AssetChunk asset = {0};
+    const char id[] = "demo-quick-v1";
+    AssetChunkInput download = {21,{id,sizeof id - 1},0,4};
+    CHECK(exam_get_asset(&services,&other,&download,now,&asset,&events,NULL), APP_FORBIDDEN);
+    OK(exam_get_asset(&services,&learner,&download,now,&asset,&events,NULL));
+    assert(asset.byte_size == 415886 && !asset.eof && !strcmp(asset.data_base64.data,"UklGRg=="));
+    download.offset = asset.byte_size;
+    asset_chunk_free(&asset);
+    OK(exam_get_asset(&services,&learner,&download,now,&asset,&events,NULL));
+    assert(asset.eof && asset.data_base64.length == 0);
+    asset_chunk_free(&asset);
+    ++download.offset;
+    CHECK(exam_get_asset(&services,&learner,&download,now,&asset,&events,NULL), APP_INVALID_PAYLOAD);
+
+    AnswerUpdateInput answer = {21,1,9};
+    AnswerMutation choice = {0};
+    CHECK(exam_update_answer(&services,&learner,&answer,now,&choice,&events,NULL), APP_INVALID_OPTION);
+    answer.selected_option_position = 1;
+    OK(exam_update_answer(&services,&learner,&answer,now,&choice,&events,NULL));
+    assert(choice.answers_revision == 1 && events.count == 1 && events.items[0].target_id == 3);
+    event_batch_free(&events);
+    OK(exam_update_answer(&services,&learner,&answer,now,&choice,&events,NULL));
+    assert(choice.answers_revision == 1 && events.count == 0);
+    const AnswerClearInput clear = {21,1};
+    OK(exam_clear_answer(&services,&learner,&clear,now,&choice,&events,NULL));
+    assert(choice.answers_revision == 2 && !choice.selected_option_position.has_value && events.count == 1);
+    event_batch_free(&events);
+    OK(exam_clear_answer(&services,&learner,&clear,now,&choice,&events,NULL));
+    assert(choice.answers_revision == 2 && events.count == 0);
+    OK(exam_update_answer(&services,&learner,&answer,now,&choice,&events,NULL));
+    assert(choice.answers_revision == 3);
+    event_batch_free(&events);
+    Result result = {0};
+    OK(exam_submit(&services,&learner,21,now,&result,&events,NULL));
+    assert(result.question_count == 5 && result.correct_count == 1 && result.submit_reason == SUBMIT_MANUAL);
+    assert(events.count == 2 && events.items[0].payload.type == EVENT_ATTEMPT_SUBMITTED &&
+           events.items[1].payload.type == EVENT_EXAM_CLOSED);
+    result_free(&result);
+    event_batch_free(&events);
+    OK(exam_submit(&services,&learner,21,now,&result,&events,NULL));
+    assert(result.correct_count == 1 && events.count == 0);
+    result_free(&result);
+    download.offset = 0;
+    CHECK(exam_get_asset(&services,&learner,&download,now,&asset,&events,NULL), APP_EXAM_CLOSED);
+}
+
+static void test_timeout(void)
+{
+    int64_t now = clock_unix_seconds();
+    RequestContext owner = authenticate(1, now);
+    sql("INSERT INTO exams(id,mode,owner_id,room_code,easy_count,duration_seconds,created_at) "
+        "VALUES(50,'room',1,'TIMEOUT',1,3,unixepoch()-20);"
+        "INSERT INTO attempts(exam_id,user_id,joined_at) SELECT id,2,created_at FROM exams WHERE id=50;"
+        "INSERT INTO exam_sections VALUES(50,1,'custom',3);"
+        "INSERT INTO exam_groups SELECT 50,1,1,group_id,payload_json FROM bank_group_payloads WHERE group_id=1;");
+    EventBatch events = {0};
+    start(50, now-5, &events);
+    assert(events.count == 2 && events.items[0].payload.type == EVENT_EXAM_STARTED);
+    event_batch_free(&events);
+    OK(exam_timer_tick(&services,now,&events,NULL));
+    assert(events.count == 4);
+    for (size_t i = 0; i < 2; ++i) {
+        assert(events.items[i].payload.type == EVENT_ATTEMPT_SUBMITTED);
+        const Result *result = &events.items[i].payload.data.attempt_submitted;
+        assert(result->submit_reason == SUBMIT_TIMEOUT && result->submitted_at == now-2);
+    }
+    assert(events.items[2].payload.type == EVENT_EXAM_CLOSED && events.items[3].payload.type == EVENT_ROOM_LIST_UPDATED);
+    event_batch_free(&events);
+    OK(exam_timer_tick(&services,now,&events,NULL));
+    assert(!events.count);
+    Result result = {0};
+    OK(exam_submit(&services,&owner,50,now,&result,&events,NULL));
+    assert(result.submit_reason == SUBMIT_TIMEOUT && !events.count);
+    result_free(&result);
+}
+
+static void test_frame_budget(void)
+{
+    int64_t now = clock_unix_seconds();
+    RequestContext owner = authenticate(1,now);
+    sql("UPDATE questions SET prompt_json=json_object('blocks',json_array(json_object('type','text',"
+        "'text',replace(hex(zeroblob(275000)),'0','x')))) WHERE group_id IN (1,2);"
+        "INSERT INTO exams(id,mode,owner_id,easy_count,duration_seconds) VALUES(51,'practice',1,2,120);"
+        "INSERT INTO exam_sections VALUES(51,1,'custom',120);"
+        "INSERT INTO exam_groups SELECT 51,1,group_id,group_id,payload_json FROM bank_group_payloads WHERE group_id IN (1,2);");
+    EventBatch events = {0};
+    now = clock_unix_seconds();
+    start(51,now,&events);
+    ProtocolResponse first = call(&owner,"GET_EXAM_SECTION","{\"exam_id\":51,\"section_position\":1}",now);
+    assert(json_array_size(json_object_get(first.payload,"groups")) == 1);
+    assert(json_integer_value(json_object_get(first.payload,"next_after_group_position")) == 1);
+    protocol_response_free(&first);
+    ProtocolResponse last = call(&owner,"GET_EXAM_SECTION",
+        "{\"exam_id\":51,\"section_position\":1,\"after_group_position\":1}",now);
+    assert(json_array_size(json_object_get(last.payload,"groups")) == 1);
+    assert(json_is_null(json_object_get(last.payload,"next_after_group_position")));
+    protocol_response_free(&last);
+
+    /* A draft may also have been imported before the C planner checked frame sizes. */
+    sql("UPDATE questions SET prompt_json=json_object('blocks',json_array(json_object('type','text',"
+        "'text',replace(hex(zeroblob(530000)),'0','x')))) WHERE group_id=2;"
+        "INSERT INTO exams(id,mode,owner_id,easy_count,duration_seconds) VALUES(53,'practice',2,1,120);"
+        "INSERT INTO exam_sections VALUES(53,1,'custom',120);"
+        "INSERT INTO exam_groups SELECT 53,1,1,group_id,payload_json FROM bank_group_payloads WHERE group_id=2;");
+    OK(database_begin_immediate(services.db));
+    CHECK(exam_start_tx(&services,53,clock_unix_seconds(),&events,NULL), APP_PAYLOAD_TOO_LARGE);
+    ExamRecord draft = {0};
+    OK(exam_find_tx(&services,53,&draft,NULL));
+    assert(!draft.started_at.has_value && !events.count);
+    exam_record_free(&draft);
+    OK(database_rollback(services.db));
+}
+
+static void test_section_change(void)
+{
+    const int64_t now = clock_unix_seconds();
+    const int64_t started = now - 6000;
+    RequestContext learner = authenticate(3,started);
+    sql("BEGIN IMMEDIATE;INSERT INTO question_groups(id) VALUES(100);"
+        "INSERT INTO questions(id,group_id,position,topic_id,jlpt_level,question_type,difficulty,"
+        "prompt_json,correct_option_position) "
+        "SELECT 100,100,1,topic_id,'N3',question_type,difficulty,prompt_json,correct_option_position FROM questions WHERE id=1;"
+        "INSERT INTO question_options(question_id,position,content_json) "
+        "SELECT 100,position,content_json FROM question_options WHERE question_id=1;"
+        "INSERT INTO exams(id,mode,owner_id,exam_format,jlpt_level,easy_count,medium_count,duration_seconds,created_at) "
+        "VALUES(52,'practice',3,'jlpt','N3',2,1,8400,unixepoch()-8401);"
+        "INSERT INTO exam_sections SELECT 52,position,section_code,duration_seconds FROM jlpt_test_sections WHERE jlpt_level='N3';"
+        "INSERT INTO exam_groups SELECT 52,CASE group_id WHEN 100 THEN 1 WHEN 31 THEN 2 ELSE 3 END,"
+        "1,group_id,payload_json FROM bank_group_payloads WHERE group_id IN (31,32,100);COMMIT;");
+    EventBatch events = {0};
+    start(52,started,&events);
+    OK(exam_timer_tick(&services,started,&events,NULL));
+    assert(!events.count);
+    OK(exam_timer_tick(&services,now,&events,NULL));
+    assert(events.count == 1 && events.items[0].payload.type == EVENT_SECTION_CHANGED);
+    assert(events.items[0].payload.data.section_changed.section_position == 3);
+    assert(events.items[0].payload.data.section_changed.section_started_at == now);
+    event_batch_free(&events);
+    OK(exam_timer_tick(&services,now,&events,NULL));
+    assert(!events.count);
+
+    const char id[] = "demo-quick-v1";
+    AssetChunkInput download = {52,{id,sizeof id - 1},0,4};
+    AssetChunk asset = {0};
+    CHECK(exam_get_asset(&services,&learner,&download,now-1,&asset,&events,NULL), APP_ASSET_NOT_FOUND);
+    OK(exam_get_asset(&services,&learner,&download,now,&asset,&events,NULL));
+    asset_chunk_free(&asset);
+    AnswerMutation answer = {0};
+    CHECK(exam_update_answer(&services,&learner,&(AnswerUpdateInput){52,1,1},now,&answer,&events,NULL),
+          APP_SECTION_NOT_ACTIVE);
+    OK(exam_update_answer(&services,&learner,&(AnswerUpdateInput){52,3,1},now,&answer,&events,NULL));
+    assert(answer.answers_revision == 1);
+    event_batch_free(&events);
+}
+
+static void test_write_crosses_deadline(void)
+{
+    const int64_t now = clock_unix_seconds();
+    RequestContext owner = authenticate(1,now-20);
+    sql("INSERT INTO exams(id,mode,owner_id,easy_count,duration_seconds,created_at) "
+        "VALUES(54,'practice',1,1,3,unixepoch()-20),(55,'practice',1,1,3,unixepoch()-20);"
+        "INSERT INTO exam_sections VALUES(54,1,'custom',3),(55,1,'custom',3);"
+        "INSERT INTO exam_groups SELECT e.id,1,1,p.group_id,p.payload_json FROM exams e,bank_group_payloads p "
+        "WHERE e.id IN (54,55) AND p.group_id=1;");
+    EventBatch events = {0};
+    start(54,now-5,&events);
+    start(55,now-5,&events);
+    AnswerMutation answer = {0};
+    CHECK(exam_update_answer(&services,&owner,&(AnswerUpdateInput){54,1,1},now-3,&answer,&events,NULL),
+          APP_EXAM_EXPIRED);
+    assert(events.count == 2 && events.items[0].payload.data.attempt_submitted.submit_reason == SUBMIT_TIMEOUT);
+    event_batch_free(&events);
+    Result result = {0};
+    OK(exam_submit(&services,&owner,55,now-3,&result,&events,NULL));
+    assert(events.count == 2 && result.submit_reason == SUBMIT_TIMEOUT && result.submitted_at == now-2);
+    event_batch_free(&events);
+    result_free(&result);
+}
+
+int main(void)
+{
+    setup(); test_practice(); teardown();
+    setup(); test_timeout(); teardown();
+    setup(); test_frame_budget(); teardown();
+    setup(); test_section_change(); teardown();
+    setup(); test_write_crosses_deadline(); teardown();
+    puts("T10: snapshot, media chunks, answer revision, submit/timeout and frame pagination OK");
+    return 0;
+}

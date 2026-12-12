@@ -18,6 +18,8 @@ struct ServiceContext {
     Logger *logger;
     SessionRegistry *sessions;
     struct BankUploadRegistry *bank_uploads;
+    bool exam_timer_observed;
+    int64_t exam_timer_at;
 };
 
 struct RequestContext {

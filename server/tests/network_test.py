@@ -352,6 +352,65 @@ class NetworkTests(unittest.TestCase):
             self.request(owner, "same-name", "UPDATE_PROFILE", {"display_name": "Tên mới"})
             self.request(owner, "no-extra-event", "PING")
 
+    def test_exam_runtime_routes_and_timeout_audience(self):
+        with self.ready_client() as owner, self.ready_client() as other:
+            account = self.register(owner, "tls_exam_owner")
+            self.login(owner, account["username"])
+            guest = self.register(other, "tls_exam_guest")
+            self.login(other, guest["username"])
+            with closing(sqlite3.connect(self.database)) as db, db:
+                db.execute("PRAGMA foreign_keys=ON")
+                db.execute("BEGIN IMMEDIATE")
+                db.execute("INSERT INTO topics(id,name) VALUES(900,'TLS test')")
+                db.execute("INSERT INTO question_groups(id) VALUES(900)")
+                db.execute(
+                    "INSERT INTO questions(id,group_id,position,topic_id,difficulty,prompt_json,correct_option_position) "
+                    "VALUES(900,900,1,900,1,?,1)",
+                    ('{"blocks":[{"type":"text","text":"Question"}]}',),
+                )
+                for number in (1, 2):
+                    db.execute("INSERT INTO question_options(question_id,position,content_json) VALUES(900,?,?)",
+                               (number, '{"blocks":[{"type":"text","text":"Option"}]}'))
+                db.execute("INSERT INTO exams(id,mode,owner_id,easy_count,duration_seconds) "
+                           "VALUES(900,'practice',?,1,120)", (account["id"],))
+                db.execute("INSERT INTO exam_sections VALUES(900,1,'custom',120)")
+                db.execute("INSERT INTO exam_groups SELECT 900,1,1,group_id,payload_json "
+                           "FROM bank_group_payloads WHERE group_id=900")
+                db.execute("UPDATE exams SET started_at=unixepoch() WHERE id=900")
+            exam = {"exam_id": 900}
+            self.request(other, "foreign", "GET_EXAM", exam, failure="FORBIDDEN")
+            state = self.request(owner, "state", "GET_EXAM", exam)["exam"]
+            self.assertEqual((state["status"], state["attempt"]["answers_revision"]), ("running", 0))
+            section = self.request(owner, "section", "GET_EXAM_SECTION", {**exam, "section_position": 1})
+            self.assertEqual(section["groups"][0]["questions"][0]["position"], 1)
+            self.assertNotIn("correct_option_position", section["groups"][0]["questions"][0])
+            answer = self.request(owner, "answer", "UPDATE_ANSWER",
+                                  {**exam, "position": 1, "selected_option_position": 1})
+            self.assertEqual(answer["answers_revision"], 1)
+            self.assertEqual(receive_frame(owner)["event"], "ATTEMPT_UPDATED")
+            result = self.request(owner, "submit", "SUBMIT_EXAM", exam)["result"]
+            self.assertEqual((result["correct_count"], result["submit_reason"]), (1, "manual"))
+            self.assertEqual(receive_frame(owner)["event"], "ATTEMPT_SUBMITTED")
+            self.assertEqual(receive_frame(owner)["event"], "EXAM_CLOSED")
+            self.assertEqual(self.request(owner, "replay", "SUBMIT_EXAM", exam)["result"], result)
+
+            with closing(sqlite3.connect(self.database)) as db, db:
+                db.execute("PRAGMA foreign_keys=ON")
+                db.execute("BEGIN IMMEDIATE")
+                db.execute("INSERT INTO exams(id,mode,room_code,owner_id,easy_count,duration_seconds,created_at) "
+                           "VALUES(901,'room','TLS-T10',?,1,5,unixepoch()-10)", (account["id"],))
+                db.execute("INSERT INTO exam_sections VALUES(901,1,'custom',5)")
+                db.execute("INSERT INTO exam_groups SELECT 901,1,1,group_id,payload_json "
+                           "FROM bank_group_payloads WHERE group_id=900")
+                db.execute("UPDATE exams SET started_at=unixepoch()-5 WHERE id=901")
+            submitted = receive_frame(owner)
+            self.assertEqual((submitted["event"], submitted["payload"]["result"]["submit_reason"]),
+                             ("ATTEMPT_SUBMITTED", "timeout"))
+            self.assertEqual(receive_frame(owner)["event"], "EXAM_CLOSED")
+            self.assertEqual(receive_frame(owner)["event"], "ROOM_LIST_UPDATED")
+            self.assertEqual(receive_frame(other)["event"], "ROOM_LIST_UPDATED")
+            self.request(other, "after-close", "PING")
+
     def test_second_listener_cannot_bind_same_port(self):
         command = [self.log.with_name("second-server.log") if arg == self.log else arg
                    for arg in self.command]
