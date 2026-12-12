@@ -41,15 +41,7 @@ static AppErrorCode name_normalize(StringView input, StringView *out)
     *out = (StringView){input.data + start, end - start}; return APP_OK;
 }
 
-/**
- * Kiểm tra handshake, binding và hiệu lực DB trước khi kết luận đã đăng nhập.
- * @param services DB/registry mượn, guard tự mở snapshot đọc nếu còn binding.
- * @param context Key hiện tại; has_session chỉ dùng nhận biết snapshot đã mất binding.
- * @param request_time Thời gian LOGIN/RESUME; NULL cho REGISTER dùng đồng hồ UTC hiện tại.
- * @param error Lỗi tĩnh, có thể NULL.
- * @return APP_OK khi chưa gắn phiên; ALREADY_AUTHENTICATED chỉ khi phiên còn hợp lệ.
- */
-static AppErrorCode unauthenticated(ServiceContext *services, const RequestContext *context,
+AppErrorCode auth_require_unauthenticated(ServiceContext *services, const RequestContext *context,
     const int64_t *request_time, AppError *error)
 {
     if (!services || !services->db || !services->sessions || !context || !context->connection.id || !context->connection.generation)
@@ -75,7 +67,7 @@ static AppErrorCode unauthenticated(ServiceContext *services, const RequestConte
 AppErrorCode auth_register(ServiceContext *services, const RequestContext *context,
     const RegisterInput *input, User *out, AppError *error)
 {
-    AppErrorCode code = unauthenticated(services, context, NULL, error);
+    AppErrorCode code = auth_require_unauthenticated(services, context, NULL, error);
     if (code != APP_OK) return code;
     if (!input || !out) return auth_error(error, APP_INVALID_PAYLOAD);
     char username[NQ_USERNAME_MAX_BYTES + 1]; StringView name = {0}; OwnedString hash = {0};
@@ -133,7 +125,7 @@ static AppErrorCode finish_binding(ServiceContext *services, const RequestContex
 AppErrorCode auth_login(ServiceContext *services, const RequestContext *context, const LoginInput *input,
     int64_t now, LoginResult *out, EventBatch *events, AppError *error)
 {
-    AppErrorCode code = unauthenticated(services, context, &now, error);
+    AppErrorCode code = auth_require_unauthenticated(services, context, &now, error);
     if (code != APP_OK) return code;
     if (!input || !out || !events || events->count || events->items || !auth_time(now)
         || now > NQ_MAX_SAFE_INTEGER - NQ_SESSION_TTL_SECONDS) return auth_error(error, APP_INVALID_PAYLOAD);
@@ -172,7 +164,7 @@ done:
 AppErrorCode auth_resume(ServiceContext *services, const RequestContext *context, StringView token,
     int64_t now, ResumeResult *out, EventBatch *events, AppError *error)
 {
-    AppErrorCode code = unauthenticated(services, context, &now, error);
+    AppErrorCode code = auth_require_unauthenticated(services, context, &now, error);
     if (code != APP_OK) return code;
     if (!out || !events || events->items || events->count || !auth_time(now)) return auth_error(error, APP_INVALID_PAYLOAD);
     code = session_reserve(services->sessions, error);

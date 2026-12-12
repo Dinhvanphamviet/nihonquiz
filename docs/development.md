@@ -281,9 +281,9 @@ Trước REGISTER/LOGIN/RESUME, nếu key còn binding, service mở snapshot đ
 
 Regression trong test-auth gồm cả bound hết hạn/thu hồi trước sweep, has_session=true/false, key mất binding nhưng snapshot còn has_session, lỗi đọc DB và không rollback transaction caller. Kiểm tra output/batch rỗng, DB/map không đổi và phiên độc lập không bị chuyển; ca phiên hợp lệ vẫn trả ALREADY_AUTHENTICATED. Hiện có 15 nhóm test T07 trên schema v6, gồm cả regression marker demo và hash bị hỏng.
 
-**Chạy qua TCP cần Quân tích hợp:** code hiện tại mới build/link handler T07. Router vẫn chưa đăng ký sáu action; app/net chưa tạo registry, cập nhật RequestContext, gọi detach/sweep và phát SESSION_ENDED cho key mất quyền. Vì vậy `npm run dev` hiện chỉ chứng minh HELLO/connection của T05–T06, chưa thử đăng nhập T07 qua UI. Quân làm các điểm tại [bàn giao T07](implementation-plan.md#bàn-giao-t07--phần-authsessionquyền-của-việt); không thêm handler giả vào router để báo thành công. Logic API tài khoản/Preload, kho token và reconnect của T08 đã được nối, UI auth để sau; xem mục 9.
+Chạy `make -C server test-network` để thử sáu action tài khoản qua TLS loopback với chứng chỉ và DB v6 tạm. Bộ test kiểm tra resume giữ nguyên hạn và thay socket cũ, logout chỉ thu hồi phiên hiện tại, sweep gửi SESSION_ENDED rồi đóng socket, và cập nhật tên chủ phòng xếp response trước ROOM_LIST_UPDATED. Tài khoản và token trong test chỉ dùng cho DB tạm. UI auth thuộc bước tiếp theo của T08.
 
-Registry dành cho cùng một luồng select, không tự thêm thread/socket/worker. Argon2id là công việc tốn CPU/RAM; khi Quân nối vào vòng I/O, cần đo tải theo T16 và phối hợp cách điều phối để không bỏ lỡ timer. Nếu dùng worker, không gọi SQLite/registry/service đồng thời với vòng select; phải trả kết quả về vòng I/O, kiểm tra lại key/generation rồi mới lưu/bind.
+Registry và handler auth chạy trên cùng luồng select. T16 đo ảnh hưởng của xác minh và băm Argon2id lên độ trễ của vòng I/O. Nếu dùng worker, không gọi SQLite/registry/service đồng thời với vòng select; phải trả kết quả về vòng I/O, kiểm tra lại key/generation rồi mới lưu/bind.
 
 ## 9. Logic xác thực client T08
 
@@ -319,11 +319,11 @@ Main dùng server_time đã kiểm tra và đồng hồ đơn điệu để ki�
 
 Sau khi đã có server_time tin cậy trong tiến trình, Main giữ deadline hết hạn ngay cả khi socket đóng hoặc đang thử kết nối lại; hết hạn xóa token và dừng phục hồi phiên đó. Chuyển sang token/server khác hủy deadline cũ; thoát app dọn timer. Khi mới mở app và chưa có thời gian server đã xác minh, không dùng đồng hồ Windows để kết luận token lưu sẵn hết hạn; đối chiếu sau TLS/HELLO. Logout online chọn server đã xác minh; offline chọn server của lần thử đang chờ/đã thất bại, hoặc cấu hình hiện tại nếu chưa từng thử, rồi xóa đúng kho phiên đó.
 
-Main có registerRecoveryHook để T13/T14 gắn logic đọc lại phòng/bài sau resume. Đợt T08 này chưa gọi LIST_MY_EXAMS/GET_EXAM/GET_EXAM_ANSWERS/GET_ROOM và không tạo lại tài nguyên. Quân vẫn phụ trách tích hợp server theo bàn giao T07; sau khi tích hợp mới thử các API tài khoản với server C rồi nghiệm thu xuyên suốt.
+Main có registerRecoveryHook để T13/T14 gắn logic đọc lại phòng/bài sau resume. Đợt T08 này chưa gọi LIST_MY_EXAMS/GET_EXAM/GET_EXAM_ANSWERS/GET_ROOM và không tạo lại tài nguyên. Sáu API tài khoản hiện đã có route TLS trên server C, xem mục 8.
 
 ## 10. Danh mục admin ngân hàng
 
-T09.2.2 triển khai bốn action BANK_LIST_TOPICS, BANK_CREATE_TOPIC, BANK_UPDATE_TOPIC và BANK_GET_TYPE_CATALOG ở repository/service/handler C. Phần này thuộc Việt, không sửa bộ ghép đề hoặc API danh mục phục vụ cấu hình bài thi của Quân. Chưa có route TCP, IPC/Preload hoặc giao diện admin; Quân nối router/app/net theo T07 và T09.2.7.
+T09.2.2 triển khai bốn action BANK_LIST_TOPICS, BANK_CREATE_TOPIC, BANK_UPDATE_TOPIC và BANK_GET_TYPE_CATALOG ở repository/service/handler C. Quân đã nối các route TLS sau khi tích hợp T07. `make -C server test-network` kiểm tra đủ bốn lệnh, gồm từ chối kết nối chưa đăng nhập, từ chối user thường và đọc lại role khi role trong DB thay đổi. IPC/Preload và giao diện admin thuộc T09.2.7.
 
 Từ thư mục gốc dự án trong WSL Ubuntu:
 
@@ -343,4 +343,4 @@ Regression PR #18 tạo chủ đề sát trần bằng BANK_CREATE_TOPIC rồi �
 
 Chủ đề admin dùng id DESC và pagination limit mặc định 20, miền 1..100, offset mặc định 0. LIST_TOPICS phục vụ thi của Quân vẫn giữ hành vi riêng. Danh mục admin đọc cả dạng chưa có kho từ jlpt_question_types/jlpt_level_question_types, trả code/category/position/option_count/selection_unit/levels; không cho sửa quy tắc catalog. Thêm/đổi tên chủ đề dùng UNIQUE hiện có, không lower-case tên và không thêm cột/status; giữ nguyên ID và tham chiếu của questions/exams.
 
-Service dùng require_admin_tx hiện có để kiểm tra phiên và role trong cùng transaction. Repository _tx không tự BEGIN/COMMIT/ROLLBACK; lỗi DB không lộ SQL/đường dẫn. Bốn handler không sửa socket hoặc event bus, không phát event mới; response thành công và lỗi tiếp tục theo envelope V1. API client, quản lý nhóm/câu, media/upload và UI nằm ngoài đợt này. Xem [bàn giao T09.2.2](implementation-plan.md#bàn-giao-t0922--danh-mục-admin-phía-server) trước khi tích hợp route.
+Service dùng require_admin_tx hiện có để kiểm tra phiên và role trong cùng transaction. Repository _tx không tự BEGIN/COMMIT/ROLLBACK; lỗi DB không lộ SQL/đường dẫn. Bốn handler không sửa socket hoặc event bus, không phát event mới; response thành công và lỗi tiếp tục theo envelope V1. API client, quản lý nhóm/câu, media/upload và UI nằm ngoài đợt này. Xem [bàn giao T09.2.2](implementation-plan.md#bàn-giao-t0922--danh-mục-admin-phía-server) để xem chi tiết danh mục và phần tích hợp route.

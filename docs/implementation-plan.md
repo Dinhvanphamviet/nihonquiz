@@ -390,7 +390,7 @@ Các mục sau ghi sản phẩm T07 đã triển khai và điểm tích hợp d�
 - [x] Regression trước lượt sweep: key còn binding nhưng phiên hết hạn/thu hồi trả INVALID_SESSION cho login/resume/register, với cả has_session=true/false; không đổi user/session DB, không cướp binding phiên độc lập, output/batch rỗng. Kiểm tra thêm snapshot mất binding, lỗi đọc DB và transaction caller; phiên hợp lệ vẫn ALREADY_AUTHENTICATED.
 - [x] Regression nạp nguyên schema.sql + demo.sql vào DB RAM riêng: ba tài khoản demo đều INVALID_CREDENTIALS, kể cả password trùng dummy; output/event rỗng, không có session/binding. Kiểm tra handler LOGIN, chuỗi gần marker, hash Argon2id thật bị sửa hỏng vẫn INTERNAL_ERROR; user có tên bắt đầu demo_ nhưng hash hợp lệ vẫn đăng nhập được. Tổng 15 nhóm test T07.
 
-**Điểm tích hợp Quân thực hiện tại tầng net/router/app (chưa thay trong phần Việt):**
+**Tích hợp T07 của Quân tại tầng net/router/app:**
 
 1. App tạo `ServiceContext.sessions` bằng session_registry_create trước phục vụ request, destroy khi shutdown. Registry chạy trên cùng luồng select; không gọi bind/service đồng thời từ worker. Nếu tách Argon2id sang worker, trả kết quả về vòng I/O và kiểm tra lại key trước commit/bind.
 2. Router đăng ký sáu action tới sáu handler đã khai báo; giữ precedence HELLO/auth/payload của protocol. Sau login/resume/logout, dùng session_binding_lookup cập nhật RequestContext; identity trong payload không được cấp quyền. Có handler không đồng nghĩa action đã chạy qua TCP ở bản hiện tại.
@@ -401,7 +401,7 @@ Các mục sau ghi sản phẩm T07 đã triển khai và điểm tích hợp d�
 
 Guard mới không thay trách nhiệm net: gặp INVALID_SESSION vẫn trả response lỗi trước rồi đóng/gỡ đúng key; không coi binding còn trong RAM là phiên hợp lệ. Module auth giữ binding khi từ chối để net/sweep còn xử lý vòng đời theo protocol, không tự gửi SESSION_ENDED hoặc đóng socket.
 
-**Giới hạn nghiệm thu hiện tại:** đã kiểm thử module/service/handler với schema v6, chưa tuyên bố auth TCP/TLS end-to-end khi Quân chưa nối các điểm trên. Không sửa `router.c`, `app.c`, `net/*`, event bus, DB/schema hoặc nghiệp vụ phòng/thi của Quân. UI tài khoản, kho token và reconnect vẫn thuộc T08. Đo tải Argon2id kết hợp select vẫn theo T16; T07 không thêm worker/socket loop riêng. Lệnh kiểm tra và hướng dẫn chạy ở [development.md](development.md#8-auth-phiên-và-quyền-server-t07).
+**Kiểm thử tích hợp T07:** `make -C server test-network` chạy với TLS và DB v6 tạm. Các ca kiểm tra gồm đăng ký/đăng nhập/đọc/sửa hồ sơ, resume thay socket cũ, logout, hết hạn/thu hồi và thứ tự response trước event trên kết nối gọi. Đo tải Argon2id trong vòng select thuộc T16. Lệnh chạy ở [development.md](development.md#8-auth-phiên-và-quyền-server-t07).
 
 ## T08 — UI auth, kho token và reconnect
 
@@ -441,7 +441,7 @@ Theo phạm vi đã chốt, lượt này triển khai logic Main/IPC/Preload và
 
 **Còn lại của Việt:** page/hook auth, giao diện profile và tích hợp UI vào API trên trong đợt sau. Giao diện kết nối T06 hiện tại chưa hiển thị trạng thái tài khoản thật.
 
-**Phần Quân tích hợp:** app/router/net server phải nối sáu handler T07, registry, RequestContext, detach/sweep và SESSION_ENDED như bàn giao T07. T08 không sửa server, schema, bộ ghép hoặc lõi làm bài. Chỉ nghiệm thu auth client → server C khi phần tích hợp đó sẵn sàng; các test mạng giả không thay thế nghiệm thu này.
+**Phần server của Quân:** app/router/net đã nối sáu handler T07, registry, RequestContext, detach/sweep và SESSION_ENDED. Các API tài khoản có thể gọi qua TLS với server C. Page/hook auth và UI vẫn thuộc T08 của Việt.
 
 ## T09.1 — Danh mục cấu hình và bộ ghép đề dùng chung
 
@@ -472,7 +472,7 @@ Phạm vi là đọc danh mục và kho hợp lệ để cấu hình/chọn đ�
 
 ### Bàn giao T09.1
 
-- Router xử lý `LIST_TOPICS` và `LIST_QUESTION_TYPES` khi có phiên hợp lệ. Hai route đã được kiểm tra với registry T07 trong test C. Gọi qua TCP/TLS cần nối auth/session vào vòng net theo phần tích hợp T07.
+- Router xử lý `LIST_TOPICS` và `LIST_QUESTION_TYPES` qua TCP/TLS khi có phiên T07 hợp lệ. Hai route được kiểm tra với registry trong test C, và `LIST_TOPICS` có thêm ca kiểm thử qua TLS.
 - Để kiểm tra kho, gọi `exam_plan_build_tx` trong transaction đọc hoặc ghi rồi giải phóng kết quả bằng `exam_plan_free`. Hàm trả `INSUFFICIENT_QUESTIONS` nếu không thể ghép đúng quota và phủ các phần. Nếu một nhóm đã chọn vượt giới hạn frame dành cho người thi, hàm trả `PAYLOAD_TOO_LARGE`.
 - Khi bắt đầu luyện tập hoặc thi phòng, mở transaction ghi bằng `database_begin_immediate`, gọi lại `exam_plan_build_tx`, rồi dùng `exam_plan_store_tx` để lưu các phần và snapshot vào đề chưa bắt đầu. T11/T12 tiếp tục gọi lõi T10 để bắt đầu kỳ thi và commit. Nếu một bước lỗi, caller rollback transaction.
 - Chạy `make -C server test-exam-plan` để kiểm tra danh mục, ghép đề custom/JLPT, thiếu kho, giới hạn kích thước và rollback snapshot với DB v6.
@@ -546,7 +546,7 @@ Không giả định có `updated_at`, revision ngân hàng, lịch sử phiên 
 - [x] Makefile có test-bank-catalog; test chung/sanitizer bao gồm module này. bank_catalog_test.c có 15 nhóm kiểm thử trên schema.sql v6 thật: quyền hiện tại, phiên/generation/hết hạn/thu hồi, Unicode/duplicate, pagination, catalog khi kho rỗng, reference, request/response codec, frame, nested transaction, commit veto, BUSY/commit BUSY và lỗi SQL. DB mặc định trong RAM; chỉ test khóa DB dùng file tạm tự dọn, không dùng server/data.
 - [x] Regression PR #18: tạo chủ đề sát trần qua handler CREATE rồi đọc bằng LIST limit=1 qua handler/codec thật, với tên ASCII/tên chứa dấu nháy phải escape, request ID thường/tối đa và has_more. Test thêm dữ liệu import có payload vừa trần nhưng toàn response vượt trần: handler trả PAYLOAD_TOO_LARGE, output/batch rỗng, không đổi DB. Kiểm tra trước COMMIT của tạo/sửa giữ nguyên; không đổi schema, contract wire hoặc code Quân.
 
-**Phần Quân tích hợp ở T09.2.7:** sau khi auth T07 đã được nối vào app/net, đăng ký bốn action BANK_LIST_TOPICS, BANK_CREATE_TOPIC, BANK_UPDATE_TOPIC, BANK_GET_TYPE_CATALOG đến handler tương ứng, giữ precedence HELLO/phiên/payload của protocol. Net serialize response và xử lý log/lỗi như các action khác. T09.2.2 không sửa router.c, app.c, net/*, bộ ghép questions/* hoặc schema. Chưa coi BANK_* chạy qua TCP chỉ vì handler đã build/link.
+**Phần Quân tích hợp ở T09.2.7:** đã đăng ký `BANK_LIST_TOPICS`, `BANK_CREATE_TOPIC`, `BANK_UPDATE_TOPIC` và `BANK_GET_TYPE_CATALOG`. Kiểm thử TLS xác nhận cả bốn lệnh, lỗi dành cho kết nối chưa đăng nhập/user thường, và quyền thay đổi theo role hiện tại trong DB. Các route admin tiếp theo được nối khi có handler.
 
 **Còn lại của Việt:** T09.2.3 trở đi cho nhóm/câu hỏi, media/upload, API client và UI. Không thêm Main/Preload/Renderer hoặc chuyển PlannedBankDesktopAPI sang DesktopAPI ở T09.2.2. Hướng dẫn kiểm tra ở [development.md](development.md#10-danh-mục-admin-ngân-hàng).
 

@@ -42,6 +42,7 @@ struct NetConnection {
 struct NetServer {
     int listener;
     uint64_t next_id;
+    int64_t next_session_sweep_ms;
     size_t capacity;
     const TlsContext *tls;
     ServiceContext *services;
@@ -51,6 +52,8 @@ struct NetServer {
 NetConnection *connection_find(NetServer *, ConnectionKey);
 void connection_destroy(NetConnection *);
 int64_t connection_deadline(const NetConnection *);
+AppErrorCode connection_check_session(NetConnection *, int64_t now, AppError *);
+void connection_close_after_reply(NetConnection *, DisconnectReason, int64_t monotonic_ms);
 AppErrorCode net_error(AppError *, AppErrorCode, const char *);
 
 #endif

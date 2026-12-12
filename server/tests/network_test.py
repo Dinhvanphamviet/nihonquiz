@@ -1,10 +1,12 @@
 """Round-trip tests against the actual NihonQuiz TLS server on loopback."""
 
 import argparse
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
+import hashlib
 import json
 from pathlib import Path
 import socket
+import sqlite3
 import ssl
 import struct
 import subprocess
@@ -16,7 +18,8 @@ import unittest
 
 SERVER_DIR = Path(__file__).resolve().parents[1]
 BINARY = SERVER_DIR / "build" / "nihonquiz-server"
-HELLO = {"client_name": "T04 test", "client_version": "1"}
+HELLO = {"client_name": "Network test", "client_version": "1"}
+PASSWORD = "test-only-password-2026"
 
 
 def make_frame(request_id, action, payload=None, version=1):
@@ -46,12 +49,12 @@ def receive_frame(peer):
 class NetworkTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        workspace = TemporaryDirectory(prefix="nihonquiz-t04-")
+        workspace = TemporaryDirectory(prefix="nihonquiz-network-")
         cls.addClassCleanup(workspace.cleanup)
         directory = Path(workspace.name)
         certificate, private_key = directory / "cert.pem", directory / "key.pem"
-        database, cls.log = directory / "db.sqlite", directory / "server.log"
-        subprocess.run([sys.executable, SERVER_DIR / "sql" / "init_db.py", database],
+        cls.database, cls.log = directory / "db.sqlite", directory / "server.log"
+        subprocess.run([sys.executable, SERVER_DIR / "sql" / "init_db.py", cls.database],
                        check=True, capture_output=True)
         subprocess.run([
             "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
@@ -62,7 +65,7 @@ class NetworkTests(unittest.TestCase):
             reservation.bind(("127.0.0.1", 0))
             cls.port = reservation.getsockname()[1]
         cls.command = [
-            BINARY, "--db", database, "--log", cls.log, "--host", "127.0.0.1",
+            BINARY, "--db", cls.database, "--log", cls.log, "--host", "127.0.0.1",
             "--port", str(cls.port), "--tls-cert", certificate, "--tls-key", private_key,
             "--max-clients", "2",
         ]
@@ -202,6 +205,152 @@ class NetworkTests(unittest.TestCase):
         with self.client() as next_peer:
             next_peer.sendall(make_frame("hello", "HELLO", HELLO))
             self.assert_reply(next_peer, "hello", "HELLO")
+
+    def request(self, peer, request_id, action, payload=None, failure=None):
+        peer.sendall(make_frame(request_id, action, payload))
+        return self.assert_reply(peer, request_id, action, failure).get("payload")
+
+    @contextmanager
+    def ready_client(self):
+        with self.client() as peer:
+            self.request(peer, "hello", "HELLO", HELLO)
+            yield peer
+
+    def register(self, peer, username):
+        return self.request(peer, "register", "REGISTER", {
+            "username": username, "password": PASSWORD, "display_name": "Tên ban đầu",
+        })["user"]
+
+    def login(self, peer, username):
+        return self.request(peer, "login", "LOGIN", {
+            "username": username, "password": PASSWORD,
+        })
+
+    def update_db(self, statement, parameters=()):
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute("PRAGMA foreign_keys = ON")
+            return db.execute(statement, parameters).lastrowid
+
+    def assert_session_ended(self, peer, reason):
+        event = receive_frame(peer)
+        self.assertEqual((event["type"], event["event"], event["payload"]),
+                         ("event", "SESSION_ENDED", {"reason": reason}))
+        self.assert_closed(peer)
+
+    def test_auth_resume_replaces_connection_and_logout_revokes_only_that_session(self):
+        username = "tls_resume"
+        with self.ready_client() as old:
+            user = self.register(old, username)
+            self.assertEqual(user["role"], "user")
+            self.request(old, "no-session", "GET_PROFILE", failure="AUTH_REQUIRED")
+            first = self.login(old, username)
+            token = first["session"]["resume_token"]
+            with self.ready_client() as new:
+                new.sendall(make_frame("resume", "RESUME_SESSION", {"resume_token": token})
+                            + make_frame("profile", "GET_PROFILE"))
+                resumed = self.assert_reply(new, "resume", "RESUME_SESSION")["payload"]
+                self.assertEqual(resumed["session"], {"expires_at": first["session"]["expires_at"]})
+                self.assertEqual(self.assert_reply(new, "profile", "GET_PROFILE")["payload"]["user"], user)
+                self.assert_session_ended(old, "replaced")
+        with self.ready_client() as renewed, self.ready_client() as independent:
+            other = self.login(independent, username)
+            self.assertNotEqual(token, other["session"]["resume_token"])
+            self.request(renewed, "resume", "RESUME_SESSION", {"resume_token": token})
+            renewed.sendall(make_frame("logout", "LOGOUT") + make_frame("profile", "GET_PROFILE"))
+            self.assert_reply(renewed, "logout", "LOGOUT")
+            self.assert_reply(renewed, "profile", "GET_PROFILE", "AUTH_REQUIRED")
+            self.request(renewed, "revoked", "RESUME_SESSION", {"resume_token": token},
+                         failure="INVALID_SESSION")
+            self.request(renewed, "ping", "PING")
+            self.request(independent, "profile", "GET_PROFILE")
+        log = self.log.read_text(encoding="utf-8")
+        self.assertNotIn(PASSWORD, log)
+        self.assertNotIn(token, log)
+
+    def test_auth_session_state_precedes_payload_validation(self):
+        actions = ("REGISTER", "LOGIN", "RESUME_SESSION")
+        with self.client() as peer:
+            for action in actions:
+                self.request(peer, f"early-{action}", action, failure="HANDSHAKE_REQUIRED")
+            self.request(peer, "hello", "HELLO", HELLO)
+            for action in actions:
+                self.request(peer, f"anonymous-{action}", action, failure="INVALID_PAYLOAD")
+            user = self.register(peer, "tls_auth_precedence")
+            self.login(peer, user["username"])
+            for action in actions:
+                self.request(peer, f"bound-{action}", action, failure="ALREADY_AUTHENTICATED")
+            self.request(peer, "protected-bad-payload", "GET_EXAM", failure="INVALID_PAYLOAD")
+            self.request(peer, "profile", "GET_PROFILE")
+            self.request(peer, "logout", "LOGOUT")
+            for action in actions:
+                self.request(peer, f"logout-{action}", action, failure="INVALID_PAYLOAD")
+
+    def test_auth_session_expires_while_connection_is_idle(self):
+        with self.ready_client() as peer:
+            user = self.register(peer, "tls_expiry")
+            expires_at = int(time.time()) + 4
+            token = "5" * 64
+            self.update_db(
+                "INSERT INTO user_sessions(user_id,token_hash,created_at,expires_at) VALUES(?,?,?,?)",
+                (user["id"], hashlib.sha256(token.encode()).digest(), expires_at - 86400, expires_at),
+            )
+            self.request(peer, "resume", "RESUME_SESSION", {"resume_token": token})
+            peer.settimeout(8)
+            self.assert_session_ended(peer, "expired")
+
+    def test_auth_revoked_connection_loses_access(self):
+        with self.ready_client() as peer:
+            user = self.register(peer, "tls_revocation")
+            self.login(peer, user["username"])
+            self.update_db("UPDATE user_sessions SET revoked_at=unixepoch() WHERE user_id=?", (user["id"],))
+            # Request and periodic sweep can each detect revocation first.
+            try:
+                peer.sendall(make_frame("after", "GET_PROFILE"))
+            except (BrokenPipeError, ConnectionResetError, ssl.SSLEOFError):
+                pass
+            message = receive_frame(peer)
+            if message["type"] == "event":
+                self.assertEqual((message["event"], message["payload"]),
+                                 ("SESSION_ENDED", {"reason": "revoked"}))
+            else:
+                self.assertEqual((message["request_id"], message["error"]["code"]),
+                                 ("after", "INVALID_SESSION"))
+            self.assert_closed(peer)
+
+    def test_admin_catalog_routes_read_current_role(self):
+        with self.ready_client() as peer:
+            user = self.register(peer, "tls_bank")
+            self.request(peer, "anonymous", "BANK_CREATE_TOPIC", failure="AUTH_REQUIRED")
+            self.login(peer, user["username"])
+            self.request(peer, "user-forbidden", "BANK_LIST_TOPICS", {"role": "admin"}, failure="FORBIDDEN")
+            self.update_db("UPDATE users SET role='admin' WHERE id=?", (user["id"],))
+            created = self.request(peer, "create", "BANK_CREATE_TOPIC", {"name": "Chủ đề thử"})["topic"]
+            updated = self.request(peer, "update", "BANK_UPDATE_TOPIC",
+                                   {"topic_id": created["id"], "name": "Tên đã cập nhật"})["topic"]
+            self.assertEqual(updated, {"id": created["id"], "name": "Tên đã cập nhật"})
+            self.assertIn(updated, self.request(peer, "list", "BANK_LIST_TOPICS")["items"])
+            self.assertEqual(len(self.request(peer, "catalog", "BANK_GET_TYPE_CATALOG")["items"]), 21)
+            self.assertIn(updated, self.request(peer, "regular-list", "LIST_TOPICS")["items"])
+            self.update_db("UPDATE users SET role='user' WHERE id=?", (user["id"],))
+            self.request(peer, "no-longer-admin", "BANK_GET_TYPE_CATALOG", failure="FORBIDDEN")
+
+    def test_profile_update_response_precedes_authenticated_event(self):
+        with self.ready_client() as owner, self.ready_client() as other:
+            user = self.register(owner, "tls_owner")
+            self.login(owner, user["username"])
+            self.update_db(
+                "INSERT INTO exams(mode,room_code,owner_id,easy_count,duration_seconds) VALUES('room',?,?,1,300)",
+                ("TLS-01", user["id"]),
+            )
+            updated = self.request(owner, "rename", "UPDATE_PROFILE", {"display_name": "Tên mới"})
+            self.assertEqual(updated["user"]["display_name"], "Tên mới")
+            event = receive_frame(owner)
+            self.assertEqual((event["type"], event["event"], event["payload"]),
+                             ("event", "ROOM_LIST_UPDATED", {}))
+            # Nếu event lọt đến peer chưa đăng nhập, response PING sẽ không đứng đầu.
+            self.request(other, "ping", "PING")
+            self.request(owner, "same-name", "UPDATE_PROFILE", {"display_name": "Tên mới"})
+            self.request(owner, "no-extra-event", "PING")
 
     def test_second_listener_cannot_bind_same_port(self):
         command = [self.log.with_name("second-server.log") if arg == self.log else arg

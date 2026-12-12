@@ -177,12 +177,29 @@ static void service_connection(NetServer *server, NetConnection *connection, boo
         connection_on_writable(server, key, NULL);
 }
 
+static void sweep_sessions(NetServer *server, int64_t monotonic_ms)
+{
+    if (monotonic_ms < server->next_session_sweep_ms) return;
+    server->next_session_sweep_ms = monotonic_ms + 1000;
+
+    const int64_t now = clock_unix_seconds();
+    EventBatch events = {0};
+    AppErrorCode code = now < 0 ? APP_INTERNAL_ERROR : session_sweep_expired(server->services, now, &events, NULL);
+    if (code == APP_OK && events.count) code = event_bus_publish(server, &events, now, NULL);
+    event_batch_free(&events);
+    if (code != APP_OK)
+        logger_write(server->services->logger, LOG_WARN, LOG_APPLICATION, NULL,
+                     (StringView){ "session_sweep_failed", sizeof "session_sweep_failed" - 1 });
+}
+
 AppErrorCode net_server_run_once(NetServer *server, int64_t timeout_ms, AppError *error)
 {
     int64_t now = clock_monotonic_ms();
     if (now < 0) return net_error(error, APP_INTERNAL_ERROR, "Cannot read the monotonic clock");
     connection_check_timeouts(server, now);
     if (timeout_ms < 0 || timeout_ms > INT_MAX) timeout_ms = INT_MAX;
+    const int64_t until_sweep = server->next_session_sweep_ms - now;
+    if (until_sweep < timeout_ms) timeout_ms = until_sweep > 0 ? until_sweep : 0;
 
     fd_set reads, writes;
     FD_ZERO(&reads);
@@ -214,6 +231,7 @@ AppErrorCode net_server_run_once(NetServer *server, int64_t timeout_ms, AppError
             service_connection(server, connection, FD_ISSET(connection->fd, &reads),
                                FD_ISSET(connection->fd, &writes), now);
     }
+    sweep_sessions(server, now);
     if (FD_ISSET(server->listener, &reads)) return net_accept_clients(server, error);
     return net_error(error, APP_OK, NULL);
 }
