@@ -344,3 +344,22 @@ Regression PR #18 tạo chủ đề sát trần bằng BANK_CREATE_TOPIC rồi �
 Chủ đề admin dùng id DESC và pagination limit mặc định 20, miền 1..100, offset mặc định 0. LIST_TOPICS phục vụ thi của Quân vẫn giữ hành vi riêng. Danh mục admin đọc cả dạng chưa có kho từ jlpt_question_types/jlpt_level_question_types, trả code/category/position/option_count/selection_unit/levels; không cho sửa quy tắc catalog. Thêm/đổi tên chủ đề dùng UNIQUE hiện có, không lower-case tên và không thêm cột/status; giữ nguyên ID và tham chiếu của questions/exams.
 
 Service dùng require_admin_tx hiện có để kiểm tra phiên và role trong cùng transaction. Repository _tx không tự BEGIN/COMMIT/ROLLBACK; lỗi DB không lộ SQL/đường dẫn. Bốn handler không sửa socket hoặc event bus, không phát event mới; response thành công và lỗi tiếp tục theo envelope V1. API client, quản lý nhóm/câu, media/upload và UI nằm ngoài đợt này. Xem [bàn giao T09.2.2](implementation-plan.md#bàn-giao-t0922--danh-mục-admin-phía-server) để xem chi tiết danh mục và phần tích hợp route.
+
+## 11. Đọc nhóm ngân hàng admin T09.2.3
+
+T09.2.3 triển khai `bank_list_groups`/`bank_get_group` và hai handler `BANK_LIST_GROUPS`/`BANK_GET_GROUP` của Việt. Đây là API đọc toàn bộ ngân hàng dành cho admin: có nhóm tắt, nhóm rỗng, câu tắt, đáp án đúng và transcript. Không dùng DTO này thay dữ liệu bài thi của người học. Bốn helper repository `_tx` dùng snapshot của caller; service tự mở snapshot và gọi `require_admin_tx` để đọc lại quyền từ DB.
+
+Từ thư mục gốc trong WSL Ubuntu:
+
+```bash
+make -C server test-bank-groups
+make -C server test
+make -C server sanitize
+python3 -B -m unittest discover -s server/sql -v
+```
+
+Không cần mở server hoặc sửa DB thật. `bank_groups_test.c` nạp schema v6 trong RAM, tạo fixture riêng; test khóa DB/snapshot dùng file `/tmp` tự dọn. Test chung và ASan/UBSan bao gồm bộ đọc nhóm mới. Bộ này có 14 nhóm test: bộ lọc cùng một câu, null/omit, pagination, trạng thái readiness, nhóm tắt/rỗng, thứ tự position, metadata media không trùng/không có đường dẫn, tham chiếu đề đang chờ, quyền/phiên/role, handler/codec, frame, ownership/tăng mảng lồng nhau và lỗi transaction/DB.
+
+`BANK_LIST_GROUPS` trả summary theo id giảm dần, limit mặc định 20 trong miền 1..100 và `has_more`. Bộ lọc cấp câu dùng cùng một EXISTS. `BANK_GET_GROUP` trả nguyên nhóm, gồm metadata media theo id; không đọc byte ảnh/audio, không thay đổi ngân hàng hoặc snapshot đề. Kết quả quá 1 MiB bị từ chối theo toàn bộ envelope thật; document lưu có whitespace được compact trước khi đo. Không thêm giới hạn số câu riêng hoặc phân trang cắt ngang nhóm.
+
+Hai route mới chưa đăng ký trong router: chưa dùng UI/client hoặc gửi TCP để nghiệm thu chức năng này. Sau khi Quân nối route ở T09.2.7 mới kiểm thử xuyên suốt qua TLS; các route danh mục đã có từ T09.2.2 tiếp tục hoạt động. Chi tiết bàn giao nằm tại [implementation-plan.md](implementation-plan.md#bàn-giao-t0923--đọc-nhóm-ngân-hàng-phía-server). Phần ghi nhóm, bật/tắt, upload và UI nằm ở các task kế tiếp.

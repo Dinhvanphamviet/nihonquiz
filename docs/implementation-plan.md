@@ -28,7 +28,7 @@ Mục tiêu đầu tiên: Electron gọi được HELLO/PING tới server C. M�
 | T07 | Việt | T01, T04 | Tài khoản, phiên, quyền server |
 | T08 | Việt | T06–T07 | UI tài khoản, lưu token, resume |
 | T09.1 | Quân | T01, T07 | Danh mục phục vụ cấu hình và bộ chọn/ghép/lưu snapshot đề dùng chung |
-| T09.2 | Việt | T07 và đặc tả quản trị; UI dùng T06, preview dùng helper media T10 | Task admin quản lý ngân hàng theo DB v6; chưa triển khai, không chặn T11/T12 |
+| T09.2 | Việt | T07 và đặc tả quản trị; UI dùng T06, preview dùng helper media T10 | Admin DB v6: đã có contract, danh mục và đọc nhóm; các bước ghi/media/UI còn lại không chặn T11/T12 |
 | T10 | Quân: làm/nộp/chấm và cấp media server; Việt: đọc lựa chọn cá nhân | T01, T07 | Nghiệp vụ dùng chung, GET_ASSET server và ranh giới hàm ghi rõ bên dưới |
 | T11 | Việt; Quân cung cấp API dùng chung T09.1/T10 | T09.1, T10 | Luyện tập end-to-end |
 | T12 | Quân | T07, T09.1, T10 | Phòng thi server và event; không phải chờ UI/luyện tập/admin của Việt |
@@ -481,7 +481,7 @@ Phạm vi là đọc danh mục và kho hợp lệ để cấu hình/chọn đ�
 
 ## T09.2 — Admin quản lý ngân hàng câu hỏi
 
-**Phụ trách:** Việt, mục 15 và UI mục 17. Quân cung cấp bộ ghép T09.1 và helper đọc tệp của `assets.h`; Việt gọi lại khi xem trước media. **Trạng thái:** T09.2.1 đã có contract; T09.2.2 đã triển khai repository/service/bốn handler danh mục admin trên DB v6, chưa đăng ký route hoặc nối client. Các phần nhóm/câu hỏi/media/upload/UI chưa triển khai. Phần này không chặn T09.1/T11/T12. API DB cần T07; UI cần IPC T06; preview cần helper media của Quân ở T10. Upload ghi vào ngân hàng là nghiệp vụ admin của Việt, khác với API GET_ASSET cấp media bài thi của Quân.
+**Phụ trách:** Việt, mục 15 và UI mục 17. Quân cung cấp bộ ghép T09.1 và helper đọc tệp của `assets.h`; Việt gọi lại khi xem trước media. **Trạng thái:** T09.2.1 đã có contract; bốn handler danh mục T09.2.2 đã được Quân nối TLS. T09.2.3 đã có repository/service/hai handler đọc nhóm, chưa đăng ký hai route mới hoặc nối client. Ghi nhóm/câu hỏi, media/upload và UI chưa triển khai. Phần này không chặn T09.1/T11/T12. API DB cần T07; UI cần IPC T06; preview cần helper media của Quân ở T10. Upload ghi vào ngân hàng là nghiệp vụ admin của Việt, khác với API GET_ASSET cấp media bài thi của Quân.
 
 **File khi triển khai:** `server/include/question_bank.h`; `src/question_bank/bank_handler.c`, `bank_service.c`, `bank_repository.c`, `bank_validation.c`, `bank_upload.c`; tái sử dụng `require_admin_tx` đã có trong T07, không viết lại kiểm tra quyền. Client dùng các file chung trong `shared/`: DTO ở `models.ts`, request/response ở `protocol.ts`, API Preload ở `desktop.ts`, kiểu lời gọi ở `ipc.ts`; triển khai API Main/Preload và page quản lý kho ở các task sau. Giữ comment tổng quan đầu header; Doxygen từng hàm bổ sung khi triển khai. Không đưa CRUD admin vào `questions.h` hoặc đổi chủ sở hữu `assets.h`.
 
@@ -562,6 +562,21 @@ Không giả định có `updated_at`, revision ngân hàng, lịch sử phiên 
 | `bank_get_group(context, request_context, group_id, now, out, error)` | Transaction đọc + quyền admin + chi tiết nhóm và tình trạng được tham chiếu |
 
 Không dùng bank_group_payloads làm API đọc toàn bộ ngân hàng: view chỉ có nhóm sẵn sàng và còn chứa storage_key nội bộ. DTO admin lấy trường cần thiết từ các bảng; không gửi storage_key hoặc đường dẫn server cho Renderer.
+
+#### Bàn giao T09.2.3 — đọc nhóm ngân hàng phía server
+
+- [x] `bank_repository.c`: triển khai `bank_groups_page_tx`, `bank_group_load_tx`, `bank_group_is_referenced_tx`, `bank_group_readiness_tx` trên DB v6. Đọc nhóm/câu đang tắt, nhóm rỗng và nhóm chưa đủ điều kiện từ bảng gốc; chỉ readiness lấy từ `bank_ready_groups`. Không sửa schema hoặc các view/bộ ghép.
+- [x] Filter cấp câu dùng cùng một `EXISTS`; không lấy nhóm chỉ vì mỗi câu khớp một điều kiện khác nhau. Omit không lọc; null cấp/dạng lọc custom, null độ khó nhóm lọc nhóm chưa gắn mức. ID giảm dần, limit mặc định 20, miền 1..100, offset không âm trong miền JS an toàn; lấy limit+1 cho has_more.
+- [x] Chi tiết đọc instructions/transcript/difficulty/is_active, stimuli, questions, options và metadata asset được tham chiếu. Ngữ liệu/câu/lựa chọn theo position tăng dần, asset theo id; có topic_id, difficulty, is_active, correct_option_position và ID câu. Không lọc bỏ câu tắt, không thay null bằng chuỗi rỗng. Asset không trùng và không mang storage_key; không đọc byte tệp.
+- [x] `is_referenced` kiểm tra mọi `exam_groups`, bao gồm đề đang chờ. `eligible_now=false` và `jlpt_options_valid=null` khi không có dòng readiness; false ở jlpt_options_valid vẫn có thể hợp lệ cho custom. Không tự viết lại quy tắc JLPT/ghép đề trong module admin.
+- [x] `bank_service.c`: `bank_list_groups` và `bank_get_group` mở transaction đọc, gọi `require_admin_tx` để xác minh DB/role hiện tại rồi đọc cùng snapshot; chỉ trả DTO sau COMMIT. Lỗi giải phóng dữ liệu đọc dở, không rollback transaction có sẵn của caller.
+- [x] `bank_handler.c`: `handle_bank_list_groups` và `handle_bank_get_group` ánh xạ DTO vào envelope V1, bỏ qua trường bổ sung; kiểm tra kiểu khi gọi trực tiếp. `QUESTION_NOT_FOUND` cho group_id không có; không phát event. Handler đo toàn bộ response theo envelope thực tế bằng codec, vượt 1 MiB trả `PAYLOAD_TOO_LARGE` và không giữ response thành công dở.
+- [x] Repository giới hạn dữ liệu đọc bằng cận dưới kích thước wire, không dùng envelope dự trù để từ chối nhóm còn vừa trần. Document JSON được compact khi sao chép; whitespace từ dữ liệu import không làm sai giới hạn wire. Không chia nhỏ nhóm hoặc thêm giới hạn số câu riêng ngoài protocol.
+- [x] `bank_groups_test.c` có 14 nhóm test trên schema v6 RAM và file tạm cho BUSY/snapshot: quyền/role/phiên/generation, pagination/filter cùng câu, omit/null, nhóm tắt/rỗng/readiness, thứ tự và bộ nhớ độc lập/tăng mảng lồng nhau, media dedup/không lộ đường dẫn, tham chiếu đề đang chờ, handler/codec request/response, frame đúng trần/vượt trần/escape, dữ liệu import, transaction lồng/COMMIT lỗi/SQL lỗi và snapshot khi kết nối khác cập nhật. Makefile test/sanitize có thêm bộ này; lệnh riêng `make -C server test-bank-groups`.
+
+**Quân tích hợp tiếp ở T09.2.7:** đăng ký `BANK_LIST_GROUPS` → `handle_bank_list_groups` và `BANK_GET_GROUP` → `handle_bank_get_group`, giữ precedence envelope/handshake/phiên/payload, serialize/log/lỗi như các route khác. Hai handler đã có nhưng chưa chạy qua TCP cho đến khi router được nối; T09.2.3 không thay `router.c`, `app.c`, `net/*` hoặc `questions/*`.
+
+**Phần còn lại của Việt:** ghi nhóm/câu/options ở T09.2.4, bật/tắt ở T09.2.5, media/upload ở T09.2.6 và API client/UI ở T09.2.7. Không chuyển PlannedBankDesktopAPI vào DesktopAPI trong lượt đọc server này. Hướng dẫn kiểm thử ở [development.md](development.md#11-đọc-nhóm-ngân-hàng-admin-t0923).
 
 ### T09.2.4 — Thêm/sửa nhóm, câu và lựa chọn trong một transaction
 
