@@ -144,10 +144,34 @@ AppErrorCode bank_topic_update_tx(sqlite3 *db, int64_t topic_id, StringView name
  * @return APP_OK hoặc lỗi trạng thái/DB/dữ liệu catalog không hợp lệ.
  */
 AppErrorCode bank_type_catalog_tx(sqlite3 *db, BankTypeCatalog *out, AppError *error);
-AppErrorCode bank_groups_page_tx(sqlite3 *, const BankFilter *, BankGroupPage *out, AppError *);
-AppErrorCode bank_group_load_tx(sqlite3 *, int64_t group_id, BankGroupDetail *out, AppError *);
-AppErrorCode bank_group_is_referenced_tx(sqlite3 *, int64_t group_id, bool *out, AppError *);
-AppErrorCode bank_group_readiness_tx(sqlite3 *, int64_t group_id, BankReadiness *out, AppError *);
+/**
+ * Đọc trang nhóm admin theo ID giảm dần, kể cả nhóm tắt hoặc chưa sẵn sàng.
+ * @param db Transaction đọc của caller. @param filter Filter đã có pagination 1..100.
+ * @param out Trang thuộc caller; dùng bank_group_page_free. @param error Lỗi tĩnh.
+ * @return APP_OK hoặc lỗi nhập/trạng thái/DB; filter cấp câu khớp cùng một câu.
+ */
+AppErrorCode bank_groups_page_tx(sqlite3 *db, const BankFilter *filter, BankGroupPage *out, AppError *error);
+/**
+ * Đọc toàn bộ nhóm và con trong snapshot caller; không lấy payload đã lọc của bộ ghép.
+ * @param db Transaction caller. @param group_id ID nhóm dương trong miền JS an toàn.
+ * @param out Nhóm sở hữu document/mảng/metadata, dùng bank_group_detail_free. @param error Lỗi tĩnh.
+ * @return APP_OK, QUESTION_NOT_FOUND, PAYLOAD_TOO_LARGE hoặc lỗi nhập/DB/dữ liệu lưu.
+ */
+AppErrorCode bank_group_load_tx(sqlite3 *db, int64_t group_id, BankGroupDetail *out, AppError *error);
+/**
+ * Kiểm tra mọi exam_groups, bao gồm đề đang chờ; không thay snapshot hoặc nội dung.
+ * @param db Transaction caller. @param group_id ID nhóm cần tồn tại.
+ * @param out Cờ tham chiếu. @param error Lỗi tĩnh.
+ * @return APP_OK, QUESTION_NOT_FOUND hoặc lỗi nhập/trạng thái/DB.
+ */
+AppErrorCode bank_group_is_referenced_tx(sqlite3 *db, int64_t group_id, bool *out, AppError *error);
+/**
+ * Đọc readiness từ view; không có dòng trả false/null, không tự kiểm tra quy tắc ghép.
+ * @param db Transaction caller. @param group_id ID nhóm cần tồn tại.
+ * @param out eligible_now và jlpt_options_valid nullable. @param error Lỗi tĩnh.
+ * @return APP_OK, QUESTION_NOT_FOUND hoặc lỗi nhập/trạng thái/DB.
+ */
+AppErrorCode bank_group_readiness_tx(sqlite3 *db, int64_t group_id, BankReadiness *out, AppError *error);
 AppErrorCode bank_group_validate_input(const BankGroupInput *, BankValidation *out, AppError *);
 AppErrorCode bank_group_validate_links_tx(sqlite3 *, const BankGroupInput *, BankValidation *out, AppError *);
 AppErrorCode bank_group_insert_tx(sqlite3 *, const BankGroupInput *, int64_t *out_group_id, AppError *);
@@ -207,8 +231,24 @@ AppErrorCode bank_update_topic(ServiceContext *services, const RequestContext *c
  */
 AppErrorCode bank_get_type_catalog(ServiceContext *services, const RequestContext *context, int64_t now,
                                   BankTypeCatalog *out, AppError *error);
-AppErrorCode bank_list_groups(ServiceContext *, const RequestContext *, const BankFilter *, int64_t now, BankGroupPage *out, AppError *);
-AppErrorCode bank_get_group(ServiceContext *, const RequestContext *, int64_t group_id, int64_t now, BankGroupDetail *out, AppError *);
+/**
+ * Mở snapshot đọc và xác minh admin hiện tại trước khi lấy danh sách nhóm.
+ * @param services DB/registry mượn, không có transaction đang mở. @param context Key phiên hiện hành.
+ * @param filter Filter C đã chuẩn hóa pagination. @param now Unix giây kiểm tra phiên.
+ * @param out Trang thuộc caller sau COMMIT; dùng bank_group_page_free. @param error Lỗi tĩnh.
+ * @return APP_OK hoặc lỗi quyền/nhập/DB; lỗi không rollback transaction có sẵn của caller.
+ */
+AppErrorCode bank_list_groups(ServiceContext *services, const RequestContext *context, const BankFilter *filter,
+                             int64_t now, BankGroupPage *out, AppError *error);
+/**
+ * Mở snapshot đọc đầy đủ nhóm dành cho admin, gồm transcript và đáp án đúng.
+ * @param services DB/registry mượn, tự quản lý transaction. @param context Key phiên admin.
+ * @param group_id ID nhóm. @param now Unix giây kiểm tra phiên.
+ * @param out Nhóm thuộc caller sau COMMIT; dùng bank_group_detail_free. @param error Lỗi tĩnh.
+ * @return APP_OK, QUESTION_NOT_FOUND, PAYLOAD_TOO_LARGE hoặc lỗi quyền/nhập/DB.
+ */
+AppErrorCode bank_get_group(ServiceContext *services, const RequestContext *context, int64_t group_id,
+                           int64_t now, BankGroupDetail *out, AppError *error);
 AppErrorCode bank_create_group(ServiceContext *, const RequestContext *, const BankGroupInput *, int64_t now, BankWriteResult *out, AppError *);
 AppErrorCode bank_update_group(ServiceContext *, const RequestContext *, int64_t group_id, const BankGroupInput *, int64_t now, BankWriteResult *out, AppError *);
 AppErrorCode bank_set_group_active(ServiceContext *, const RequestContext *, int64_t group_id, bool active, int64_t now, BankGroupSummary *out, AppError *);
