@@ -1,5 +1,6 @@
 #include "net_internal.h"
 
+#include "auth.h"
 #include "clock.h"
 #include "permissions.h"
 #include "router.h"
@@ -147,7 +148,12 @@ static AppErrorCode respond(const unsigned char *bytes, size_t length, void *con
     if (outcome == APP_OK || outcome == APP_UNKNOWN_ACTION || outcome == APP_INVALID_PAYLOAD) {
         AppErrorCode prior = router_rejection(&connection->request, &request);
         if (prior == APP_OK && router_requires_session(request.action))
-            prior = connection_check_session(connection, now, &rejection);
+            prior = connection_check_session(connection, now, NULL);
+        /* Với payload hợp lệ, handler auth sẽ tự chạy cùng guard trong service. */
+        if (prior == APP_OK && outcome == APP_INVALID_PAYLOAD &&
+            (request.action == ACTION_REGISTER || request.action == ACTION_LOGIN ||
+             request.action == ACTION_RESUME_SESSION))
+            prior = auth_require_unauthenticated(server->services, &connection->request, &now, NULL);
         if (prior != APP_OK) {
             outcome = prior;
             app_error_set(&rejection, outcome);

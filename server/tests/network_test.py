@@ -267,6 +267,24 @@ class NetworkTests(unittest.TestCase):
         self.assertNotIn(PASSWORD, log)
         self.assertNotIn(token, log)
 
+    def test_auth_session_state_precedes_payload_validation(self):
+        actions = ("REGISTER", "LOGIN", "RESUME_SESSION")
+        with self.client() as peer:
+            for action in actions:
+                self.request(peer, f"early-{action}", action, failure="HANDSHAKE_REQUIRED")
+            self.request(peer, "hello", "HELLO", HELLO)
+            for action in actions:
+                self.request(peer, f"anonymous-{action}", action, failure="INVALID_PAYLOAD")
+            user = self.register(peer, "tls_auth_precedence")
+            self.login(peer, user["username"])
+            for action in actions:
+                self.request(peer, f"bound-{action}", action, failure="ALREADY_AUTHENTICATED")
+            self.request(peer, "protected-bad-payload", "GET_EXAM", failure="INVALID_PAYLOAD")
+            self.request(peer, "profile", "GET_PROFILE")
+            self.request(peer, "logout", "LOGOUT")
+            for action in actions:
+                self.request(peer, f"logout-{action}", action, failure="INVALID_PAYLOAD")
+
     def test_auth_session_expires_while_connection_is_idle(self):
         with self.ready_client() as peer:
             user = self.register(peer, "tls_expiry")

@@ -24,6 +24,18 @@ void login_result_free(LoginResult *value);
 void resume_result_free(ResumeResult *value);
 
 /**
+ * Kiểm tra kết nối đã HELLO và chưa có phiên. Dùng được khi payload auth chưa hợp lệ.
+ * @param services DB/registry mượn; tự mở snapshot đọc nếu có binding.
+ * @param context Key kết nối hiện tại.
+ * @param request_time Thời điểm Unix giây do caller truyền; NULL dùng đồng hồ hiện tại khi cần.
+ * @param error Lỗi tĩnh, có thể NULL.
+ * @return APP_OK nếu chưa có phiên, ALREADY_AUTHENTICATED nếu phiên còn hiệu lực,
+ *         INVALID_SESSION nếu phiên đã mất hiệu lực, hoặc lỗi handshake/DB.
+ */
+AppErrorCode auth_require_unauthenticated(ServiceContext *services, const RequestContext *context,
+                                          const int64_t *request_time, AppError *error);
+
+/**
  * Chuẩn hóa username/tên, băm ngoài transaction rồi tạo user; không tự login.
  * @param services DB/registry mượn, service tự quản lý transaction ghi.
  * @param context Kết nối đã HELLO, chưa gắn phiên.
