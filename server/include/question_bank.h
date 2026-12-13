@@ -148,7 +148,8 @@ AppErrorCode bank_type_catalog_tx(sqlite3 *db, BankTypeCatalog *out, AppError *e
  * Đọc trang nhóm admin theo ID giảm dần, kể cả nhóm tắt hoặc chưa sẵn sàng.
  * @param db Transaction đọc của caller. @param filter Filter đã có pagination 1..100.
  * @param out Trang thuộc caller; dùng bank_group_page_free. @param error Lỗi tĩnh.
- * @return APP_OK hoặc lỗi nhập/trạng thái/DB; filter cấp câu khớp cùng một câu.
+ * @return APP_OK; INVALID_PAYLOAD nếu topic_id không tồn tại; hoặc lỗi nhập/trạng thái/DB.
+ *         Filter cấp câu khớp cùng một câu; topic hợp lệ không có nhóm vẫn trả trang rỗng.
  */
 AppErrorCode bank_groups_page_tx(sqlite3 *db, const BankFilter *filter, BankGroupPage *out, AppError *error);
 /**

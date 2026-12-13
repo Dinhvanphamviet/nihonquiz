@@ -358,7 +358,9 @@ make -C server sanitize
 python3 -B -m unittest discover -s server/sql -v
 ```
 
-Không cần mở server hoặc sửa DB thật. `bank_groups_test.c` nạp schema v6 trong RAM, tạo fixture riêng; test khóa DB/snapshot dùng file `/tmp` tự dọn. Test chung và ASan/UBSan bao gồm bộ đọc nhóm mới. Bộ này có 14 nhóm test: bộ lọc cùng một câu, null/omit, pagination, trạng thái readiness, nhóm tắt/rỗng, thứ tự position, metadata media không trùng/không có đường dẫn, tham chiếu đề đang chờ, quyền/phiên/role, handler/codec, frame, ownership/tăng mảng lồng nhau và lỗi transaction/DB.
+Không cần mở server hoặc sửa DB thật. `bank_groups_test.c` nạp schema v6 trong RAM, tạo fixture riêng; test khóa DB/snapshot dùng file `/tmp` tự dọn. Test chung và ASan/UBSan bao gồm bộ đọc nhóm mới. Bộ này có 15 nhóm test: bộ lọc cùng một câu, null/omit, pagination, trạng thái readiness, nhóm tắt/rỗng, thứ tự position, metadata media không trùng/không có đường dẫn, tham chiếu đề đang chờ, quyền/phiên/role, handler/codec, frame, ownership/tăng mảng lồng nhau và lỗi transaction/DB.
+
+Regression PR #20 kiểm tra `topic_id=999` không tồn tại trả `INVALID_PAYLOAD`, khác với chủ đề tồn tại nhưng không có nhóm khớp trả trang rỗng thành công. Tra chủ đề nằm trong cùng snapshot với kiểm tra admin và đọc trang; không mở kết nối/transaction riêng. Test thêm thứ tự lỗi quyền, response lỗi V1, offset ngoài kết quả và WAL khi kết nối khác tạo chủ đề sau khi snapshot đã bắt đầu.
 
 `BANK_LIST_GROUPS` trả summary theo id giảm dần, limit mặc định 20 trong miền 1..100 và `has_more`. Bộ lọc cấp câu dùng cùng một EXISTS. `BANK_GET_GROUP` trả nguyên nhóm, gồm metadata media theo id; không đọc byte ảnh/audio, không thay đổi ngân hàng hoặc snapshot đề. Kết quả quá 1 MiB bị từ chối theo toàn bộ envelope thật; document lưu có whitespace được compact trước khi đo. Không thêm giới hạn số câu riêng hoặc phân trang cắt ngang nhóm.
 

@@ -158,10 +158,25 @@ static AppErrorCode read_summary(sqlite3_stmt *stmt, BankGroupSummary *out)
     return APP_OK;
 }
 
+/** Kiểm tra topic trong snapshot caller, sau quyền admin của service; thiếu không phải trang rỗng. */
+static AppErrorCode filter_topic_exists(sqlite3 *db, NullableInt topic)
+{
+    if (!topic.has_value) return APP_OK;
+    sqlite3_stmt *stmt = NULL;
+    int rc = sqlite3_prepare_v2(db, "SELECT 1 FROM topics WHERE id=?1", -1, &stmt, NULL);
+    if (rc == SQLITE_OK) rc = sqlite3_bind_int64(stmt, 1, topic.value);
+    if (rc == SQLITE_OK) rc = sqlite3_step(stmt);
+    AppErrorCode code = rc == SQLITE_ROW ? APP_OK : rc == SQLITE_DONE ? APP_INVALID_PAYLOAD : db_result(db, rc, false);
+    sqlite3_finalize(stmt);
+    return code;
+}
+
 AppErrorCode bank_groups_page_tx(sqlite3 *db, const BankFilter *filter, BankGroupPage *out, AppError *error)
 {
     if (!bank_tx(db)) return bank_error(error, APP_INVALID_STATE);
     if (!out || bank_filter_validate(filter) != APP_OK) return bank_error(error, APP_INVALID_PAYLOAD);
+    AppErrorCode code = filter_topic_exists(db, filter->topic_id);
+    if (code != APP_OK) return bank_error(error, code);
     /* Bước 1: mọi bộ lọc cấp câu phải khớp cùng một câu; omit vẫn cho phép nhóm rỗng. */
     const char *query =
         "SELECT g.id,(SELECT count(*) FROM questions q WHERE q.group_id=g.id),g.difficulty,g.is_active,"
@@ -191,7 +206,7 @@ AppErrorCode bank_groups_page_tx(sqlite3 *db, const BankFilter *filter, BankGrou
     if (rc == SQLITE_OK) rc = filter->question_difficulty.has_value ? sqlite3_bind_int64(stmt, 10, filter->question_difficulty.value) : sqlite3_bind_null(stmt, 10);
     if (rc == SQLITE_OK) rc = sqlite3_bind_int64(stmt, 11, filter->page.limit + 1);
     if (rc == SQLITE_OK) rc = sqlite3_bind_int64(stmt, 12, filter->page.offset);
-    AppErrorCode code = db_result(db, rc, false);
+    code = db_result(db, rc, false);
     /* Bước 2: lấy limit+1 nhưng chỉ sở hữu tối đa limit summary. */
     while (code == APP_OK && (rc = sqlite3_step(stmt)) == SQLITE_ROW) {
         if (result.count == (size_t)filter->page.limit) { result.has_more = true; rc = SQLITE_DONE; break; }

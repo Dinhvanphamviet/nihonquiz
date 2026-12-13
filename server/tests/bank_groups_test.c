@@ -186,11 +186,44 @@ static void test_filters(void)
     f=filter(); f.is_active=(NullableBool){true,false};
     OK(bank_list_groups(&services,&admin,&f,now,&page,NULL)); assert(page.count==2 && contains(&page,20) && contains(&page,50)); bank_group_page_free(&page);
     f=filter(); f.topic_id=(NullableInt){true,999};
-    OK(bank_list_groups(&services,&admin,&f,now,&page,NULL)); assert(!page.count); bank_group_page_free(&page);
+    EXPECT(bank_list_groups(&services,&admin,&f,now,&page,NULL),APP_INVALID_PAYLOAD); assert(!page.items);
     f=filter(); f.has_question_type=true; f.question_type=(QuestionType)999;
     EXPECT(bank_list_groups(&services,&admin,&f,now,&page,NULL),APP_INVALID_PAYLOAD);
     f=filter(); f.has_jlpt_level=true; f.jlpt_level=(JlptLevel)-1;
     EXPECT(bank_list_groups(&services,&admin,&f,now,&page,NULL),APP_INVALID_PAYLOAD);
+}
+
+static void test_missing_topic_filter(void)
+{
+    BankFilter f=filter(); f.topic_id=(NullableInt){true,999}; BankGroupPage page={0};
+    EXPECT(bank_list_groups(&services,&anonymous,&f,now,&page,NULL),APP_AUTH_REQUIRED);
+    EXPECT(bank_list_groups(&services,&user,&f,now,&page,NULL),APP_FORBIDDEN);
+    EXPECT(bank_list_groups(&services,&admin,&f,now,&page,NULL),APP_INVALID_PAYLOAD);
+    f.page.offset=NQ_MAX_SAFE_INTEGER;
+    EXPECT(bank_list_groups(&services,&admin,&f,now,&page,NULL),APP_INVALID_PAYLOAD);
+    assert(!page.items && sqlite3_get_autocommit(services.db));
+    OK(database_begin_read(services.db));
+    EXPECT(bank_groups_page_tx(services.db,&f,&page,NULL),APP_INVALID_PAYLOAD);
+    assert(!sqlite3_get_autocommit(services.db)); OK(database_commit(services.db));
+    /* Chủ đề tồn tại nhưng chưa có câu/nhóm phải giữ trang rỗng thành công. */
+    sql("INSERT INTO topics(id,name) VALUES(3,'Chưa có câu');");
+    f=filter(); f.topic_id=(NullableInt){true,3};
+    OK(bank_list_groups(&services,&admin,&f,now,&page,NULL));
+    assert(!page.count && !page.has_more && page.page.limit==20); bank_group_page_free(&page);
+
+    EventBatch events={0}; ProtocolResponse response={0}; AppError error={0};
+    ProtocolRequest req=request(ACTION_BANK_LIST_GROUPS,"{\"topic_id\":999}"); parse_wire_request(&req);
+    EXPECT(handle_bank_list_groups(&services,&admin,&req,now,&response,&events,&error),APP_INVALID_PAYLOAD);
+    assert(error.code==APP_INVALID_PAYLOAD && !response.payload && !events.count);
+    OK(protocol_build_error(&req,&error,now,&response,NULL));
+    OwnedBytes bytes={0}; OK(protocol_response_encode(&response,&bytes,NULL));
+    json_t *root=json_loadb((const char *)bytes.data,bytes.length,0,NULL); assert(root);
+    assert(!strcmp(json_string_value(json_object_get(json_object_get(root,"error"),"code")),"INVALID_PAYLOAD"));
+    json_decref(root); owned_bytes_free(&bytes); protocol_response_free(&response); protocol_request_free(&req);
+    req=request(ACTION_BANK_LIST_GROUPS,"{\"topic_id\":3}"); parse_wire_request(&req);
+    OK(handle_bank_list_groups(&services,&admin,&req,now,&response,&events,NULL)); encoded(&response);
+    assert(json_array_size(json_object_get(response.payload,"items"))==0 && json_is_false(json_object_get(response.payload,"has_more")));
+    protocol_response_free(&response); protocol_request_free(&req);
 }
 
 static void test_readiness(void)
@@ -415,10 +448,16 @@ static void test_busy_and_snapshot(void)
     assert(!group.instructions.json.data && !page.items && sqlite3_get_autocommit(file)); sql_db(other,"ROLLBACK;");
     sql_db(file,"PRAGMA journal_mode=WAL;"); OK(database_begin_read(file));
     bool referenced=false; OK(bank_group_is_referenced_tx(file,50,&referenced,NULL));
-    sql_db(other,"UPDATE question_groups SET transcript='other connection' WHERE id=50; UPDATE questions SET difficulty=2 WHERE id=501;");
+    sql_db(other,"UPDATE question_groups SET transcript='other connection' WHERE id=50; UPDATE questions SET difficulty=2 WHERE id=501;"
+        "INSERT INTO topics(id,name) VALUES(999,'Topic mới sau snapshot');");
+    f.topic_id=(NullableInt){true,999};
+    EXPECT(bank_groups_page_tx(file,&f,&page,NULL),APP_INVALID_PAYLOAD);
+    assert(!page.items && !sqlite3_get_autocommit(file));
     OK(bank_group_load_tx(file,50,&group,NULL));
     assert(group.transcript.data && !group.transcript.length && group.questions[1].difficulty==5);
     bank_group_detail_free(&group); OK(database_commit(file));
+    OK(bank_list_groups(&target,&admin,&f,now,&page,NULL));
+    assert(!page.count && !page.has_more); bank_group_page_free(&page);
     OK(bank_get_group(&target,&admin,50,now,&group,NULL));
     assert(!strcmp(group.transcript.data,"other connection") && group.questions[1].difficulty==2); bank_group_detail_free(&group);
     assert(sqlite3_close(other)==SQLITE_OK && sqlite3_close(file)==SQLITE_OK); assert(!unlink(path));
@@ -427,10 +466,10 @@ static void test_busy_and_snapshot(void)
 int main(void)
 {
     assert(sodium_init()>=0);
-    void (*const tests[])(void)={test_repository_contract,test_pagination,test_filters,test_readiness,test_detail_and_ownership,test_array_growth,
+    void (*const tests[])(void)={test_repository_contract,test_pagination,test_filters,test_missing_topic_filter,test_readiness,test_detail_and_ownership,test_array_growth,
         test_referenced_waiting_snapshot,test_permissions,test_handler_wire,test_bad_payloads,test_transaction_errors,
         test_actual_frame_boundary,test_large_or_invalid_storage,test_busy_and_snapshot};
     for(size_t i=0;i<sizeof tests/sizeof *tests;++i) { setup(); tests[i](); teardown(); }
-    puts("T09.2.3: 14 groups, full bank reads, filters, admin permissions, frame boundaries, ownership, rollback and snapshots OK");
+    puts("T09.2.3: 15 groups, full bank reads, filters, admin permissions, frame boundaries, ownership, rollback and snapshots OK");
     return 0;
 }
