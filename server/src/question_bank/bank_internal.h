@@ -1,4 +1,4 @@
-/* T09.2.2 - Đinh Văn Phạm Việt: tiện ích riêng cho danh mục admin. */
+/* T09.2.2–T09.2.3 - Đinh Văn Phạm Việt: tiện ích riêng cho danh mục/đọc nhóm admin. */
 #ifndef NIHONQUIZ_BANK_INTERNAL_H
 #define NIHONQUIZ_BANK_INTERNAL_H
 #include "question_bank.h"
@@ -19,4 +19,5 @@ extern const char *const bank_levels[6];
 AppErrorCode bank_name_normalize(StringView input, StringView *out);
 AppErrorCode bank_topic_fits(const Topic *topic);
 AppErrorCode bank_topics_payload_fits(const TopicPage *page);
+AppErrorCode bank_filter_validate(const BankFilter *filter);
 #endif

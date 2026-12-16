@@ -1,4 +1,4 @@
-/* T09.2.2 - Đinh Văn Phạm Việt: quyền admin và transaction danh mục ngân hàng. */
+/* T09.2.2–T09.2.3 - Đinh Văn Phạm Việt: quyền admin và transaction đọc ngân hàng. */
 #include "bank_internal.h"
 
 /** Chỉ rollback transaction do dịch vụ này đã mở; không phá transaction caller. */
@@ -82,5 +82,35 @@ AppErrorCode bank_get_type_catalog(ServiceContext *services, const RequestContex
     code = finish(services->db, code, error);
     if (code == APP_OK) *out = result;
     else bank_type_catalog_free(&result);
+    return code;
+}
+
+AppErrorCode bank_list_groups(ServiceContext *services, const RequestContext *context, const BankFilter *filter,
+                             int64_t now, BankGroupPage *out, AppError *error)
+{
+    if (!out) return bank_error(error, APP_INVALID_PAYLOAD);
+    /* Bước 1: xác minh phiên/role trong snapshot; repository không tự mở transaction. */
+    AppErrorCode code = begin(services, context, now, false, error);
+    if (code != APP_OK) return code;
+    BankGroupPage result = {0};
+    code = bank_groups_page_tx(services->db, filter, &result, error);
+    code = finish(services->db, code, error);
+    /* Bước 2: chỉ bàn giao kết quả sau COMMIT, lỗi luôn dọn DTO đọc dở. */
+    if (code == APP_OK) *out = result;
+    else bank_group_page_free(&result);
+    return code;
+}
+
+AppErrorCode bank_get_group(ServiceContext *services, const RequestContext *context, int64_t id,
+                           int64_t now, BankGroupDetail *out, AppError *error)
+{
+    if (!out) return bank_error(error, APP_INVALID_PAYLOAD);
+    AppErrorCode code = begin(services, context, now, false, error);
+    if (code != APP_OK) return code;
+    BankGroupDetail result = {0};
+    code = bank_group_load_tx(services->db, id, &result, error);
+    code = finish(services->db, code, error);
+    if (code == APP_OK) *out = result;
+    else bank_group_detail_free(&result);
     return code;
 }

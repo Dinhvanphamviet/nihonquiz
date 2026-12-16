@@ -1,4 +1,4 @@
-/* T09.2.2 - Đinh Văn Phạm Việt: bốn adapter danh mục admin; Quân nối router sau. */
+/* T09.2.2–T09.2.3 - Đinh Văn Phạm Việt: adapter danh mục/đọc nhóm admin. */
 #include "bank_internal.h"
 #include <string.h>
 
@@ -161,5 +161,186 @@ AppErrorCode handle_bank_get_type_catalog(ServiceContext *services, const Reques
     if (code == APP_OK) code = respond(request, now, json_pack("{s:O}", "items", items), out, error);
     json_decref(items);
     bank_type_catalog_free(&result);
+    return bank_error(error, code);
+}
+
+/** Nullable số/chuỗi giữ đúng nullability của DTO, không ép kiểu dữ liệu. */
+static json_t *nullable_number(NullableInt value)
+{ return value.has_value ? json_integer(value.value) : json_null(); }
+
+/** Chuỗi rỗng khác SQL NULL; json_stringn cũng xác minh UTF-8 từ DB. */
+static json_t *nullable_text(const OwnedString *text)
+{ return text->data ? json_stringn(text->data, text->length) : json_null(); }
+
+/** Chỉ parse JSON document đã được repository sao chép độc lập khỏi statement. */
+static json_t *document_json(const ContentDocument *document)
+{ return json_loadb(document->json.data, document->json.length, JSON_REJECT_DUPLICATES, NULL); }
+
+/** Dựng summary admin; readiness không có dòng tương ứng phải trả null. */
+static json_t *group_summary_json(const BankGroupSummary *group)
+{
+    return json_pack("{s:I,s:I,s:o,s:b,s:b,s:b,s:o}", "id", (json_int_t)group->id,
+        "question_count", (json_int_t)group->question_count, "difficulty", nullable_number(group->difficulty),
+        "is_active", (int)group->is_active, "is_referenced", (int)group->is_referenced,
+        "eligible_now", (int)group->readiness.eligible_now, "jlpt_options_valid",
+        group->readiness.jlpt_options_valid.has_value ? json_boolean(group->readiness.jlpt_options_valid.value) : json_null());
+}
+
+/** Lấy filter từ payload đã qua validator runtime chung; omit và null không bị gộp. */
+static AppErrorCode read_filter(const json_t *payload, BankFilter *out)
+{
+    AppErrorCode code = read_page(payload, &out->page);
+    const json_t *value = json_object_get(payload, "is_active");
+    if (value && !json_is_boolean(value)) return APP_INVALID_PAYLOAD;
+    out->is_active = (NullableBool){value != NULL, json_is_true(value)};
+    value = json_object_get(payload, "topic_id");
+    if (value && !json_is_integer(value)) return APP_INVALID_PAYLOAD;
+    out->topic_id = (NullableInt){value != NULL, json_integer_value(value)};
+    value = json_object_get(payload, "question_difficulty");
+    if (value && !json_is_integer(value)) return APP_INVALID_PAYLOAD;
+    out->question_difficulty = (NullableInt){value != NULL, json_integer_value(value)};
+    value = json_object_get(payload, "group_difficulty");
+    if (value && !json_is_null(value) && !json_is_integer(value)) return APP_INVALID_PAYLOAD;
+    out->has_group_difficulty = value != NULL;
+    out->group_difficulty = (NullableInt){value && !json_is_null(value), json_integer_value(value)};
+    value = json_object_get(payload, "jlpt_level");
+    if (value && !json_is_null(value) && !json_is_string(value)) return APP_INVALID_PAYLOAD;
+    out->has_jlpt_level = value != NULL;
+    if (json_is_string(value)) for (JlptLevel level = LEVEL_N1; level <= LEVEL_N5; ++level)
+        if (!strcmp(json_string_value(value), bank_levels[level])) out->jlpt_level = level;
+    if (json_is_string(value) && (!out->jlpt_level || strlen(json_string_value(value)) != json_string_length(value))) return APP_INVALID_PAYLOAD;
+    value = json_object_get(payload, "question_type");
+    if (value && !json_is_null(value) && !json_is_string(value)) return APP_INVALID_PAYLOAD;
+    out->has_question_type = value != NULL;
+    if (json_is_string(value)) for (QuestionType type = QUESTION_KANJI_READING; type <= QUESTION_LISTENING_INTEGRATED; ++type)
+        if (!strcmp(json_string_value(value), question_type_string(type))) out->question_type = type;
+    if (json_is_string(value) && (!out->question_type || strlen(json_string_value(value)) != json_string_length(value))) return APP_INVALID_PAYLOAD;
+    return code == APP_OK ? bank_filter_validate(out) : code;
+}
+
+/**
+ * Xử lý BANK_LIST_GROUPS, gồm nhóm tắt/rỗng và filter cấp câu cùng một EXISTS.
+ * @param services DB/registry mượn. @param context Phiên admin được service xác minh lại.
+ * @param request Payload filter V1. @param now Unix giây.
+ * @param out Response độc lập, đo đúng envelope thực tế. @param events Giữ rỗng.
+ * @param error Lỗi tĩnh, không chứa SQL. @return APP_OK hoặc lỗi nhập/quyền/DB/frame.
+ */
+AppErrorCode handle_bank_list_groups(ServiceContext *services, const RequestContext *context,
+    const ProtocolRequest *request, int64_t now, ProtocolResponse *out, EventBatch *events, AppError *error)
+{
+    AppErrorCode code = prepare(request, ACTION_BANK_LIST_GROUPS, now, out, events, error);
+    /* Bước 1: kiểm tra kiểu cả khi caller gọi handler trực tiếp, trước khi ánh xạ enum. */
+    BankFilter filter = {0}; BankGroupPage result = {0};
+    if (code == APP_OK) code = read_filter(request->payload, &filter);
+    if (code == APP_OK) code = bank_list_groups(services, context, &filter, now, &result, error);
+    json_t *items = code == APP_OK ? json_array() : NULL;
+    if (code == APP_OK && !items) code = APP_INTERNAL_ERROR;
+    /* Bước 2: dựng wire DTO, không trả raw struct hoặc nội dung/đáp án trong trang summary. */
+    for (size_t i = 0; code == APP_OK && i < result.count; ++i) {
+        json_t *item = group_summary_json(&result.items[i]);
+        if (!item || json_array_append_new(items, item)) code = APP_INTERNAL_ERROR;
+    }
+    if (code == APP_OK) code = respond(request, now, json_pack("{s:O,s:I,s:I,s:b}", "items", items,
+        "limit", (json_int_t)result.page.limit, "offset", (json_int_t)result.page.offset,
+        "has_more", (int)result.has_more), out, error);
+    json_decref(items); bank_group_page_free(&result);
+    return bank_error(error, code);
+}
+
+/** Dựng danh sách lựa chọn; number_only luôn có content=null. */
+static json_t *options_json(const BankQuestion *question)
+{
+    json_t *items = json_array();
+    if (!items) return NULL;
+    for (size_t i = 0; i < question->option_count; ++i) {
+        const QuestionOption *option = &question->options[i];
+        json_t *item = json_pack("{s:I,s:s,s:o}", "position", (json_int_t)option->position,
+            "presentation", option->presentation == OPTION_CONTENT ? "content" : "number_only",
+            "content", option->presentation == OPTION_CONTENT ? document_json(&option->content) : json_null());
+        if (!item || json_array_append_new(items, item)) { json_decref(items); return NULL; }
+    }
+    return items;
+}
+
+/** Dựng câu admin, gồm topic/difficulty/active và đáp án đúng, không dùng DTO bài thi. */
+static json_t *questions_json(const BankGroupDetail *group)
+{
+    json_t *items = json_array();
+    if (!items) return NULL;
+    for (size_t i = 0; i < group->question_count; ++i) {
+        const BankQuestion *question = &group->questions[i];
+        json_t *item = json_pack("{s:I,s:I,s:I,s:o,s:o,s:I,s:o,s:o,s:I,s:b,s:o}",
+            "id", (json_int_t)question->id, "position", (json_int_t)question->position,
+            "topic_id", (json_int_t)question->topic_id, "jlpt_level",
+            question->jlpt_level == LEVEL_NONE ? json_null() : json_string(bank_levels[question->jlpt_level]),
+            "question_type", question->question_type == QUESTION_TYPE_NONE ? json_null() : json_string(question_type_string(question->question_type)),
+            "difficulty", (json_int_t)question->difficulty,
+            "prompt", document_json(&question->prompt), "target_ref_id", nullable_text(&question->target_ref_id),
+            "correct_option_position", (json_int_t)question->correct_option_position, "is_active", (int)question->is_active,
+            "options", options_json(question));
+        if (!item || json_array_append_new(items, item)) { json_decref(items); return NULL; }
+    }
+    return items;
+}
+
+/** Ngữ liệu giữ thứ tự position đã đọc từ DB, label null khác chuỗi rỗng. */
+static json_t *stimuli_json(const BankGroupDetail *group)
+{
+    json_t *items = json_array();
+    if (!items) return NULL;
+    for (size_t i = 0; i < group->stimulus_count; ++i) {
+        const Stimulus *stimulus = &group->stimuli[i];
+        json_t *item = json_pack("{s:I,s:o,s:o}", "position", (json_int_t)stimulus->position,
+            "label", nullable_text(&stimulus->label), "content", document_json(&stimulus->content));
+        if (!item || json_array_append_new(items, item)) { json_decref(items); return NULL; }
+    }
+    return items;
+}
+
+/** Chỉ xuất metadata công khai của asset; không có storage_key/đường dẫn server. */
+static json_t *assets_json(const BankGroupDetail *group)
+{
+    json_t *items = json_array();
+    if (!items) return NULL;
+    for (size_t i = 0; i < group->asset_count; ++i) {
+        const AssetMetadata *asset = &group->assets[i];
+        json_t *item = json_pack("{s:s%,s:s,s:s%,s:s,s:I}", "id", asset->id.data, asset->id.length,
+            "kind", asset->kind == ASSET_IMAGE ? "image" : "audio", "media_type", asset->media_type.data,
+            asset->media_type.length, "sha256", asset->sha256, "byte_size", (json_int_t)asset->byte_size);
+        if (!item || json_array_append_new(items, item)) { json_decref(items); return NULL; }
+    }
+    return items;
+}
+
+/**
+ * Xử lý BANK_GET_GROUP, chỉ admin được nhận transcript và đáp án đúng.
+ * @param services DB/registry mượn. @param context Danh tính lấy từ phiên hiện hành.
+ * @param request group_id dương, không tồn tại trả QUESTION_NOT_FOUND. @param now Unix giây.
+ * @param out Response sở hữu JSON, không trả nhóm từng phần. @param events Giữ rỗng.
+ * @param error Lỗi tĩnh. @return APP_OK hoặc lỗi quyền/nhập/DB/frame.
+ */
+AppErrorCode handle_bank_get_group(ServiceContext *services, const RequestContext *context,
+    const ProtocolRequest *request, int64_t now, ProtocolResponse *out, EventBatch *events, AppError *error)
+{
+    AppErrorCode code = prepare(request, ACTION_BANK_GET_GROUP, now, out, events, error);
+    const json_t *id = code == APP_OK ? json_object_get(request->payload, "group_id") : NULL;
+    if (code == APP_OK && (!json_is_integer(id) || !bank_id(json_integer_value(id)))) code = APP_INVALID_PAYLOAD;
+    BankGroupDetail result = {0};
+    /* Bước 1: service đọc mọi thành phần trong cùng snapshot và kiểm tra admin trước khi đọc nội dung. */
+    if (code == APP_OK) code = bank_get_group(services, context, json_integer_value(json_object_get(request->payload, "group_id")), now, &result, error);
+    /* Bước 2: ánh xạ từng trường; metadata media tách khỏi API cấp byte GET_ASSET. */
+    if (code == APP_OK) {
+        json_t *group = json_pack("{s:I,s:o,s:o,s:o,s:b,s:b,s:b,s:o,s:o,s:o,s:o}",
+            "id", (json_int_t)result.id, "instructions", document_json(&result.instructions),
+            "transcript", nullable_text(&result.transcript), "difficulty", nullable_number(result.difficulty),
+            "is_active", (int)result.is_active, "is_referenced", (int)result.is_referenced,
+            "eligible_now", (int)result.readiness.eligible_now, "jlpt_options_valid",
+            result.readiness.jlpt_options_valid.has_value ? json_boolean(result.readiness.jlpt_options_valid.value) : json_null(),
+            "stimuli", stimuli_json(&result), "questions", questions_json(&result), "assets", assets_json(&result));
+        /* Bước 3: codec đo toàn bộ envelope thật, vượt trần không để lại response thành công dở. */
+        code = respond(request, now, json_pack("{s:o}", "group", group), out, error);
+        if (code == APP_INVALID_PAYLOAD) code = APP_INTERNAL_ERROR;
+    }
+    bank_group_detail_free(&result);
     return bank_error(error, code);
 }
