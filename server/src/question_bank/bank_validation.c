@@ -97,3 +97,17 @@ AppErrorCode bank_topics_payload_fits(const TopicPage *page)
     }
     return APP_OK;
 }
+
+/** Kiểm tra filter C đã chuẩn hóa; cờ has_* phân biệt omit với null/custom. */
+AppErrorCode bank_filter_validate(const BankFilter *filter)
+{
+    if (!filter || !bank_page_valid(&filter->page)
+        || (filter->topic_id.has_value && !bank_id(filter->topic_id.value))
+        || (filter->question_difficulty.has_value && (filter->question_difficulty.value < 1 || filter->question_difficulty.value > 5))
+        || (filter->has_group_difficulty && filter->group_difficulty.has_value
+            && (filter->group_difficulty.value < 1 || filter->group_difficulty.value > 5))
+        || (filter->has_jlpt_level && (filter->jlpt_level < LEVEL_NONE || filter->jlpt_level > LEVEL_N5))
+        || (filter->has_question_type && (filter->question_type < QUESTION_TYPE_NONE
+            || filter->question_type > QUESTION_LISTENING_INTEGRATED))) return APP_INVALID_PAYLOAD;
+    return APP_OK;
+}

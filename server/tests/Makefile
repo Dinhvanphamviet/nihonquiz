@@ -27,16 +27,25 @@ AUTH_TARGET := ../build/auth-test
 
 EXAM_PLAN_TARGET := ../build/exam-plan-test
 BANK_CATALOG_TARGET := ../build/bank-catalog-test
+BANK_GROUPS_TARGET := ../build/bank-groups-test
 EXAM_RUNTIME_TARGET := ../build/exam-runtime-test
 
-.PHONY: test test-auth test-exam-plan test-bank-catalog test-exam-runtime sanitize
-test: $(TARGET) $(PROTOCOL_TARGET) $(AUTH_TARGET) $(EXAM_PLAN_TARGET) $(BANK_CATALOG_TARGET) $(EXAM_RUNTIME_TARGET)
+.PHONY: test test-auth test-exam-plan test-bank-catalog test-bank-groups test-exam-runtime sanitize
+test: $(TARGET) $(PROTOCOL_TARGET) $(AUTH_TARGET) $(EXAM_PLAN_TARGET) $(BANK_CATALOG_TARGET) $(BANK_GROUPS_TARGET) $(EXAM_RUNTIME_TARGET)
 	./$(TARGET)
 	./$(PROTOCOL_TARGET)
 	./$(AUTH_TARGET)
 	./$(EXAM_PLAN_TARGET)
 	./$(BANK_CATALOG_TARGET)
+	./$(BANK_GROUPS_TARGET)
 	./$(EXAM_RUNTIME_TARGET)
+
+test-bank-groups: $(BANK_GROUPS_TARGET)
+	./$(BANK_GROUPS_TARGET)
+
+$(BANK_GROUPS_TARGET): bank_groups_test.c $(COMMON_SOURCES) $(HEADERS) ../sql/schema.sql
+	mkdir -p ../build
+	$(CC) $(CPPFLAGS) $(CFLAGS) bank_groups_test.c $(COMMON_SOURCES) $(LDLIBS) -o $@
 
 test-exam-runtime: $(EXAM_RUNTIME_TARGET)
 	./$(EXAM_RUNTIME_TARGET)
@@ -86,5 +95,7 @@ sanitize:
 	ASAN_OPTIONS=detect_leaks=1 ./$(EXAM_PLAN_TARGET)-asan
 	$(CC) $(CPPFLAGS) $(CFLAGS) -fsanitize=address,undefined -fno-omit-frame-pointer bank_catalog_test.c $(COMMON_SOURCES) $(LDLIBS) -o $(BANK_CATALOG_TARGET)-asan
 	ASAN_OPTIONS=detect_leaks=1 ./$(BANK_CATALOG_TARGET)-asan
+	$(CC) $(CPPFLAGS) $(CFLAGS) -fsanitize=address,undefined -fno-omit-frame-pointer bank_groups_test.c $(COMMON_SOURCES) $(LDLIBS) -o $(BANK_GROUPS_TARGET)-asan
+	ASAN_OPTIONS=detect_leaks=1 ./$(BANK_GROUPS_TARGET)-asan
 	$(CC) $(CPPFLAGS) $(CFLAGS) -fsanitize=address,undefined -fno-omit-frame-pointer exam_runtime_test.c $(COMMON_SOURCES) $(LDLIBS) -o $(EXAM_RUNTIME_TARGET)-asan
 	ASAN_OPTIONS=detect_leaks=1 ./$(EXAM_RUNTIME_TARGET)-asan

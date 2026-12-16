@@ -27,7 +27,7 @@ SOURCES := src/main.c src/app.c src/config.c src/router.c \
 OBJECTS := $(patsubst src/%.c,$(BUILD_DIR)/%.o,$(SOURCES))
 DEPS := $(OBJECTS:.o=.d)
 
-.PHONY: all run clean check-deps test test-auth test-exam-plan test-bank-catalog test-exam-runtime test-network sanitize
+.PHONY: all run clean check-deps test test-auth test-exam-plan test-bank-catalog test-bank-groups test-exam-runtime test-network sanitize
 
 all: check-deps $(TARGET)
 
@@ -58,6 +58,9 @@ test-exam-plan:
 
 test-bank-catalog:
 	$(MAKE) -C tests test-bank-catalog
+
+test-bank-groups:
+	$(MAKE) -C tests test-bank-groups
 
 test-exam-runtime:
 	$(MAKE) -C tests test-exam-runtime
