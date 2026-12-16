@@ -92,7 +92,7 @@ AppErrorCode exam_get_asset(ServiceContext *services, const RequestContext *cont
     code = exam_require_active_section_tx(services, user, in->exam_id, now, &part, NULL);
     if (code == APP_OK)
         code = asset_find_for_section_tx(services, in->exam_id, part.section.position, in->asset_id, &asset);
-    code = exam_finish(services, code, &pending, events, error);
+    code = exam_finish_request(services, in->exam_id, now, code, &pending, events, error);
     AssetChunkData chunk = {0};
     if (code == APP_OK) {
         const OwnedString *root = &services->config->media_root;

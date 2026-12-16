@@ -20,6 +20,8 @@ AppErrorCode exam_begin_owned(ServiceContext *, const RequestContext *, int64_t 
                                int64_t now, int64_t *user_id, EventBatch *events);
 AppErrorCode exam_finish(ServiceContext *, AppErrorCode, EventBatch *pending,
                           EventBatch *out, AppError *);
+AppErrorCode exam_finish_request(ServiceContext *, int64_t exam_id, int64_t now, AppErrorCode,
+                                  EventBatch *pending, EventBatch *out, AppError *);
 AppErrorCode exam_add_event(EventBatch *, DomainEvent);
 bool exam_events_ready(const EventBatch *);
 AppErrorCode exam_emit_result_tx(ServiceContext *, int64_t exam_id, int64_t user_id, EventBatch *);

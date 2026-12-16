@@ -259,6 +259,11 @@ static void test_section_change(void)
     start(52,started,&events);
     OK(exam_timer_tick(&services,started,&events,NULL));
     assert(!events.count);
+    /* Request nhận ở phần 2, nhưng DELETE 0 dòng khi đồng hồ đã sang phần 3. */
+    AnswerMutation empty = {0};
+    CHECK(exam_clear_answer(&services,&learner,&(AnswerClearInput){52,2},now-1,&empty,&events,NULL),
+          APP_SECTION_NOT_ACTIVE);
+    assert(!events.count && !empty.exam_id);
     OK(exam_timer_tick(&services,now,&events,NULL));
     assert(events.count == 1 && events.items[0].payload.type == EVENT_SECTION_CHANGED);
     assert(events.items[0].payload.data.section_changed.section_position == 3);
@@ -281,18 +286,25 @@ static void test_section_change(void)
     event_batch_free(&events);
 }
 
+static void count_rollback(void *count)
+{
+    ++*(int *)count;
+}
+
 static void test_write_crosses_deadline(void)
 {
     const int64_t now = clock_unix_seconds();
     RequestContext owner = authenticate(1,now-20);
     sql("INSERT INTO exams(id,mode,owner_id,easy_count,duration_seconds,created_at) "
-        "VALUES(54,'practice',1,1,3,unixepoch()-20),(55,'practice',1,1,3,unixepoch()-20);"
-        "INSERT INTO exam_sections VALUES(54,1,'custom',3),(55,1,'custom',3);"
+        "VALUES(54,'practice',1,1,3,unixepoch()-20),(55,'practice',1,1,3,unixepoch()-20),"
+        "(56,'practice',1,1,3,unixepoch()-20);"
+        "INSERT INTO exam_sections SELECT id,1,'custom',3 FROM exams WHERE id IN (54,55,56);"
         "INSERT INTO exam_groups SELECT e.id,1,1,p.group_id,p.payload_json FROM exams e,bank_group_payloads p "
-        "WHERE e.id IN (54,55) AND p.group_id=1;");
+        "WHERE e.id IN (54,55,56) AND p.group_id=1;");
     EventBatch events = {0};
     start(54,now-5,&events);
     start(55,now-5,&events);
+    start(56,now-5,&events);
     AnswerMutation answer = {0};
     CHECK(exam_update_answer(&services,&owner,&(AnswerUpdateInput){54,1,1},now-3,&answer,&events,NULL),
           APP_EXAM_EXPIRED);
@@ -303,6 +315,21 @@ static void test_write_crosses_deadline(void)
     assert(events.count == 2 && result.submit_reason == SUBMIT_TIMEOUT && result.submitted_at == now-2);
     event_batch_free(&events);
     result_free(&result);
+
+    int rollbacks = 0;
+    sqlite3_rollback_hook(services.db, count_rollback, &rollbacks);
+    CHECK(exam_clear_answer(&services,&owner,&(AnswerClearInput){56,1},now-3,&answer,&events,NULL),
+          APP_EXAM_EXPIRED);
+    sqlite3_rollback_hook(services.db, NULL, NULL);
+    assert(rollbacks == 1 && !answer.exam_id);
+    assert(events.count == 2 && events.items[0].payload.type == EVENT_ATTEMPT_SUBMITTED &&
+           events.items[0].payload.data.attempt_submitted.submit_reason == SUBMIT_TIMEOUT &&
+           events.items[1].payload.type == EVENT_EXAM_CLOSED);
+    event_batch_free(&events);
+    ExamState state = {0};
+    OK(exam_get_state(&services,&owner,56,now,&state,&events,NULL));
+    assert(state.status == STATUS_FINISHED && state.attempt.answers_revision == 0 && !events.count);
+    exam_state_free(&state);
 }
 
 int main(void)

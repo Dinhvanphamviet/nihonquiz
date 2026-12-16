@@ -41,27 +41,31 @@ AppErrorCode exam_begin_owned(ServiceContext *services, const RequestContext *co
 
 AppErrorCode exam_finish(ServiceContext *services, AppErrorCode code, EventBatch *pending, EventBatch *out, AppError *error)
 {
-    switch (code) {
-    case APP_OK: case APP_EXAM_EXPIRED: case APP_EXAM_CLOSED: case APP_ATTEMPT_SUBMITTED:
-    case APP_EXAM_NOT_STARTED: case APP_SECTION_NOT_ACTIVE: case APP_QUESTION_NOT_FOUND:
-    case APP_INVALID_OPTION: case APP_ASSET_NOT_FOUND: case APP_INVALID_PAYLOAD:
-        /* Có thể vừa hoàn tất đề quá hạn trước khi trả lỗi nghiệp vụ cho request. */
-        {
-            AppErrorCode committed = database_commit(services->db);
-            if (committed == APP_OK) {
-                *out = *pending;
-                *pending = (EventBatch){0};
-                return exam_error(error, code);
-            }
-            code = committed;
+    if (code == APP_OK) {
+        code = database_commit(services->db);
+        if (code == APP_OK) {
+            *out = *pending;
+            *pending = (EventBatch){0};
+            return exam_error(error, APP_OK);
         }
-        break;
-    default:
-        break;
     }
     database_rollback(services->db);
     event_batch_free(pending);
     return exam_error(error, code);
+}
+
+AppErrorCode exam_finish_request(ServiceContext *services, int64_t id, int64_t now, AppErrorCode code,
+                                  EventBatch *pending, EventBatch *out, AppError *error)
+{
+    code = exam_finish(services, code, pending, out, error);
+    if (code != APP_EXAM_EXPIRED) return code;
+
+    /* Transaction của request đã rollback. Hoàn tất timeout độc lập trước khi trả lỗi. */
+    code = database_begin_immediate(services->db);
+    if (code != APP_OK) return exam_error(error, code);
+    code = exam_finalize_due_tx(services, id, now, pending, NULL);
+    code = exam_finish(services, code, pending, out, error);
+    return code == APP_OK ? exam_error(error, APP_EXAM_EXPIRED) : code;
 }
 
 AppErrorCode exam_get_state_tx(ServiceContext *services, int64_t user, int64_t id, int64_t now,
@@ -144,7 +148,7 @@ AppErrorCode exam_get_section(ServiceContext *services, const RequestContext *co
     code = exam_require_active_section_tx(services, user, in->exam_id, now, &section, NULL);
     if (code == APP_OK && section.section.position != in->section_position) code = APP_SECTION_NOT_ACTIVE;
     if (code == APP_OK) code = exam_groups_page_tx(services, in, &result, NULL);
-    code = exam_finish(services, code, &pending, events, error);
+    code = exam_finish_request(services, in->exam_id, now, code, &pending, events, error);
     if (code == APP_OK) *out = result;
     else group_page_free(&result);
     return code;
@@ -168,18 +172,19 @@ static AppErrorCode save_answer(ServiceContext *services, const RequestContext *
         code = option.has_value
             ? answer_upsert_tx(services, user, &(AnswerUpdateInput){id,position,option.value}, NULL)
             : answer_delete_tx(services, user, &(AnswerClearInput){id,position}, NULL);
-        bool changed = code == APP_OK && sqlite3_changes(services->db) > 0;
-        /* SQLite controls the final write boundary if time advances after request admission. */
-        if (code == APP_INTERNAL_ERROR && (sqlite3_extended_errcode(services->db) & 0xff) == SQLITE_CONSTRAINT) {
+        const bool changed = code == APP_OK && sqlite3_changes(services->db) > 0;
+        const bool time_guard_failed = code == APP_INTERNAL_ERROR &&
+            (sqlite3_extended_errcode(services->db) & 0xff) == SQLITE_CONSTRAINT;
+        /* DELETE có thể tác động 0 dòng và không chạy trigger thời gian của SQLite. */
+        if (code == APP_OK || time_guard_failed) {
             const int64_t current = clock_unix_seconds();
-            if (current >= section.deadline_at) {
-                code = exam_finalize_due_tx(services, id, current, &pending, NULL);
-                if (code == APP_OK) {
-                    SectionWindow latest = {0};
-                    code = exam_require_active_section_tx(services, user, id, current, &latest, NULL);
-                    if (code == APP_OK)
-                        code = latest.section.position != section.section.position ? APP_SECTION_NOT_ACTIVE : APP_INTERNAL_ERROR;
-                }
+            if (current < 0) code = APP_INTERNAL_ERROR;
+            else if (current >= section.deadline_at) {
+                now = current;
+                SectionWindow latest = {0};
+                AppErrorCode active = exam_require_active_section_tx(services, user, id, now, &latest, NULL);
+                if (active != APP_OK) code = active;
+                else if (latest.section.position != section.section.position) code = APP_SECTION_NOT_ACTIVE;
             }
         }
         if (code == APP_OK) code = attempt_find_tx(services, id, user, &attempt, NULL);
@@ -187,7 +192,7 @@ static AppErrorCode save_answer(ServiceContext *services, const RequestContext *
             code = exam_add_event(&pending, (DomainEvent){.audience=AUDIENCE_USER,.target_id=user,
                 .payload={.type=EVENT_ATTEMPT_UPDATED,.data.attempt_updated={id,attempt.state.answers_revision}}});
     }
-    code = exam_finish(services, code, &pending, events, error);
+    code = exam_finish_request(services, id, now, code, &pending, events, error);
     if (code == APP_OK) *out = (AnswerMutation){id,position,option,attempt.state.answers_revision};
     return code;
 }
