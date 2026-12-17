@@ -334,6 +334,60 @@ class NetworkTests(unittest.TestCase):
             self.update_db("UPDATE users SET role='user' WHERE id=?", (user["id"],))
             self.request(peer, "no-longer-admin", "BANK_GET_TYPE_CATALOG", failure="FORBIDDEN")
 
+    def test_bank_group_read_routes_over_tls(self):
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute("PRAGMA foreign_keys=ON")
+            topic_id = db.execute("INSERT INTO topics(name) VALUES('Chủ đề đọc nhóm TLS')").lastrowid
+            group_id = db.execute(
+                "INSERT INTO question_groups(transcript,is_active) VALUES(?,0)", ("Ngữ liệu thử",),
+            ).lastrowid
+            document = json.dumps({"blocks": [{"type": "text", "text": "Nội dung thử"}]})
+            question_id = db.execute(
+                "INSERT INTO questions(group_id,position,topic_id,difficulty,prompt_json,correct_option_position) "
+                "VALUES(?,1,?,1,?,2)", (group_id, topic_id, document),
+            ).lastrowid
+            db.executemany(
+                "INSERT INTO question_options(question_id,position,content_json) VALUES(?,?,?)",
+                [(question_id, number, document) for number in (1, 2)],
+            )
+
+        group_filter = {"topic_id": topic_id, "is_active": False, "limit": 1}
+        group_lookup = {"group_id": group_id}
+        with self.client() as peer:
+            self.request(peer, "early-list", "BANK_LIST_GROUPS", group_filter, failure="HANDSHAKE_REQUIRED")
+            self.request(peer, "early-detail", "BANK_GET_GROUP", group_lookup, failure="HANDSHAKE_REQUIRED")
+            self.request(peer, "hello", "HELLO", HELLO)
+            self.request(peer, "anonymous-list", "BANK_LIST_GROUPS", group_filter, failure="AUTH_REQUIRED")
+            self.request(peer, "anonymous-detail", "BANK_GET_GROUP", group_lookup, failure="AUTH_REQUIRED")
+
+            user = self.register(peer, "tls_bank_group")
+            self.login(peer, user["username"])
+            self.request(peer, "user-list", "BANK_LIST_GROUPS", group_filter, failure="FORBIDDEN")
+            self.request(peer, "user-detail", "BANK_GET_GROUP", group_lookup, failure="FORBIDDEN")
+
+            self.update_db("UPDATE users SET role='admin' WHERE id=?", (user["id"],))
+            page = self.request(peer, "admin-list", "BANK_LIST_GROUPS", group_filter)
+            self.assertEqual((page["limit"], page["has_more"]), (1, False))
+            self.assertEqual([(item["id"], item["is_active"], item["question_count"]) for item in page["items"]],
+                             [(group_id, False, 1)])
+            detail = self.request(peer, "admin-detail", "BANK_GET_GROUP", group_lookup)["group"]
+            self.assertEqual((detail["id"], detail["is_active"], detail["transcript"]),
+                             (group_id, False, "Ngữ liệu thử"))
+            self.assertEqual(len(detail["questions"]), 1)
+            question = detail["questions"][0]
+            self.assertEqual(question["correct_option_position"], 2)
+            self.assertEqual([item["position"] for item in question["options"]], [1, 2])
+
+            missing_id = 9007199254740991
+            self.request(peer, "missing-topic", "BANK_LIST_GROUPS", {"topic_id": missing_id},
+                         failure="INVALID_PAYLOAD")
+            self.request(peer, "missing-group", "BANK_GET_GROUP", {"group_id": missing_id},
+                         failure="QUESTION_NOT_FOUND")
+
+            self.update_db("UPDATE users SET role='user' WHERE id=?", (user["id"],))
+            self.request(peer, "demoted-list", "BANK_LIST_GROUPS", group_filter, failure="FORBIDDEN")
+            self.request(peer, "demoted-detail", "BANK_GET_GROUP", group_lookup, failure="FORBIDDEN")
+
     def test_profile_update_response_precedes_authenticated_event(self):
         with self.ready_client() as owner, self.ready_client() as other:
             user = self.register(owner, "tls_owner")

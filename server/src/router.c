@@ -52,7 +52,9 @@ AppErrorCode router_dispatch(ServiceContext *services, const RequestContext *con
             [ACTION_BANK_LIST_TOPICS] = handle_bank_list_topics,
             [ACTION_BANK_CREATE_TOPIC] = handle_bank_create_topic,
             [ACTION_BANK_UPDATE_TOPIC] = handle_bank_update_topic,
-            [ACTION_BANK_GET_TYPE_CATALOG] = handle_bank_get_type_catalog
+            [ACTION_BANK_GET_TYPE_CATALOG] = handle_bank_get_type_catalog,
+            [ACTION_BANK_LIST_GROUPS] = handle_bank_list_groups,
+            [ACTION_BANK_GET_GROUP] = handle_bank_get_group
         };
         const unsigned action = (unsigned)request->action;
         if (action < sizeof handlers / sizeof handlers[0] && handlers[action])
