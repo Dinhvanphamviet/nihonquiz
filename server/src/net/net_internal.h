@@ -42,7 +42,7 @@ struct NetConnection {
 struct NetServer {
     int listener;
     uint64_t next_id;
-    int64_t next_session_sweep_ms;
+    int64_t next_tick_ms;
     size_t capacity;
     const TlsContext *tls;
     ServiceContext *services;

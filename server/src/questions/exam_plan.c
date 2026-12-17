@@ -207,15 +207,16 @@ static json_t *project_array(json_t *source, json_t *(*project)(json_t *))
     return out;
 }
 
-static AppErrorCode check_group_size(const PlannedGroup *group, const Section *section)
+AppErrorCode exam_plan_group_fits(StringView source, int64_t position, const Section *section)
 {
-    if (!group->snapshot_json.data) return APP_INVALID_PAYLOAD;
-    json_t *snapshot = json_loadb(group->snapshot_json.data, group->snapshot_json.length, JSON_REJECT_DUPLICATES, NULL);
+    if (!source.data || !section || (unsigned)section->section_code > SECTION_LISTENING)
+        return APP_INVALID_PAYLOAD;
+    json_t *snapshot = json_loadb(source.data, source.length, JSON_REJECT_DUPLICATES, NULL);
     if (!json_is_object(snapshot)) { json_decref(snapshot); return APP_INVALID_PAYLOAD; }
     json_t *questions = project_array(json_object_get(snapshot, "questions"), public_question);
     json_t *assets = project_array(json_object_get(snapshot, "assets"), public_asset);
     json_t *visible = json_pack("{s:I,s:O,s:O,s:O,s:O}",
-        "group_position", (json_int_t)group->placement.position,
+        "group_position", (json_int_t)position,
         "instructions", json_object_get(snapshot, "instructions"),
         "stimuli", json_object_get(snapshot, "stimuli"), "questions", questions, "assets", assets);
     json_decref(questions);
@@ -257,7 +258,8 @@ AppErrorCode exam_plan_validate_payload_sizes(const ExamPlan *plan, AppError *er
         if (section < 1 || section > (int64_t)plan->section_count || group->placement.group_id < 1 ||
             group->placement.position != ++positions[section - 1])
             return questions_result(error, APP_INVALID_PAYLOAD);
-        AppErrorCode code = check_group_size(group, &plan->sections[section - 1]);
+        AppErrorCode code = exam_plan_group_fits((StringView){group->snapshot_json.data, group->snapshot_json.length},
+                                                group->placement.position, &plan->sections[section - 1]);
         if (code != APP_OK) return questions_result(error, code);
     }
     for (size_t i = 0; i < plan->section_count; ++i)

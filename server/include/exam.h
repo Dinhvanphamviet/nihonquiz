@@ -42,7 +42,9 @@ AppErrorCode exam_close_tx(ServiceContext *, int64_t exam_id, int64_t closed_at,
 AppErrorCode exam_current_section(const ExamRecord *, const SectionList *, int64_t now,
                                    SectionWindow *out, AppError *);
 
+/** Gọi sau khi lưu snapshot. Caller rollback khi lỗi và chỉ phát event sau commit. */
 AppErrorCode exam_start_tx(ServiceContext *, int64_t exam_id, int64_t now, EventBatch *out, AppError *);
+/** Đóng đề đã tới hạn trong transaction ghi của caller; thêm event nếu thực sự đóng. */
 AppErrorCode exam_finalize_due_tx(ServiceContext *, int64_t exam_id, int64_t now, EventBatch *out, AppError *);
 
 AppErrorCode exam_get_state_tx(ServiceContext *, int64_t user_id, int64_t exam_id,

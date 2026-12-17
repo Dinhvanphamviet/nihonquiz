@@ -1,5 +1,17 @@
 #include "net_internal.h"
 #include "clock.h"
+#include "database.h"
+#include "permissions.h"
+
+static bool room_recipient(ServiceContext *services, const DomainEvent *event, int64_t user)
+{
+    if (event->extra_user_id.has_value && event->extra_user_id.value == user) return true;
+    if (database_begin_read(services->db) != APP_OK) return false;
+    AppErrorCode code = require_room_member_tx(services->db, user, event->target_id, NULL);
+    if (code == APP_OK) code = database_commit(services->db);
+    if (code != APP_OK) database_rollback(services->db);
+    return code == APP_OK;
+}
 
 AppErrorCode event_bus_publish(NetServer *server, const EventBatch *batch, int64_t now, AppError *error)
 {
@@ -9,10 +21,8 @@ AppErrorCode event_bus_publish(NetServer *server, const EventBatch *batch, int64
         case AUDIENCE_ALL_AUTHENTICATED:
         case AUDIENCE_USER:
         case AUDIENCE_CONNECTION:
-            break;
         case AUDIENCE_ROOM_MEMBERS:
-            /* Room recipients need the membership service. */
-            return net_error(error, APP_INVALID_STATE, "Room event delivery is not available yet");
+            break;
         default:
             return net_error(error, APP_INVALID_PAYLOAD, "Unknown event audience");
         }
@@ -35,6 +45,8 @@ AppErrorCode event_bus_publish(NetServer *server, const EventBatch *batch, int64
             /* Sweep/resume đã gỡ binding cũ trước khi phát thông báo cuối. */
             if (!terminal && connection_check_session(connection, now, NULL) != APP_OK) continue;
             if (item->audience == AUDIENCE_USER && request->user_id != item->target_id) continue;
+            if (item->audience == AUDIENCE_ROOM_MEMBERS &&
+                !room_recipient(server->services, item, request->user_id)) continue;
 
             if (frame.data == NULL) {
                 const ProtocolEvent event = {

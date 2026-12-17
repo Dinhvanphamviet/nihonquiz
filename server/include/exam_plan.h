@@ -42,6 +42,8 @@ AppErrorCode select_groups_by_type(const CandidateList *, const TypeQuota *, siz
 AppErrorCode exam_plan_build_tx(ServiceContext *, const ExamConfig *, ExamPlan *out, AppError *);
 /** Kiểm tra mỗi nhóm vừa một frame GET_EXAM_SECTION của người thi. */
 AppErrorCode exam_plan_validate_payload_sizes(const ExamPlan *, AppError *);
+/** Check a stored group against the same public frame budget as a newly assembled plan. */
+AppErrorCode exam_plan_group_fits(StringView snapshot, int64_t group_position, const Section *);
 /** Thay snapshot của đề chưa bắt đầu trong transaction ghi của caller.
  *  Giữ nguyên snapshot cũ nếu lỗi. Caller có thể bắt đầu kỳ thi rồi commit trong cùng transaction. */
 AppErrorCode exam_plan_store_tx(ServiceContext *, int64_t exam_id, const ExamPlan *, AppError *);
