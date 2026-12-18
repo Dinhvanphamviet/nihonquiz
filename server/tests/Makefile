@@ -17,6 +17,7 @@ COMMON_SOURCES := ../src/common/errors.c ../src/common/models.c \
            ../src/questions/exam_selection.c ../src/questions/exam_plan.c \
            ../src/question_bank/bank_repository.c ../src/question_bank/bank_service.c \
            ../src/question_bank/bank_validation.c ../src/question_bank/bank_handler.c \
+           ../src/question_bank/bank_group_validation.c ../src/question_bank/bank_group_write.c \
            ../src/exam/exam_repository.c ../src/exam/exam_groups.c ../src/exam/exam_service.c \
            ../src/exam/exam_timer.c ../src/exam/exam_handler.c \
            ../src/assets/asset_repository.c ../src/assets/asset_service.c ../src/assets/asset_handler.c
@@ -28,10 +29,11 @@ AUTH_TARGET := ../build/auth-test
 EXAM_PLAN_TARGET := ../build/exam-plan-test
 BANK_CATALOG_TARGET := ../build/bank-catalog-test
 BANK_GROUPS_TARGET := ../build/bank-groups-test
+BANK_WRITE_TARGET := ../build/bank-write-test
 EXAM_RUNTIME_TARGET := ../build/exam-runtime-test
 
 .PHONY: test test-auth test-exam-plan test-bank-catalog test-bank-groups test-exam-runtime sanitize
-test: $(TARGET) $(PROTOCOL_TARGET) $(AUTH_TARGET) $(EXAM_PLAN_TARGET) $(BANK_CATALOG_TARGET) $(BANK_GROUPS_TARGET) $(EXAM_RUNTIME_TARGET)
+test: $(TARGET) $(PROTOCOL_TARGET) $(AUTH_TARGET) $(EXAM_PLAN_TARGET) $(BANK_CATALOG_TARGET) $(BANK_GROUPS_TARGET) $(EXAM_RUNTIME_TARGET) $(BANK_WRITE_TARGET)
 	./$(TARGET)
 	./$(PROTOCOL_TARGET)
 	./$(AUTH_TARGET)
@@ -39,6 +41,20 @@ test: $(TARGET) $(PROTOCOL_TARGET) $(AUTH_TARGET) $(EXAM_PLAN_TARGET) $(BANK_CAT
 	./$(BANK_CATALOG_TARGET)
 	./$(BANK_GROUPS_TARGET)
 	./$(EXAM_RUNTIME_TARGET)
+	./$(BANK_WRITE_TARGET)
+
+.PHONY: test-bank-write sanitize-bank-write
+test-bank-write: $(BANK_WRITE_TARGET)
+	./$(BANK_WRITE_TARGET)
+
+$(BANK_WRITE_TARGET): bank_write_test.c $(COMMON_SOURCES) $(HEADERS) ../sql/schema.sql ../sql/demo.sql
+	mkdir -p ../build
+	$(CC) $(CPPFLAGS) $(CFLAGS) bank_write_test.c $(COMMON_SOURCES) $(LDLIBS) -Wl,--wrap=calloc -o $@
+
+sanitize-bank-write:
+	mkdir -p ../build
+	$(CC) $(CPPFLAGS) $(CFLAGS) -fsanitize=address,undefined -fno-omit-frame-pointer bank_write_test.c $(COMMON_SOURCES) $(LDLIBS) -Wl,--wrap=calloc -o $(BANK_WRITE_TARGET)-asan
+	ASAN_OPTIONS=detect_leaks=1 ./$(BANK_WRITE_TARGET)-asan
 
 test-bank-groups: $(BANK_GROUPS_TARGET)
 	./$(BANK_GROUPS_TARGET)
@@ -84,6 +100,7 @@ $(PROTOCOL_TARGET): protocol_test.c $(COMMON_SOURCES) $(HEADERS)
 	$(CC) $(CPPFLAGS) $(CFLAGS) protocol_test.c $(COMMON_SOURCES) $(LDLIBS) -o $@
 
 sanitize:
+	$(MAKE) sanitize-bank-write
 	mkdir -p ../build
 	$(CC) $(CPPFLAGS) $(CFLAGS) -fsanitize=address,undefined -fno-omit-frame-pointer interfaces_test.c $(COMMON_SOURCES) $(LDLIBS) -o $(TARGET)-asan
 	ASAN_OPTIONS=detect_leaks=1 ./$(TARGET)-asan

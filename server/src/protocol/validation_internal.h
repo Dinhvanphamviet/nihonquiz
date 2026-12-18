@@ -20,11 +20,4 @@ bool protocol_json_wire_valid(const json_t *value);
  * @return true khi đúng định dạng, false khi sai hoặc text là NULL.
  */
 bool protocol_identifier_valid(const char *text, size_t length, bool action);
-/**
- * Kiểm tra kiểu/trường payload theo action, không kiểm tra quyền, catalog hoặc dữ liệu DB.
- * @param action Action đã được nhận diện.
- * @param payload Object JSON được mượn, không bị thay đổi.
- * @return APP_OK, APP_INVALID_PAYLOAD hoặc APP_UNKNOWN_ACTION.
- */
-AppErrorCode protocol_validate_request_payload(ProtocolAction action, const json_t *payload);
 #endif

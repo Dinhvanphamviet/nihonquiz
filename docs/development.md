@@ -364,4 +364,29 @@ Regression PR #20 kiểm tra `topic_id=999` không tồn tại trả `INVALID_PA
 
 `BANK_LIST_GROUPS` trả summary theo id giảm dần, limit mặc định 20 trong miền 1..100 và `has_more`. Bộ lọc cấp câu dùng cùng một EXISTS. `BANK_GET_GROUP` trả nguyên nhóm, gồm metadata media theo id; không đọc byte ảnh/audio, không thay đổi ngân hàng hoặc snapshot đề. Kết quả quá 1 MiB bị từ chối theo toàn bộ envelope thật; document lưu có whitespace được compact trước khi đo. Không thêm giới hạn số câu riêng hoặc phân trang cắt ngang nhóm.
 
-Hai route đọc nhóm đã được nối vào router ở T09.2.7. Chạy `make -C server test-network` để kiểm thử qua TLS với DB tạm, gồm quyền admin, nhóm đã tắt, chi tiết câu và lựa chọn, cùng mã lỗi cho ID không tồn tại. Phần ghi nhóm, bật/tắt, upload và UI nằm ở các task kế tiếp. Chi tiết nằm trong [bàn giao T09.2.3](implementation-plan.md#bàn-giao-t0923--đọc-nhóm-ngân-hàng-phía-server).
+Hai route đọc nhóm đã được nối vào router ở T09.2.7. Chạy `make -C server test-network` để kiểm thử qua TLS với DB tạm, gồm quyền admin, nhóm đã tắt, chi tiết câu và lựa chọn, cùng mã lỗi cho ID không tồn tại. Phần ghi nhóm C ở T09.2.4 được mô tả bên dưới; bật/tắt riêng, upload và UI nằm ở các task kế tiếp. Chi tiết đọc nằm trong [bàn giao T09.2.3](implementation-plan.md#bàn-giao-t0923--đọc-nhóm-ngân-hàng-phía-server).
+
+## Ghi nhóm ngân hàng admin (T09.2.4)
+
+Chạy trong WSL/Linux từ thư mục gốc repo:
+
+```bash
+make -C server test-bank-write
+make -C server sanitize-bank-write
+```
+
+`bank_write_test.c` dùng DB v6 trong RAM, schema/demo thật và phiên admin riêng; ca DB bận dùng file /tmp tự dọn. Không sửa DB đang dùng hoặc cần mở server. Test/sanitize chung đã bao gồm bộ ghi mới. Chạy kiểm tra hồi quy với:
+
+```bash
+make -C server test
+make -C server test-network
+python3 -B -m unittest discover -s server/sql -v
+```
+
+Có 14 nhóm test cho validator, links chủ đề/cấp/dạng/media, quyền/phiên/role, thêm/sửa nguyên tử, tạo phiên bản khi nhóm đã được đề dùng, bảo toàn snapshot/kết quả, FK hoãn tại COMMIT, lỗi ghi/commit, DB bận, bản nháp/readiness, tương thích trường mở rộng V1, nhóm 501 câu và lỗi cấp phát. Test biên tìm kích thước lưu tối đa, đọc lại qua handler/codec với response đúng 1048576 byte và kiểm tra thêm một byte bị từ chối mà dữ liệu đã lưu giữ nguyên.
+
+Regression cấp phát quét các điểm malloc JSON của validator/service và ba calloc bitmap vị trí bằng fault injection chỉ trong executable test. Input hợp lệ khi hết bộ nhớ trả INTERNAL_ERROR với issues rỗng; dữ liệu sai vẫn trả INVALID_PAYLOAD. Test còn gây lỗi sau khi nhóm mới đã được tạo và nhóm cũ đã bị tắt để xác nhận rollback cả hai thay đổi, sau đó khôi phục allocator và ghi thành công. Jansson có nhánh báo lỗi syntax khi malloc lỗi nên parser document kiểm tra thêm ENOMEM; không sửa schema, socket, router hoặc phần Quân.
+
+`bank_create_group`/`bank_update_group` trả BankWriteResult sau COMMIT; caller tải lại group_id thực tế để có ID câu mới. Repository `_tx` không quản lý transaction hoặc quyền; caller phải rollback nếu một bước ghi lỗi. Bản đã tham chiếu được sao thành nhóm mới và tắt nhóm cũ trong cùng transaction, không đổi đề/điểm cũ. Không tự retry khi mất response vì chưa có revision/idempotency key cho thao tác ghi.
+
+Lượt này chỉ triển khai validator/repository/service C và helper đo kích thước dùng lại serializer đọc. Hai handler ghi, đăng ký router và Main/Preload/UI thuộc tích hợp T09.2.7; bật/tắt riêng và upload thuộc T09.2.5/T09.2.6. Bàn giao chi tiết nằm trong [implementation-plan.md](implementation-plan.md#bàn-giao-t0924--thêmsửa-nhóm-phía-server).

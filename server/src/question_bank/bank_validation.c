@@ -26,6 +26,17 @@ static bool codepoint(StringView text, size_t *offset, uint32_t *out)
     return true;
 }
 
+/** Kiểm tra view UTF-8/NUL không cấp phát; chấp nhận chuỗi rỗng, phân biệt view NULL lỗi. */
+bool bank_text_valid(StringView input)
+{
+    if (!input.data) return input.length == 0;
+    for (size_t offset = 0; offset < input.length;) {
+        uint32_t point;
+        if (!codepoint(input, &offset, &point)) return false;
+    }
+    return true;
+}
+
 /** Cùng tập khoảng trắng dùng khi trim tên tài khoản; giữ nguyên chữ và khoảng trắng giữa tên. */
 static bool whitespace(uint32_t value)
 {

@@ -1,4 +1,4 @@
-/* T09.2.2–T09.2.3 - Đinh Văn Phạm Việt: tiện ích riêng cho danh mục/đọc nhóm admin. */
+/* T09.2.2–T09.2.4 - Đinh Văn Phạm Việt: tiện ích riêng cho danh mục/đọc/ghi nhóm admin. */
 #ifndef NIHONQUIZ_BANK_INTERNAL_H
 #define NIHONQUIZ_BANK_INTERNAL_H
 #include "question_bank.h"
@@ -17,7 +17,12 @@ extern const char *const bank_categories[4];
 extern const char *const bank_units[2];
 extern const char *const bank_levels[6];
 AppErrorCode bank_name_normalize(StringView input, StringView *out);
+bool bank_text_valid(StringView input);
 AppErrorCode bank_topic_fits(const Topic *topic);
 AppErrorCode bank_topics_payload_fits(const TopicPage *page);
 AppErrorCode bank_filter_validate(const BankFilter *filter);
+/* JSON tạm đã qua codec T03; caller sở hữu và giải phóng bằng json_decref. */
+AppErrorCode bank_group_input_prepare(const BankGroupInput *input, json_t **out);
+json_t *bank_group_detail_json(const BankGroupDetail *group);
+AppErrorCode bank_group_readback_fits(const BankGroupDetail *group);
 #endif
