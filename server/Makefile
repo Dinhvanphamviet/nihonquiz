@@ -27,7 +27,7 @@ SOURCES := src/main.c src/app.c src/config.c src/router.c \
 OBJECTS := $(patsubst src/%.c,$(BUILD_DIR)/%.o,$(SOURCES))
 DEPS := $(OBJECTS:.o=.d)
 
-.PHONY: all run clean check-deps test test-auth test-exam-plan test-bank-catalog test-bank-groups test-exam-runtime test-network sanitize
+.PHONY: all run clean check-deps test test-auth test-exam-plan test-bank-catalog test-bank-groups test-exam-runtime test-network test-tls-load sanitize
 
 all: check-deps $(TARGET)
 
@@ -67,6 +67,9 @@ test-exam-runtime:
 
 test-network: $(TARGET)
 	python3 -B tests/network_test.py --server $(TARGET)
+
+test-tls-load: $(TARGET)
+	python3 -B tests/tls_load_test.py --server $(TARGET)
 
 sanitize:
 	$(MAKE) -C tests sanitize

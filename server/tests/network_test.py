@@ -8,97 +8,24 @@ from pathlib import Path
 import socket
 import sqlite3
 import ssl
-import struct
 import subprocess
 import sys
-from tempfile import TemporaryDirectory
 import time
 import unittest
 
 
-SERVER_DIR = Path(__file__).resolve().parents[1]
-BINARY = SERVER_DIR / "build" / "nihonquiz-server"
-HELLO = {"client_name": "Network test", "client_version": "1"}
-PASSWORD = "test-only-password-2026"
-
-
-def make_frame(request_id, action, payload=None, version=1):
-    data = json.dumps({
-        "version": version, "type": "request", "request_id": request_id,
-        "action": action, "payload": {} if payload is None else payload,
-    }).encode()
-    return struct.pack(">I", len(data)) + data
-
-
-def receive_exact(peer, size):
-    output = bytearray()
-    while len(output) < size:
-        data = peer.recv(size - len(output))
-        if not data:
-            raise EOFError("Connection closed before the response was complete")
-        output.extend(data)
-    return output
-
-
-def receive_frame(peer):
-    size, = struct.unpack(">I", receive_exact(peer, 4))
-    assert 0 < size <= 1048576, size
-    return json.loads(receive_exact(peer, size))
+from network_fixture import BINARY, HELLO, PASSWORD, local_tls_server, make_frame, receive_frame
 
 
 class NetworkTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        workspace = TemporaryDirectory(prefix="nihonquiz-network-")
-        cls.addClassCleanup(workspace.cleanup)
-        directory = Path(workspace.name)
-        certificate, private_key = directory / "cert.pem", directory / "key.pem"
-        cls.database, cls.log = directory / "db.sqlite", directory / "server.log"
-        subprocess.run([sys.executable, SERVER_DIR / "sql" / "init_db.py", cls.database],
-                       check=True, capture_output=True)
-        subprocess.run([
-            "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
-            "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost",
-            "-out", certificate, "-keyout", private_key,
-        ], check=True, capture_output=True)
-        with socket.socket() as reservation:
-            reservation.bind(("127.0.0.1", 0))
-            cls.port = reservation.getsockname()[1]
-        cls.command = [
-            BINARY, "--db", cls.database, "--log", cls.log, "--host", "127.0.0.1",
-            "--port", str(cls.port), "--tls-cert", certificate, "--tls-key", private_key,
-            "--max-clients", "2",
-        ]
-        cls.process = subprocess.Popen(cls.command)
-        cls.addClassCleanup(cls.stop_server)
-        cls.context = ssl.create_default_context(cafile=str(certificate))
-        deadline = time.monotonic() + 5
-        while time.monotonic() < deadline:
-            if cls.process.poll() is not None:
-                raise RuntimeError(f"Server exited during startup: {cls.process.returncode}")
-            if cls.log.exists() and '"server_listening"' in cls.log.read_text():
-                return
-            time.sleep(0.02)
-        raise TimeoutError("Server did not start")
-
-    @classmethod
-    def stop_server(cls):
-        if cls.process.poll() is None:
-            cls.process.terminate()
-        try:
-            code = cls.process.wait(timeout=4)
-        except subprocess.TimeoutExpired:
-            cls.process.kill()
-            cls.process.wait()
-            raise
-        if code != 0 or '"server_stopped"' not in cls.log.read_text():
-            raise AssertionError("Server did not shut down cleanly")
-
-    @contextmanager
-    def client(self, host="localhost", context=None):
-        with socket.create_connection(("127.0.0.1", self.port), timeout=3) as transport:
-            with (context or self.context).wrap_socket(transport, server_hostname=host) as peer:
-                yield peer
+        fixture = local_tls_server(BINARY, max_clients=2)
+        server = fixture.__enter__()
+        cls.addClassCleanup(fixture.__exit__, None, None, None)
+        cls.database, cls.log = server.database, server.log
+        cls.port, cls.command = server.port, server.command
+        cls.client = staticmethod(server.connect)
 
     def assert_reply(self, peer, request_id, action, failure=None):
         reply = receive_frame(peer)

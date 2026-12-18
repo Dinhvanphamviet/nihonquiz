@@ -1,0 +1,99 @@
+"""Local TLS server fixture and framing shared by the network checks."""
+
+from contextlib import contextmanager
+import json
+from pathlib import Path
+import socket
+import ssl
+import struct
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import time
+
+
+SERVER_DIR = Path(__file__).resolve().parents[1]
+BINARY = SERVER_DIR / "build" / "nihonquiz-server"
+HELLO = {"client_name": "Network test", "client_version": "1"}
+PASSWORD = "test-only-password-2026"
+
+
+def make_frame(request_id, action, payload=None, version=1):
+    data = json.dumps({
+        "version": version, "type": "request", "request_id": request_id,
+        "action": action, "payload": {} if payload is None else payload,
+    }).encode()
+    return struct.pack(">I", len(data)) + data
+
+
+def receive_exact(peer, size):
+    output = bytearray()
+    while len(output) < size:
+        data = peer.recv(size - len(output))
+        if not data:
+            raise EOFError("Connection closed before the response was complete")
+        output.extend(data)
+    return output
+
+
+def receive_frame(peer):
+    size, = struct.unpack(">I", receive_exact(peer, 4))
+    assert 0 < size <= 1048576, size
+    return json.loads(receive_exact(peer, size))
+
+
+class LocalTlsServer:
+    def __init__(self, binary, directory, max_clients):
+        certificate, private_key = directory / "cert.pem", directory / "key.pem"
+        self.database, self.log = directory / "db.sqlite", directory / "server.log"
+        subprocess.run([sys.executable, SERVER_DIR / "sql" / "init_db.py", self.database],
+                       check=True, capture_output=True)
+        subprocess.run([
+            "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+            "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost",
+            "-out", certificate, "-keyout", private_key,
+        ], check=True, capture_output=True)
+        with socket.socket() as reservation:
+            reservation.bind(("127.0.0.1", 0))
+            self.port = reservation.getsockname()[1]
+        self.command = [
+            binary, "--db", self.database, "--log", self.log, "--host", "127.0.0.1",
+            "--port", str(self.port), "--tls-cert", certificate, "--tls-key", private_key,
+            "--max-clients", str(max_clients),
+        ]
+        self.context = ssl.create_default_context(cafile=str(certificate))
+
+    def wait_until_listening(self, process):
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            if process.poll() is not None:
+                raise RuntimeError(f"Server exited during startup: {process.returncode}")
+            if self.log.exists() and '"server_listening"' in self.log.read_text(encoding="utf-8"):
+                return
+            time.sleep(0.02)
+        raise TimeoutError("Server did not start")
+
+    def connect(self, host="localhost", context=None, timeout=3):
+        with socket.create_connection(("127.0.0.1", self.port), timeout=timeout) as transport:
+            return (context or self.context).wrap_socket(transport, server_hostname=host)
+
+
+@contextmanager
+def local_tls_server(binary, max_clients):
+    with TemporaryDirectory(prefix="nihonquiz-network-") as workspace:
+        server = LocalTlsServer(binary, Path(workspace), max_clients)
+        process = subprocess.Popen(server.command)
+        try:
+            server.wait_until_listening(process)
+            yield server
+        finally:
+            if process.poll() is None:
+                process.terminate()
+            try:
+                code = process.wait(timeout=4)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+                raise
+        if code != 0 or '"server_stopped"' not in server.log.read_text(encoding="utf-8"):
+            raise AssertionError("Server did not shut down cleanly")
