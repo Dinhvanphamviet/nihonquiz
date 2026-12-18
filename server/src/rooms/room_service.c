@@ -244,7 +244,7 @@ AppErrorCode room_close(ServiceContext *services, const RequestContext *context,
     if (code == APP_OK && exam.status == STATUS_FINISHED) result.closed_at = exam.closed_at.value;
     if (code == APP_OK && exam.status == STATUS_RUNNING) {
         const bool expired = now >= exam.deadline_at.value;
-        result.closed_at = expired ? exam.deadline_at.value : now;
+        result.closed_at = now;
         code = exam_close_with_events_tx(services, &exam, result.closed_at,
                                         expired ? CLOSE_TIMEOUT : CLOSE_ROOM_CLOSED, &pending);
     }

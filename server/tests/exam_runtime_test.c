@@ -79,20 +79,27 @@ static void start(int64_t id, int64_t at, EventBatch *events)
     OK(database_commit(services.db));
 }
 
-static ProtocolResponse call(const RequestContext *context, const char *action, const char *payload, int64_t now)
+static ProtocolResponse call_with_events(const RequestContext *context, const char *action, const char *payload,
+                                         int64_t now, EventBatch *events)
 {
     ProtocolRequest request = {0};
     ProtocolResponse response = {0};
-    EventBatch events = {0};
     bool close = false;
     char wire[512];
     int length = snprintf(wire, sizeof wire, "{\"version\":1,\"type\":\"request\",\"request_id\":\"test\","
         "\"action\":\"%s\",\"payload\":%s}", action,payload);
     assert(length > 0 && (size_t)length < sizeof wire);
     OK(protocol_parse_request((const unsigned char *)wire, (size_t)length, &request, &close, NULL));
-    OK(router_dispatch(&services, context, &request, now, &response, &events, NULL));
+    OK(router_dispatch(&services, context, &request, now, &response, events, NULL));
     assert(response.ok && !close);
     protocol_request_free(&request);
+    return response;
+}
+
+static ProtocolResponse call(const RequestContext *context, const char *action, const char *payload, int64_t now)
+{
+    EventBatch events = {0};
+    ProtocolResponse response = call_with_events(context, action, payload, now, &events);
     event_batch_free(&events);
     return response;
 }
@@ -172,7 +179,7 @@ static void test_practice(void)
     CHECK(exam_get_asset(&services,&learner,&download,now,&asset,&events,NULL), APP_EXAM_CLOSED);
 }
 
-static void test_timeout(void)
+static void test_timeout(bool close_by_request)
 {
     int64_t now = clock_unix_seconds();
     RequestContext owner = authenticate(1, now);
@@ -185,7 +192,14 @@ static void test_timeout(void)
     start(50, now-5, &events);
     assert(events.count == 2 && events.items[0].payload.type == EVENT_EXAM_STARTED);
     event_batch_free(&events);
-    OK(exam_timer_tick(&services,now,&events,NULL));
+    const char *payload = "{\"exam_id\":50}";
+    if (close_by_request) {
+        ProtocolResponse response = call_with_events(&owner, "CLOSE_ROOM", payload, now, &events);
+        assert(json_integer_value(json_object_get(response.payload, "closed_at")) == now);
+        protocol_response_free(&response);
+    } else {
+        OK(exam_timer_tick(&services,now,&events,NULL));
+    }
     assert(events.count == 4);
     for (size_t i = 0; i < 2; ++i) {
         assert(events.items[i].payload.type == EVENT_ATTEMPT_SUBMITTED);
@@ -193,7 +207,25 @@ static void test_timeout(void)
         assert(result->submit_reason == SUBMIT_TIMEOUT && result->submitted_at == now-2);
     }
     assert(events.items[2].payload.type == EVENT_EXAM_CLOSED && events.items[3].payload.type == EVENT_ROOM_LIST_UPDATED);
+    assert(events.items[2].payload.data.exam_closed.closed_at == now);
+    assert(events.items[2].payload.data.exam_closed.reason == CLOSE_TIMEOUT);
     event_batch_free(&events);
+
+    sqlite3_stmt *rows = NULL;
+    assert(sqlite3_prepare_v2(services.db, "SELECT e.closed_at,a.submitted_at,a.submit_reason "
+                             "FROM exams e JOIN attempts a ON a.exam_id=e.id WHERE e.id=50",
+                             -1, &rows, NULL) == SQLITE_OK);
+    for (size_t i = 0; i < 2; ++i) {
+        assert(sqlite3_step(rows) == SQLITE_ROW);
+        assert(sqlite3_column_int64(rows, 0) == now && sqlite3_column_int64(rows, 1) == now-2);
+        assert(!strcmp((const char *)sqlite3_column_text(rows, 2), "timeout"));
+    }
+    assert(sqlite3_step(rows) == SQLITE_DONE);
+    sqlite3_finalize(rows);
+
+    ProtocolResponse replay = call_with_events(&owner, "CLOSE_ROOM", payload, now, &events);
+    assert(json_integer_value(json_object_get(replay.payload, "closed_at")) == now && !events.count);
+    protocol_response_free(&replay);
     OK(exam_timer_tick(&services,now,&events,NULL));
     assert(!events.count);
     Result result = {0};
@@ -335,7 +367,8 @@ static void test_write_crosses_deadline(void)
 int main(void)
 {
     setup(); test_practice(); teardown();
-    setup(); test_timeout(); teardown();
+    setup(); test_timeout(true); teardown();
+    setup(); test_timeout(false); teardown();
     setup(); test_frame_budget(); teardown();
     setup(); test_section_change(); teardown();
     setup(); test_write_crosses_deadline(); teardown();

@@ -80,7 +80,7 @@ AppErrorCode exam_finalize_due_tx(ServiceContext *services, int64_t id, int64_t 
     ExamRecord exam = {0};
     AppErrorCode code = exam_find_tx(services, id, &exam, NULL);
     if (code == APP_OK && exam.status == STATUS_RUNNING && exam.deadline_at.has_value && now >= exam.deadline_at.value)
-        code = exam_close_with_events_tx(services, &exam, exam.deadline_at.value, CLOSE_TIMEOUT, out);
+        code = exam_close_with_events_tx(services, &exam, now, CLOSE_TIMEOUT, out);
     exam_record_free(&exam);
     return exam_error(error, code);
 }
