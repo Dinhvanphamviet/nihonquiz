@@ -26,6 +26,11 @@ AppErrorCode exam_add_event(EventBatch *, DomainEvent);
 bool exam_events_ready(const EventBatch *);
 AppErrorCode exam_emit_result_tx(ServiceContext *, int64_t exam_id, int64_t user_id, EventBatch *);
 AppErrorCode exam_emit_practice_closed(const ExamRecord *, int64_t, EventBatch *);
+AppErrorCode exam_close_with_events_tx(ServiceContext *, const ExamRecord *, int64_t, CloseReason, EventBatch *);
+AppErrorCode exam_finalize_overdue_tx(ServiceContext *, int64_t now, bool rooms_only, EventBatch *);
+void exam_coalesce_room_list_events(EventBatch *);
+json_t *exam_config_json(const ExamConfig *);
+json_t *exam_state_json(const ExamState *);
 AppErrorCode asset_find_for_section_tx(ServiceContext *, int64_t exam_id, int64_t section,
                                       StringView asset_id, AssetAccess *);
 AppErrorCode exam_respond(const ProtocolRequest *, json_t *payload, int64_t now,

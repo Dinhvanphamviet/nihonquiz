@@ -23,7 +23,8 @@ SOURCES := src/main.c src/app.c src/config.c src/router.c \
            src/question_bank/bank_validation.c src/question_bank/bank_handler.c \
            src/exam/exam_repository.c src/exam/exam_groups.c src/exam/exam_service.c \
            src/exam/exam_timer.c src/exam/exam_handler.c \
-           src/assets/asset_repository.c src/assets/asset_service.c src/assets/asset_handler.c
+           src/assets/asset_repository.c src/assets/asset_service.c src/assets/asset_handler.c \
+           src/rooms/room_repository.c src/rooms/room_service.c src/rooms/room_handler.c
 OBJECTS := $(patsubst src/%.c,$(BUILD_DIR)/%.o,$(SOURCES))
 DEPS := $(OBJECTS:.o=.d)
 

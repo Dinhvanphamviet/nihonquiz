@@ -39,16 +39,14 @@ AppErrorCode exam_emit_result_tx(ServiceContext *services, int64_t id, int64_t u
     return code;
 }
 
-AppErrorCode exam_finalize_due_tx(ServiceContext *services, int64_t id, int64_t now, EventBatch *out, AppError *error)
+AppErrorCode exam_close_with_events_tx(ServiceContext *services, const ExamRecord *exam, int64_t at,
+                                           CloseReason reason, EventBatch *out)
 {
-    if (!exam_has_tx(services)) return exam_error(error, APP_INVALID_STATE);
-    if (!out || now < 0 || now > NQ_MAX_SAFE_INTEGER) return exam_error(error, APP_INVALID_PAYLOAD);
-    ExamRecord exam = {0};
-    AppErrorCode code = exam_find_tx(services, id, &exam, NULL);
-    if (code != APP_OK || exam.status != STATUS_RUNNING || !exam.deadline_at.has_value || now < exam.deadline_at.value)
-        goto done;
-
-    /* Chỉ giữ ID người chưa nộp. Trigger đóng đề/nộp timeout trong cùng transaction. */
+    if (!exam_has_tx(services)) return APP_INVALID_STATE;
+    if (!exam || !out) return APP_INVALID_PAYLOAD;
+    const int64_t id = exam->exam_id;
+    AppErrorCode code = APP_OK;
+    /* Giữ ID người chưa nộp trước khi trigger hoàn tất các lượt còn mở. */
     sqlite3_stmt *stmt = NULL;
     int rc = sqlite3_prepare_v2(services->db, "SELECT user_id FROM attempts WHERE exam_id=?1 "
                                               "AND submitted_at IS NULL ORDER BY user_id", -1, &stmt, NULL);
@@ -61,18 +59,28 @@ AppErrorCode exam_finalize_due_tx(ServiceContext *services, int64_t id, int64_t 
                 .payload.type = EVENT_ATTEMPT_SUBMITTED});
     sqlite3_finalize(stmt);
     if (code == APP_OK) code = exam_sql(rc);
-    if (code == APP_OK) code = exam_close_tx(services, id, exam.deadline_at.value, NULL);
+    if (code == APP_OK) code = exam_close_tx(services, id, at, NULL);
     for (size_t i = first; code == APP_OK && i < out->count; ++i)
         code = attempt_result_load_tx(services, id, out->items[i].target_id,
                                       &out->items[i].payload.data.attempt_submitted, NULL);
-    if (code == APP_OK) code = add_close_events(&exam, exam.deadline_at.value, CLOSE_TIMEOUT, out);
+    if (code == APP_OK) code = add_close_events(exam, at, reason, out);
     if (code != APP_OK) {
         for (size_t i = first; i < out->count; ++i)
             if (out->items[i].payload.type == EVENT_ATTEMPT_SUBMITTED)
                 result_free(&out->items[i].payload.data.attempt_submitted);
         out->count = first;
     }
-done:
+    return code;
+}
+
+AppErrorCode exam_finalize_due_tx(ServiceContext *services, int64_t id, int64_t now, EventBatch *out, AppError *error)
+{
+    if (!exam_has_tx(services)) return exam_error(error, APP_INVALID_STATE);
+    if (!out || now < 0 || now > NQ_MAX_SAFE_INTEGER) return exam_error(error, APP_INVALID_PAYLOAD);
+    ExamRecord exam = {0};
+    AppErrorCode code = exam_find_tx(services, id, &exam, NULL);
+    if (code == APP_OK && exam.status == STATUS_RUNNING && exam.deadline_at.has_value && now >= exam.deadline_at.value)
+        code = exam_close_with_events_tx(services, &exam, exam.deadline_at.value, CLOSE_TIMEOUT, out);
     exam_record_free(&exam);
     return exam_error(error, code);
 }
@@ -154,6 +162,38 @@ static AppErrorCode sections_changed(ServiceContext *services, int64_t now, int6
     return code == APP_OK ? exam_sql(rc) : code;
 }
 
+AppErrorCode exam_finalize_overdue_tx(ServiceContext *services, int64_t now, bool rooms_only, EventBatch *out)
+{
+    if (!exam_has_tx(services)) return APP_INVALID_STATE;
+    AppErrorCode code = APP_OK;
+    /* Reset the cursor before modifying exams in the same transaction. */
+    sqlite3_stmt *stmt = NULL;
+    int rc = sqlite3_prepare_v2(services->db, "SELECT id FROM exams WHERE started_at IS NOT NULL "
+        "AND closed_at IS NULL AND deadline_at<=?1 AND (?2=0 OR mode='room') ORDER BY deadline_at,id LIMIT 1", -1, &stmt, NULL);
+    if (rc == SQLITE_OK) rc = sqlite3_bind_int64(stmt, 1, now);
+    if (rc == SQLITE_OK) rc = sqlite3_bind_int(stmt, 2, rooms_only);
+    while (code == APP_OK && rc == SQLITE_OK && (rc = sqlite3_step(stmt)) == SQLITE_ROW) {
+        int64_t id = sqlite3_column_int64(stmt, 0);
+        rc = sqlite3_reset(stmt);
+        if (rc == SQLITE_OK) code = exam_finalize_due_tx(services, id, now, out, NULL);
+    }
+    sqlite3_finalize(stmt);
+    return code == APP_OK ? exam_sql(rc) : code;
+}
+
+void exam_coalesce_room_list_events(EventBatch *events)
+{
+    size_t kept = 0;
+    bool rooms_changed = false;
+    for (size_t i = 0; i < events->count; ++i) {
+        if (events->items[i].payload.type == EVENT_ROOM_LIST_UPDATED) rooms_changed = true;
+        else events->items[kept++] = events->items[i];
+    }
+    if (rooms_changed)
+        events->items[kept++] = (DomainEvent){.audience=AUDIENCE_ALL_AUTHENTICATED,.payload.type=EVENT_ROOM_LIST_UPDATED};
+    events->count = kept;
+}
+
 AppErrorCode exam_timer_tick(ServiceContext *services, int64_t now, EventBatch *out, AppError *error)
 {
     if (!services || !services->db || !out || out->items || out->count || now < 0 || now > NQ_MAX_SAFE_INTEGER)
@@ -161,32 +201,10 @@ AppErrorCode exam_timer_tick(ServiceContext *services, int64_t now, EventBatch *
     AppErrorCode code = database_begin_immediate(services->db);
     if (code != APP_OK) return exam_error(error, code);
     EventBatch pending = {0};
-    /* Chọn từng ID bằng chỉ mục deadline. Không giữ cursor đang đọc khi ghi bảng exams. */
-    sqlite3_stmt *stmt = NULL;
-    int rc = sqlite3_prepare_v2(services->db, "SELECT id FROM exams WHERE started_at IS NOT NULL "
-        "AND closed_at IS NULL AND deadline_at<=?1 ORDER BY deadline_at,id LIMIT 1", -1, &stmt, NULL);
-    if (rc == SQLITE_OK) rc = sqlite3_bind_int64(stmt, 1, now);
-    while (code == APP_OK && rc == SQLITE_OK && (rc = sqlite3_step(stmt)) == SQLITE_ROW) {
-        int64_t id = sqlite3_column_int64(stmt, 0);
-        rc = sqlite3_reset(stmt);
-        if (rc == SQLITE_OK) code = exam_finalize_due_tx(services, id, now, &pending, NULL);
-    }
-    sqlite3_finalize(stmt);
-    if (code == APP_OK) code = exam_sql(rc);
+    code = exam_finalize_overdue_tx(services, now, false, &pending);
     if (code == APP_OK && services->exam_timer_observed && now > services->exam_timer_at)
         code = sections_changed(services, now, services->exam_timer_at, &pending);
-    if (code == APP_OK) {
-        /* One invalidation per tick, after all submission and closure events. */
-        size_t kept = 0;
-        bool rooms_changed = false;
-        for (size_t i = 0; i < pending.count; ++i) {
-            if (pending.items[i].payload.type == EVENT_ROOM_LIST_UPDATED) rooms_changed = true;
-            else pending.items[kept++] = pending.items[i];
-        }
-        if (rooms_changed)
-            pending.items[kept++] = (DomainEvent){.audience=AUDIENCE_ALL_AUTHENTICATED,.payload.type=EVENT_ROOM_LIST_UPDATED};
-        pending.count = kept;
-    }
+    if (code == APP_OK) exam_coalesce_room_list_events(&pending);
     code = exam_finish(services, code, &pending, out, error);
     if (code == APP_OK && (!services->exam_timer_observed || now > services->exam_timer_at)) {
         services->exam_timer_observed = true;

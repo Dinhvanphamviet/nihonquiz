@@ -468,7 +468,7 @@ Phạm vi là đọc danh mục và kho hợp lệ để cấu hình/chọn đ�
 **Bàn giao cho Việt:** toàn bộ API trong `questions.h`/`exam_plan.h`, gồm config/section, chọn/ghép/lưu snapshot và các hàm free. `practice_start` mở transaction rồi gọi các helper `_tx`; không gọi lại dịch vụ tự mở transaction. Hai API LIST_TOPICS/LIST_QUESTION_TYPES dành cho cấu hình thi/luyện tập vẫn thuộc nhóm 29 action gốc; không dùng chúng làm API quản trị.
 
 - [x] Bộ ghép chạy trực tiếp trong server C. Python là tài liệu tham chiếu thuật toán và dữ liệu test.
-- [ ] T12 gọi bộ ghép từ CREATE_ROOM để kiểm tra khả năng ghép. START_ROOM kiểm tra và ghép lại trong transaction vì kho có thể thay đổi giữa hai thao tác.
+- [x] T12 gọi bộ ghép từ CREATE_ROOM để kiểm tra khả năng ghép. START_ROOM kiểm tra và ghép lại trong transaction vì kho có thể thay đổi giữa hai thao tác.
 
 ### Bàn giao T09.1
 
@@ -751,7 +751,7 @@ Các dịch vụ đọc có thể hoàn tất bài quá hạn (`exam_get_answers
 
 **Handler:** `handle_create_room`, `handle_list_rooms`, `handle_join_room`, `handle_get_room`, `handle_list_room_members`, `handle_leave_room`, `handle_start_room`, `handle_close_room`, `handle_get_room_results`.
 
-**Xong khi:** ít nhất hai client dùng một phòng; chỉ owner start/close; client khác không xem/sửa bài; event chi tiết và danh sách đúng người nhận, đúng thứ tự.
+**Kiểm thử T12:** `make -C server test-network` chạy hai client qua TLS trên DB tạm. Bộ test đi qua tạo, liệt kê, vào/rời phòng, đọc thành viên, kiểm quyền chủ phòng, kiểm tra lại kho khi bắt đầu, nộp sớm, đóng phòng và phân trang kết quả. Các sự kiện chi tiết và danh sách được kiểm tra theo người nhận và thứ tự. Test thứ hai kiểm tra cấu hình `by_type` và mã phòng cũ `JP-102`.
 
 ## T13 — UI danh sách và phòng chờ
 
