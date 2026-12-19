@@ -365,3 +365,19 @@ Regression PR #20 kiểm tra `topic_id=999` không tồn tại trả `INVALID_PA
 `BANK_LIST_GROUPS` trả summary theo id giảm dần, limit mặc định 20 trong miền 1..100 và `has_more`. Bộ lọc cấp câu dùng cùng một EXISTS. `BANK_GET_GROUP` trả nguyên nhóm, gồm metadata media theo id; không đọc byte ảnh/audio, không thay đổi ngân hàng hoặc snapshot đề. Kết quả quá 1 MiB bị từ chối theo toàn bộ envelope thật; document lưu có whitespace được compact trước khi đo. Không thêm giới hạn số câu riêng hoặc phân trang cắt ngang nhóm.
 
 Hai route đọc nhóm đã được nối vào router ở T09.2.7. Chạy `make -C server test-network` để kiểm thử qua TLS với DB tạm, gồm quyền admin, nhóm đã tắt, chi tiết câu và lựa chọn, cùng mã lỗi cho ID không tồn tại. Phần ghi nhóm, bật/tắt, upload và UI nằm ở các task kế tiếp. Chi tiết nằm trong [bàn giao T09.2.3](implementation-plan.md#bàn-giao-t0923--đọc-nhóm-ngân-hàng-phía-server).
+
+## 12. Đo tải TCP/TLS với 50 client (T16)
+
+Chạy trên Linux hoặc WSL từ thư mục gốc của repo.
+
+```bash
+make -C server test-tls-load
+```
+
+Công cụ khởi động server C trên `127.0.0.1`, xác minh chứng chỉ TLS cho `localhost` và dùng DB v6 tạm. Bước chuẩn bị tạo 50 tài khoản riêng qua REGISTER, nằm ngoài phần đo. Server, DB và chứng chỉ được dọn sau khi chạy.
+
+1. Mở 50 kết nối TCP/TLS cùng lúc, sau đó gửi HELLO trên cả 50 kết nối.
+2. Cho một client đăng nhập và đo 10 PING khi rảnh. Giữ client này để đo PING trong lúc 49 client còn lại gửi LOGIN cùng lúc.
+3. Sau khi đợt LOGIN kết thúc, mỗi client gửi thêm 5 PING trên kết nối của mình, tổng cộng 250 PING.
+
+Mỗi dòng báo số thành công, số lỗi và độ trễ p50, p95, lớn nhất tính theo mili giây. Độ trễ TCP/TLS gồm cả mở TCP lẫn bắt tay TLS. Độ trễ request tính từ lúc gửi đến khi nhận và kiểm tra response. P95 lấy theo thứ hạng gần nhất và chỉ tính mẫu thành công. Công cụ trả mã thoát khác 0 khi có lỗi và dùng timeout 20 giây cho mỗi thao tác socket. Dùng chênh lệch giữa hai dòng PING khi rảnh và trong đợt LOGIN để quan sát ảnh hưởng của đăng nhập lên vòng I/O. Số đo phụ thuộc máy chạy và được báo để so sánh, chưa đặt ngưỡng độ trễ cố định.
