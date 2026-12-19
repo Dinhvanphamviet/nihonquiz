@@ -20,8 +20,9 @@ COMMON_SOURCES := ../src/common/errors.c ../src/common/models.c \
            ../src/question_bank/bank_group_validation.c ../src/question_bank/bank_group_write.c \
            ../src/exam/exam_repository.c ../src/exam/exam_groups.c ../src/exam/exam_service.c \
            ../src/exam/exam_timer.c ../src/exam/exam_handler.c \
-           ../src/assets/asset_repository.c ../src/assets/asset_service.c ../src/assets/asset_handler.c
-HEADERS := $(wildcard ../include/*.h ../src/protocol/*.h ../src/net/*.h ../src/auth/*.h ../src/questions/*.h ../src/question_bank/*.h ../src/exam/*.h)
+           ../src/assets/asset_repository.c ../src/assets/asset_service.c ../src/assets/asset_handler.c \
+           ../src/rooms/room_repository.c ../src/rooms/room_service.c ../src/rooms/room_handler.c
+HEADERS := $(wildcard ../include/*.h ../src/protocol/*.h ../src/net/*.h ../src/auth/*.h ../src/questions/*.h ../src/question_bank/*.h ../src/exam/*.h ../src/rooms/*.h)
 TARGET := ../build/interfaces-test
 PROTOCOL_TARGET := ../build/protocol-test
 AUTH_TARGET := ../build/auth-test

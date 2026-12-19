@@ -66,7 +66,7 @@ done:
     return value;
 }
 
-static json_t *config_json(const ExamConfig *config)
+json_t *exam_config_json(const ExamConfig *config)
 {
     const bool by_type = config->selection_mode == SELECT_BY_TYPE;
     json_t *quotas = by_type ? json_array() : json_pack("{s:I,s:I,s:I,s:I,s:I}",
@@ -87,7 +87,7 @@ static json_t *config_json(const ExamConfig *config)
         by_type ? "type_quotas" : "difficulty_quotas",quotas);
 }
 
-static json_t *state_json(const ExamState *state)
+json_t *exam_state_json(const ExamState *state)
 {
     static const char *const statuses[] = {"waiting","running","finished"};
     json_t *sections = json_array();
@@ -100,7 +100,7 @@ static json_t *state_json(const ExamState *state)
     const AttemptState *attempt = &state->attempt;
     return json_pack("{s:I,s:s,s:s,s:o,s:o,s:I,s:o,s:o,s:o,s:o,s:o,s:{s:I,s:o,s:o,s:I,s:I},s:o}",
         "exam_id",WIRE_INT(state->exam_id),"mode",state->mode == MODE_ROOM ? "room" : "practice",
-        "status",statuses[state->status],"config",config_json(&state->config),"question_count",nullable(state->question_count),
+        "status",statuses[state->status],"config",exam_config_json(&state->config),"question_count",nullable(state->question_count),
         "created_at",WIRE_INT(state->created_at),"started_at",nullable(state->started_at),
         "deadline_at",nullable(state->deadline_at),"closed_at",nullable(state->closed_at),
         "sections",sections,"current_section_position",nullable(state->current_section_position),"attempt",
@@ -130,7 +130,7 @@ AppErrorCode handle_get_exam(ServiceContext *services, const RequestContext *con
 {
     ExamState state = {0};
     AppErrorCode code = exam_get_state(services, context, integer(request,"exam_id",0), now, &state, events, error);
-    if (code == APP_OK) code = exam_respond(request, json_pack("{s:o}","exam",state_json(&state)), now, out, error);
+    if (code == APP_OK) code = exam_respond(request, json_pack("{s:o}","exam",exam_state_json(&state)), now, out, error);
     exam_state_free(&state);
     return code;
 }

@@ -383,10 +383,28 @@ make -C server test-network
 python3 -B -m unittest discover -s server/sql -v
 ```
 
-Có 14 nhóm test cho validator, links chủ đề/cấp/dạng/media, quyền/phiên/role, thêm/sửa nguyên tử, tạo phiên bản khi nhóm đã được đề dùng, bảo toàn snapshot/kết quả, FK hoãn tại COMMIT, lỗi ghi/commit, DB bận, bản nháp/readiness, tương thích trường mở rộng V1, nhóm 501 câu và lỗi cấp phát. Test biên tìm kích thước lưu tối đa, đọc lại qua handler/codec với response đúng 1048576 byte và kiểm tra thêm một byte bị từ chối mà dữ liệu đã lưu giữ nguyên.
+Có 15 nhóm test cho validator, links chủ đề/cấp/dạng/media, quyền/phiên/role, thêm/sửa nguyên tử, tạo phiên bản khi nhóm đã được đề dùng, bảo toàn snapshot/kết quả, FK hoãn tại COMMIT, lỗi ghi/commit, DB bận, bản nháp/readiness, tương thích trường mở rộng V1, nhóm 501 câu, lỗi cấp phát và nhóm nháp lồng sâu. Test biên tìm kích thước lưu tối đa, đọc lại qua handler/codec với response đúng 1048576 byte và kiểm tra thêm một byte bị từ chối mà dữ liệu đã lưu giữ nguyên.
 
 Regression cấp phát quét các điểm malloc JSON của validator/service và ba calloc bitmap vị trí bằng fault injection chỉ trong executable test. Input hợp lệ khi hết bộ nhớ trả INTERNAL_ERROR với issues rỗng; dữ liệu sai vẫn trả INVALID_PAYLOAD. Test còn gây lỗi sau khi nhóm mới đã được tạo và nhóm cũ đã bị tắt để xác nhận rollback cả hai thay đổi, sau đó khôi phục allocator và ghi thành công. Jansson có nhánh báo lỗi syntax khi malloc lỗi nên parser document kiểm tra thêm ENOMEM; không sửa schema, socket, router hoặc phần Quân.
+
+Regression PR #25 kiểm tra nhóm nháp DB v6 có document lồng 129, 256 và 480 tầng paragraph: đọc qua bank_get_group, chuyển nguyên DTO đã đọc thành BankGroupInput, lưu và đọc lại để so sánh instructions, stimuli, prompt/target, option/media và đáp án. Validator ghi không còn trần 128 tầng riêng; giới hạn parse Jansson, CHECK JSON của SQLite và frame áp dụng như luồng dữ liệu hiện có. Kiểm tra target/liên kết vẫn hoạt động với node ở sâu.
 
 `bank_create_group`/`bank_update_group` trả BankWriteResult sau COMMIT; caller tải lại group_id thực tế để có ID câu mới. Repository `_tx` không quản lý transaction hoặc quyền; caller phải rollback nếu một bước ghi lỗi. Bản đã tham chiếu được sao thành nhóm mới và tắt nhóm cũ trong cùng transaction, không đổi đề/điểm cũ. Không tự retry khi mất response vì chưa có revision/idempotency key cho thao tác ghi.
 
 Lượt này chỉ triển khai validator/repository/service C và helper đo kích thước dùng lại serializer đọc. Hai handler ghi, đăng ký router và Main/Preload/UI thuộc tích hợp T09.2.7; bật/tắt riêng và upload thuộc T09.2.5/T09.2.6. Bàn giao chi tiết nằm trong [implementation-plan.md](implementation-plan.md#bàn-giao-t0924--thêmsửa-nhóm-phía-server).
+
+## 12. Đo tải TCP/TLS với 50 client (T16)
+
+Chạy trên Linux hoặc WSL từ thư mục gốc của repo.
+
+```bash
+make -C server test-tls-load
+```
+
+Công cụ khởi động server C trên `127.0.0.1`, xác minh chứng chỉ TLS cho `localhost` và dùng DB v6 tạm. Bước chuẩn bị tạo 50 tài khoản riêng qua REGISTER, nằm ngoài phần đo. Server, DB và chứng chỉ được dọn sau khi chạy.
+
+1. Mở 50 kết nối TCP/TLS cùng lúc, sau đó gửi HELLO trên cả 50 kết nối.
+2. Cho một client đăng nhập và đo 10 PING khi rảnh. Giữ client này để đo PING trong lúc 49 client còn lại gửi LOGIN cùng lúc.
+3. Sau khi đợt LOGIN kết thúc, mỗi client gửi thêm 5 PING trên kết nối của mình, tổng cộng 250 PING.
+
+Mỗi dòng báo số thành công, số lỗi và độ trễ p50, p95, lớn nhất tính theo mili giây. Độ trễ TCP/TLS gồm cả mở TCP lẫn bắt tay TLS. Độ trễ request tính từ lúc gửi đến khi nhận và kiểm tra response. P95 lấy theo thứ hạng gần nhất và chỉ tính mẫu thành công. Công cụ trả mã thoát khác 0 khi có lỗi và dùng timeout 20 giây cho mỗi thao tác socket. Dùng chênh lệch giữa hai dòng PING khi rảnh và trong đợt LOGIN để quan sát ảnh hưởng của đăng nhập lên vòng I/O. Số đo phụ thuộc máy chạy và được báo để so sánh, chưa đặt ngưỡng độ trễ cố định.

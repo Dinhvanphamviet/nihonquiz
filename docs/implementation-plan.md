@@ -468,7 +468,7 @@ Phạm vi là đọc danh mục và kho hợp lệ để cấu hình/chọn đ�
 **Bàn giao cho Việt:** toàn bộ API trong `questions.h`/`exam_plan.h`, gồm config/section, chọn/ghép/lưu snapshot và các hàm free. `practice_start` mở transaction rồi gọi các helper `_tx`; không gọi lại dịch vụ tự mở transaction. Hai API LIST_TOPICS/LIST_QUESTION_TYPES dành cho cấu hình thi/luyện tập vẫn thuộc nhóm 29 action gốc; không dùng chúng làm API quản trị.
 
 - [x] Bộ ghép chạy trực tiếp trong server C. Python là tài liệu tham chiếu thuật toán và dữ liệu test.
-- [ ] T12 gọi bộ ghép từ CREATE_ROOM để kiểm tra khả năng ghép. START_ROOM kiểm tra và ghép lại trong transaction vì kho có thể thay đổi giữa hai thao tác.
+- [x] T12 gọi bộ ghép từ CREATE_ROOM để kiểm tra khả năng ghép. START_ROOM kiểm tra và ghép lại trong transaction vì kho có thể thay đổi giữa hai thao tác.
 
 ### Bàn giao T09.1
 
@@ -606,9 +606,11 @@ Không dùng bank_group_payloads làm API đọc toàn bộ ngân hàng: view ch
 - `bank_service.c`: `bank_create_group`/`bank_update_group` xác minh lại phiên/role bằng `require_admin_tx` trong BEGIN IMMEDIATE. Kiểm tra tham chiếu và ghi cùng transaction. Nhóm chưa tham chiếu giữ group_id, thay con bằng ID DB cấp. Nhóm đã tham chiếu tạo aggregate mới rồi tắt nhóm cũ; không sửa stimuli/câu/options cũ, snapshot, answers/attempts hoặc kết quả.
 - Nhóm tắt có thể chưa đủ điều kiện kho (rỗng, chưa đủ options/slot/ngữ liệu), nhưng phải thỏa cấu trúc và CHECK/FK. Nhóm bật phải có dòng bank_ready_groups trước COMMIT; jlpt_options_valid=false vẫn được dùng cho custom. Không thêm trần số câu cố định; test có nhóm 501 câu.
 - Trước COMMIT, service tải lại đầy đủ nhóm và dùng serializer admin chung từ `bank_handler.c` để kiểm tra response BANK_GET_GROUP với request_id/server_time dài nhất. Hai helper nội bộ `bank_group_detail_json`/`bank_group_readback_fits` dùng chung ánh xạ, không thêm handler ghi. Không lưu nhóm rồi mới phát hiện không đọc lại được vì frame. COMMIT lỗi FK trả INVALID_PAYLOAD; lỗi DB khác giữ INTERNAL_ERROR/SERVER_BUSY. Mọi lỗi rollback cả bản mới và cờ bản cũ.
-- `bank_write_test.c` có 14 nhóm test trên schema/demo v6: CRUD, bản nháp/readiness/JLPT ba hoặc bốn lựa chọn theo catalog, nội dung/target/Unicode/extension V1, links media, ★, quyền/phiên/role, transaction lồng, tạo phiên bản cho đề chờ/đã đóng, rollback ghi/COMMIT/FK, DB bận, nhóm lớn, biên response đúng 1 MiB và lỗi cấp phát. ASan/UBSan chạy qua `make -C server sanitize-bank-write`; test mới được thêm vào test/sanitize chung.
+- `bank_write_test.c` có 15 nhóm test trên schema/demo v6: CRUD, bản nháp/readiness/JLPT ba hoặc bốn lựa chọn theo catalog, nội dung/target/Unicode/extension V1, links media, ★, quyền/phiên/role, transaction lồng, tạo phiên bản cho đề chờ/đã đóng, rollback ghi/COMMIT/FK, DB bận, nhóm lớn, biên response đúng 1 MiB, lỗi cấp phát và đọc/lưu nhóm nháp lồng sâu. ASan/UBSan chạy qua `make -C server sanitize-bank-write`; test mới được thêm vào test/sanitize chung.
 
 **Regression phân loại cấp phát:** input hợp lệ nhưng thiếu bộ nhớ phải trả INTERNAL_ERROR, không thêm issues dữ liệu. Builder JSON truyền riêng mã lỗi; parser document đối chiếu cả mã Jansson và ENOMEM từ allocator POSIX (Jansson có nhánh báo syntax khi malloc thất bại). Bitmap position trả AppErrorCode để phân biệt calloc lỗi với vị trí sai. Encoder dự trù đọc lại nhận DTO do server dựng nên lỗi INVALID_PAYLOAD nội bộ được đổi thành INTERNAL_ERROR. Chỉ chuyển khai báo validator payload T03 có sẵn sang protocol.h của Việt; không đổi xử lý request trên socket hoặc parser. Test quét lần lượt điểm cấp phát JSON của validator/service bằng allocator Jansson, mô phỏng ba bitmap qua linker wrap calloc chỉ trong test, xác nhận rollback nếu hết bộ nhớ sau khi đã tạo nhóm mới/tắt nhóm cũ và xác nhận thao tác thành công sau khi phục hồi allocator. Không thêm hook lỗi vào production.
+
+**Regression PR #25 — độ sâu document:** bỏ trần 128 tầng riêng trong bước thu ID/target của validator ghi. Document ở cả đọc và ghi đều qua Jansson với cùng tùy chọn JSON_REJECT_DUPLICATES; ghi tiếp tục chịu CHECK JSON của SQLite v6, kiểm tra nội dung/liên kết và frame 1 MiB. Không thêm giới hạn tầng thấp hơn trong bước duyệt node để từ chối dữ liệu v6 mà luồng đọc vẫn xử lý được. Test tạo nhóm nháp trực tiếp trên DB với instructions, stimuli, prompt có target và option có media ở 129/256/480 tầng paragraph; đọc bằng bank_get_group, dựng lại input từ DTO đã đọc, lưu nguyên nhóm và đọc lại để đối chiếu nội dung, target, đáp án, metadata media và group_id. Target sai vẫn bị từ chối. Không sửa parser chung, schema, bộ ghép hoặc nghiệp vụ phòng thi.
 
 **Tích hợp sau ở T09.2.7:** Việt viết `handle_bank_create_group` và `handle_bank_update_group`, chuyển wire DTO sang BankGroupInput (borrowed strings cần sống đến hết lời gọi), giải phóng JSON/buffer tạm, trả đúng BankWriteResult. Quân đăng ký hai route khi có handler thật. Hiện chưa có handler/route ghi, Main/Preload hoặc UI ghi; không gửi TCP hai action này để nghiệm thu T09.2.4. Không đánh dấu T09.2.5/T09.2.6/T09.2.7 xong theo phần ghi này. Cách chạy test tại [development.md](development.md#ghi-nhóm-ngân-hàng-admin-t0924).
 
@@ -764,7 +766,7 @@ Các dịch vụ đọc có thể hoàn tất bài quá hạn (`exam_get_answers
 
 **Handler:** `handle_create_room`, `handle_list_rooms`, `handle_join_room`, `handle_get_room`, `handle_list_room_members`, `handle_leave_room`, `handle_start_room`, `handle_close_room`, `handle_get_room_results`.
 
-**Xong khi:** ít nhất hai client dùng một phòng; chỉ owner start/close; client khác không xem/sửa bài; event chi tiết và danh sách đúng người nhận, đúng thứ tự.
+**Kiểm thử T12:** `make -C server test-network` chạy hai client qua TLS trên DB tạm. Bộ test đi qua tạo, liệt kê, vào/rời phòng, đọc thành viên, kiểm quyền chủ phòng, kiểm tra lại kho khi bắt đầu, nộp sớm, đóng phòng và phân trang kết quả. Các sự kiện chi tiết và danh sách được kiểm tra theo người nhận và thứ tự. Test thứ hai kiểm tra cấu hình `by_type` và mã phòng cũ `JP-102`.
 
 ## T13 — UI danh sách và phòng chờ
 
@@ -909,6 +911,7 @@ Toàn bộ API client/Preload ở cột cuối do **Việt** viết, kể cả k
 Các hàm test là tên ca đề xuất, chọn framework phù hợp từng phần. Không thay test TCP/TLS bằng test trực tiếp SQL rồi coi luồng mạng đã chạy.
 
 - [ ] Thực hiện đủ ca mục 12 protocol, gồm dữ liệu nhạy cảm không rò trong log/IPC/payload làm bài.
+- [x] Đo TCP/TLS, LOGIN và PING với 50 client cục bộ, gồm PING trong đợt LOGIN. Lệnh chạy ở [development.md](development.md#12-đo-tải-tcptls-với-50-client-t16).
 - [ ] Đo độ trễ khi nhiều client cùng bắt đầu/nộp, đặc biệt ghép đề và băm mật khẩu; xử lý công việc nặng để vòng I/O không bị chặn kéo dài.
 - [ ] Build server với cảnh báo compiler, chạy test bộ nhớ/tài nguyên phù hợp môi trường và kiểm tra đóng socket nhiều lần.
 - [ ] Client typecheck/build thành công; timer/listener/ObjectURL được cleanup.

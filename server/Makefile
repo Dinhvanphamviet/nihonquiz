@@ -24,11 +24,12 @@ SOURCES := src/main.c src/app.c src/config.c src/router.c \
            src/question_bank/bank_group_validation.c src/question_bank/bank_group_write.c \
            src/exam/exam_repository.c src/exam/exam_groups.c src/exam/exam_service.c \
            src/exam/exam_timer.c src/exam/exam_handler.c \
-           src/assets/asset_repository.c src/assets/asset_service.c src/assets/asset_handler.c
+           src/assets/asset_repository.c src/assets/asset_service.c src/assets/asset_handler.c \
+           src/rooms/room_repository.c src/rooms/room_service.c src/rooms/room_handler.c
 OBJECTS := $(patsubst src/%.c,$(BUILD_DIR)/%.o,$(SOURCES))
 DEPS := $(OBJECTS:.o=.d)
 
-.PHONY: all run clean check-deps test test-auth test-exam-plan test-bank-catalog test-bank-groups test-exam-runtime test-network sanitize
+.PHONY: all run clean check-deps test test-auth test-exam-plan test-bank-catalog test-bank-groups test-exam-runtime test-network test-tls-load sanitize
 
 all: check-deps $(TARGET)
 
@@ -75,6 +76,9 @@ test-exam-runtime:
 
 test-network: $(TARGET)
 	python3 -B tests/network_test.py --server $(TARGET)
+
+test-tls-load: $(TARGET)
+	python3 -B tests/tls_load_test.py --server $(TARGET)
 
 sanitize:
 	$(MAKE) -C tests sanitize

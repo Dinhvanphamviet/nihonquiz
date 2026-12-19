@@ -399,11 +399,76 @@ static void test_allocation_errors(void)
     OK(bank_group_validate_input(&input,&issues,NULL)); assert(!issues.count); create();
 }
 
+/** Tạo document hợp lệ lồng paragraph, không phụ thuộc đường ghi cần kiểm tra. */
+static char *nested_document(size_t depth, const char *leaf)
+{
+    json_t *node=json_loads(leaf,0,NULL); assert(node);
+    for(size_t i=0;i<depth;++i) { node=json_pack("{s:s,s:[o]}","type","paragraph","children",node); assert(node); }
+    json_t *document=json_pack("{s:[o]}","blocks",node); assert(document);
+    char *bytes=json_dumps(document,JSON_COMPACT); assert(bytes); json_decref(document); return bytes;
+}
+
+/** Bind document vào fixture v6 để regression không dùng validator ghi khi dựng dữ liệu. */
+static void seed_document(const char *query, int64_t id, const char *document)
+{
+    sqlite3_stmt *stmt=NULL; assert(sqlite3_prepare_v2(services.db,query,-1,&stmt,NULL)==SQLITE_OK);
+    assert(sqlite3_bind_int64(stmt,1,id)==SQLITE_OK);
+    assert(sqlite3_bind_text(stmt,2,document,-1,SQLITE_TRANSIENT)==SQLITE_OK);
+    assert(sqlite3_step(stmt)==SQLITE_DONE); sqlite3_finalize(stmt);
+}
+
+/** Đọc rồi lưu nguyên aggregate nháp: không thêm trần 128 khác với luồng đọc DB v6. */
+static void test_nested_draft_roundtrip(void)
+{
+    const size_t depths[]={129,256,480};
+    for(size_t index=0;index<sizeof depths/sizeof *depths;++index) {
+        input.is_active=false; BankWriteResult original=create();
+        char *text=nested_document(depths[index],"{\"type\":\"text\",\"text\":\"深い資料\"}");
+        char *prompt=nested_document(depths[index],"{\"type\":\"marked_text\",\"id\":\"deep-target\",\"text\":\"問題\",\"underline\":true}");
+        char *media=nested_document(depths[index],"{\"type\":\"image\",\"asset_version_id\":\"demo-library-v1\",\"alt\":\"図\"}");
+        OK(database_begin_immediate(services.db));
+        seed_document("UPDATE question_groups SET instructions_json=?2 WHERE id=?1",original.group_id,text);
+        seed_document("INSERT INTO stimuli(group_id,position,label,content_json) VALUES(?1,1,'deep',?2)",original.group_id,text);
+        seed_document("UPDATE questions SET prompt_json=?2,target_ref_id='deep-target' WHERE group_id=?1",original.group_id,prompt);
+        seed_document("UPDATE question_options SET content_json=?2 WHERE position=1 AND question_id IN "
+            "(SELECT id FROM questions WHERE group_id=?1)",original.group_id,media);
+        OK(database_commit(services.db));
+        BankGroupDetail group={0}; OK(bank_get_group(&services,&admin,original.group_id,now,&group,NULL));
+        assert(group.stimulus_count==1 && group.question_count==1 && group.asset_count==1);
+        BankQuestion *q=&group.questions[0]; assert(q->option_count==2);
+        BankOptionInput option_inputs[2];
+        for(size_t i=0;i<2;++i) option_inputs[i]=(BankOptionInput){q->options[i].position,q->options[i].presentation,
+            {q->options[i].content.json.data,q->options[i].content.json.length}};
+        BankQuestionInput question_input={.position=q->position,.topic_id=q->topic_id,.jlpt_level=q->jlpt_level,
+            .question_type=q->question_type,.difficulty=q->difficulty,.prompt_json={q->prompt.json.data,q->prompt.json.length},
+            .target_ref_id={q->target_ref_id.data,q->target_ref_id.length},.correct_option_position=q->correct_option_position,
+            .is_active=q->is_active,.options=option_inputs,.option_count=2};
+        BankStimulusInput stimulus_input={group.stimuli[0].position,{group.stimuli[0].label.data,group.stimuli[0].label.length},
+            {group.stimuli[0].content.json.data,group.stimuli[0].content.json.length}};
+        BankGroupInput same={.instructions_json={group.instructions.json.data,group.instructions.json.length},
+            .transcript={group.transcript.data,group.transcript.length},.difficulty=group.difficulty,.is_active=group.is_active,
+            .stimuli=&stimulus_input,.stimulus_count=1,.questions=&question_input,.question_count=1};
+        BankWriteResult updated={0}; OK(bank_update_group(&services,&admin,original.group_id,&same,now,&updated,NULL));
+        assert(updated.group_id==original.group_id && !updated.created_version && !updated.previous_group_id.has_value);
+        BankGroupDetail reread={0}; OK(bank_get_group(&services,&admin,updated.group_id,now,&reread,NULL));
+        assert(!reread.is_active && reread.asset_count==1 && reread.question_count==1 && reread.stimulus_count==1);
+        assert(!strcmp(reread.instructions.json.data,text) && !strcmp(reread.stimuli[0].content.json.data,text));
+        assert(!strcmp(reread.questions[0].prompt.json.data,prompt));
+        assert(!strcmp(reread.questions[0].options[0].content.json.data,media));
+        assert(!strcmp(reread.questions[0].target_ref_id.data,"deep-target") && reread.questions[0].correct_option_position==2);
+        /* Không bỏ kiểm tra target chỉ để chấp nhận document lồng sâu. */
+        question_input.target_ref_id=VIEW("missing-target"); BankWriteResult rejected={0};
+        EXPECT(bank_update_group(&services,&admin,original.group_id,&same,now,&rejected,NULL),APP_INVALID_PAYLOAD);
+        assert(!rejected.group_id && sqlite3_get_autocommit(services.db));
+        bank_group_detail_free(&reread); bank_group_detail_free(&group); free(media); free(prompt); free(text);
+    }
+}
+
 int main(void)
 {
     void (*const tests[])(void)={test_create_replace,test_drafts_and_readiness,test_validation,test_v1_extensions,test_links,test_star,
-        test_permissions,test_expiry_and_nested,test_referenced_versions,test_commit_and_write_rollback,test_frame_limit,test_large_group,test_busy,test_allocation_errors};
+        test_permissions,test_expiry_and_nested,test_referenced_versions,test_commit_and_write_rollback,test_frame_limit,test_large_group,test_busy,test_allocation_errors,test_nested_draft_roundtrip};
     for(size_t i=0;i<sizeof tests/sizeof *tests;++i) { setup(); tests[i](); teardown(); }
-    puts("T09.2.4: 14 groups, validation, V1 extensions, DB links, admin sessions, atomic writes, versions, snapshots, frame limits, allocation failures and rollback OK");
+    puts("T09.2.4: 15 groups, validation, V1 extensions, DB links, admin sessions, atomic writes, versions, snapshots, nested draft roundtrip, frame limits, allocation failures and rollback OK");
     return 0;
 }

@@ -118,10 +118,9 @@ static AppErrorCode positions(const json_t *items)
     free(seen); return code;
 }
 
-/** Thu ID target theo nguồn tài liệu; không duyệt trường mở rộng chưa biết của V1. */
-static AppErrorCode collect_refs(const json_t *nodes, json_t *refs, int64_t source, unsigned depth)
+/** Thu ID target từ cây đã qua parser dùng chung với luồng đọc, không áp trần lồng riêng. */
+static AppErrorCode collect_refs(const json_t *nodes, json_t *refs, int64_t source)
 {
-    if (depth > 128) return APP_INVALID_PAYLOAD;
     size_t i; json_t *node;
     json_array_foreach(nodes, i, node) {
         const char *type = json_string_value(json_object_get(node, "type"));
@@ -135,7 +134,7 @@ static AppErrorCode collect_refs(const json_t *nodes, json_t *refs, int64_t sour
         }
         const json_t *children = json_object_get(node, "children");
         if (!strcmp(type, "paragraph") || !strcmp(type, "table") || !strcmp(type, "table_row") || !strcmp(type, "table_cell")) {
-            AppErrorCode code = collect_refs(children, refs, source, depth + 1);
+            AppErrorCode code = collect_refs(children, refs, source);
             if (code != APP_OK) return code;
         }
     }
@@ -152,12 +151,12 @@ static AppErrorCode structure(const json_t *group)
     json_t *refs = json_object();
     if (!refs) return APP_INTERNAL_ERROR;
     /* Bước 1: thu ID trên mọi document, phát hiện trùng cả giữa các câu/lựa chọn. */
-    code = collect_refs(json_object_get(json_object_get(group, "instructions"), "blocks"), refs, -2, 0);
+    code = collect_refs(json_object_get(json_object_get(group, "instructions"), "blocks"), refs, -2);
     size_t i; json_t *item;
     json_array_foreach(stimuli, i, item) {
         if (code != APP_OK) break;
         if (!json_array_size(json_object_get(json_object_get(item, "content"), "blocks"))) { code = APP_INVALID_PAYLOAD; break; }
-        code = collect_refs(json_object_get(json_object_get(item, "content"), "blocks"), refs, -1, 0);
+        code = collect_refs(json_object_get(json_object_get(item, "content"), "blocks"), refs, -1);
     }
     /* Bước 2: xác minh options và lưu nguồn prompt theo chỉ số câu của input. */
     json_array_foreach(questions, i, item) {
@@ -167,7 +166,7 @@ static AppErrorCode structure(const json_t *group)
         code = positions(options);
         if (code != APP_OK) break;
         if (correct < 1 || (uint64_t)correct > json_array_size(options)) { code = APP_INVALID_PAYLOAD; break; }
-        code = collect_refs(json_object_get(json_object_get(item, "prompt"), "blocks"), refs, (int64_t)i, 0);
+        code = collect_refs(json_object_get(json_object_get(item, "prompt"), "blocks"), refs, (int64_t)i);
         size_t j; json_t *option;
         json_array_foreach(options, j, option) {
             if (code != APP_OK) break;
@@ -175,7 +174,7 @@ static AppErrorCode structure(const json_t *group)
             if (!json_is_null(content)) {
                 const json_t *blocks = json_object_get(content, "blocks");
                 if (!json_array_size(blocks)) { code = APP_INVALID_PAYLOAD; break; }
-                code = collect_refs(blocks, refs, -2, 0);
+                code = collect_refs(blocks, refs, -2);
             }
         }
     }
