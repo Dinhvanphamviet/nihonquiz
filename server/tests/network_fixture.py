@@ -1,9 +1,10 @@
 """Local TLS server fixture and framing shared by the network checks."""
 
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 import json
 from pathlib import Path
 import socket
+import sqlite3
 import ssl
 import struct
 import subprocess
@@ -41,6 +42,20 @@ def receive_frame(peer):
     assert 0 < size <= 1048576, size
     return json.loads(receive_exact(peer, size))
 
+
+def seed_room_stock(database, topic_name="Chủ đề T12 TLS"):
+    with closing(sqlite3.connect(database)) as db, db:
+        db.execute("PRAGMA foreign_keys=ON")
+        topic = db.execute("INSERT INTO topics(name) VALUES(?)", (topic_name,)).lastrowid
+        group = db.execute("INSERT INTO question_groups DEFAULT VALUES").lastrowid
+        document = '{"blocks":[{"type":"text","text":"T12 TLS"}]}'
+        question = db.execute(
+            "INSERT INTO questions(group_id,position,topic_id,difficulty,prompt_json,correct_option_position) "
+            "VALUES(?,1,?,1,?,1)", (group, topic, document),
+        ).lastrowid
+        db.executemany("INSERT INTO question_options(question_id,position,content_json) VALUES(?,?,?)",
+                       [(question, position, document) for position in (1, 2)])
+    return topic, group
 
 class LocalTlsServer:
     def __init__(self, binary, directory, max_clients):

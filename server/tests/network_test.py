@@ -14,7 +14,7 @@ import time
 import unittest
 
 
-from network_fixture import BINARY, HELLO, PASSWORD, local_tls_server, make_frame, receive_frame
+from network_fixture import BINARY, HELLO, PASSWORD, local_tls_server, make_frame, receive_frame, seed_room_stock
 
 
 class NetworkTests(unittest.TestCase):
@@ -399,22 +399,8 @@ class NetworkTests(unittest.TestCase):
             self.assertEqual(message["payload"]["exam_id"], exam_id)
         return message["payload"]
 
-    def seed_room_stock(self, topic_name="Chủ đề T12 TLS"):
-        with closing(sqlite3.connect(self.database)) as db, db:
-            db.execute("PRAGMA foreign_keys=ON")
-            topic = db.execute("INSERT INTO topics(name) VALUES(?)", (topic_name,)).lastrowid
-            group = db.execute("INSERT INTO question_groups DEFAULT VALUES").lastrowid
-            document = '{"blocks":[{"type":"text","text":"T12 TLS"}]}'
-            question = db.execute(
-                "INSERT INTO questions(group_id,position,topic_id,difficulty,prompt_json,correct_option_position) "
-                "VALUES(?,1,?,1,?,1)", (group, topic, document),
-            ).lastrowid
-            db.executemany("INSERT INTO question_options(question_id,position,content_json) VALUES(?,?,?)",
-                           [(question, position, document) for position in (1, 2)])
-        return topic, group
-
     def test_room_lifecycle_over_tls(self):
-        topic, group = self.seed_room_stock()
+        topic, group = seed_room_stock(self.database)
         config = {"exam_format": "custom", "selection_mode": "total", "topic_id": topic,
                   "jlpt_level": None, "duration_seconds": 180,
                   "difficulty_quotas": {"1": 1, "2": 0, "3": 0, "4": 0, "5": 0}}
@@ -514,7 +500,7 @@ class NetworkTests(unittest.TestCase):
             self.assertEqual(self.request(guest, "closed-details", "GET_ROOM", exam)["room"]["status"], "finished")
 
     def test_room_by_type_and_legacy_code_over_tls(self):
-        topic, group = self.seed_room_stock("Chủ đề T12 theo dạng")
+        topic, group = seed_room_stock(self.database, "Chủ đề T12 theo dạng")
         self.update_db("UPDATE questions SET jlpt_level='N5',question_type='kanji_reading' WHERE group_id=?", (group,))
         with self.ready_client() as owner:
             user = self.register(owner, "tls_room_typed")
