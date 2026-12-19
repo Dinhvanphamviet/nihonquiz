@@ -80,6 +80,14 @@ typedef struct {
     BankQuestion *questions; size_t question_count;
     AssetMetadata *assets; size_t asset_count;
 } BankGroupDetail;
+
+/* Sở hữu các mảng input; chuỗi/document mượn BankGroupDetail nguồn đến khi lưu xong. */
+typedef struct {
+    BankGroupInput input;
+    BankStimulusInput *stimuli;
+    BankQuestionInput *questions;
+    BankOptionInput *options;
+} BankGroupEdit;
 typedef struct { int64_t group_id; NullableInt previous_group_id; bool created_version; } BankWriteResult;
 typedef struct { OwnedString field, message; } BankIssue;
 typedef struct { BankIssue *items; size_t count; } BankValidation;
@@ -107,6 +115,18 @@ void bank_type_catalog_free(BankTypeCatalog *value);
 void bank_asset_page_free(BankAssetPage *value);
 void bank_asset_chunk_free(BankAssetChunk *value);
 void bank_upload_state_free(BankUploadState *value);
+
+/**
+ * Chuyển DTO đã đọc sang input biên tập, chuẩn hóa riêng vị trí ngữ liệu theo thứ tự cũ.
+ * @param group Nhóm nguồn giữ nguyên; phải còn sống đến khi dùng xong input biên tập.
+ * @param out Ban đầu rỗng; sở hữu các mảng stimuli/questions/options, dùng bank_group_edit_free.
+ * Chuỗi/document chỉ mượn nguồn. Giữ nguyên position câu/options và mọi ID node/target.
+ * @param error Lỗi tĩnh, có thể NULL.
+ * @return APP_OK, INVALID_PAYLOAD khi DTO sai hoặc INTERNAL_ERROR khi cấp phát lỗi.
+ */
+AppErrorCode bank_group_prepare_edit(const BankGroupDetail *group, BankGroupEdit *out, AppError *error);
+/** Giải phóng mảng input biên tập, không giải phóng chuỗi/document nguồn. @param edit Có thể NULL/rỗng. */
+void bank_group_edit_free(BankGroupEdit *edit);
 
 /**
  * Đọc trang chủ đề admin theo id giảm dần, lấy thêm một dòng để xác định has_more.

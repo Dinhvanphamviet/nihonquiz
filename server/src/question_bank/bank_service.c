@@ -1,5 +1,83 @@
 /* T09.2.2–T09.2.4 - Đinh Văn Phạm Việt: quyền admin và transaction danh mục/đọc/ghi ngân hàng. */
 #include "bank_internal.h"
+#include <stdlib.h>
+
+/** Mượn chuỗi đã được DTO đọc sở hữu, không sao chép hoặc thay nội dung. */
+static StringView borrowed(const OwnedString *text)
+{ return (StringView){text->data,text->length}; }
+
+/** So sánh vị trí không dùng phép trừ để tránh tràn số. */
+static int stimulus_order(const void *first, const void *second)
+{
+    int64_t a = ((const BankStimulusInput *)first)->position, b = ((const BankStimulusInput *)second)->position;
+    return (a > b) - (a < b);
+}
+
+/** Chỉ dọn mảng đã cấp; chuỗi và document vẫn thuộc DTO nguồn. */
+void bank_group_edit_free(BankGroupEdit *edit)
+{
+    if (!edit) return;
+    free(edit->stimuli); free(edit->questions); free(edit->options);
+    *edit = (BankGroupEdit){0};
+}
+
+/** Chuẩn bị input biên tập từ DTO đọc, xem ownership đầy đủ tại question_bank.h. */
+AppErrorCode bank_group_prepare_edit(const BankGroupDetail *group, BankGroupEdit *out, AppError *error)
+{
+    if (!group || !out || out->stimuli || out->questions || out->options || out->input.stimuli || out->input.questions
+        || (group->stimulus_count && !group->stimuli) || (group->question_count && !group->questions)
+        || group->stimulus_count > NQ_MAX_SAFE_INTEGER || group->stimulus_count > SIZE_MAX / sizeof(BankStimulusInput)
+        || group->question_count > SIZE_MAX / sizeof(BankQuestionInput)) return bank_error(error, APP_INVALID_PAYLOAD);
+    /* Bước 1: đếm options trước khi cấp phát; không sửa DTO nguồn hoặc DB. */
+    size_t option_count = 0;
+    for (size_t i = 0; i < group->question_count; ++i) {
+        const BankQuestion *question = &group->questions[i];
+        if ((question->option_count && !question->options)
+            || question->option_count > SIZE_MAX / sizeof(BankOptionInput) - option_count)
+            return bank_error(error, APP_INVALID_PAYLOAD);
+        option_count += question->option_count;
+    }
+    BankGroupEdit edit = {0};
+    if (group->stimulus_count) edit.stimuli = calloc(group->stimulus_count, sizeof *edit.stimuli);
+    if (group->question_count) edit.questions = calloc(group->question_count, sizeof *edit.questions);
+    if (option_count) edit.options = calloc(option_count, sizeof *edit.options);
+    AppErrorCode code = (group->stimulus_count && !edit.stimuli) || (group->question_count && !edit.questions)
+        || (option_count && !edit.options) ? APP_INTERNAL_ERROR : APP_OK;
+    /* Bước 2: chỉ chuẩn hóa stimuli.position, sau khi đã xác minh vị trí nguồn dương/duy nhất. */
+    for (size_t i = 0; code == APP_OK && i < group->stimulus_count; ++i) {
+        const Stimulus *stimulus = &group->stimuli[i];
+        if (!bank_id(stimulus->position)) { code = APP_INVALID_PAYLOAD; break; }
+        edit.stimuli[i] = (BankStimulusInput){stimulus->position,borrowed(&stimulus->label),borrowed(&stimulus->content.json)};
+    }
+    if (code == APP_OK && group->stimulus_count) {
+        qsort(edit.stimuli, group->stimulus_count, sizeof *edit.stimuli, stimulus_order);
+        for (size_t i = 1; i < group->stimulus_count; ++i)
+            if (edit.stimuli[i-1].position == edit.stimuli[i].position) { code = APP_INVALID_PAYLOAD; break; }
+        if (code == APP_OK)
+            for (size_t i = 0; i < group->stimulus_count; ++i) edit.stimuli[i].position = (int64_t)i + 1;
+    }
+    /* Bước 3: giữ nguyên thứ tự câu/options, thuộc tính và ID node/target trong các view mượn. */
+    size_t offset = 0;
+    for (size_t i = 0; code == APP_OK && i < group->question_count; ++i) {
+        const BankQuestion *question = &group->questions[i];
+        edit.questions[i] = (BankQuestionInput){.position=question->position,.topic_id=question->topic_id,
+            .jlpt_level=question->jlpt_level,.question_type=question->question_type,.difficulty=question->difficulty,
+            .prompt_json=borrowed(&question->prompt.json),.target_ref_id=borrowed(&question->target_ref_id),
+            .correct_option_position=question->correct_option_position,.is_active=question->is_active,
+            .options=question->option_count ? edit.options + offset : NULL,.option_count=question->option_count};
+        for (size_t j = 0; j < question->option_count; ++j) {
+            const QuestionOption *option = &question->options[j];
+            edit.options[offset++] = (BankOptionInput){option->position,option->presentation,borrowed(&option->content.json)};
+        }
+    }
+    edit.input = (BankGroupInput){.instructions_json=borrowed(&group->instructions.json),.transcript=borrowed(&group->transcript),
+        .difficulty=group->difficulty,.is_active=group->is_active,.stimuli=edit.stimuli,.stimulus_count=group->stimulus_count,
+        .questions=edit.questions,.question_count=group->question_count};
+    /* Bước 4: chỉ bàn giao mảng hoàn chỉnh; mọi nhánh lỗi giữ output rỗng và không động vào nguồn. */
+    if (code == APP_OK) *out = edit;
+    else bank_group_edit_free(&edit);
+    return bank_error(error, code);
+}
 
 /** Chỉ rollback transaction do dịch vụ này đã mở; không phá transaction caller. */
 static AppErrorCode begin(ServiceContext *services, const RequestContext *context, int64_t now, bool write, AppError *error)

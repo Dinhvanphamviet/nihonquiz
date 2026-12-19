@@ -435,20 +435,8 @@ static void test_nested_draft_roundtrip(void)
         OK(database_commit(services.db));
         BankGroupDetail group={0}; OK(bank_get_group(&services,&admin,original.group_id,now,&group,NULL));
         assert(group.stimulus_count==1 && group.question_count==1 && group.asset_count==1);
-        BankQuestion *q=&group.questions[0]; assert(q->option_count==2);
-        BankOptionInput option_inputs[2];
-        for(size_t i=0;i<2;++i) option_inputs[i]=(BankOptionInput){q->options[i].position,q->options[i].presentation,
-            {q->options[i].content.json.data,q->options[i].content.json.length}};
-        BankQuestionInput question_input={.position=q->position,.topic_id=q->topic_id,.jlpt_level=q->jlpt_level,
-            .question_type=q->question_type,.difficulty=q->difficulty,.prompt_json={q->prompt.json.data,q->prompt.json.length},
-            .target_ref_id={q->target_ref_id.data,q->target_ref_id.length},.correct_option_position=q->correct_option_position,
-            .is_active=q->is_active,.options=option_inputs,.option_count=2};
-        BankStimulusInput stimulus_input={group.stimuli[0].position,{group.stimuli[0].label.data,group.stimuli[0].label.length},
-            {group.stimuli[0].content.json.data,group.stimuli[0].content.json.length}};
-        BankGroupInput same={.instructions_json={group.instructions.json.data,group.instructions.json.length},
-            .transcript={group.transcript.data,group.transcript.length},.difficulty=group.difficulty,.is_active=group.is_active,
-            .stimuli=&stimulus_input,.stimulus_count=1,.questions=&question_input,.question_count=1};
-        BankWriteResult updated={0}; OK(bank_update_group(&services,&admin,original.group_id,&same,now,&updated,NULL));
+        BankGroupEdit edit={0}; OK(bank_group_prepare_edit(&group,&edit,NULL));
+        BankWriteResult updated={0}; OK(bank_update_group(&services,&admin,original.group_id,&edit.input,now,&updated,NULL));
         assert(updated.group_id==original.group_id && !updated.created_version && !updated.previous_group_id.has_value);
         BankGroupDetail reread={0}; OK(bank_get_group(&services,&admin,updated.group_id,now,&reread,NULL));
         assert(!reread.is_active && reread.asset_count==1 && reread.question_count==1 && reread.stimulus_count==1);
@@ -457,18 +445,116 @@ static void test_nested_draft_roundtrip(void)
         assert(!strcmp(reread.questions[0].options[0].content.json.data,media));
         assert(!strcmp(reread.questions[0].target_ref_id.data,"deep-target") && reread.questions[0].correct_option_position==2);
         /* Không bỏ kiểm tra target chỉ để chấp nhận document lồng sâu. */
-        question_input.target_ref_id=VIEW("missing-target"); BankWriteResult rejected={0};
-        EXPECT(bank_update_group(&services,&admin,original.group_id,&same,now,&rejected,NULL),APP_INVALID_PAYLOAD);
+        edit.questions[0].target_ref_id=VIEW("missing-target"); BankWriteResult rejected={0};
+        EXPECT(bank_update_group(&services,&admin,original.group_id,&edit.input,now,&rejected,NULL),APP_INVALID_PAYLOAD);
         assert(!rejected.group_id && sqlite3_get_autocommit(services.db));
-        bank_group_detail_free(&reread); bank_group_detail_free(&group); free(media); free(prompt); free(text);
+        bank_group_edit_free(&edit); bank_group_detail_free(&reread); bank_group_detail_free(&group); free(media); free(prompt); free(text);
     }
+}
+
+/** Đối chiếu nội dung/target/đáp án khi ID câu đổi sau thao tác lưu aggregate. */
+static void assert_document_unchanged(const ContentDocument *before,const ContentDocument *after)
+{
+    json_t *a=json_loadb(before->json.data,before->json.length,JSON_REJECT_DUPLICATES,NULL);
+    json_t *b=json_loadb(after->json.data,after->json.length,JSON_REJECT_DUPLICATES,NULL);
+    assert(a && b && json_equal(a,b)); json_decref(a); json_decref(b);
+}
+
+/** So sánh field và document về nội dung, không phụ thuộc thứ tự key sau chuẩn hóa JSON. */
+static void assert_question_unchanged(const BankQuestion *before,const BankQuestion *after)
+{
+    assert(before->position==after->position && before->topic_id==after->topic_id && before->jlpt_level==after->jlpt_level);
+    assert(before->question_type==after->question_type && before->difficulty==after->difficulty && before->is_active==after->is_active);
+    assert(before->correct_option_position==after->correct_option_position && before->option_count==after->option_count);
+    assert_document_unchanged(&before->prompt,&after->prompt);
+    assert((before->target_ref_id.data==NULL)==(after->target_ref_id.data==NULL));
+    if(before->target_ref_id.data) assert(!strcmp(before->target_ref_id.data,after->target_ref_id.data));
+    for(size_t i=0;i<before->option_count;++i) {
+        assert(before->options[i].position==after->options[i].position && before->options[i].presentation==after->options[i].presentation);
+        assert((before->options[i].content.json.data==NULL)==(after->options[i].content.json.data==NULL));
+        if(before->options[i].content.json.data) assert_document_unchanged(&before->options[i].content,&after->options[i].content);
+    }
+}
+
+/** Ngữ liệu v6 có position=2 vẫn ready: chuẩn hóa input biên tập, không sửa DTO đọc/snapshot cũ. */
+static void test_gapped_stimuli_roundtrip(void)
+{
+    sql("UPDATE stimuli SET position=2 WHERE group_id=30 AND position=1;"
+        "CREATE TEMP TABLE gap_snapshots AS SELECT * FROM exam_groups;"
+        "CREATE TEMP TABLE gap_history AS SELECT * FROM attempt_history;");
+    BankGroupDetail group={0}; OK(bank_get_group(&services,&admin,30,now,&group,NULL));
+    assert(group.readiness.eligible_now && group.is_referenced && group.stimulus_count==1 && group.stimuli[0].position==2);
+    BankGroupEdit edit={0}; OK(bank_group_prepare_edit(&group,&edit,NULL));
+    assert(group.stimuli[0].position==2 && edit.input.stimuli[0].position==1);
+    assert(edit.input.stimuli[0].content_json.data==group.stimuli[0].content.json.data);
+    BankValidation issues={0};
+    edit.stimuli[0].position=2; EXPECT(bank_group_validate_input(&edit.input,&issues,NULL),APP_INVALID_PAYLOAD);
+    bank_validation_free(&issues); edit.stimuli[0].position=1;
+    edit.input.transcript=VIEW("Only edit transcript");
+    BankWriteResult updated={0}; OK(bank_update_group(&services,&admin,30,&edit.input,now,&updated,NULL));
+    assert(updated.created_version && updated.previous_group_id.value==30 && updated.group_id!=30);
+    BankGroupDetail reread={0}; OK(bank_get_group(&services,&admin,updated.group_id,now,&reread,NULL));
+    assert(reread.readiness.eligible_now && reread.stimulus_count==1 && reread.stimuli[0].position==1);
+    assert(!strcmp(reread.transcript.data,"Only edit transcript"));
+    assert_document_unchanged(&reread.instructions,&group.instructions);
+    assert_document_unchanged(&reread.stimuli[0].content,&group.stimuli[0].content);
+    assert(reread.question_count==group.question_count && reread.asset_count==group.asset_count);
+    for(size_t i=0;i<group.question_count;++i) assert_question_unchanged(&group.questions[i],&reread.questions[i]);
+    assert(scalar("SELECT position FROM stimuli WHERE group_id=30")==2 && !scalar("SELECT is_active FROM question_groups WHERE id=30"));
+    assert(!scalar("SELECT count(*) FROM (SELECT * FROM exam_groups EXCEPT SELECT * FROM gap_snapshots)"));
+    assert(!scalar("SELECT count(*) FROM (SELECT * FROM gap_snapshots EXCEPT SELECT * FROM exam_groups)"));
+    assert(!scalar("SELECT count(*) FROM (SELECT * FROM attempt_history EXCEPT SELECT * FROM gap_history)"));
+    assert(!scalar("SELECT count(*) FROM (SELECT * FROM gap_history EXCEPT SELECT * FROM attempt_history)"));
+    bank_group_edit_free(&edit); bank_group_detail_free(&reread); bank_group_detail_free(&group);
+
+    /* Nhiều ngữ liệu hổng trên nhóm chưa tham chiếu: giữ thứ tự nội dung và ID nhóm. */
+    BankStimulusInput stimuli[]={{1,VIEW("first"),VIEW(doc)},{2,VIEW("second"),VIEW("{\"blocks\":[{\"type\":\"blank\",\"id\":\"gap-target\"}]}")}};
+    input.stimuli=stimuli; input.stimulus_count=2; question.target_ref_id=VIEW("gap-target"); BankWriteResult original=create();
+    char query[256]; snprintf(query,sizeof query,"UPDATE stimuli SET position=7 WHERE group_id=%lld AND position=2; "
+        "UPDATE stimuli SET position=2 WHERE group_id=%lld AND position=1;",(long long)original.group_id,(long long)original.group_id); sql(query);
+    OK(bank_get_group(&services,&admin,original.group_id,now,&group,NULL));
+    assert(group.readiness.eligible_now && !group.is_referenced && group.stimuli[0].position==2 && group.stimuli[1].position==7);
+    OK(bank_group_prepare_edit(&group,&edit,NULL));
+    assert(edit.stimuli[0].position==1 && edit.stimuli[1].position==2);
+    assert(!strcmp(edit.stimuli[0].label.data,"first") && !strcmp(edit.stimuli[1].label.data,"second"));
+    updated=(BankWriteResult){0}; OK(bank_update_group(&services,&admin,original.group_id,&edit.input,now,&updated,NULL));
+    assert(updated.group_id==original.group_id && !updated.created_version);
+    OK(bank_get_group(&services,&admin,updated.group_id,now,&reread,NULL));
+    assert(reread.stimuli[0].position==1 && reread.stimuli[1].position==2 && reread.readiness.eligible_now);
+    assert(!strcmp(reread.stimuli[1].content.json.data,group.stimuli[1].content.json.data));
+    assert_question_unchanged(&group.questions[0],&reread.questions[0]);
+    bank_group_edit_free(&edit); bank_group_detail_free(&reread); bank_group_detail_free(&group);
+}
+
+/** Helper chuyển DTO sở hữu mảng riêng; kiểm tra thứ tự nguồn, input sai, OOM và free lặp. */
+static void test_prepare_edit_lifecycle(void)
+{
+    sql("INSERT INTO stimuli(group_id,position,label,content_json) "
+        "SELECT group_id,9,'last',content_json FROM stimuli WHERE group_id=30;");
+    BankGroupDetail group={0}; OK(bank_get_group(&services,&admin,30,now,&group,NULL));
+    Stimulus swap=group.stimuli[0]; group.stimuli[0]=group.stimuli[1]; group.stimuli[1]=swap;
+    BankGroupEdit edit={0}; OK(bank_group_prepare_edit(&group,&edit,NULL));
+    assert(edit.stimuli[0].content_json.data==group.stimuli[1].content.json.data && edit.stimuli[1].content_json.data==group.stimuli[0].content.json.data);
+    assert(group.stimuli[0].position==9 && edit.stimuli[0].position==1 && edit.stimuli[1].position==2);
+    bank_group_edit_free(&edit); bank_group_edit_free(&edit); bank_group_edit_free(NULL);
+    for(size_t fail_at=1;fail_at<=3;++fail_at) {
+        calloc_until_failure=fail_at; AppErrorCode code=bank_group_prepare_edit(&group,&edit,NULL);
+        calloc_until_failure=0; EXPECT(code,APP_INTERNAL_ERROR);
+        assert(!edit.stimuli && !edit.questions && !edit.options && !edit.input.stimuli && !edit.input.questions);
+        assert(group.stimuli[0].position==9 && group.stimuli[1].position==1);
+    }
+    group.stimuli[0].position=1; EXPECT(bank_group_prepare_edit(&group,&edit,NULL),APP_INVALID_PAYLOAD);
+    group.stimuli[0].position=0; EXPECT(bank_group_prepare_edit(&group,&edit,NULL),APP_INVALID_PAYLOAD);
+    group.stimuli[0].position=9; bank_group_detail_free(&group);
+    BankGroupDetail empty={0}; OK(bank_group_prepare_edit(&empty,&edit,NULL));
+    assert(!edit.input.stimulus_count && !edit.input.question_count); bank_group_edit_free(&edit);
 }
 
 int main(void)
 {
     void (*const tests[])(void)={test_create_replace,test_drafts_and_readiness,test_validation,test_v1_extensions,test_links,test_star,
-        test_permissions,test_expiry_and_nested,test_referenced_versions,test_commit_and_write_rollback,test_frame_limit,test_large_group,test_busy,test_allocation_errors,test_nested_draft_roundtrip};
+        test_permissions,test_expiry_and_nested,test_referenced_versions,test_commit_and_write_rollback,test_frame_limit,test_large_group,test_busy,test_allocation_errors,test_nested_draft_roundtrip,test_gapped_stimuli_roundtrip,test_prepare_edit_lifecycle};
     for(size_t i=0;i<sizeof tests/sizeof *tests;++i) { setup(); tests[i](); teardown(); }
-    puts("T09.2.4: 15 groups, validation, V1 extensions, DB links, admin sessions, atomic writes, versions, snapshots, nested draft roundtrip, frame limits, allocation failures and rollback OK");
+    puts("T09.2.4: 17 groups, validation, V1 extensions, DB links, admin sessions, atomic writes, versions, snapshots, nested/gapped roundtrip, edit ownership, frame limits, allocation failures and rollback OK");
     return 0;
 }
