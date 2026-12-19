@@ -64,6 +64,13 @@ test-bank-catalog:
 test-bank-groups:
 	$(MAKE) -C tests test-bank-groups
 
+.PHONY: test-bank-status sanitize-bank-status
+test-bank-status:
+	$(MAKE) -C tests test-bank-status
+
+sanitize-bank-status:
+	$(MAKE) -C tests sanitize-bank-status
+
 .PHONY: test-bank-write sanitize-bank-write
 test-bank-write:
 	$(MAKE) -C tests test-bank-write

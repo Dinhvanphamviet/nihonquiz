@@ -1,4 +1,4 @@
-/* T09.2.2–T09.2.4 - Đinh Văn Phạm Việt: quyền admin và transaction danh mục/đọc/ghi ngân hàng. */
+/* T09.2.2–T09.2.5 - Đinh Văn Phạm Việt: quyền admin và transaction danh mục/đọc/ghi/trạng thái ngân hàng. */
 #include "bank_internal.h"
 #include <stdlib.h>
 
@@ -253,3 +253,24 @@ AppErrorCode bank_create_group(ServiceContext *services, const RequestContext *c
 AppErrorCode bank_update_group(ServiceContext *services, const RequestContext *context, int64_t id,
     const BankGroupInput *input, int64_t now, BankWriteResult *out, AppError *error)
 { return write_group(services, context, true, id, input, now, out, error); }
+
+/** Bật/tắt nhóm nguyên tử và trả summary sau COMMIT; contract đầy đủ tại question_bank.h. */
+AppErrorCode bank_set_group_active(ServiceContext *services, const RequestContext *context, int64_t id,
+    bool active, int64_t now, BankGroupSummary *out, AppError *error)
+{
+    if (!out) return bank_error(error, APP_INVALID_PAYLOAD);
+    /* Bước 1: khóa ghi và xác minh lại phiên/role admin trong transaction này. */
+    AppErrorCode code = begin(services, context, now, true, error);
+    if (code != APP_OK) return code;
+    BankGroupSummary result = {0};
+    code = bank_group_set_active_tx(services->db, id, active, error);
+    /* Bước 2: đọc view sau khi đặt cờ, vì view loại nhóm tắt khỏi tập sẵn sàng. */
+    if (code == APP_OK) code = bank_group_summary_tx(services->db, id, &result, error);
+    if (code == APP_OK && active && !result.readiness.eligible_now) code = APP_INVALID_PAYLOAD;
+    /* Bước 3: nhóm bật phải vừa frame công khai; transcript lớn không bị tính vào payload thí sinh. */
+    if (code == APP_OK && active) code = bank_group_public_fits_tx(services->db, id, error);
+    /* Bước 4: lỗi readiness/frame/DB/COMMIT rollback cả cờ; chỉ bàn giao summary đã commit. */
+    code = finish(services->db, code, error);
+    if (code == APP_OK) *out = result;
+    return code;
+}

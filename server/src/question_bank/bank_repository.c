@@ -1,5 +1,6 @@
-/* T09.2.2–T09.2.3 - Đinh Văn Phạm Việt: SQL danh mục và đọc ngân hàng admin trên DB v6. */
+/* T09.2.2–T09.2.5 - Đinh Văn Phạm Việt: SQL danh mục, đọc và bật/tắt ngân hàng admin trên DB v6. */
 #include "bank_internal.h"
+#include "exam_plan.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -156,6 +157,74 @@ static AppErrorCode read_summary(sqlite3_stmt *stmt, BankGroupSummary *out)
     if (!bank_id(out->id) || out->question_count < 0 || out->question_count > NQ_MAX_SAFE_INTEGER
         || (out->difficulty.has_value && (out->difficulty.value < 1 || out->difficulty.value > 5))) return APP_INTERNAL_ERROR;
     return APP_OK;
+}
+
+/** Đọc summary sau cập nhật trong cùng snapshot; không tải document hoặc giới hạn frame chi tiết. */
+AppErrorCode bank_group_summary_tx(sqlite3 *db, int64_t id, BankGroupSummary *out, AppError *error)
+{
+    if (!bank_tx(db)) return bank_error(error, APP_INVALID_STATE);
+    if (!out || !bank_id(id)) return bank_error(error, APP_INVALID_PAYLOAD);
+    sqlite3_stmt *stmt = NULL;
+    int rc = sqlite3_prepare_v2(db, "SELECT g.id,(SELECT count(*) FROM questions q WHERE q.group_id=g.id),"
+        "g.difficulty,g.is_active,EXISTS(SELECT 1 FROM exam_groups e WHERE e.group_id=g.id),"
+        "b.group_id IS NOT NULL,b.jlpt_options_valid FROM question_groups g "
+        "LEFT JOIN bank_ready_groups b ON b.group_id=g.id WHERE g.id=?1", -1, &stmt, NULL);
+    if (rc == SQLITE_OK) rc = sqlite3_bind_int64(stmt, 1, id);
+    if (rc == SQLITE_OK) rc = sqlite3_step(stmt);
+    BankGroupSummary result = {0};
+    AppErrorCode code = rc == SQLITE_ROW ? read_summary(stmt, &result)
+        : rc == SQLITE_DONE ? APP_QUESTION_NOT_FOUND : db_result(db, rc, false);
+    sqlite3_finalize(stmt);
+    if (code == APP_OK) *out = result;
+    return bank_error(error, code);
+}
+
+/**
+ * Kiểm tra nhóm vừa một response phần thi; chỉ gọi sau khi nhóm đã có trong bank_ready_groups.
+ * @param db Transaction caller, không tự commit/rollback. @param id Nhóm đang bật và sẵn sàng.
+ * @param error Lỗi tĩnh, có thể NULL.
+ * @return APP_OK, PAYLOAD_TOO_LARGE hoặc lỗi DB/nội bộ; không áp trần response chi tiết admin.
+ */
+AppErrorCode bank_group_public_fits_tx(sqlite3 *db, int64_t id, AppError *error)
+{
+    if (!bank_tx(db)) return bank_error(error, APP_INVALID_STATE);
+    if (!bank_id(id)) return bank_error(error, APP_INVALID_PAYLOAD);
+    /* Bước 1: mượn snapshot chuẩn từ cùng view mà bộ ghép sử dụng, giữ statement đến hết phép đo. */
+    sqlite3_stmt *stmt = NULL;
+    int rc = sqlite3_prepare_v2(db, "SELECT payload_json FROM bank_group_payloads WHERE group_id=?1", -1, &stmt, NULL);
+    if (rc == SQLITE_OK) rc = sqlite3_bind_int64(stmt, 1, id);
+    if (rc == SQLITE_OK) rc = sqlite3_step(stmt);
+    AppErrorCode code = APP_INTERNAL_ERROR;
+    if (rc == SQLITE_ROW) {
+        const char *snapshot = (const char *)sqlite3_column_text(stmt, 0);
+        int bytes = sqlite3_column_bytes(stmt, 0);
+        /* Bước 2: dự phòng miền số V1 và tên phần dài nhất; helper loại transcript/đáp án/storage_key. */
+        const Section section = {NQ_MAX_SAFE_INTEGER, SECTION_KNOWLEDGE_READING,
+                                 NQ_MAX_SAFE_INTEGER, NQ_MAX_SAFE_INTEGER};
+        if (snapshot && bytes > 0) {
+            code = exam_plan_group_fits((StringView){snapshot, (size_t)bytes}, NQ_MAX_SAFE_INTEGER, &section);
+            /* Snapshot do DB dựng: parse lỗi (kể cả thiếu bộ nhớ) là lỗi nội bộ, không phải input client. */
+            if (code == APP_INVALID_PAYLOAD) code = APP_INTERNAL_ERROR;
+        }
+    } else if (rc != SQLITE_DONE) code = db_result(db, rc, false);
+    sqlite3_finalize(stmt);
+    return bank_error(error, code);
+}
+
+/** Cập nhật riêng cờ nhóm, không đổi nội dung/cờ câu; caller kiểm tra readiness và commit/rollback. */
+AppErrorCode bank_group_set_active_tx(sqlite3 *db, int64_t id, bool active, AppError *error)
+{
+    if (!bank_tx(db)) return bank_error(error, APP_INVALID_STATE);
+    if (!bank_id(id)) return bank_error(error, APP_INVALID_PAYLOAD);
+    sqlite3_stmt *stmt = NULL;
+    int rc = sqlite3_prepare_v2(db, "UPDATE question_groups SET is_active=?2 WHERE id=?1", -1, &stmt, NULL);
+    if (rc == SQLITE_OK) rc = sqlite3_bind_int64(stmt, 1, id);
+    if (rc == SQLITE_OK) rc = sqlite3_bind_int(stmt, 2, active);
+    if (rc == SQLITE_OK) rc = sqlite3_step(stmt);
+    AppErrorCode code = db_result(db, rc, false);
+    if (code == APP_OK && sqlite3_changes(db) == 0) code = APP_QUESTION_NOT_FOUND;
+    sqlite3_finalize(stmt);
+    return bank_error(error, code);
 }
 
 /** Kiểm tra topic trong snapshot caller, sau quyền admin của service; thiếu không phải trang rỗng. */
