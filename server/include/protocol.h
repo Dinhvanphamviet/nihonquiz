@@ -210,6 +210,13 @@ NQ_VIET_HANDLERS(NQ_HANDLER_DECL)
  */
 AppErrorCode validate_safe_integer(int64_t value, int64_t min, int64_t max);
 /**
+ * Kiểm tra kiểu/trường payload JSON đã decode, không serialize/parse lại hoặc cấp phát.
+ * @param action Lệnh cần kiểm tra; không quyết định quyền hoặc dữ liệu DB.
+ * @param payload Cây JSON mượn. Caller kiểm tra UTF-8/NUL, số hữu hạn và giới hạn frame trước lời gọi.
+ * @return APP_OK, INVALID_PAYLOAD hoặc UNKNOWN_ACTION. Không thay đổi payload.
+ */
+AppErrorCode protocol_validate_request_payload(ProtocolAction action, const json_t *payload);
+/**
  * Đọc trường số nguyên JSON, không ép chuỗi, boolean hoặc số thực thành số nguyên.
  * @param object Object JSON được mượn.
  * @param field Tên trường cần đọc.

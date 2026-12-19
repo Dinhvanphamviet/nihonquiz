@@ -1,4 +1,4 @@
-/* T09.2.2–T09.2.3 - Đinh Văn Phạm Việt: adapter danh mục/đọc nhóm admin. */
+/* T09.2.2–T09.2.4 - Đinh Văn Phạm Việt: adapter danh mục/đọc nhóm và serializer admin dùng chung. */
 #include "bank_internal.h"
 #include <string.h>
 
@@ -312,6 +312,34 @@ static json_t *assets_json(const BankGroupDetail *group)
     return items;
 }
 
+/** Dựng đầy đủ DTO admin dùng chung cho đọc và dự trù kích thước trước khi ghi. */
+json_t *bank_group_detail_json(const BankGroupDetail *value)
+{
+    const BankGroupDetail result = *value;
+    return json_pack("{s:I,s:o,s:o,s:o,s:b,s:b,s:b,s:o,s:o,s:o,s:o}",
+        "id", (json_int_t)result.id, "instructions", document_json(&result.instructions),
+        "transcript", nullable_text(&result.transcript), "difficulty", nullable_number(result.difficulty),
+        "is_active", (int)result.is_active, "is_referenced", (int)result.is_referenced,
+        "eligible_now", (int)result.readiness.eligible_now, "jlpt_options_valid",
+        result.readiness.jlpt_options_valid.has_value ? json_boolean(result.readiness.jlpt_options_valid.value) : json_null(),
+        "stimuli", stimuli_json(&result), "questions", questions_json(&result), "assets", assets_json(&result));
+}
+
+/** Kiểm tra toàn bộ response đọc lại với envelope hợp lệ dài nhất trước COMMIT. */
+AppErrorCode bank_group_readback_fits(const BankGroupDetail *group)
+{
+    ProtocolResponse response = {.ok=true, .server_time=NQ_MAX_SAFE_INTEGER};
+    memset(response.request_id, 'x', NQ_MAX_REQUEST_ID_BYTES);
+    strcpy(response.action_name, "BANK_GET_GROUP");
+    response.payload = json_pack("{s:o}", "group", bank_group_detail_json(group));
+    if (!response.payload) return APP_INTERNAL_ERROR;
+    OwnedBytes bytes = {0};
+    AppErrorCode code = protocol_response_encode(&response, &bytes, NULL);
+    /* DTO do server dựng đã được kiểm tra; lỗi encode không phải lỗi input của admin. */
+    if (code == APP_INVALID_PAYLOAD) code = APP_INTERNAL_ERROR;
+    owned_bytes_free(&bytes); protocol_response_free(&response); return code;
+}
+
 /**
  * Xử lý BANK_GET_GROUP, chỉ admin được nhận transcript và đáp án đúng.
  * @param services DB/registry mượn. @param context Danh tính lấy từ phiên hiện hành.
@@ -330,13 +358,7 @@ AppErrorCode handle_bank_get_group(ServiceContext *services, const RequestContex
     if (code == APP_OK) code = bank_get_group(services, context, json_integer_value(json_object_get(request->payload, "group_id")), now, &result, error);
     /* Bước 2: ánh xạ từng trường; metadata media tách khỏi API cấp byte GET_ASSET. */
     if (code == APP_OK) {
-        json_t *group = json_pack("{s:I,s:o,s:o,s:o,s:b,s:b,s:b,s:o,s:o,s:o,s:o}",
-            "id", (json_int_t)result.id, "instructions", document_json(&result.instructions),
-            "transcript", nullable_text(&result.transcript), "difficulty", nullable_number(result.difficulty),
-            "is_active", (int)result.is_active, "is_referenced", (int)result.is_referenced,
-            "eligible_now", (int)result.readiness.eligible_now, "jlpt_options_valid",
-            result.readiness.jlpt_options_valid.has_value ? json_boolean(result.readiness.jlpt_options_valid.value) : json_null(),
-            "stimuli", stimuli_json(&result), "questions", questions_json(&result), "assets", assets_json(&result));
+        json_t *group = bank_group_detail_json(&result);
         /* Bước 3: codec đo toàn bộ envelope thật, vượt trần không để lại response thành công dở. */
         code = respond(request, now, json_pack("{s:o}", "group", group), out, error);
         if (code == APP_INVALID_PAYLOAD) code = APP_INTERNAL_ERROR;

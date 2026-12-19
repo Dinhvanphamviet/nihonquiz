@@ -80,6 +80,14 @@ typedef struct {
     BankQuestion *questions; size_t question_count;
     AssetMetadata *assets; size_t asset_count;
 } BankGroupDetail;
+
+/* Sở hữu các mảng input; chuỗi/document mượn BankGroupDetail nguồn đến khi lưu xong. */
+typedef struct {
+    BankGroupInput input;
+    BankStimulusInput *stimuli;
+    BankQuestionInput *questions;
+    BankOptionInput *options;
+} BankGroupEdit;
 typedef struct { int64_t group_id; NullableInt previous_group_id; bool created_version; } BankWriteResult;
 typedef struct { OwnedString field, message; } BankIssue;
 typedef struct { BankIssue *items; size_t count; } BankValidation;
@@ -107,6 +115,18 @@ void bank_type_catalog_free(BankTypeCatalog *value);
 void bank_asset_page_free(BankAssetPage *value);
 void bank_asset_chunk_free(BankAssetChunk *value);
 void bank_upload_state_free(BankUploadState *value);
+
+/**
+ * Chuyển DTO đã đọc sang input biên tập, chuẩn hóa riêng vị trí ngữ liệu theo thứ tự cũ.
+ * @param group Nhóm nguồn giữ nguyên; phải còn sống đến khi dùng xong input biên tập.
+ * @param out Ban đầu rỗng; sở hữu các mảng stimuli/questions/options, dùng bank_group_edit_free.
+ * Chuỗi/document chỉ mượn nguồn. Giữ nguyên position câu/options và mọi ID node/target.
+ * @param error Lỗi tĩnh, có thể NULL.
+ * @return APP_OK, INVALID_PAYLOAD khi DTO sai hoặc INTERNAL_ERROR khi cấp phát lỗi.
+ */
+AppErrorCode bank_group_prepare_edit(const BankGroupDetail *group, BankGroupEdit *out, AppError *error);
+/** Giải phóng mảng input biên tập, không giải phóng chuỗi/document nguồn. @param edit Có thể NULL/rỗng. */
+void bank_group_edit_free(BankGroupEdit *edit);
 
 /**
  * Đọc trang chủ đề admin theo id giảm dần, lấy thêm một dòng để xác định has_more.
@@ -173,11 +193,44 @@ AppErrorCode bank_group_is_referenced_tx(sqlite3 *db, int64_t group_id, bool *ou
  * @return APP_OK, QUESTION_NOT_FOUND hoặc lỗi nhập/trạng thái/DB.
  */
 AppErrorCode bank_group_readiness_tx(sqlite3 *db, int64_t group_id, BankReadiness *out, AppError *error);
-AppErrorCode bank_group_validate_input(const BankGroupInput *, BankValidation *out, AppError *);
-AppErrorCode bank_group_validate_links_tx(sqlite3 *, const BankGroupInput *, BankValidation *out, AppError *);
-AppErrorCode bank_group_insert_tx(sqlite3 *, const BankGroupInput *, int64_t *out_group_id, AppError *);
-AppErrorCode bank_group_update_metadata_tx(sqlite3 *, int64_t group_id, const BankGroupInput *, AppError *);
-AppErrorCode bank_group_replace_children_tx(sqlite3 *, int64_t group_id, const BankGroupInput *, AppError *);
+/**
+ * Kiểm tra thuần aggregate: wire T03, vị trí, lựa chọn, ID node và target; không đọc DB.
+ * @param input Dữ liệu mượn, document là JSON UTF-8; không giữ con trỏ sau lời gọi.
+ * @param out Issues sở hữu field/message, ban đầu rỗng; free cả khi trả lỗi bằng bank_validation_free.
+ * @param error Lỗi tĩnh, có thể NULL.
+ * @return APP_OK, INVALID_PAYLOAD, PAYLOAD_TOO_LARGE hoặc INTERNAL_ERROR.
+ */
+AppErrorCode bank_group_validate_input(const BankGroupInput *input, BankValidation *out, AppError *error);
+/**
+ * Kiểm tra thuần và chủ đề/cấp/dạng/media trong cùng snapshot caller.
+ * @param db DB đang có transaction; không tự BEGIN/COMMIT/ROLLBACK.
+ * @param input Aggregate mượn. @param out Issues sở hữu, dùng bank_validation_free kể cả khi lỗi.
+ * @param error Lỗi tĩnh, có thể NULL.
+ * @return APP_OK, ASSET_NOT_FOUND, INVALID_PAYLOAD hoặc lỗi frame/trạng thái/DB.
+ */
+AppErrorCode bank_group_validate_links_tx(sqlite3 *db, const BankGroupInput *input, BankValidation *out, AppError *error);
+/**
+ * Chèn nhóm, stimuli, câu và options trên transaction caller; không kiểm tra quyền.
+ * @param db Transaction ghi của caller; FK đáp án hoãn được kiểm tra khi caller COMMIT.
+ * @param input Aggregate hợp lệ; service phải kiểm tra links/readiness và rollback toàn bộ nếu lỗi.
+ * @param out_group_id ID nhóm do DB cấp khi thành công; kết quả chưa được commit.
+ * @param error Lỗi tĩnh. @return APP_OK hoặc lỗi nhập/frame/trạng thái/DB.
+ */
+AppErrorCode bank_group_insert_tx(sqlite3 *db, const BankGroupInput *input, int64_t *out_group_id, AppError *error);
+/**
+ * Sửa metadata nhóm chưa được đề tham chiếu; không thay thành phần con.
+ * @param db Transaction ghi caller. @param group_id ID nhóm tồn tại, chưa có exam_groups.
+ * @param input Aggregate mượn. @param error Lỗi tĩnh.
+ * @return APP_OK, QUESTION_NOT_FOUND, INVALID_STATE khi đã tham chiếu hoặc lỗi nhập/DB.
+ */
+AppErrorCode bank_group_update_metadata_tx(sqlite3 *db, int64_t group_id, const BankGroupInput *input, AppError *error);
+/**
+ * Thay toàn bộ stimuli/câu/options của nhóm chưa được tham chiếu; ID câu lấy lại từ DB.
+ * @param db Transaction ghi caller; caller rollback nếu bất kỳ bước nào lỗi.
+ * @param group_id ID nhóm chưa có exam_groups. @param input Nội dung thay thế mượn.
+ * @param error Lỗi tĩnh. @return APP_OK, QUESTION_NOT_FOUND, INVALID_STATE hoặc lỗi nhập/DB.
+ */
+AppErrorCode bank_group_replace_children_tx(sqlite3 *db, int64_t group_id, const BankGroupInput *input, AppError *error);
 AppErrorCode bank_group_set_active_tx(sqlite3 *, int64_t group_id, bool active, AppError *);
 AppErrorCode bank_assets_page_tx(sqlite3 *, const Pagination *, BankAssetPage *out, AppError *);
 AppErrorCode bank_asset_find_tx(sqlite3 *, StringView asset_id, AssetAccess *out, AppError *);
@@ -250,8 +303,24 @@ AppErrorCode bank_list_groups(ServiceContext *services, const RequestContext *co
  */
 AppErrorCode bank_get_group(ServiceContext *services, const RequestContext *context, int64_t group_id,
                            int64_t now, BankGroupDetail *out, AppError *error);
-AppErrorCode bank_create_group(ServiceContext *, const RequestContext *, const BankGroupInput *, int64_t now, BankWriteResult *out, AppError *);
-AppErrorCode bank_update_group(ServiceContext *, const RequestContext *, int64_t group_id, const BankGroupInput *, int64_t now, BankWriteResult *out, AppError *);
+/**
+ * Tạo nhóm bằng quyền admin; validate, ghi, kiểm tra readiness/frame rồi COMMIT nguyên tử.
+ * @param services DB/registry mượn. @param context Kết nối/phiên hiện hành, không tin role từ client.
+ * @param input Aggregate mượn; nhóm tắt vẫn phải thỏa CHECK/FK, nhóm bật phải đủ bank_ready_groups.
+ * @param now Unix giây kiểm tra phiên. @param out ID sau COMMIT, previous_group_id=null, created_version=false.
+ * @param error Lỗi tĩnh. @return APP_OK hoặc lỗi quyền/nhập/media/frame/DB; lỗi rollback toàn bộ.
+ */
+AppErrorCode bank_create_group(ServiceContext *services, const RequestContext *context, const BankGroupInput *input,
+                              int64_t now, BankWriteResult *out, AppError *error);
+/**
+ * Sửa tại chỗ nếu chưa tham chiếu; nếu đã dùng thì tạo nhóm mới và tắt nhóm cũ cùng transaction.
+ * @param services DB/registry mượn. @param context Phiên admin còn hiệu lực.
+ * @param group_id Nhóm cần sửa. @param input Nội dung thay thế mượn; không nhận ID câu từ client.
+ * @param now Unix giây. @param out ID thực tế sau COMMIT, cờ tạo bản và ID trước đó; caller tải lại chi tiết.
+ * @param error Lỗi tĩnh. @return APP_OK, QUESTION_NOT_FOUND hoặc lỗi quyền/nhập/media/frame/DB.
+ */
+AppErrorCode bank_update_group(ServiceContext *services, const RequestContext *context, int64_t group_id,
+                              const BankGroupInput *input, int64_t now, BankWriteResult *out, AppError *error);
 AppErrorCode bank_set_group_active(ServiceContext *, const RequestContext *, int64_t group_id, bool active, int64_t now, BankGroupSummary *out, AppError *);
 AppErrorCode bank_list_assets(ServiceContext *, const RequestContext *, const Pagination *, int64_t now, BankAssetPage *out, AppError *);
 AppErrorCode bank_get_asset_chunk(ServiceContext *, const RequestContext *, const BankAssetChunkInput *, int64_t now, BankAssetChunk *out, AppError *);
