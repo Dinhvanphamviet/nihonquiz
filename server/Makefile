@@ -22,6 +22,7 @@ SOURCES := src/main.c src/app.c src/config.c src/router.c \
            src/question_bank/bank_repository.c src/question_bank/bank_service.c \
            src/question_bank/bank_validation.c src/question_bank/bank_handler.c \
            src/question_bank/bank_group_validation.c src/question_bank/bank_group_write.c \
+           src/question_bank/bank_media_repository.c src/question_bank/bank_media_service.c src/question_bank/bank_upload.c \
            src/exam/exam_repository.c src/exam/exam_groups.c src/exam/exam_service.c \
            src/exam/exam_timer.c src/exam/exam_handler.c \
            src/assets/asset_repository.c src/assets/asset_service.c src/assets/asset_handler.c \
@@ -65,6 +66,13 @@ test-bank-groups:
 	$(MAKE) -C tests test-bank-groups
 
 .PHONY: test-bank-status sanitize-bank-status
+.PHONY: test-bank-media sanitize-bank-media
+test-bank-media:
+	$(MAKE) -C tests test-bank-media
+
+sanitize-bank-media:
+	$(MAKE) -C tests sanitize-bank-media
+
 test-bank-status:
 	$(MAKE) -C tests test-bank-status
 

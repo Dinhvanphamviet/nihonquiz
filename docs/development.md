@@ -460,3 +460,33 @@ ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 \
   CFLAGS='-std=c11 -Wall -Wextra -Werror -g -fsanitize=address,undefined -fno-omit-frame-pointer -fno-pie' \
   LDFLAGS='-fsanitize=address,undefined -no-pie' test-network
 ```
+
+## Media và upload ngân hàng admin (T09.2.6)
+
+Chạy tại thư mục gốc trên Linux/WSL, không cần mở server, tạo tài khoản hoặc sửa DB thật:
+
+```bash
+make -C server test-bank-media
+make -C server sanitize-bank-media
+```
+
+Bộ `bank_media_test.c` tạo DB schema/demo v6 trong RAM và thư mục `/tmp/nihonquiz-bank-media-XXXXXX` riêng cho từng ca. Có 13 nhóm test: upload ảnh/audio thật, hash/size và ghép preview, phiên bản bất biến, phân trang theo id/giới hạn frame, quyền và chủ phiên, giới hạn dung lượng/slot/chunk, offset/EOF/idle timeout, MIME/header/alias, ghi một phần/EINTR và lỗi file/DB, BUSY tại BEGIN/COMMIT, symlink, shutdown/restart và crash sau tạo file trước INSERT. File test được dọn; ca crash xác nhận registry mới không tự xóa file mồ côi không sở hữu rồi fixture dọn chúng. ASan/UBSan và kiểm tra leak qua target sanitize-bank-media; bộ mới cũng được thêm vào test/sanitize chung.
+
+Module này mới có repository/service/registry C. Khi tích hợp, app của Quân tạo registry vào `ServiceContext.bank_uploads`, gọi expire với Unix giây trong loop, destroy khi dừng; handler và client ở T09.2.7. Chưa có route upload/preview admin hoặc UI để thử bằng TCP. Các API `GET_ASSET` phục vụ bài thi và helper đọc file của Quân giữ nguyên.
+
+Nơi lưu file dùng `ServerConfig.media_root` hiện có. Thư mục gốc phải tồn tại và có quyền ghi; module tự tạo hai thư mục con. Ví dụ chạy từ thư mục `server` với mặc định `media_root=sql`:
+
+```text
+server/sql/
+  demo-assets/             # File mẫu hiện có, tiếp tục đọc được
+  .bank-upload/<upload_id> # Tệp đang nhận, tên do server sinh
+  bank-assets/<asset_id>   # Phiên bản hoàn tất, không ghi đè
+```
+
+Hai thư mục runtime mới đã được gitignore. SQLite chỉ lưu metadata và storage_key tương đối như `bank-assets/<asset_id>`, không lưu byte file. Không di chuyển file mẫu hoặc đổi mặc định config trong T09.2.6. Nếu triển khai với `--media-root` khác, thư mục đó cần chứa đủ media cũ theo storage_key đã có; tự đổi gốc không di chuyển file.
+
+Mặc định upload 100 MiB/file, hai upload trên toàn registry, chunk tối đa 49152 byte và idle timeout 120 giây sau BEGIN/chunk hợp lệ gần nhất. Header nhận diện PNG/JPEG/GIF/WebP, WAV/MP3/Ogg audio/FLAC, lưu MIME chuẩn; danh sách alias và giới hạn kiểm tra header ở protocol mục 7.4.4. Đây không phải bộ giải mã hoàn chỉnh; UI xử lý lỗi phát/hiển thị khi làm preview.
+
+FINISH kiểm hash/kích thước thực, fsync file mới rồi INSERT/COMMIT metadata; lỗi dọn đúng file mới của thao tác. Đổi media là upload phiên bản mới rồi dùng service sửa nhóm T09.2.4 để thay asset_version_id, không sửa file/metadata cũ. Destroy/expire không xóa asset hoàn tất. Registry không tồn tại qua crash; file mồ côi có thể còn lại nếu process chết giữa file/DB hoặc cleanup I/O lỗi. Cần đối soát với bảng assets trước khi dọn thủ công, không xóa hàng loạt trong media_root. Bàn giao chi tiết tại [implementation-plan.md](implementation-plan.md#bàn-giao-t0926--mediaupload-phía-server).
+
+Regression FINISH kiểm tra riêng EIO/EOF bất ngờ ở header, lỗi đọc codec Ogg/MP3 và lượt băm: trả INTERNAL_ERROR, rollback và dọn file/slot, output rỗng. Định dạng/MIME sai vẫn INVALID_PAYLOAD; EINTR/đọc một phần vẫn hoàn tất được với hash đúng. Chạy lại bằng hai target media phía trên.
