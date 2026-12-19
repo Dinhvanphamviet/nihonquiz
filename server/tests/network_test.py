@@ -261,6 +261,60 @@ class NetworkTests(unittest.TestCase):
             self.update_db("UPDATE users SET role='user' WHERE id=?", (user["id"],))
             self.request(peer, "no-longer-admin", "BANK_GET_TYPE_CATALOG", failure="FORBIDDEN")
 
+    def test_bank_group_read_routes_over_tls(self):
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute("PRAGMA foreign_keys=ON")
+            topic_id = db.execute("INSERT INTO topics(name) VALUES('Chủ đề đọc nhóm TLS')").lastrowid
+            group_id = db.execute(
+                "INSERT INTO question_groups(transcript,is_active) VALUES(?,0)", ("Ngữ liệu thử",),
+            ).lastrowid
+            document = json.dumps({"blocks": [{"type": "text", "text": "Nội dung thử"}]})
+            question_id = db.execute(
+                "INSERT INTO questions(group_id,position,topic_id,difficulty,prompt_json,correct_option_position) "
+                "VALUES(?,1,?,1,?,2)", (group_id, topic_id, document),
+            ).lastrowid
+            db.executemany(
+                "INSERT INTO question_options(question_id,position,content_json) VALUES(?,?,?)",
+                [(question_id, number, document) for number in (1, 2)],
+            )
+
+        group_filter = {"topic_id": topic_id, "is_active": False, "limit": 1}
+        group_lookup = {"group_id": group_id}
+        with self.client() as peer:
+            self.request(peer, "early-list", "BANK_LIST_GROUPS", group_filter, failure="HANDSHAKE_REQUIRED")
+            self.request(peer, "early-detail", "BANK_GET_GROUP", group_lookup, failure="HANDSHAKE_REQUIRED")
+            self.request(peer, "hello", "HELLO", HELLO)
+            self.request(peer, "anonymous-list", "BANK_LIST_GROUPS", group_filter, failure="AUTH_REQUIRED")
+            self.request(peer, "anonymous-detail", "BANK_GET_GROUP", group_lookup, failure="AUTH_REQUIRED")
+
+            user = self.register(peer, "tls_bank_group")
+            self.login(peer, user["username"])
+            self.request(peer, "user-list", "BANK_LIST_GROUPS", group_filter, failure="FORBIDDEN")
+            self.request(peer, "user-detail", "BANK_GET_GROUP", group_lookup, failure="FORBIDDEN")
+
+            self.update_db("UPDATE users SET role='admin' WHERE id=?", (user["id"],))
+            page = self.request(peer, "admin-list", "BANK_LIST_GROUPS", group_filter)
+            self.assertEqual((page["limit"], page["has_more"]), (1, False))
+            self.assertEqual([(item["id"], item["is_active"], item["question_count"]) for item in page["items"]],
+                             [(group_id, False, 1)])
+            detail = self.request(peer, "admin-detail", "BANK_GET_GROUP", group_lookup)["group"]
+            self.assertEqual((detail["id"], detail["is_active"], detail["transcript"]),
+                             (group_id, False, "Ngữ liệu thử"))
+            self.assertEqual(len(detail["questions"]), 1)
+            question = detail["questions"][0]
+            self.assertEqual(question["correct_option_position"], 2)
+            self.assertEqual([item["position"] for item in question["options"]], [1, 2])
+
+            missing_id = 9007199254740991
+            self.request(peer, "missing-topic", "BANK_LIST_GROUPS", {"topic_id": missing_id},
+                         failure="INVALID_PAYLOAD")
+            self.request(peer, "missing-group", "BANK_GET_GROUP", {"group_id": missing_id},
+                         failure="QUESTION_NOT_FOUND")
+
+            self.update_db("UPDATE users SET role='user' WHERE id=?", (user["id"],))
+            self.request(peer, "demoted-list", "BANK_LIST_GROUPS", group_filter, failure="FORBIDDEN")
+            self.request(peer, "demoted-detail", "BANK_GET_GROUP", group_lookup, failure="FORBIDDEN")
+
     def test_profile_update_response_precedes_authenticated_event(self):
         with self.ready_client() as owner, self.ready_client() as other:
             user = self.register(owner, "tls_owner")
@@ -337,6 +391,157 @@ class NetworkTests(unittest.TestCase):
             self.assertEqual(receive_frame(owner)["event"], "ROOM_LIST_UPDATED")
             self.assertEqual(receive_frame(other)["event"], "ROOM_LIST_UPDATED")
             self.request(other, "after-close", "PING")
+
+    def assert_room_event(self, peer, event, exam_id=None):
+        message = receive_frame(peer)
+        self.assertEqual((message["type"], message["event"]), ("event", event))
+        if exam_id is not None:
+            self.assertEqual(message["payload"]["exam_id"], exam_id)
+        return message["payload"]
+
+    def seed_room_stock(self, topic_name="Chủ đề T12 TLS"):
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute("PRAGMA foreign_keys=ON")
+            topic = db.execute("INSERT INTO topics(name) VALUES(?)", (topic_name,)).lastrowid
+            group = db.execute("INSERT INTO question_groups DEFAULT VALUES").lastrowid
+            document = '{"blocks":[{"type":"text","text":"T12 TLS"}]}'
+            question = db.execute(
+                "INSERT INTO questions(group_id,position,topic_id,difficulty,prompt_json,correct_option_position) "
+                "VALUES(?,1,?,1,?,1)", (group, topic, document),
+            ).lastrowid
+            db.executemany("INSERT INTO question_options(question_id,position,content_json) VALUES(?,?,?)",
+                           [(question, position, document) for position in (1, 2)])
+        return topic, group
+
+    def test_room_lifecycle_over_tls(self):
+        topic, group = self.seed_room_stock()
+        config = {"exam_format": "custom", "selection_mode": "total", "topic_id": topic,
+                  "jlpt_level": None, "duration_seconds": 180,
+                  "difficulty_quotas": {"1": 1, "2": 0, "3": 0, "4": 0, "5": 0}}
+        with self.ready_client() as owner, self.ready_client() as guest:
+            owner_user = self.register(owner, "tls_room_owner")
+            self.login(owner, owner_user["username"])
+            self.request(guest, "anonymous-rooms", "LIST_ROOMS", failure="AUTH_REQUIRED")
+            guest_user = self.register(guest, "tls_room_guest")
+            self.login(guest, guest_user["username"])
+
+            shortage = {**config, "difficulty_quotas": {**config["difficulty_quotas"], "1": 2}}
+            self.request(owner, "insufficient", "CREATE_ROOM", {"config": shortage}, failure="INSUFFICIENT_QUESTIONS")
+            created = self.request(owner, "create", "CREATE_ROOM", {"config": config})
+            room, room_code = created["room"], created["room"]["room_code"]
+            exam_id = room["exam_id"]
+            exam = {"exam_id": exam_id}
+            self.assertRegex(room_code, r"^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{6}$")
+            self.assertEqual((room["status"], room["member_count"], room["owner_id"]),
+                             ("waiting", 1, owner_user["id"]))
+            self.assertEqual(created["config"], config)
+            self.assert_room_event(owner, "ROOM_UPDATED", exam_id)
+            self.assert_room_event(owner, "ROOM_LIST_UPDATED")
+            self.assert_room_event(guest, "ROOM_LIST_UPDATED")
+
+            page = self.request(guest, "waiting", "LIST_ROOMS", {"status": "waiting", "limit": 1})
+            self.assertEqual(page["items"][0]["exam_id"], exam_id)
+            self.request(guest, "foreign-room", "GET_ROOM", exam, failure="FORBIDDEN")
+            self.request(guest, "foreign-members", "LIST_ROOM_MEMBERS", exam, failure="FORBIDDEN")
+            self.request(owner, "owner-leave", "LEAVE_ROOM", exam, failure="FORBIDDEN")
+            self.request(owner, "early-close", "CLOSE_ROOM", exam, failure="ROOM_NOT_STARTED")
+            self.request(owner, "early-results", "GET_ROOM_RESULTS", exam, failure="RESULTS_NOT_READY")
+
+            join = {"room_code": " " + room_code.lower() + " "}
+            self.assertEqual(self.request(guest, "join", "JOIN_ROOM", join)["room"]["member_count"], 2)
+            for peer in (owner, guest):
+                self.assert_room_event(peer, "ROOM_UPDATED", exam_id)
+                self.assert_room_event(peer, "ROOM_LIST_UPDATED")
+            self.assertEqual(self.request(guest, "join-again", "JOIN_ROOM", join)["room"]["member_count"], 2)
+            self.assertEqual(self.request(guest, "details", "GET_ROOM", exam)["config"], config)
+            first = self.request(guest, "members-first", "LIST_ROOM_MEMBERS", {**exam, "limit": 1})
+            second = self.request(guest, "members-second", "LIST_ROOM_MEMBERS", {**exam, "limit": 1, "offset": 1})
+            self.assertTrue(first["has_more"])
+            self.assertFalse(second["has_more"])
+            self.assertEqual(first["items"][0]["user_id"], owner_user["id"])
+            self.assertTrue(first["items"][0]["is_owner"])
+            self.assertEqual(second["items"][0]["user_id"], guest_user["id"])
+            self.assertFalse(second["items"][0]["is_owner"])
+
+            self.assertEqual(self.request(guest, "leave", "LEAVE_ROOM", exam), exam)
+            for peer in (owner, guest):
+                self.assert_room_event(peer, "ROOM_UPDATED", exam_id)
+                self.assert_room_event(peer, "ROOM_LIST_UPDATED")
+            self.request(guest, "leave-again", "LEAVE_ROOM", exam, failure="FORBIDDEN")
+            self.request(guest, "start-outsider", "START_ROOM", exam, failure="FORBIDDEN")
+            self.request(guest, "rejoin", "JOIN_ROOM", join)
+            for peer in (owner, guest):
+                self.assert_room_event(peer, "ROOM_UPDATED", exam_id)
+                self.assert_room_event(peer, "ROOM_LIST_UPDATED")
+            self.request(guest, "start-member", "START_ROOM", exam, failure="FORBIDDEN")
+
+            self.update_db("UPDATE question_groups SET is_active=0 WHERE id=?", (group,))
+            self.request(owner, "stock-changed", "START_ROOM", exam, failure="INSUFFICIENT_QUESTIONS")
+            self.assertEqual(self.request(owner, "still-waiting", "GET_ROOM", exam)["room"]["status"], "waiting")
+            self.update_db("UPDATE question_groups SET is_active=1 WHERE id=?", (group,))
+            started = self.request(owner, "start", "START_ROOM", exam)["exam"]
+            self.assertEqual((started["mode"], started["status"], started["question_count"]), ("room", "running", 1))
+            for peer in (owner, guest):
+                event = self.assert_room_event(peer, "EXAM_STARTED", exam_id)
+                self.assertEqual(event["deadline_at"], started["deadline_at"])
+                self.assert_room_event(peer, "ROOM_LIST_UPDATED")
+            self.request(owner, "start-again", "START_ROOM", exam, failure="ROOM_NOT_WAITING")
+            self.request(guest, "join-running", "JOIN_ROOM", join, failure="ROOM_NOT_WAITING")
+            self.request(guest, "leave-running", "LEAVE_ROOM", exam, failure="ROOM_NOT_WAITING")
+            self.request(guest, "close-member", "CLOSE_ROOM", exam, failure="FORBIDDEN")
+
+            self.request(guest, "answer", "UPDATE_ANSWER", {**exam, "position": 1, "selected_option_position": 1})
+            self.assert_room_event(guest, "ATTEMPT_UPDATED", exam_id)
+            submitted = self.request(guest, "submit", "SUBMIT_EXAM", exam)["result"]
+            self.assertEqual((submitted["correct_count"], submitted["submit_reason"]), (1, "manual"))
+            self.assertEqual(self.assert_room_event(guest, "ATTEMPT_SUBMITTED")["result"], submitted)
+            self.request(owner, "no-personal-event", "PING")
+
+            closed = self.request(owner, "close", "CLOSE_ROOM", exam)
+            automatic = self.assert_room_event(owner, "ATTEMPT_SUBMITTED")["result"]
+            self.assertEqual((automatic["user_id"], automatic["submit_reason"], automatic["submitted_at"]),
+                             (owner_user["id"], "room_closed", closed["closed_at"]))
+            for peer in (owner, guest):
+                self.assertEqual(self.assert_room_event(peer, "EXAM_CLOSED", exam_id)["reason"], "room_closed")
+                self.assert_room_event(peer, "ROOM_LIST_UPDATED")
+            self.assertEqual(self.request(owner, "close-again", "CLOSE_ROOM", exam), closed)
+            first = self.request(guest, "results-first", "GET_ROOM_RESULTS", {**exam, "limit": 1})
+            second = self.request(guest, "results-second", "GET_ROOM_RESULTS", {**exam, "limit": 1, "offset": 1})
+            self.assertEqual((first["exam_id"], first["question_count"], first["has_more"]), (exam_id, 1, True))
+            self.assertFalse(second["has_more"])
+            self.assertEqual(first["items"], [{**automatic, "display_name": owner_user["display_name"]}])
+            self.assertEqual(second["items"], [{**submitted, "display_name": guest_user["display_name"]}])
+            self.assertEqual(self.request(guest, "closed-details", "GET_ROOM", exam)["room"]["status"], "finished")
+
+    def test_room_by_type_and_legacy_code_over_tls(self):
+        topic, group = self.seed_room_stock("Chủ đề T12 theo dạng")
+        self.update_db("UPDATE questions SET jlpt_level='N5',question_type='kanji_reading' WHERE group_id=?", (group,))
+        with self.ready_client() as owner:
+            user = self.register(owner, "tls_room_typed")
+            self.login(owner, user["username"])
+            legacy = self.update_db("INSERT INTO exams(mode,room_code,owner_id,easy_count,duration_seconds) "
+                                    "VALUES('room','JP-102',?,1,180)", (user["id"],))
+            old = self.request(owner, "legacy", "JOIN_ROOM", {"room_code": " jp-102 "})["room"]
+            self.assertEqual((old["exam_id"], old["room_code"], old["member_count"]), (legacy, "JP-102", 1))
+
+            config = {"exam_format": "custom", "selection_mode": "by_type", "topic_id": topic,
+                      "jlpt_level": "N5", "duration_seconds": 180,
+                      "type_quotas": [{"question_type": "kanji_reading", "difficulty": None, "quantity": 1}]}
+            created = self.request(owner, "typed-create", "CREATE_ROOM", {"config": config})
+            self.assertEqual(created["config"], config)
+            self.assertIsNone(created["room"]["question_count"])
+            exam_id = created["room"]["exam_id"]
+            self.assert_room_event(owner, "ROOM_UPDATED", exam_id)
+            self.assert_room_event(owner, "ROOM_LIST_UPDATED")
+            started = self.request(owner, "typed-start", "START_ROOM", {"exam_id": exam_id})["exam"]
+            self.assertEqual(started["config"], config)
+            self.assertEqual(started["question_count"], 1)
+            self.assert_room_event(owner, "EXAM_STARTED", exam_id)
+            self.assert_room_event(owner, "ROOM_LIST_UPDATED")
+            self.request(owner, "typed-close", "CLOSE_ROOM", {"exam_id": exam_id})
+            self.assert_room_event(owner, "ATTEMPT_SUBMITTED")
+            self.assert_room_event(owner, "EXAM_CLOSED", exam_id)
+            self.assert_room_event(owner, "ROOM_LIST_UPDATED")
 
     def test_second_listener_cannot_bind_same_port(self):
         command = [self.log.with_name("second-server.log") if arg == self.log else arg

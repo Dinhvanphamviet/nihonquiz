@@ -364,7 +364,7 @@ Regression PR #20 kiểm tra `topic_id=999` không tồn tại trả `INVALID_PA
 
 `BANK_LIST_GROUPS` trả summary theo id giảm dần, limit mặc định 20 trong miền 1..100 và `has_more`. Bộ lọc cấp câu dùng cùng một EXISTS. `BANK_GET_GROUP` trả nguyên nhóm, gồm metadata media theo id; không đọc byte ảnh/audio, không thay đổi ngân hàng hoặc snapshot đề. Kết quả quá 1 MiB bị từ chối theo toàn bộ envelope thật; document lưu có whitespace được compact trước khi đo. Không thêm giới hạn số câu riêng hoặc phân trang cắt ngang nhóm.
 
-Hai route mới chưa đăng ký trong router: chưa dùng UI/client hoặc gửi TCP để nghiệm thu chức năng này. Sau khi Quân nối route ở T09.2.7 mới kiểm thử xuyên suốt qua TLS; các route danh mục đã có từ T09.2.2 tiếp tục hoạt động. Chi tiết bàn giao nằm tại [implementation-plan.md](implementation-plan.md#bàn-giao-t0923--đọc-nhóm-ngân-hàng-phía-server). Phần ghi nhóm, bật/tắt, upload và UI nằm ở các task kế tiếp.
+Hai route đọc nhóm đã được nối vào router ở T09.2.7. Chạy `make -C server test-network` để kiểm thử qua TLS với DB tạm, gồm quyền admin, nhóm đã tắt, chi tiết câu và lựa chọn, cùng mã lỗi cho ID không tồn tại. Phần ghi nhóm, bật/tắt, upload và UI nằm ở các task kế tiếp. Chi tiết nằm trong [bàn giao T09.2.3](implementation-plan.md#bàn-giao-t0923--đọc-nhóm-ngân-hàng-phía-server).
 
 ## 12. Đo tải TCP/TLS với 50 client (T16)
 

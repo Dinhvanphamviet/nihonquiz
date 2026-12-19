@@ -468,7 +468,7 @@ Phạm vi là đọc danh mục và kho hợp lệ để cấu hình/chọn đ�
 **Bàn giao cho Việt:** toàn bộ API trong `questions.h`/`exam_plan.h`, gồm config/section, chọn/ghép/lưu snapshot và các hàm free. `practice_start` mở transaction rồi gọi các helper `_tx`; không gọi lại dịch vụ tự mở transaction. Hai API LIST_TOPICS/LIST_QUESTION_TYPES dành cho cấu hình thi/luyện tập vẫn thuộc nhóm 29 action gốc; không dùng chúng làm API quản trị.
 
 - [x] Bộ ghép chạy trực tiếp trong server C. Python là tài liệu tham chiếu thuật toán và dữ liệu test.
-- [ ] T12 gọi bộ ghép từ CREATE_ROOM để kiểm tra khả năng ghép. START_ROOM kiểm tra và ghép lại trong transaction vì kho có thể thay đổi giữa hai thao tác.
+- [x] T12 gọi bộ ghép từ CREATE_ROOM để kiểm tra khả năng ghép. START_ROOM kiểm tra và ghép lại trong transaction vì kho có thể thay đổi giữa hai thao tác.
 
 ### Bàn giao T09.1
 
@@ -481,7 +481,7 @@ Phạm vi là đọc danh mục và kho hợp lệ để cấu hình/chọn đ�
 
 ## T09.2 — Admin quản lý ngân hàng câu hỏi
 
-**Phụ trách:** Việt, mục 15 và UI mục 17. Quân cung cấp bộ ghép T09.1 và helper đọc tệp của `assets.h`; Việt gọi lại khi xem trước media. **Trạng thái:** T09.2.1 đã có contract; bốn handler danh mục T09.2.2 đã được Quân nối TLS. T09.2.3 đã có repository/service/hai handler đọc nhóm, chưa đăng ký hai route mới hoặc nối client. Ghi nhóm/câu hỏi, media/upload và UI chưa triển khai. Phần này không chặn T09.1/T11/T12. API DB cần T07; UI cần IPC T06; preview cần helper media của Quân ở T10. Upload ghi vào ngân hàng là nghiệp vụ admin của Việt, khác với API GET_ASSET cấp media bài thi của Quân.
+**Phụ trách:** Việt, mục 15 và UI mục 17. Quân cung cấp bộ ghép T09.1 và helper đọc tệp của `assets.h`; Việt gọi lại khi xem trước media. **Trạng thái:** T09.2.1 đã có contract; bốn handler danh mục T09.2.2 đã được Quân nối TLS. T09.2.3 đã có repository/service/hai handler đọc nhóm và Quân đã nối cả hai route TLS. Phần client thuộc T09.2.7. Ghi nhóm/câu hỏi, media/upload và UI chưa triển khai. Phần này không chặn T09.1/T11/T12. API DB cần T07; UI cần IPC T06; preview cần helper media của Quân ở T10. Upload ghi vào ngân hàng là nghiệp vụ admin của Việt, khác với API GET_ASSET cấp media bài thi của Quân.
 
 **File khi triển khai:** `server/include/question_bank.h`; `src/question_bank/bank_handler.c`, `bank_service.c`, `bank_repository.c`, `bank_validation.c`, `bank_upload.c`; tái sử dụng `require_admin_tx` đã có trong T07, không viết lại kiểm tra quyền. Client dùng các file chung trong `shared/`: DTO ở `models.ts`, request/response ở `protocol.ts`, API Preload ở `desktop.ts`, kiểu lời gọi ở `ipc.ts`; triển khai API Main/Preload và page quản lý kho ở các task sau. Giữ comment tổng quan đầu header; Doxygen từng hàm bổ sung khi triển khai. Không đưa CRUD admin vào `questions.h` hoặc đổi chủ sở hữu `assets.h`.
 
@@ -575,7 +575,7 @@ Không dùng bank_group_payloads làm API đọc toàn bộ ngân hàng: view ch
 - [x] `bank_groups_test.c` có 15 nhóm test trên schema v6 RAM và file tạm cho BUSY/snapshot: quyền/role/phiên/generation, pagination/filter cùng câu, omit/null, nhóm tắt/rỗng/readiness, thứ tự và bộ nhớ độc lập/tăng mảng lồng nhau, media dedup/không lộ đường dẫn, tham chiếu đề đang chờ, handler/codec request/response, frame đúng trần/vượt trần/escape, dữ liệu import, transaction lồng/COMMIT lỗi/SQL lỗi và snapshot khi kết nối khác cập nhật. Makefile test/sanitize có thêm bộ này; lệnh riêng `make -C server test-bank-groups`.
 - [x] Regression PR #20: `BANK_LIST_GROUPS` kiểm tra topic_id tồn tại trong `topics` ở cùng snapshot sau xác minh admin; ID thiếu trả `INVALID_PAYLOAD` theo protocol 7.4.5, kể cả offset ngoài kết quả. Chủ đề tồn tại nhưng chưa có câu/nhóm hoặc không khớp các filter khác vẫn trả trang rỗng. Test repository/service/handler và response lỗi qua codec; anonymous/user vẫn nhận lỗi quyền trước kiểm tra tồn tại. Test WAL xác nhận topic được tạo bởi kết nối khác sau khi snapshot mở chưa được thấy cho đến lần đọc mới. Không sửa protocol hoặc code Quân.
 
-**Quân tích hợp tiếp ở T09.2.7:** đăng ký `BANK_LIST_GROUPS` → `handle_bank_list_groups` và `BANK_GET_GROUP` → `handle_bank_get_group`, giữ precedence envelope/handshake/phiên/payload, serialize/log/lỗi như các route khác. Hai handler đã có nhưng chưa chạy qua TCP cho đến khi router được nối; T09.2.3 không thay `router.c`, `app.c`, `net/*` hoặc `questions/*`.
+**Tích hợp của Quân ở T09.2.7:** router đã nối `BANK_LIST_GROUPS` và `BANK_GET_GROUP` vào hai handler của T09.2.3. Test TLS kiểm tra thứ tự HELLO/xác thực, quyền admin hiện tại, danh sách và chi tiết nhóm đã tắt, cùng mã lỗi cho ID chủ đề hoặc nhóm không tồn tại.
 
 **Phần còn lại của Việt:** ghi nhóm/câu/options ở T09.2.4, bật/tắt ở T09.2.5, media/upload ở T09.2.6 và API client/UI ở T09.2.7. Không chuyển PlannedBankDesktopAPI vào DesktopAPI trong lượt đọc server này. Hướng dẫn kiểm thử ở [development.md](development.md#11-đọc-nhóm-ngân-hàng-admin-t0923).
 
@@ -751,7 +751,7 @@ Các dịch vụ đọc có thể hoàn tất bài quá hạn (`exam_get_answers
 
 **Handler:** `handle_create_room`, `handle_list_rooms`, `handle_join_room`, `handle_get_room`, `handle_list_room_members`, `handle_leave_room`, `handle_start_room`, `handle_close_room`, `handle_get_room_results`.
 
-**Xong khi:** ít nhất hai client dùng một phòng; chỉ owner start/close; client khác không xem/sửa bài; event chi tiết và danh sách đúng người nhận, đúng thứ tự.
+**Kiểm thử T12:** `make -C server test-network` chạy hai client qua TLS trên DB tạm. Bộ test đi qua tạo, liệt kê, vào/rời phòng, đọc thành viên, kiểm quyền chủ phòng, kiểm tra lại kho khi bắt đầu, nộp sớm, đóng phòng và phân trang kết quả. Các sự kiện chi tiết và danh sách được kiểm tra theo người nhận và thứ tự. Test thứ hai kiểm tra cấu hình `by_type` và mã phòng cũ `JP-102`.
 
 ## T13 — UI danh sách và phòng chờ
 

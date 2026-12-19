@@ -43,6 +43,15 @@ AppErrorCode router_dispatch(ServiceContext *services, const RequestContext *con
             [ACTION_UPDATE_PROFILE] = handle_update_profile,
             [ACTION_LIST_TOPICS] = handle_list_topics,
             [ACTION_LIST_QUESTION_TYPES] = handle_list_question_types,
+            [ACTION_CREATE_ROOM] = handle_create_room,
+            [ACTION_LIST_ROOMS] = handle_list_rooms,
+            [ACTION_JOIN_ROOM] = handle_join_room,
+            [ACTION_GET_ROOM] = handle_get_room,
+            [ACTION_LIST_ROOM_MEMBERS] = handle_list_room_members,
+            [ACTION_LEAVE_ROOM] = handle_leave_room,
+            [ACTION_START_ROOM] = handle_start_room,
+            [ACTION_CLOSE_ROOM] = handle_close_room,
+            [ACTION_GET_ROOM_RESULTS] = handle_get_room_results,
             [ACTION_GET_EXAM] = handle_get_exam,
             [ACTION_GET_EXAM_SECTION] = handle_get_exam_section,
             [ACTION_GET_ASSET] = handle_get_asset,
@@ -52,7 +61,9 @@ AppErrorCode router_dispatch(ServiceContext *services, const RequestContext *con
             [ACTION_BANK_LIST_TOPICS] = handle_bank_list_topics,
             [ACTION_BANK_CREATE_TOPIC] = handle_bank_create_topic,
             [ACTION_BANK_UPDATE_TOPIC] = handle_bank_update_topic,
-            [ACTION_BANK_GET_TYPE_CATALOG] = handle_bank_get_type_catalog
+            [ACTION_BANK_GET_TYPE_CATALOG] = handle_bank_get_type_catalog,
+            [ACTION_BANK_LIST_GROUPS] = handle_bank_list_groups,
+            [ACTION_BANK_GET_GROUP] = handle_bank_get_group
         };
         const unsigned action = (unsigned)request->action;
         if (action < sizeof handlers / sizeof handlers[0] && handlers[action])
