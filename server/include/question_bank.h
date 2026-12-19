@@ -332,11 +332,13 @@ AppErrorCode bank_update_group(ServiceContext *services, const RequestContext *c
 /**
  * Bật/tắt nhóm bằng quyền admin trong một transaction ghi; không tạo phiên bản nội dung mới.
  * @param services DB/registry mượn. @param context Phiên admin hiện hành; role được đọc lại từ DB.
- * @param group_id Nhóm cần bật/tắt. @param active Khi bật phải có dòng bank_ready_groups sau UPDATE.
+ * @param group_id Nhóm cần bật/tắt. @param active Khi bật phải có dòng bank_ready_groups sau UPDATE,
+ * và vừa frame GET_EXAM_SECTION theo exam_plan_group_fits với dự phòng metadata lớn nhất V1.
  * jlpt_options_valid=false vẫn hợp lệ cho custom; khi tắt không yêu cầu nhóm sẵn sàng.
  * @param now Unix giây kiểm tra phiên. @param out Summary sau COMMIT; giữ rỗng khi lỗi.
  * @param error Lỗi tĩnh, có thể NULL.
- * @return APP_OK, QUESTION_NOT_FOUND, INVALID_PAYLOAD khi bật nhóm chưa sẵn sàng hoặc lỗi quyền/DB.
+ * @return APP_OK, QUESTION_NOT_FOUND, INVALID_PAYLOAD khi bật nhóm chưa sẵn sàng,
+ * PAYLOAD_TOO_LARGE khi payload công khai vượt frame, hoặc lỗi quyền/DB.
  */
 AppErrorCode bank_set_group_active(ServiceContext *services, const RequestContext *context, int64_t group_id,
                                  bool active, int64_t now, BankGroupSummary *out, AppError *error);

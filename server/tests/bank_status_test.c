@@ -4,6 +4,7 @@
 #include "database.h"
 #include "clock.h"
 #include "service_context.h"
+#include "exam_plan.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -228,12 +229,94 @@ static void test_busy(void)
 
 static void test_large_legacy_group(void)
 {
-    /* Bật/tắt trả summary cố định, không đọc document lớn hoặc yêu cầu sửa nội dung ngân hàng cũ. */
+    /* Transcript không nằm trong frame thí sinh; vị trí stimuli v6 bị hổng vẫn được giữ nguyên. */
     sql("UPDATE question_groups SET transcript=replace(hex(zeroblob(600000)),'0','x'),is_active=0 WHERE id=30;"
         "UPDATE stimuli SET position=2 WHERE group_id=30;");
     BankGroupSummary out=set_active(30,true); assert(out.question_count==2 && out.readiness.eligible_now);
     assert(scalar("SELECT length(transcript) FROM question_groups WHERE id=30")==1200000);
     assert(scalar("SELECT position FROM stimuli WHERE group_id=30")==2); set_active(30,false);
+}
+
+static void assert_alternative_group_can_be_selected(void)
+{
+    TypeQuota quota={QUESTION_READING_SHORT,{true,2},1};
+    ExamConfig config={.exam_format=FORMAT_CUSTOM,.selection_mode=SELECT_BY_TYPE,.jlpt_level=LEVEL_N3,
+        .duration_seconds={true,180},.type_quotas=&quota,.type_quota_count=1};
+    ExamPlan plan={0}; OK(database_begin_read(services.db));
+    OK(exam_plan_build_tx(&services,&config,&plan,NULL));
+    assert(plan.group_count==1 && plan.groups[0].placement.group_id==34);
+    exam_plan_free(&plan); OK(database_commit(services.db));
+}
+
+static void test_public_payload_limit(void)
+{
+    sql("UPDATE question_groups SET is_active=0 WHERE id=30; UPDATE question_groups SET difficulty=2 WHERE id=34;");
+    assert_alternative_group_can_be_selected();
+    sqlite3 *baseline=NULL; assert(sqlite3_open(":memory:",&baseline)==SQLITE_OK); copy_db(baseline,services.db);
+    const char *const mutations[]={
+        "UPDATE question_groups SET instructions_json=json_object('blocks',json_array(json_object('type','text','text',replace(hex(zeroblob(550000)),'0','x')))) WHERE id=30",
+        "UPDATE stimuli SET content_json=json_insert(content_json,'$.blocks[#]',json_object('type','text','text',replace(hex(zeroblob(550000)),'0','x'))) WHERE group_id=30",
+        "UPDATE questions SET prompt_json=json_insert(prompt_json,'$.blocks[#]',json_object('type','text','text',replace(hex(zeroblob(550000)),'0','x'))) WHERE id=7",
+        "UPDATE question_options SET content_json=json_insert(content_json,'$.blocks[#]',json_object('type','text','text',replace(hex(zeroblob(550000)),'0','x'))) WHERE question_id=7 AND position=1"
+    };
+    for(size_t i=0;i<sizeof mutations/sizeof *mutations;++i) {
+        copy_db(services.db,baseline); sql(mutations[i]);
+        /* View vẫn coi nhóm là sẵn sàng: lỗi phải đến từ frame, không phải cấu trúc nội dung. */
+        OK(database_begin_immediate(services.db)); OK(bank_group_set_active_tx(services.db,30,true,NULL));
+        assert(scalar("SELECT count(*) FROM bank_ready_groups WHERE group_id=30")==1); OK(database_rollback(services.db));
+        reject(30,APP_PAYLOAD_TOO_LARGE);
+        assert(!scalar("SELECT is_active FROM question_groups WHERE id=30"));
+        assert_alternative_group_can_be_selected();
+        /* Nhóm v6 đã bật mà quá cỡ: gọi bật lặp không tự tắt cờ cũ; vẫn tắt được bằng API. */
+        sql("UPDATE question_groups SET is_active=1 WHERE id=30"); reject(30,APP_PAYLOAD_TOO_LARGE);
+        assert(scalar("SELECT is_active FROM question_groups WHERE id=30")==1); set_active(30,false);
+    }
+    assert(sqlite3_close(baseline)==SQLITE_OK);
+    /* Lỗi đọc snapshot sau UPDATE cũng phải rollback; thao tác tắt không phụ thuộc view payload. */
+    sql("DROP VIEW bank_group_payloads"); reject(30,APP_INTERNAL_ERROR);
+    assert(!scalar("SELECT is_active FROM question_groups WHERE id=30")); set_active(30,false);
+}
+
+static void instruction_text_size(size_t length)
+{
+    char *text=malloc(length+1); assert(text); memset(text,'x',length); text[length]=0;
+    sqlite3_stmt *stmt=NULL;
+    assert(sqlite3_prepare_v2(services.db,"UPDATE question_groups SET instructions_json=json_object('blocks',json_array("
+        "json_object('type','text','text',?1))) WHERE id=30",-1,&stmt,NULL)==SQLITE_OK);
+    assert(sqlite3_bind_text(stmt,1,text,(int)length,SQLITE_STATIC)==SQLITE_OK);
+    assert(sqlite3_step(stmt)==SQLITE_DONE); sqlite3_finalize(stmt); free(text);
+}
+
+static AppErrorCode public_frame_fits(void)
+{
+    sqlite3_stmt *stmt=NULL;
+    assert(sqlite3_prepare_v2(services.db,"SELECT payload_json FROM bank_group_payloads WHERE group_id=30",-1,&stmt,NULL)==SQLITE_OK);
+    assert(sqlite3_step(stmt)==SQLITE_ROW);
+    StringView snapshot={(const char *)sqlite3_column_text(stmt,0),(size_t)sqlite3_column_bytes(stmt,0)};
+    /* Cùng ngân sách metadata tối đa V1 được quy định cho thao tác bật nhóm. */
+    const Section section={NQ_MAX_SAFE_INTEGER,SECTION_KNOWLEDGE_READING,NQ_MAX_SAFE_INTEGER,NQ_MAX_SAFE_INTEGER};
+    AppErrorCode code=exam_plan_group_fits(snapshot,NQ_MAX_SAFE_INTEGER,&section);
+    sqlite3_finalize(stmt); return code;
+}
+
+static void test_public_frame_boundary(void)
+{
+    /* ASCII tăng một byte thì frame tăng đúng một byte; tìm biên theo helper public thật. */
+    size_t low=0,high=NQ_MAX_FRAME_BYTES;
+    while(low<high) {
+        size_t middle=low+(high-low+1)/2; instruction_text_size(middle);
+        AppErrorCode code=public_frame_fits(); assert(code==APP_OK || code==APP_PAYLOAD_TOO_LARGE);
+        if(code==APP_OK) low=middle; else high=middle-1;
+    }
+    assert(low>NQ_MAX_FRAME_BYTES-4096 && low<NQ_MAX_FRAME_BYTES);
+    instruction_text_size(low);
+    /* Raw snapshot/admin detail vượt trần do transcript riêng tư vẫn không chặn frame hợp lệ. */
+    sql("UPDATE question_groups SET is_active=0,transcript=replace(hex(zeroblob(600000)),'0','x') WHERE id=30");
+    set_active(30,true);
+    assert(scalar("SELECT length(payload_json) FROM bank_group_payloads WHERE group_id=30")>NQ_MAX_FRAME_BYTES);
+    instruction_text_size(low+1); sql("UPDATE question_groups SET is_active=0 WHERE id=30");
+    reject(30,APP_PAYLOAD_TOO_LARGE); assert(!scalar("SELECT is_active FROM question_groups WHERE id=30"));
+    set_active(30,false);
 }
 
 static void test_readiness_rules(void)
@@ -278,8 +361,8 @@ int main(void)
 {
     void (*const tests[])(void)={test_repository,test_summary_and_repeat,test_custom_jlpt_and_difficulty,
         test_draft_and_disabled_question,test_snapshot_and_inventory,test_permissions,test_transaction_failures,
-        test_busy,test_large_legacy_group,test_readiness_rules};
+        test_busy,test_large_legacy_group,test_public_payload_limit,test_public_frame_boundary,test_readiness_rules};
     for(size_t i=0;i<sizeof tests/sizeof *tests;++i) { setup(); tests[i](); teardown(); }
-    puts("T09.2.5: 10 groups, 21 readiness cases, admin sessions, status summary, snapshot preservation, rollback and DB busy OK");
+    puts("T09.2.5: 12 groups, 21 readiness cases, public frame limits/boundary, private transcript, admin sessions, snapshot preservation, rollback and DB busy OK");
     return 0;
 }

@@ -22,6 +22,7 @@ AppErrorCode bank_topic_fits(const Topic *topic);
 AppErrorCode bank_topics_payload_fits(const TopicPage *page);
 AppErrorCode bank_filter_validate(const BankFilter *filter);
 AppErrorCode bank_group_summary_tx(sqlite3 *db, int64_t id, BankGroupSummary *out, AppError *error);
+AppErrorCode bank_group_public_fits_tx(sqlite3 *db, int64_t id, AppError *error);
 /* JSON tạm đã qua codec T03; caller sở hữu và giải phóng bằng json_decref. */
 AppErrorCode bank_group_input_prepare(const BankGroupInput *input, json_t **out);
 json_t *bank_group_detail_json(const BankGroupDetail *group);

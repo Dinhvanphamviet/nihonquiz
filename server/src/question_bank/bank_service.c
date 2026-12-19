@@ -267,7 +267,9 @@ AppErrorCode bank_set_group_active(ServiceContext *services, const RequestContex
     /* Bước 2: đọc view sau khi đặt cờ, vì view loại nhóm tắt khỏi tập sẵn sàng. */
     if (code == APP_OK) code = bank_group_summary_tx(services->db, id, &result, error);
     if (code == APP_OK && active && !result.readiness.eligible_now) code = APP_INVALID_PAYLOAD;
-    /* Bước 3: lỗi readiness/DB/COMMIT rollback cả cờ; chỉ bàn giao summary đã commit. */
+    /* Bước 3: nhóm bật phải vừa frame công khai; transcript lớn không bị tính vào payload thí sinh. */
+    if (code == APP_OK && active) code = bank_group_public_fits_tx(services->db, id, error);
+    /* Bước 4: lỗi readiness/frame/DB/COMMIT rollback cả cờ; chỉ bàn giao summary đã commit. */
     code = finish(services->db, code, error);
     if (code == APP_OK) *out = result;
     return code;
