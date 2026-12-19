@@ -422,3 +422,10 @@ make -C server test-room-load
 Công cụ dùng server C trên loopback, TLS có xác minh chứng chỉ và DB v6 tạm. Phòng có một câu với đáp án đã biết và hạn làm bài 15 giây. Sau khi chủ phòng tạo phòng, 49 client gửi JOIN_ROOM đồng thời. Cả 50 client tải đề và lưu đáp án. Một đợt 40 client gửi SUBMIT_EXAM, 10 client còn lại chờ server tự chốt.
 
 Kết quả hiển thị số thành công, lỗi và độ trễ p50, p95, lớn nhất theo từng thao tác. Dòng chờ EXAM_CLOSED gồm cả thời gian đợi hết hạn. Dòng cuối báo số giây từ hạn thi đến lúc server ghi đóng phòng. Công cụ xác minh 50 kết quả qua phân trang, điểm theo đáp án đã lưu, sự kiện riêng từng người và thời điểm tự nộp bằng hạn thi. Kịch bản trả mã thoát khác 0 nếu có lỗi.
+
+
+## 14. Kiểm thử khởi động lại với phòng quá hạn (T16)
+
+Chạy `make -C server test-network` để chạy ca `test_restart_with_overdue_room` cùng bộ TLS. Ca này tạo một phòng với hai người, lưu đáp án cho cả hai và cho một người nộp trước. Server dừng khi phòng vẫn đang thi, chờ qua hạn rồi khởi động lại với cùng DB v6 tạm.
+
+Test đọc SQLite trước khi mở kết nối mới để xác nhận bộ hẹn giờ tự đóng phòng. Sau đó client đọc trạng thái và kết quả qua TLS để kiểm tra bài nộp trước giữ nguyên, bài chưa nộp được chấm từ đáp án đã lưu và có thời điểm nộp bằng hạn thi.

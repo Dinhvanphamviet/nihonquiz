@@ -57,6 +57,7 @@ def seed_room_stock(database, topic_name="Chủ đề T12 TLS"):
                        [(question, position, document) for position in (1, 2)])
     return topic, group
 
+
 class LocalTlsServer:
     def __init__(self, binary, directory, max_clients):
         certificate, private_key = directory / "cert.pem", directory / "key.pem"
@@ -92,15 +93,14 @@ class LocalTlsServer:
         with socket.create_connection(("127.0.0.1", self.port), timeout=timeout) as transport:
             return (context or self.context).wrap_socket(transport, server_hostname=host)
 
-
-@contextmanager
-def local_tls_server(binary, max_clients):
-    with TemporaryDirectory(prefix="nihonquiz-network-") as workspace:
-        server = LocalTlsServer(binary, Path(workspace), max_clients)
-        process = subprocess.Popen(server.command)
+    @contextmanager
+    def running(self):
+        # Each process must write its own startup and shutdown records.
+        self.log.unlink(missing_ok=True)
+        process = subprocess.Popen(self.command)
         try:
-            server.wait_until_listening(process)
-            yield server
+            self.wait_until_listening(process)
+            yield self
         finally:
             if process.poll() is None:
                 process.terminate()
@@ -110,5 +110,17 @@ def local_tls_server(binary, max_clients):
                 process.kill()
                 process.wait()
                 raise
-        if code != 0 or '"server_stopped"' not in server.log.read_text(encoding="utf-8"):
+        if code != 0 or '"server_stopped"' not in self.log.read_text(encoding="utf-8"):
             raise AssertionError("Server did not shut down cleanly")
+
+
+@contextmanager
+def local_tls_workspace(binary, max_clients):
+    with TemporaryDirectory(prefix="nihonquiz-network-") as workspace:
+        yield LocalTlsServer(binary, Path(workspace), max_clients)
+
+
+@contextmanager
+def local_tls_server(binary, max_clients):
+    with local_tls_workspace(binary, max_clients) as server, server.running():
+        yield server
