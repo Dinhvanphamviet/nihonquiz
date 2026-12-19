@@ -5,6 +5,7 @@ from contextlib import closing, contextmanager
 import hashlib
 import json
 from pathlib import Path
+import select
 import socket
 import sqlite3
 import ssl
@@ -107,6 +108,43 @@ class NetworkTests(unittest.TestCase):
             self.assertGreaterEqual(time.monotonic() - start, 14)
             other.sendall(make_frame("after-timeout", "PING"))
             self.assert_reply(other, "after-timeout", "PING")
+
+    def test_slow_reader_preserves_large_replies_and_other_client(self):
+        _, group_id = seed_room_stock(self.database, "T16 slow reader")
+        transcript = "abcdefgh" * (64 * 1024)
+        self.update_db("UPDATE question_groups SET transcript=? WHERE id=?", (transcript, group_id))
+
+        with self.ready_client() as slow, self.ready_client() as other:
+            user = self.register(slow, "tls_slow_reader")
+            self.update_db("UPDATE users SET role='admin' WHERE id=?", (user["id"],))
+            self.login(slow, user["username"])
+            slow.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 16 * 1024)
+            slow.settimeout(10)
+            payload = {"group_id": group_id}
+            slow.sendall(make_frame("first", "BANK_GET_GROUP", payload)
+                         + make_frame("second", "BANK_GET_GROUP", payload)
+                         + make_frame("after-groups", "PING"))
+            # Wait until the response is readable, then leave it unread while the other client uses TLS.
+            readable, _, _ = select.select([slow], [], [], 3)
+            self.assertEqual(readable, [slow])
+            self.assertEqual(self.request(other, "while-unread", "PING"), {})
+
+            for request_id in ("first", "second"):
+                group = self.assert_reply(slow, request_id, "BANK_GET_GROUP")["payload"]["group"]
+                self.assertEqual(group["id"], group_id)
+                self.assertTrue(group["transcript"] == transcript, "Large transcript changed in transit")
+            self.assertEqual(self.assert_reply(slow, "after-groups", "PING")["payload"], {})
+
+    def test_repeated_tls_disconnect_releases_slot(self):
+        with self.ready_client() as observer:
+            # The server has two slots and the observer keeps one of them occupied.
+            for cycle in range(32):
+                with self.subTest(cycle=cycle), self.ready_client() as peer:
+                    self.assertEqual(self.request(peer, "before-close", "PING"), {})
+                    # Wait for the server's TLS close alert before reusing the slot.
+                    with peer.unwrap():
+                        pass
+                    self.assertEqual(self.request(observer, f"observer-{cycle}", "PING"), {})
 
     def test_certificate_validation_and_plain_tcp(self):
         with self.assertRaises(ssl.SSLCertVerificationError):

@@ -429,3 +429,19 @@ Kết quả hiển thị số thành công, lỗi và độ trễ p50, p95, lớ
 Chạy `make -C server test-network` để chạy ca `test_restart_with_overdue_room` cùng bộ TLS. Ca này tạo một phòng với hai người, lưu đáp án cho cả hai và cho một người nộp trước. Server dừng khi phòng vẫn đang thi, chờ qua hạn rồi khởi động lại với cùng DB v6 tạm.
 
 Test đọc SQLite trước khi mở kết nối mới để xác nhận bộ hẹn giờ tự đóng phòng. Sau đó client đọc trạng thái và kết quả qua TLS để kiểm tra bài nộp trước giữ nguyên, bài chưa nộp được chấm từ đáp án đã lưu và có thời điểm nộp bằng hạn thi.
+
+## 15. Kiểm thử socket và tài nguyên server (T16)
+
+Chạy `make -C server test-network` trên Linux hoặc WSL. Hai ca kiểm thử dùng server TLS cục bộ và DB tạm.
+
+- Một client để hai phản hồi đọc nhóm ngân hàng chưa đọc trong lúc một client khác gửi PING. Sau đó client đầu đọc đủ nội dung và kiểm tra đúng thứ tự cả ba phản hồi của mình.
+- Server giới hạn hai kết nối. Một client giữ kết nối, trong khi client còn lại mở kết nối, gửi HELLO/PING rồi đóng TLS 32 lần. Sau mỗi lần đóng, client giữ kết nối vẫn nhận được PING và vòng kế tiếp dùng lại slot vừa giải phóng.
+
+Để kiểm tra chính tiến trình server chạy các ca mạng bằng ASan/UBSan, build vào thư mục riêng và bật kiểm tra rò bộ nhớ.
+
+```bash
+ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 \
+  make -C server BUILD_DIR=build/t16-socket-asan \
+  CFLAGS='-std=c11 -Wall -Wextra -Werror -g -fsanitize=address,undefined -fno-omit-frame-pointer -fno-pie' \
+  LDFLAGS='-fsanitize=address,undefined -no-pie' test-network
+```
