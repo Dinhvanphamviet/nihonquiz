@@ -14,7 +14,10 @@ import time
 import unittest
 
 
-from network_fixture import BINARY, HELLO, PASSWORD, local_tls_server, make_frame, receive_frame, seed_room_stock
+from network_fixture import (
+    BINARY, HELLO, PASSWORD, local_tls_server, local_tls_workspace, make_frame, receive_frame, seed_room_stock,
+)
+from tls_load_test import request as request_with_events
 
 
 class NetworkTests(unittest.TestCase):
@@ -498,6 +501,70 @@ class NetworkTests(unittest.TestCase):
             self.assertEqual(first["items"], [{**automatic, "display_name": owner_user["display_name"]}])
             self.assertEqual(second["items"], [{**submitted, "display_name": guest_user["display_name"]}])
             self.assertEqual(self.request(guest, "closed-details", "GET_ROOM", exam)["room"]["status"], "finished")
+
+    def test_restart_with_overdue_room(self):
+        with local_tls_workspace(BINARY, max_clients=2) as server:
+            topic, _ = seed_room_stock(server.database, "T16 room restart")
+            config = {"exam_format": "custom", "selection_mode": "total", "topic_id": topic,
+                      "jlpt_level": None, "duration_seconds": 6,
+                      "difficulty_quotas": {"1": 1, "2": 0, "3": 0, "4": 0, "5": 0}}
+
+            def room_request(peer, action, request_id, payload):
+                return request_with_events(peer, action, request_id, payload, on_event=lambda _: None)
+
+            def persisted_state():
+                with closing(sqlite3.connect(server.database)) as db:
+                    return db.execute("SELECT closed_at FROM exams WHERE id=?", (exam_id,)).fetchone()[0]
+
+            with server.running(), server.connect() as owner, server.connect() as guest:
+                self.request(owner, "hello", "HELLO", HELLO)
+                self.request(guest, "hello", "HELLO", HELLO)
+                owner_user = self.register(owner, "restart_owner")
+                guest_user = self.register(guest, "restart_guest")
+                self.login(owner, owner_user["username"])
+                self.login(guest, guest_user["username"])
+                room = self.request(owner, "create", "CREATE_ROOM", {"config": config})["room"]
+                exam_id = room["exam_id"]
+                exam = {"exam_id": exam_id}
+                room_request(guest, "JOIN_ROOM", "join", {"room_code": room["room_code"]})
+                started = room_request(owner, "START_ROOM", "start", exam)["exam"]
+                deadline = started["deadline_at"]
+                for peer, answer in ((owner, 2), (guest, 1)):
+                    room_request(peer, "UPDATE_ANSWER", "answer",
+                                 {**exam, "position": 1, "selected_option_position": answer})
+                manual = room_request(owner, "SUBMIT_EXAM", "submit", exam)["result"]
+                self.assertEqual((manual["correct_count"], manual["submit_reason"]), (0, "manual"))
+
+            self.assertLess(time.time(), deadline, "Server must stop before the deadline")
+            self.assertIsNone(persisted_state(), "Room must still be open when the server has stopped")
+            time.sleep(max(0, deadline + 1 - time.time()))
+            self.assertGreater(time.time(), deadline)
+            self.assertIsNone(persisted_state(), "Room must remain open until the server restarts")
+
+            restart_at = int(time.time())
+            with server.running():
+                # Reading through TLS could finalize the exam on demand. Check SQLite first.
+                limit = time.monotonic() + 5
+                closed_at = persisted_state()
+                while closed_at is None and time.monotonic() < limit:
+                    time.sleep(0.05)
+                    closed_at = persisted_state()
+                self.assertIsNotNone(closed_at, "Restart must finalize the overdue room without a client")
+                self.assertGreaterEqual(closed_at, restart_at)
+
+                with server.connect() as owner:
+                    self.request(owner, "hello", "HELLO", HELLO)
+                    self.login(owner, owner_user["username"])
+                    state = self.request(owner, "state", "GET_EXAM", exam)["exam"]
+                    self.assertEqual((state["status"], state["closed_at"]), ("finished", closed_at))
+                    page = self.request(owner, "results", "GET_ROOM_RESULTS", exam)
+                    self.assertEqual(len(page["items"]), 2)
+                    results = {item["user_id"]: item for item in page["items"]}
+                    self.assertEqual(results[owner_user["id"]], {**manual, "display_name": owner_user["display_name"]})
+                    automatic = results[guest_user["id"]]
+                    self.assertEqual((automatic["submit_reason"], automatic["submitted_at"],
+                                      automatic["correct_count"], automatic["question_count"]),
+                                     ("timeout", deadline, 1, 1))
 
     def test_room_by_type_and_legacy_code_over_tls(self):
         topic, group = seed_room_stock(self.database, "Chủ đề T12 theo dạng")
