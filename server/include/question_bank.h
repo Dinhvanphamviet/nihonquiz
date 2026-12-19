@@ -231,7 +231,15 @@ AppErrorCode bank_group_update_metadata_tx(sqlite3 *db, int64_t group_id, const 
  * @param error Lỗi tĩnh. @return APP_OK, QUESTION_NOT_FOUND, INVALID_STATE hoặc lỗi nhập/DB.
  */
 AppErrorCode bank_group_replace_children_tx(sqlite3 *db, int64_t group_id, const BankGroupInput *input, AppError *error);
-AppErrorCode bank_group_set_active_tx(sqlite3 *, int64_t group_id, bool active, AppError *);
+/**
+ * Chỉ cập nhật question_groups.is_active; không đổi nội dung hoặc is_active của các câu.
+ * @param db Transaction ghi caller; không tự BEGIN/COMMIT/ROLLBACK hoặc kiểm tra quyền.
+ * @param group_id ID nhóm tồn tại. @param active Cờ mới; gọi lại cùng giá trị vẫn thành công.
+ * Caller phải kiểm tra readiness sau khi bật rồi commit/rollback toàn transaction.
+ * @param error Lỗi tĩnh, có thể NULL.
+ * @return APP_OK, QUESTION_NOT_FOUND, INVALID_PAYLOAD, INVALID_STATE hoặc lỗi DB.
+ */
+AppErrorCode bank_group_set_active_tx(sqlite3 *db, int64_t group_id, bool active, AppError *error);
 AppErrorCode bank_assets_page_tx(sqlite3 *, const Pagination *, BankAssetPage *out, AppError *);
 AppErrorCode bank_asset_find_tx(sqlite3 *, StringView asset_id, AssetAccess *out, AppError *);
 AppErrorCode bank_asset_insert_tx(sqlite3 *, const AssetAccess *version, AssetMetadata *out, AppError *);
@@ -321,7 +329,17 @@ AppErrorCode bank_create_group(ServiceContext *services, const RequestContext *c
  */
 AppErrorCode bank_update_group(ServiceContext *services, const RequestContext *context, int64_t group_id,
                               const BankGroupInput *input, int64_t now, BankWriteResult *out, AppError *error);
-AppErrorCode bank_set_group_active(ServiceContext *, const RequestContext *, int64_t group_id, bool active, int64_t now, BankGroupSummary *out, AppError *);
+/**
+ * Bật/tắt nhóm bằng quyền admin trong một transaction ghi; không tạo phiên bản nội dung mới.
+ * @param services DB/registry mượn. @param context Phiên admin hiện hành; role được đọc lại từ DB.
+ * @param group_id Nhóm cần bật/tắt. @param active Khi bật phải có dòng bank_ready_groups sau UPDATE.
+ * jlpt_options_valid=false vẫn hợp lệ cho custom; khi tắt không yêu cầu nhóm sẵn sàng.
+ * @param now Unix giây kiểm tra phiên. @param out Summary sau COMMIT; giữ rỗng khi lỗi.
+ * @param error Lỗi tĩnh, có thể NULL.
+ * @return APP_OK, QUESTION_NOT_FOUND, INVALID_PAYLOAD khi bật nhóm chưa sẵn sàng hoặc lỗi quyền/DB.
+ */
+AppErrorCode bank_set_group_active(ServiceContext *services, const RequestContext *context, int64_t group_id,
+                                 bool active, int64_t now, BankGroupSummary *out, AppError *error);
 AppErrorCode bank_list_assets(ServiceContext *, const RequestContext *, const Pagination *, int64_t now, BankAssetPage *out, AppError *);
 AppErrorCode bank_get_asset_chunk(ServiceContext *, const RequestContext *, const BankAssetChunkInput *, int64_t now, BankAssetChunk *out, AppError *);
 

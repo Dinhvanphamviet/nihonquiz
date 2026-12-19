@@ -31,10 +31,11 @@ EXAM_PLAN_TARGET := ../build/exam-plan-test
 BANK_CATALOG_TARGET := ../build/bank-catalog-test
 BANK_GROUPS_TARGET := ../build/bank-groups-test
 BANK_WRITE_TARGET := ../build/bank-write-test
+BANK_STATUS_TARGET := ../build/bank-status-test
 EXAM_RUNTIME_TARGET := ../build/exam-runtime-test
 
 .PHONY: test test-auth test-exam-plan test-bank-catalog test-bank-groups test-exam-runtime sanitize
-test: $(TARGET) $(PROTOCOL_TARGET) $(AUTH_TARGET) $(EXAM_PLAN_TARGET) $(BANK_CATALOG_TARGET) $(BANK_GROUPS_TARGET) $(EXAM_RUNTIME_TARGET) $(BANK_WRITE_TARGET)
+test: $(TARGET) $(PROTOCOL_TARGET) $(AUTH_TARGET) $(EXAM_PLAN_TARGET) $(BANK_CATALOG_TARGET) $(BANK_GROUPS_TARGET) $(EXAM_RUNTIME_TARGET) $(BANK_WRITE_TARGET) $(BANK_STATUS_TARGET)
 	./$(TARGET)
 	./$(PROTOCOL_TARGET)
 	./$(AUTH_TARGET)
@@ -43,6 +44,20 @@ test: $(TARGET) $(PROTOCOL_TARGET) $(AUTH_TARGET) $(EXAM_PLAN_TARGET) $(BANK_CAT
 	./$(BANK_GROUPS_TARGET)
 	./$(EXAM_RUNTIME_TARGET)
 	./$(BANK_WRITE_TARGET)
+	./$(BANK_STATUS_TARGET)
+
+.PHONY: test-bank-status sanitize-bank-status
+test-bank-status: $(BANK_STATUS_TARGET)
+	./$(BANK_STATUS_TARGET)
+
+$(BANK_STATUS_TARGET): bank_status_test.c $(COMMON_SOURCES) $(HEADERS) ../sql/schema.sql ../sql/demo.sql
+	mkdir -p ../build
+	$(CC) $(CPPFLAGS) $(CFLAGS) bank_status_test.c $(COMMON_SOURCES) $(LDLIBS) -o $@
+
+sanitize-bank-status:
+	mkdir -p ../build
+	$(CC) $(CPPFLAGS) $(CFLAGS) -fsanitize=address,undefined -fno-omit-frame-pointer bank_status_test.c $(COMMON_SOURCES) $(LDLIBS) -o $(BANK_STATUS_TARGET)-asan
+	ASAN_OPTIONS=detect_leaks=1 ./$(BANK_STATUS_TARGET)-asan
 
 .PHONY: test-bank-write sanitize-bank-write
 test-bank-write: $(BANK_WRITE_TARGET)
@@ -101,6 +116,7 @@ $(PROTOCOL_TARGET): protocol_test.c $(COMMON_SOURCES) $(HEADERS)
 	$(CC) $(CPPFLAGS) $(CFLAGS) protocol_test.c $(COMMON_SOURCES) $(LDLIBS) -o $@
 
 sanitize:
+	$(MAKE) sanitize-bank-status
 	$(MAKE) sanitize-bank-write
 	mkdir -p ../build
 	$(CC) $(CPPFLAGS) $(CFLAGS) -fsanitize=address,undefined -fno-omit-frame-pointer interfaces_test.c $(COMMON_SOURCES) $(LDLIBS) -o $(TARGET)-asan

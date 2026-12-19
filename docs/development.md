@@ -393,7 +393,22 @@ Regression vị trí ngữ liệu đọc nhóm v6 có position=2 hoặc 2/7 rồ
 
 `bank_create_group`/`bank_update_group` trả BankWriteResult sau COMMIT; caller tải lại group_id thực tế để có ID câu mới. Repository `_tx` không quản lý transaction hoặc quyền; caller phải rollback nếu một bước ghi lỗi. Bản đã tham chiếu được sao thành nhóm mới và tắt nhóm cũ trong cùng transaction, không đổi đề/điểm cũ. Không tự retry khi mất response vì chưa có revision/idempotency key cho thao tác ghi.
 
-Lượt này chỉ triển khai validator/repository/service C và helper đo kích thước dùng lại serializer đọc. Hai handler ghi, đăng ký router và Main/Preload/UI thuộc tích hợp T09.2.7; bật/tắt riêng và upload thuộc T09.2.5/T09.2.6. Bàn giao chi tiết nằm trong [implementation-plan.md](implementation-plan.md#bàn-giao-t0924--thêmsửa-nhóm-phía-server).
+Lượt T09.2.4 chỉ triển khai validator/repository/service C và helper đo kích thước dùng lại serializer đọc. Hai handler ghi, đăng ký router và Main/Preload/UI thuộc tích hợp T09.2.7; phần bật/tắt server T09.2.5 được mô tả bên dưới, upload thuộc T09.2.6. Bàn giao chi tiết nằm trong [implementation-plan.md](implementation-plan.md#bàn-giao-t0924--thêmsửa-nhóm-phía-server).
+
+## Bật/tắt nhóm ngân hàng admin (T09.2.5)
+
+Chạy từ thư mục gốc trên Linux/WSL, không cần mở server hoặc sửa DB thật:
+
+```bash
+make -C server test-bank-status
+make -C server sanitize-bank-status
+```
+
+`bank_status_test.c` nạp schema/demo v6 trong RAM và tạo phiên admin riêng. Có 10 nhóm test, gồm 21 trường hợp readiness, quyền/phiên/role, bật/tắt lặp, summary nullable, difficulty nhóm NULL, custom/JLPT, bảo toàn nội dung/snapshot/bài làm/kết quả, dữ liệu v6 có document lớn hoặc stimuli.position hổng và rollback khi DB/COMMIT lỗi. Ca BEGIN/COMMIT bị khóa dùng file /tmp tự dọn; dữ liệu thiếu đáp án được nhập sai FK có chủ ý chỉ trong DB test để kiểm tra view chặn bật. Bộ này đã được thêm vào test/sanitize chung.
+
+`bank_group_set_active_tx` chỉ cập nhật cờ trong transaction caller. `bank_set_group_active` xác minh admin, UPDATE trước rồi kiểm tra bank_ready_groups, COMMIT thành công mới trả summary. Bật nhóm chưa đủ điều kiện rollback với INVALID_PAYLOAD; tắt nhóm không đổi cờ từng câu hoặc tạo phiên bản nội dung mới. Summary không chứa document và không cần free. Cả hai API không phát event, không đổi đề/điểm cũ.
+
+Đây là repository/service C của T09.2.5. Handler BANK_SET_GROUP_ACTIVE, route và Main/Preload/UI được tích hợp ở T09.2.7; hiện chưa gửi TCP action này để nghiệm thu. Bàn giao tại [implementation-plan.md](implementation-plan.md#bàn-giao-t0925--bậttắt-nhóm-phía-server).
 
 ## 12. Đo tải TCP/TLS với 50 client (T16)
 
