@@ -41,9 +41,12 @@ def measure(operation):
     return Sample(value, (perf_counter() - start) * 1000)
 
 
-def request(peer, action, request_id, payload=None):
+def request(peer, action, request_id, payload=None, *, on_event=None):
     peer.sendall(make_frame(request_id, action, payload))
     reply = receive_frame(peer)
+    while on_event is not None and isinstance(reply, dict) and reply.get("type") == "event":
+        on_event(reply)
+        reply = receive_frame(peer)
     if not isinstance(reply, dict) or (
         reply.get("version"), reply.get("type"), reply.get("request_id"), reply.get("action")
     ) != (1, "response", request_id, action):
@@ -58,6 +61,7 @@ def login(peer, username):
     user = payload.get("user")
     if not isinstance(user, dict) or user.get("username") != username:
         raise ProtocolError("LOGIN: unexpected account")
+    return user
 
 
 def ping(peer, request_id):
@@ -92,8 +96,7 @@ def report(label, samples):
     return bool(times) and not errors
 
 
-def run_load(server):
-    usernames = [f"tls-load-{index:02}" for index in range(CLIENTS)]
+def register_accounts(server, usernames):
     with server.connect(timeout=TIMEOUT_SECONDS) as setup:
         request(setup, "HELLO", "hello", HELLO)
         for index, username in enumerate(usernames):
@@ -103,6 +106,11 @@ def run_load(server):
         # Wait for the server to release the setup connection's slot.
         with setup.unwrap():
             pass
+
+
+def run_load(server):
+    usernames = [f"tls-load-{index:02}" for index in range(CLIENTS)]
+    register_accounts(server, usernames)
 
     def connect(_):
         return measure(partial(server.connect, timeout=TIMEOUT_SECONDS))

@@ -381,3 +381,15 @@ Công cụ khởi động server C trên `127.0.0.1`, xác minh chứng chỉ TL
 3. Sau khi đợt LOGIN kết thúc, mỗi client gửi thêm 5 PING trên kết nối của mình, tổng cộng 250 PING.
 
 Mỗi dòng báo số thành công, số lỗi và độ trễ p50, p95, lớn nhất tính theo mili giây. Độ trễ TCP/TLS gồm cả mở TCP lẫn bắt tay TLS. Độ trễ request tính từ lúc gửi đến khi nhận và kiểm tra response. P95 lấy theo thứ hạng gần nhất và chỉ tính mẫu thành công. Công cụ trả mã thoát khác 0 khi có lỗi và dùng timeout 20 giây cho mỗi thao tác socket. Dùng chênh lệch giữa hai dòng PING khi rảnh và trong đợt LOGIN để quan sát ảnh hưởng của đăng nhập lên vòng I/O. Số đo phụ thuộc máy chạy và được báo để so sánh, chưa đặt ngưỡng độ trễ cố định.
+
+## 13. Đo tải phòng thi với 50 client (T16)
+
+Chạy từ thư mục gốc trên Linux hoặc WSL.
+
+```bash
+make -C server test-room-load
+```
+
+Công cụ dùng server C trên loopback, TLS có xác minh chứng chỉ và DB v6 tạm. Phòng có một câu với đáp án đã biết và hạn làm bài 15 giây. Sau khi chủ phòng tạo phòng, 49 client gửi JOIN_ROOM đồng thời. Cả 50 client tải đề và lưu đáp án. Một đợt 40 client gửi SUBMIT_EXAM, 10 client còn lại chờ server tự chốt.
+
+Kết quả hiển thị số thành công, lỗi và độ trễ p50, p95, lớn nhất theo từng thao tác. Dòng chờ EXAM_CLOSED gồm cả thời gian đợi hết hạn. Dòng cuối báo số giây từ hạn thi đến lúc server ghi đóng phòng. Công cụ xác minh 50 kết quả qua phân trang, điểm theo đáp án đã lưu, sự kiện riêng từng người và thời điểm tự nộp bằng hạn thi. Kịch bản trả mã thoát khác 0 nếu có lỗi.
