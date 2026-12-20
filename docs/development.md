@@ -460,3 +460,24 @@ ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 \
   CFLAGS='-std=c11 -Wall -Wextra -Werror -g -fsanitize=address,undefined -fno-omit-frame-pointer -fno-pie' \
   LDFLAGS='-fsanitize=address,undefined -no-pie' test-network
 ```
+
+## Đọc lựa chọn cá nhân theo revision (T10)
+
+Phần answer-reader của Việt có repository/service/handler `GET_EXAM_ANSWERS`, chưa đăng ký route trong router của Quân. Có test JSON envelope đi qua `protocol_parse_request` → handler → encoder, kiểm tra cả response thành công và error builder cho ANSWERS_CHANGED. Các ca handler trực tiếp vẫn kiểm riêng validator/default/lỗi cấp phát; chưa đi qua router hoặc TCP để nghiệm thu action này. Client/UI phục hồi nằm ở T14.
+
+Chạy từ thư mục gốc trên Linux/WSL, không cần mở server hoặc sửa DB thật:
+
+```bash
+make -C server test-answer-reader
+make -C server sanitize-answer-reader
+```
+
+`answer_reader_test.c` có 15 nhóm test trên schema/demo v6 trong RAM: cursor/limit/revision, lựa chọn thưa và trang cuối, quyền sở hữu/phiên/role, room/practice trước và sau nộp, lựa chọn phần thi cũ, handler/default/kiểu dữ liệu/details/frame, JSON envelope qua parser/handler/encoder, rollback/timeout và sự kiện đã commit, lỗi cấp phát, WAL snapshot và DB BUSY. Có ca đọc khi kết nối khác giữ write lock để xác nhận luồng thông thường chỉ cần read transaction. File /tmp của ca cạnh tranh được fixture dọn, không dùng DB project.
+
+Ca dữ liệu lớn tạo 25 nhóm x 1000 câu, lưu snapshot và bắt đầu bằng helper thật của Quân; sau đó phục hồi 25.000 lựa chọn qua 250 response, mỗi response 100 mục và nhỏ hơn 1 MiB, không mất/trùng vị trí. Để seed nhanh lựa chọn lịch sử/phần thi đã qua, fixture RAM tạm bỏ trigger answers_insert_open rồi khôi phục; trigger tăng revision vẫn hoạt động. Đây không phải thay đổi schema hoặc đường ghi production. Bộ test/sanitize chung đã bao gồm target answer-reader; sanitizer kiểm tra cả cleanup khi cấp phát JSON thất bại ở từng điểm.
+
+Request cần revision lấy từ GET_EXAM; cursor mặc định 0, limit mặc định 100, miền 1..100. Trang trả tổng answer_count của cùng revision và chỉ các cặp position/selected_option_position. `ANSWERS_CHANGED` giữ revision mới trong error.details; handler không tự dựng trang thành công khi lỗi. Service kiểm quyền, hoàn tất quá hạn qua helper của Quân bằng transaction ghi riêng nếu cần, rồi đọc trang trong snapshot mới. Caller phải xử lý/free EventBatch ngay cả khi service/handler trả lỗi sau bước hoàn tất đã commit.
+
+Regression PR #31 có bốn envelope JSON dạng text: trang đầu limit=2, request omit cursor/limit kèm extension V1/Unicode, trang cuối và revision cũ. Mỗi envelope phải parse được thành GET_EXAM_ANSWERS với must_close=false rồi truyền kết quả parser vào handler; nhánh lỗi đi qua protocol_build_error giống cách tầng net dựng lỗi. Test hủy request trước khi encode để kiểm ownership, đọc lại JSON response và đối chiếu version/type/request_id/action/server_time, items/cursor hoặc error.details.answers_revision. Đây là kiểm thử pipeline codec/handler; bước router_dispatch, xếp response và phát event qua TLS được nghiệm thu riêng khi Quân nối route.
+
+Bàn giao ranh giới, cách nối route và checklist ba ca TLS của Quân tại [implementation-plan.md](implementation-plan.md#bàn-giao-t10--answer-reader-của-việt). Phần này không đổi router/net, helper lưu/xóa/nộp/chấm, timer, bộ ghép hoặc GET_ASSET; chưa triển khai START_PRACTICE/history hoặc UI phục hồi.
