@@ -53,7 +53,7 @@ async function run() {
     assert.equal((await pending).error.code, 'CONNECTION_CLOSED')
     assert.equal((await window.webContents.executeJavaScript('window.desktop.getHistory({})')).error.code, 'AUTH_REQUIRED')
     assert.equal(calls.length, 3)
-    console.log('T15.1 Electron → real Preload/IPC → HistoryController: fixed APIs, validation, foreign sender, stale auth and cleanup OK (mock transport; C routes remain for integration)')
+    console.log('T15.1 Electron → real Preload/IPC → HistoryController: fixed APIs, validation, foreign sender, stale auth and cleanup OK (mock transport; real C TLS coverage is in history-ui.integration.cjs)')
   } finally {
     foreign?.destroy(); window.destroy(); cleanup(); history.dispose(); assert.equal(listeners.size, 0)
   }

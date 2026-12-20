@@ -28,12 +28,15 @@
     "test:auth:ui:electron": "electron tests/auth-ui.integration.cjs",
     "test:auth:electron": "electron tests/auth.integration.cjs",
     "build": "npm run typecheck && electron-vite build",
-    "start": "electron-vite preview"
+    "start": "electron-vite preview",
+    "test:history:ui": "npm run typecheck && node --test tests/history-ui.test.cjs",
+    "test:history:ui:electron": "electron tests/history-ui.integration.cjs"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",
     "@hookform/resolvers": "^7.0.9",
     "@shadcn/react": "^0.3.1",
+    "chart.js": "^4.6.3",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "cmdk": "^1.1.1",

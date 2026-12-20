@@ -11,6 +11,8 @@ import { RoomsPage } from '@/features/rooms/pages/roomsPage'
 import { CreateRoomPage } from '@/features/rooms/pages/createRoomPage'
 import { RoomLobbyPage } from '@/features/rooms/pages/roomLobbyPage'
 
+const ExamHistoryPage = lazy(() => import('@/features/history/pages/ExamHistoryPage').then(module => ({ default: module.ExamHistoryPage })))
+
 const WelcomePage = lazy(() => import('@/features/auth/pages/welcomePage').then(module => ({ default: module.WelcomePage })))
 
 export default function App() {
@@ -26,7 +28,7 @@ export default function App() {
       <Route path="rooms" element={<RoomsPage />} />
       <Route path="rooms/create" element={<CreateRoomPage />} />
       <Route path="rooms/:examId" element={<RoomLobbyPage />} />
-      <Route path="history" element={<FeaturePendingPage title="Lịch sử & thống kê" />} />
+      <Route path="history" element={<Suspense fallback={<p role="status">Đang tải lịch sử…</p>}><ExamHistoryPage /></Suspense>} />
     </Route>
     <Route path="*" element={<Navigate to="/" replace />} />
   </Routes></HashRouter></AppProviders>

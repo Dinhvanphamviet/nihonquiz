@@ -606,4 +606,38 @@ npm run test:history:electron
 
 Main/IPC/Preload đã có `listMyExams(input)` và `getHistory(input)`; dùng DTO chung, kiểm sender/payload/auth/generation, không đưa token hoặc lỗi SQL qua Renderer, không tự retry. Có 7 test history; bộ regression network/auth/IPC/connection-settings/rooms/history gồm 134 test. Smoke Electron dùng Preload/IPC/HistoryController thật và transport kiểm thử để kiểm sender lạ, payload lỗi, response cũ và cleanup. Dòng `Invalid IPC sender` trong ca âm là kết quả từ chối được mong đợi. Đây không phải test server qua TCP/TLS.
 
-**Tích hợp còn chờ Quân:** router hiện chưa đăng ký ACTION_LIST_MY_EXAMS → handle_list_my_exams và ACTION_GET_HISTORY → handle_get_history. Vì vậy hai lệnh vẫn trả action chưa sẵn sàng trên server thường cho tới khi Quân nối route; không đánh dấu đã nghiệm thu TLS theo test handler hoặc smoke IPC. Các ca TLS và quy tắc luôn xử lý/free EventBatch đã commit, kể cả handler trả lỗi, nằm trong [bàn giao T15.1](implementation-plan.md#bàn-giao-t151--api-đọc-cá-nhân). Phần này không đổi router/net/app, timer, ghi/chấm bài, GET_ROOM_RESULTS hoặc schema của Quân. Giao diện lịch sử/kết quả/biểu đồ và phục hồi player thuộc T15.2/T14.
+**Tích hợp router đã hoàn tất theo yêu cầu:** `ACTION_LIST_MY_EXAMS` → `handle_list_my_exams`, `ACTION_GET_HISTORY` → `handle_get_history`. Giữ guard HELLO/phiên, validator T03 và cơ chế xếp response trước event hiện có. Không sửa net/app, timer, ghi/chấm bài, GET_ROOM_RESULTS hoặc schema. `make -C server test-history-network` chạy 4 ca TLS trên DB/cổng/chứng chỉ tạm: guard và payload, phân trang/quyền cá nhân kể cả admin, null practice, nộp sớm/phòng running, snapshot sau sửa kho, timeout/event đúng một lần và trang vượt frame không làm hỏng kết nối. Ca timeout có thể do timer hoặc request đọc hoàn tất; test C riêng xác minh nhánh service giữ EventBatch sau COMMIT khi đọc/encode lỗi, chưa có fault injection tương đương qua TLS.
+
+
+## Giao diện lịch sử và thống kê cá nhân (phần T15.2)
+
+`/app/history` dùng bố cục từ FE Prototype: bộ lọc chế độ/thời gian, bốn thẻ thống kê, biểu đồ Chart.js theo ngày, thống kê theo chế độ, bảng 8 bài/trang dùng pagination shadcn và dialog kết quả. Source prototype không bị sửa. Giao diện dùng `window.desktop.getHistory`, không dùng mock trong runtime, không đọc DB hoặc token từ Renderer.
+
+HistoryStore tải tuần tự GET_HISTORY với limit=100 đến hết has_more, hiển thị tiến độ tải toàn bộ và chỉ công bố thống kê khi đủ các trang. Nếu nhiều trang, đọc lại trang đầu để phát hiện dữ liệu thay đổi; trùng ID/trang sai hoặc trang đầu đổi thì yêu cầu tải lại, không âm thầm bỏ trùng và báo tổng thiếu. Lỗi ở trang sau không hiển thị thống kê một phần. Tỷ lệ đúng là tổng câu đúng / tổng số câu, chưa quy đổi điểm JLPT; thời gian là chênh lệch bắt đầu–nộp, không suy đoán thời gian tương tác thực tế.
+
+Lọc thời gian theo thời điểm nộp, ngày của biểu đồ theo múi giờ máy người xem. Đổi tài khoản/kết nối hoặc đóng trang hủy nhận kết quả cũ; reconnect và EXAM_CLOSED đọc lại lịch sử. F5 tải lại từ server. Nút Tải lại/Thử lại đọc mới; không phát lại thao tác ghi. Mất kết nối/lỗi/không có kết quả đều có thông báo riêng, không lộ lỗi SQL/đường dẫn. Không lưu kết quả cá nhân vào localStorage.
+
+Chạy app với DB hiện có: build lại server bằng `make -C server`, khởi động lại server bằng lệnh/cấu hình DB đang dùng, trong client chạy `npm install` rồi `npm run dev`, kết nối/đăng nhập và chọn **Lịch sử & thống kê**. Không chạy init_db hoặc seed lại DB đang dùng. Các bài đã nộp của tài khoản hiện tại sẽ xuất hiện; tài khoản chưa nộp bài có trạng thái rỗng.
+
+Kiểm thử thêm:
+
+```bash
+# Gốc repo, WSL/Linux; chỉ DB tạm
+make -C server test-history-network
+make -C server test-network
+```
+
+```powershell
+# Thư mục client
+npm run test:history:ui
+npm run build
+npm run test:history:ui:electron
+```
+
+Có 10 regression cho store/thống kê/miền timestamp: tải hơn 100 bài, lỗi trang sau, đổi tài khoản/máy chủ, response cũ, cleanup, retry, trang bị dịch chuyển và tỷ lệ có trọng số. Test Electron dùng Renderer/Chart.js/Preload/IPC/Main và C TLS thật, tạo 105 kết quả trên DB tạm, kiểm bộ lọc, bảng/phân trang, dialog, F5, viewport 820px, lỗi/thử lại và đổi sang tài khoản rỗng. Ảnh kiểm tra tại `client/out/history-ui-desktop.png`. Test mạng riêng bao phủ LIST_MY_EXAMS; UI lịch sử chỉ gọi GET_HISTORY.
+
+Hai regression timestamp mới dùng validator response hiện có để xác nhận các mốc 0, biên Date, biên+1 và MAX_SAFE_INTEGER vẫn đúng contract. Formatter trả “Không hiển thị được thời điểm” khi không tạo được ngày; không ném RangeError, không cắt/clamp timestamp hoặc bỏ bài khỏi tổng. Series chỉ nhận ngày biểu diễn được, biểu đồ ghi rõ số bài không vẽ; bảng/dialog và thống kê giữ các bài đó. Trường hợp toàn bộ ngày vượt miền vẫn có bảng và tổng đầy đủ.
+
+Regression Electron kiểm mở kết quả từ trang bảng thứ hai rồi đóng bằng Escape và nút X, xác nhận document.activeElement trở về chính button mở. Chỉ khôi phục focus khi button còn gắn trong DOM và đang dùng được, tránh focus phần tử cũ sau khi đổi dữ liệu/trang. Kiểm tra thêm bảng, dialog và Chart.js với một/toàn bộ timestamp cực trị được tiêm ở seam transport; đây là kiểm UI qua IPC/Main, không phải seed timestamp cực trị vào DB TLS. Baseline 105 kết quả vẫn chạy xuyên C TLS thật. Hai bản sửa không đổi server/router, schema hoặc protocol của Quân.
+
+Phần này hoàn tất màn lịch sử/thống kê cá nhân và dialog tóm tắt kết quả. Page kết quả phòng, getRoomResults client và chuyển từ player tới kết quả vẫn thuộc phần T15.2/T14 còn lại; không đánh dấu hoàn tất toàn bộ T15.2.

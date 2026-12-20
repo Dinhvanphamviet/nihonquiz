@@ -100,6 +100,10 @@ test-exam-runtime:
 test-network: $(TARGET)
 	python3 -B tests/network_test.py --server $(TARGET)
 
+.PHONY: test-history-network
+test-history-network: $(TARGET)
+	python3 -B tests/history_network_test.py --server $(TARGET)
+
 test-tls-load: $(TARGET)
 	python3 -B tests/tls_load_test.py --server $(TARGET)
 
