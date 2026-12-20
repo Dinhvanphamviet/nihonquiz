@@ -460,3 +460,15 @@ ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 \
   CFLAGS='-std=c11 -Wall -Wextra -Werror -g -fsanitize=address,undefined -fno-omit-frame-pointer -fno-pie' \
   LDFLAGS='-fsanitize=address,undefined -no-pie' test-network
 ```
+
+## 16. Đo PING theo mức đăng nhập đồng thời (T16)
+
+Chạy trên Linux hoặc WSL từ thư mục gốc.
+
+```bash
+make -C server test-login-ping-levels
+```
+
+Công cụ dùng server C, DB và chứng chỉ TLS tạm trên loopback. Một client giữ phiên và đo 10 PING khi rảnh. Sau đó công cụ thử 4 mức tải gồm 1, 10, 25 và 49 client đăng nhập đồng thời, mỗi mức 5 đợt. Thứ tự các mức tải được luân phiên giữa các vòng. TCP/TLS và HELLO được chuẩn bị xong trước khi đo từng đợt.
+
+Mỗi đợt gửi đúng một PING từ client quan sát, sau khi các client tải đã gửi LOGIN. Công cụ kiểm tra PING bắt đầu trước khi toàn bộ phản hồi LOGIN được nhận. Báo cáo theo mức tải gồm số mẫu, số lỗi, p50, p95 và độ trễ lớn nhất của LOGIN và PING. Với 5 mẫu PING mỗi mức, p95 theo thứ hạng gần nhất chính là mẫu lớn nhất. Số đo dùng để so sánh trên cùng máy và không đặt ngưỡng độ trễ cố định.

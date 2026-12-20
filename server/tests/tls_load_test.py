@@ -41,8 +41,10 @@ def measure(operation):
     return Sample(value, (perf_counter() - start) * 1000)
 
 
-def request(peer, action, request_id, payload=None, *, on_event=None):
+def request(peer, action, request_id, payload=None, *, on_event=None, on_sent=None):
     peer.sendall(make_frame(request_id, action, payload))
+    if on_sent is not None:
+        on_sent()
     reply = receive_frame(peer)
     while on_event is not None and isinstance(reply, dict) and reply.get("type") == "event":
         on_event(reply)
@@ -56,8 +58,8 @@ def request(peer, action, request_id, payload=None, *, on_event=None):
     return reply["payload"]
 
 
-def login(peer, username):
-    payload = request(peer, "LOGIN", "login", {"username": username, "password": PASSWORD})
+def login(peer, username, *, on_sent=None):
+    payload = request(peer, "LOGIN", "login", {"username": username, "password": PASSWORD}, on_sent=on_sent)
     user = payload.get("user")
     if not isinstance(user, dict) or user.get("username") != username:
         raise ProtocolError("LOGIN: unexpected account")
