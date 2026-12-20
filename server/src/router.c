@@ -58,6 +58,8 @@ AppErrorCode router_dispatch(ServiceContext *services, const RequestContext *con
             [ACTION_UPDATE_ANSWER] = handle_update_answer,
             [ACTION_CLEAR_ANSWER] = handle_clear_answer,
             [ACTION_SUBMIT_EXAM] = handle_submit_exam,
+            [ACTION_LIST_MY_EXAMS] = handle_list_my_exams,
+            [ACTION_GET_HISTORY] = handle_get_history,
             [ACTION_BANK_LIST_TOPICS] = handle_bank_list_topics,
             [ACTION_BANK_CREATE_TOPIC] = handle_bank_create_topic,
             [ACTION_BANK_UPDATE_TOPIC] = handle_bank_update_topic,
