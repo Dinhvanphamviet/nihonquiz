@@ -62,6 +62,8 @@ export const ROOM_METHODS = {
   leaveRoom: 'LEAVE_ROOM', startRoom: 'START_ROOM', closeRoom: 'CLOSE_ROOM',
 } as const
 
+export const HISTORY_METHODS = { listMyExams: 'LIST_MY_EXAMS', getHistory: 'GET_HISTORY' } as const
+
 export const ROOM_EVENTS = {
   roomListUpdated: 'ROOM_LIST_UPDATED', roomUpdated: 'ROOM_UPDATED',
   examStarted: 'EXAM_STARTED', examClosed: 'EXAM_CLOSED',

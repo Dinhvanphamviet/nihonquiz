@@ -33,6 +33,8 @@ export interface DesktopAPI {
   leaveRoom: PublicCall<'LEAVE_ROOM'>
   startRoom: PublicCall<'START_ROOM'>
   closeRoom: PublicCall<'CLOSE_ROOM'>
+  listMyExams: PublicCall<'LIST_MY_EXAMS'>
+  getHistory: PublicCall<'GET_HISTORY'>
   onRoomListUpdated(listener: PublicEventListener<'ROOM_LIST_UPDATED'>): Unsubscribe
   onRoomUpdated(listener: PublicEventListener<'ROOM_UPDATED'>): Unsubscribe
   onExamStarted(listener: PublicEventListener<'EXAM_STARTED'>): Unsubscribe
@@ -47,14 +49,12 @@ export interface DesktopAPI {
 export interface PlannedDesktopAPI extends DesktopAPI {
   getRoomResults: PublicCall<'GET_ROOM_RESULTS'>
   startPractice: PublicCall<'START_PRACTICE'>
-  listMyExams: PublicCall<'LIST_MY_EXAMS'>
   getExam: PublicCall<'GET_EXAM'>
   getExamAnswers: PublicCall<'GET_EXAM_ANSWERS'>
   getExamSection: PublicCall<'GET_EXAM_SECTION'>
   updateAnswer: PublicCall<'UPDATE_ANSWER'>
   clearAnswer: PublicCall<'CLEAR_ANSWER'>
   submitExam: PublicCall<'SUBMIT_EXAM'>
-  getHistory: PublicCall<'GET_HISTORY'>
   downloadAsset(input: { exam_id: number; asset_id: string }): Promise<IpcResult<AssetResource>>
   onSectionChanged(listener: PublicEventListener<'SECTION_CHANGED'>): Unsubscribe
   onAttemptUpdated(listener: PublicEventListener<'ATTEMPT_UPDATED'>): Unsubscribe

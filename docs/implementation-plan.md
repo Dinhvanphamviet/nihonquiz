@@ -913,6 +913,26 @@ Không tính lại điểm từ câu ngân hàng mới. Không thêm endpoint th
 
 **Xong khi:** cá nhân chỉ thấy bài của mình, thành viên xem kết quả phòng sau đóng, biểu đồ dùng đúng dữ liệu và trạng thái rỗng/lỗi.
 
+### Bàn giao T15.1 — API đọc cá nhân
+
+- Việt đã triển khai `history_repository.c`, `history_service.c`, `history_handler.c`, header nội bộ riêng và Doxygen/ownership trong `history.h`. Hai hàm free có sẵn trong `models.c` được dùng lại. Build server/tests đã bổ sung nguồn history; không đổi schema, router/app/net hoặc module ghép/chấm/timer của Quân.
+- `LIST_MY_EXAMS` chỉ lấy attempts của user từ phiên; status là trạng thái toàn đề, xếp `exam_id DESC`. `GET_HISTORY` lấy `attempt_history` của user, lọc mode và xếp `submitted_at DESC, exam_id DESC`. Nộp sớm vẫn xuất hiện trong lịch sử dù phòng running. Room_code practice giữ null; điểm lấy từ snapshot/view cũ, không đọc đáp án ngân hàng đang biên tập. Phân trang limit 1..100, mặc định 20; offset không âm, mặc định 0; chỉ omit dùng mặc định; limit+1 xác định has_more, không cộng offset gây tràn.
+- Service đọc thường dùng transaction đọc. Nếu có đề tới hạn thuộc lượt của user, bỏ snapshot đọc, mở transaction ghi và xác minh phiên lại rồi gọi `exam_finalize_due_tx` public của Quân cho các đề đó. Không chỉ xử lý ID trong trang/filter vì sẽ làm sai danh sách/kết quả. Không tự đóng/chấm bằng SQL riêng. Batch timeout chỉ được bàn giao sau COMMIT; lỗi ở lần đọc/encode sau đó không hủy batch đã commit. Rollback/DB busy trước commit không phát event. Không giữ transaction xuyên các trang hoặc rollback transaction caller khi BEGIN lồng bị từ chối.
+- Handler nhận JSON envelope đã parse, dùng validator T03, dựng DTO đúng trường và kiểm kích thước toàn bộ envelope qua encoder thật. Trang không vừa trần 1 MiB trả PAYLOAD_TOO_LARGE, không gửi frame quá cỡ hoặc cắt trang âm thầm; out không giữ trang dở. Lỗi cấp phát JSON/encode trên dữ liệu hợp lệ trả INTERNAL_ERROR. Caller luôn free response/batch kể cả lỗi.
+- Main `HistoryController` nối `listMyExams`/`getHistory` vào `DesktopAPI`, whitelist `HISTORY_METHODS`, trusted IPC và Preload. Auth/generation/epoch hiện hành quyết định response nào được nhận; lỗi DB/đường dẫn/token không đi qua IPC. Không tự retry đọc hoặc làm thay việc phục hồi UI T14; không thêm UI lịch sử/biểu đồ/getRoomResults của T15.2.
+- Test của Việt: `make -C server test-history`, `sanitize-history` gồm 14 nhóm C trên DB tạm, parser → handler → encoder, quyền cá nhân/admin/phiên hết hạn/thu hồi, null/filter/phân trang/thứ tự, nộp sớm, snapshot sau sửa kho, timeout theo user ngoài trang/filter, event sau commit/lỗi đọc/encode, rollback commit, lỗi cấp phát từng điểm, DB busy/reader cùng writer và frame sát/vượt trần. Client có 7 test history, typecheck/contracts/build và smoke Electron qua Preload/IPC thật với transport kiểm thử. Hướng dẫn tại [development.md](development.md#api-đọc-lượt-và-lịch-sử-cá-nhân-t151).
+
+**Quân tích hợp router — chưa thực hiện trong phần này:**
+
+| Action | Handler thật đã có |
+| --- | --- |
+| `ACTION_LIST_MY_EXAMS` | `handle_list_my_exams` |
+| `ACTION_GET_HISTORY` | `handle_get_history` |
+
+Giữ guard HELLO/phiên, validator T03 và cơ chế log/response/event hiện có. Xếp response thành công hoặc lỗi trước rồi xử lý/free EventBatch, kể cả handler lỗi sau khi timeout đã commit. Không gọi lại service để retry một lần hoàn tất. Không tạo handler giả hoặc dùng test gọi handler để coi route TCP/TLS đã nghiệm thu.
+
+**Ca TLS khi nối route:** hai tài khoản và admin chỉ đọc dữ liệu cá nhân, extension user_id không đổi danh tính; kiểm filter, limit/offset, has_more/thứ tự và null practice; nộp sớm có lịch sử nhưng status phòng vẫn running; request đúng/sau hạn trả trạng thái/kết quả mới, các thành viên nhận đúng event một lần; giữ event đã commit nếu response sau đó lỗi; xác nhận snapshot lịch sử sau sửa kho, DB busy và frame lớn. Hai route này hiện chưa có trong `router.c`, nên server thường vẫn báo action chưa sẵn sàng cho tới khi Quân tích hợp. T15.2/T14 không được đánh dấu hoàn tất theo phần này.
+
 ## Bảng nối 44 action → handler → API client
 
 Toàn bộ API client/Preload ở cột cuối do **Việt** viết, kể cả khi handler C tương ứng do Quân viết. API Main có thể trả wire payload. API Preload cho Renderer phải loại SessionCredentials; không expose resumeSession nhận token từ UI.

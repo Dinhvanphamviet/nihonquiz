@@ -1,6 +1,6 @@
 import { app, BrowserWindow, ipcMain } from 'electron'
 import type { IpcMainInvokeEvent } from 'electron'
-import { IPC_CHANNELS, ROOM_METHODS, ROOM_EVENTS } from '@shared/channels'
+import { IPC_CHANNELS, ROOM_METHODS, ROOM_EVENTS, HISTORY_METHODS } from '@shared/channels'
 import type { AppInfo } from '@shared/desktop'
 
 import type { ConnectionController } from '../network/connection'
@@ -12,6 +12,7 @@ import type { AppError } from '../../shared/errors'
 import { normalizeConnectionSettings } from '../../shared/validation'
 import { serverIdentity } from '../auth/session-store'
 import type { RoomsController, RoomAction } from '../rooms/controller'
+import type { HistoryController, HistoryAction } from '../history/controller'
 
 function sameRendererDocument(actual: string, expected: string): boolean {
   try {
@@ -33,7 +34,8 @@ export function assertTrustedIpcSender(event: IpcMainInvokeEvent, window: Browse
 }
 
 export function registerIpcHandlers(connection: ConnectionController, getWindow: () => BrowserWindow | null,
-  rendererUrl: string, auth?: AuthController, settings?: ConnectionSettingsStore, rooms?: RoomsController): () => void {
+  rendererUrl: string, auth?: AuthController, settings?: ConnectionSettingsStore, rooms?: RoomsController,
+  history?: HistoryController): () => void {
   let switching = false
   const failure = (code: string, message: string): { ok: false; error: AppError } => ({ ok: false, error: { code, message, details: {} } })
   const handlers: Record<string, (...args: unknown[]) => unknown> = {
@@ -87,10 +89,16 @@ export function registerIpcHandlers(connection: ConnectionController, getWindow:
     roomInputs.set(channel, action)
     handlers[channel] = input => rooms.call(action, input as RequestPayloads[typeof action])
   }
+  const historyInputs = new Map<string, HistoryAction>()
+  if (history) for (const [method, action] of Object.entries(HISTORY_METHODS)) {
+    const channel = IPC_CHANNELS[method as keyof typeof HISTORY_METHODS]
+    historyInputs.set(channel, action)
+    handlers[channel] = input => history.call(action, input as RequestPayloads[typeof action])
+  }
   for (const [channel, handler] of Object.entries(handlers)) {
     ipcMain.handle(channel, (event, ...args: unknown[]) => {
       assertTrustedIpcSender(event, getWindow(), rendererUrl)
-      const roomAction = roomInputs.get(channel)
+      const roomAction = roomInputs.get(channel) ?? historyInputs.get(channel)
       if (roomAction) {
         if (args.length !== 1 || !requestChecks[roomAction](args[0])) return failure('INVALID_PAYLOAD', 'Vui lòng kiểm tra lại thông tin đã nhập.')
         return handler(args[0])
