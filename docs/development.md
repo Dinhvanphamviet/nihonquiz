@@ -478,4 +478,6 @@ Ca dữ liệu lớn tạo 25 nhóm x 1000 câu, lưu snapshot và bắt đầu 
 
 Request cần revision lấy từ GET_EXAM; cursor mặc định 0, limit mặc định 100, miền 1..100. Trang trả tổng answer_count của cùng revision và chỉ các cặp position/selected_option_position. `ANSWERS_CHANGED` giữ revision mới trong error.details; handler không tự dựng trang thành công khi lỗi. Service kiểm quyền, hoàn tất quá hạn qua helper của Quân bằng transaction ghi riêng nếu cần, rồi đọc trang trong snapshot mới. Caller phải xử lý/free EventBatch ngay cả khi service/handler trả lỗi sau bước hoàn tất đã commit.
 
+Chạy `make -C server test-network` để kiểm thử route GET_EXAM_ANSWERS qua TLS. Ca này kiểm tra quyền đọc, phân trang, ANSWERS_CHANGED cùng revision hiện tại và đọc lại đáp án sau khi nộp.
+
 Bàn giao ranh giới và cách Quân nối route tại [implementation-plan.md](implementation-plan.md#bàn-giao-t10--answer-reader-của-việt). Phần này không đổi router/net, helper lưu/xóa/nộp/chấm, timer, bộ ghép hoặc GET_ASSET; chưa triển khai START_PRACTICE/history hoặc UI phục hồi.
