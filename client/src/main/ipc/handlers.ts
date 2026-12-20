@@ -1,6 +1,6 @@
 import { app, BrowserWindow, ipcMain } from 'electron'
 import type { IpcMainInvokeEvent } from 'electron'
-import { IPC_CHANNELS } from '@shared/channels'
+import { IPC_CHANNELS, ROOM_METHODS, ROOM_EVENTS } from '@shared/channels'
 import type { AppInfo } from '@shared/desktop'
 
 import type { ConnectionController } from '../network/connection'
@@ -11,6 +11,7 @@ import type { ConnectionSettingsStore } from '../connection-settings'
 import type { AppError } from '../../shared/errors'
 import { normalizeConnectionSettings } from '../../shared/validation'
 import { serverIdentity } from '../auth/session-store'
+import type { RoomsController, RoomAction } from '../rooms/controller'
 
 function sameRendererDocument(actual: string, expected: string): boolean {
   try {
@@ -32,7 +33,7 @@ export function assertTrustedIpcSender(event: IpcMainInvokeEvent, window: Browse
 }
 
 export function registerIpcHandlers(connection: ConnectionController, getWindow: () => BrowserWindow | null,
-  rendererUrl: string, auth?: AuthController, settings?: ConnectionSettingsStore): () => void {
+  rendererUrl: string, auth?: AuthController, settings?: ConnectionSettingsStore, rooms?: RoomsController): () => void {
   let switching = false
   const failure = (code: string, message: string): { ok: false; error: AppError } => ({ ok: false, error: { code, message, details: {} } })
   const handlers: Record<string, (...args: unknown[]) => unknown> = {
@@ -80,9 +81,20 @@ export function registerIpcHandlers(connection: ConnectionController, getWindow:
     inputs.set(IPC_CHANNELS.logout, 'LOGOUT')
     inputs.set(IPC_CHANNELS.getProfile, 'GET_PROFILE')
   }
+  const roomInputs = new Map<string, RoomAction>()
+  if (rooms) for (const [method, action] of Object.entries(ROOM_METHODS)) {
+    const channel = IPC_CHANNELS[method as keyof typeof ROOM_METHODS]
+    roomInputs.set(channel, action)
+    handlers[channel] = input => rooms.call(action, input as RequestPayloads[typeof action])
+  }
   for (const [channel, handler] of Object.entries(handlers)) {
     ipcMain.handle(channel, (event, ...args: unknown[]) => {
       assertTrustedIpcSender(event, getWindow(), rendererUrl)
+      const roomAction = roomInputs.get(channel)
+      if (roomAction) {
+        if (args.length !== 1 || !requestChecks[roomAction](args[0])) return failure('INVALID_PAYLOAD', 'Vui lòng kiểm tra lại thông tin đã nhập.')
+        return handler(args[0])
+      }
       const action = inputs.get(channel)
       if (channel === IPC_CHANNELS.saveAndConnect) {
         if (args.length !== 1) return failure('INVALID_PAYLOAD', 'Vui lòng nhập địa chỉ máy chủ và cổng.')
@@ -116,11 +128,18 @@ export function registerIpcHandlers(connection: ConnectionController, getWindow:
     }
   })
   let registered = true
+  const roomUnsubscribes = rooms ? Object.entries(ROOM_EVENTS).map(([channel, name]) => rooms.onEvent(name, payload => {
+    const window = getWindow()
+    if (trustedWindow(window, rendererUrl)) {
+      try { window.webContents.send(IPC_CHANNELS[channel as keyof typeof ROOM_EVENTS], payload) } catch {}
+    }
+  })) : []
   return () => {
     if (!registered) return
     registered = false
     unsubscribe()
     unsubscribeAuth?.()
+    roomUnsubscribes.forEach(unsubscribe => unsubscribe())
     for (const channel of Object.keys(handlers)) ipcMain.removeHandler(channel)
   }
 }

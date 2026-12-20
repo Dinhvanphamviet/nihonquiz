@@ -324,6 +324,38 @@ class SchemaTest(unittest.TestCase):
                 (50 + option_count,),
             ).fetchone(), (option_count,))
 
+    def test_start_rejects_wrong_jlpt_presentation_and_type_order(self):
+        self.create_n3_exam()
+        prepare_exam(self.db, 40)
+        self.db.execute("SAVEPOINT presentation_case")
+        self.db.execute("""UPDATE question_options SET presentation='content',
+            content_json='{"blocks":[{"type":"text","text":"choice"}]}'
+            WHERE question_id=10 AND position=1""")
+        self.db.execute("""UPDATE exam_groups SET payload_json=(
+            SELECT payload_json FROM bank_group_payloads WHERE group_id=32
+        ) WHERE exam_id=40 AND group_id=32""")
+        with self.assertRaisesRegex(sqlite3.IntegrityError, "Option count or presentation"):
+            self.db.execute("UPDATE exams SET started_at=unixepoch() WHERE id=40")
+        self.db.execute("ROLLBACK TO presentation_case")
+        self.db.execute("RELEASE presentation_case")
+
+        # Reverse two different types in one section; each snapshot stays valid.
+        section, first, second = self.db.execute("""SELECT a.section_position,a.position,b.position
+            FROM exam_groups a JOIN exam_groups b
+              ON b.exam_id=a.exam_id AND b.section_position=a.section_position AND b.position=a.position+1
+            WHERE a.exam_id=40 AND json_extract(a.payload_json,'$.questions[0].question_type') <>
+                  json_extract(b.payload_json,'$.questions[0].question_type') LIMIT 1""").fetchone()
+        self.db.execute("SAVEPOINT order_case")
+        for before, after in ((first, 999), (second, first), (999, second)):
+            self.db.execute("UPDATE exam_groups SET position=? WHERE exam_id=40 AND section_position=? AND position=?",
+                            (after, section, before))
+        with self.assertRaisesRegex(sqlite3.IntegrityError, "section order"):
+            self.db.execute("UPDATE exams SET started_at=unixepoch() WHERE id=40")
+        self.db.execute("ROLLBACK TO order_case")
+        self.db.execute("RELEASE order_case")
+        self.db.execute("UPDATE exams SET started_at=unixepoch() WHERE id=40")
+        self.assertIsNotNone(self.db.execute("SELECT started_at FROM exams WHERE id=40").fetchone()[0])
+
     def test_star_requires_four_slots_in_one_ordered_array(self):
         star = {"type": "star", "id": "slot_3", "label": "★"}
         blanks = [{"type": "blank", "id": f"blank_{i}"} for i in range(1, 4)]
@@ -440,6 +472,25 @@ class SchemaTest(unittest.TestCase):
         self.assertEqual(self.db.execute(
             "SELECT count(*) FROM exam_groups WHERE exam_id = 12"
         ).fetchone(), (4,))
+
+    def test_start_checks_selected_unit_counts_types_and_unrated_groups(self):
+        prepare_exam(self.db, 12)
+        for replacement in (False, True):
+            with self.subTest(replace_type=replacement):
+                self.db.execute("SAVEPOINT quota_case")
+                self.db.execute("DELETE FROM exam_type_quotas WHERE exam_id=12 AND question_type='sentence_composition'")
+                if replacement:
+                    self.db.execute("INSERT INTO exam_type_quotas VALUES (12,'listening_quick',1,1)")
+                with self.assertRaisesRegex(sqlite3.IntegrityError, "per-type quotas"):
+                    self.db.execute("UPDATE exams SET started_at=unixepoch() WHERE id=12")
+                self.db.execute("ROLLBACK TO quota_case")
+                self.db.execute("RELEASE quota_case")
+        self.db.commit()
+        with self.db:
+            self.db.execute("UPDATE exam_type_quotas SET difficulty=NULL WHERE exam_id=12 AND difficulty=4")
+            self.db.execute("UPDATE question_groups SET difficulty=NULL WHERE id=34")
+        self.assertEqual(prepare_exam(self.db, 12, start=True), 3)
+        self.assertEqual(self.db.execute("SELECT question_count FROM room_list WHERE exam_id=12").fetchone(), (6,))
 
     def test_type_quotas_require_a_valid_level_and_difficulty(self):
         self.assertIsNone(self.db.execute(

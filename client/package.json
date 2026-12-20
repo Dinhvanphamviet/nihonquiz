@@ -20,6 +20,8 @@
     "test:auth": "npm run typecheck && node --test tests/auth.test.cjs",
     "test:auth:ui": "npm run typecheck && node --test tests/auth-ui.test.cjs",
     "test:connection-settings": "npm run typecheck && node --test tests/connection-settings.test.cjs",
+    "test:rooms": "npm run typecheck && node --test tests/rooms.test.cjs",
+    "test:rooms:electron": "electron tests/rooms.integration.cjs",
     "test:startup:electron": "electron tests/startup.integration.cjs && electron tests/startup.integration.cjs --saved",
     "test:auth:ui:electron": "electron tests/auth-ui.integration.cjs",
     "test:auth:electron": "electron tests/auth.integration.cjs",

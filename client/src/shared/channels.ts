@@ -54,3 +54,15 @@ export const IPC_CHANNELS = {
   attemptSubmitted: 'events:attempt-submitted',
   examClosed: 'events:exam-closed',
 } as const
+
+export const ROOM_METHODS = {
+  listTopics: 'LIST_TOPICS', listQuestionTypes: 'LIST_QUESTION_TYPES',
+  createRoom: 'CREATE_ROOM', listRooms: 'LIST_ROOMS', joinRoom: 'JOIN_ROOM',
+  getRoom: 'GET_ROOM', listRoomMembers: 'LIST_ROOM_MEMBERS',
+  leaveRoom: 'LEAVE_ROOM', startRoom: 'START_ROOM', closeRoom: 'CLOSE_ROOM',
+} as const
+
+export const ROOM_EVENTS = {
+  roomListUpdated: 'ROOM_LIST_UPDATED', roomUpdated: 'ROOM_UPDATED',
+  examStarted: 'EXAM_STARTED', examClosed: 'EXAM_CLOSED',
+} as const

@@ -30,6 +30,8 @@ Upload mặc định 100 MiB/file (104857600 byte), 48 KiB/chunk; server chờ t
 
 ## Khi thêm một chức năng
 
+T13 đã chuyển 10 API danh mục/phòng vào `DesktopAPI`: listTopics/listQuestionTypes, createRoom/listRooms/joinRoom/getRoom/listRoomMembers/leaveRoom/startRoom/closeRoom. Bốn subscription runtime là onRoomListUpdated/onRoomUpdated/onExamStarted/onExamClosed; unsubscribe chỉ gỡ đúng listener của lời gọi đó. `ROOM_METHODS`/`ROOM_EVENTS` trong channels.ts là whitelist nội bộ Main cho các API đã nối, không mở hàm sendRequest tùy ý cho Renderer. Kết quả vẫn dùng `IpcResult` và DTO wire hiện có. Main giữ kiểm tra auth/generation và thông báo lỗi đã làm sạch; không nhận token/socket qua IPC. `getRoomResults`, GET_EXAM và các API player/media/history/admin vẫn là API dự kiến cho task sau. Xem [bàn giao T13](../../../docs/implementation-plan.md#bàn-giao-t13--client-danh-sách-và-phòng-chờ).
+
 Ví dụ đăng nhập:
 
 1. `models.ts` định nghĩa `User` và dữ liệu phiên.

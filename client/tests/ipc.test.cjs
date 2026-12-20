@@ -227,7 +227,8 @@ test('preload exposes implemented connection/auth APIs, strips IPC events and su
   assert.equal(exposed[0][0], 'desktop')
   const api = exposed[0][1]
   assert.deepEqual(Object.keys(api).sort(), ['connect', 'disconnect', 'getAppInfo', 'getAuthState', 'getConnectionSettings', 'getConnectionStatus',
-    'getProfile', 'login', 'logout', 'onAuthState', 'onConnectionStatus', 'register', 'saveAndConnect', 'updateProfile'])
+    'getProfile', 'login', 'logout', 'onAuthState', 'onConnectionStatus', 'register', 'saveAndConnect', 'updateProfile',
+    ...Object.keys(load('shared/channels.ts').ROOM_METHODS), 'onRoomListUpdated', 'onRoomUpdated', 'onExamStarted', 'onExamClosed'].sort())
   await api.connect({ token: 'secret', host: 'untrusted' }); await api.disconnect(); await api.getAppInfo(); await api.getConnectionStatus()
   assert.deepEqual(calls, [['connection:connect'], ['connection:disconnect'], ['app:get-info'], ['connection:get-status']])
   await api.getConnectionSettings(); await api.saveAndConnect({ host: '192.168.1.10', port: 8443 })

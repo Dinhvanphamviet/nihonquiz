@@ -97,6 +97,10 @@ export class AuthController {
     return () => { this.recovery.delete(hook) }
   }
 
+  handleAuthenticatedRequestFailure(error: unknown, generation: number): void {
+    if (generation === this.network.connectionGeneration) this.handleRequestFailure(error)
+  }
+
   async connect(): Promise<IpcResult<ConnectionStatus>> {
     if (this.disposed) return { ok: false, error: publicError(new RequestError('CONNECTION_CLOSED', '')) }
     if (this.loggingOut) return { ok: false, error: publicError(new RequestError('INVALID_STATE', '')) }

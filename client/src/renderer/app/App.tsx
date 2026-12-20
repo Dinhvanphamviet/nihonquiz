@@ -7,6 +7,9 @@ import { LoginPage } from '@/features/auth/pages/loginPage'
 import { RegisterPage } from '@/features/auth/pages/registerPage'
 import { HomePage } from '@/features/home/pages/homePage'
 import { FeaturePendingPage } from '@/features/home/pages/featurePendingPage'
+import { RoomsPage } from '@/features/rooms/pages/roomsPage'
+import { CreateRoomPage } from '@/features/rooms/pages/createRoomPage'
+import { RoomLobbyPage } from '@/features/rooms/pages/roomLobbyPage'
 
 const WelcomePage = lazy(() => import('@/features/auth/pages/welcomePage').then(module => ({ default: module.WelcomePage })))
 
@@ -20,7 +23,9 @@ export default function App() {
     <Route path="app" element={<AppLayout />}>
       <Route index element={<HomePage />} />
       <Route path="practice" element={<FeaturePendingPage title="Luyện tập" />} />
-      <Route path="rooms" element={<FeaturePendingPage title="Phòng thi" />} />
+      <Route path="rooms" element={<RoomsPage />} />
+      <Route path="rooms/create" element={<CreateRoomPage />} />
+      <Route path="rooms/:examId" element={<RoomLobbyPage />} />
       <Route path="history" element={<FeaturePendingPage title="Lịch sử & thống kê" />} />
     </Route>
     <Route path="*" element={<Navigate to="/" replace />} />

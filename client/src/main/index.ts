@@ -7,10 +7,12 @@ import { TcpClient } from './network/tcp-client'
 import { ConnectionController } from './network/connection'
 import { AuthController } from './auth/controller'
 import { SessionStore } from './auth/session-store'
+import { RoomsController } from './rooms/controller'
 
 let network: TcpClient | undefined
 let connection: ConnectionController | undefined
 let auth: AuthController | undefined
+let rooms: RoomsController | undefined
 let mainWindow: BrowserWindow | null = null
 let unregisterIpc: (() => void) | undefined
 let shuttingDown = false
@@ -42,7 +44,8 @@ app.whenReady().then(async () => {
     join(app.isPackaged ? app.getPath('userData') : app.getAppPath(), '.env'))
   connection = new ConnectionController(network, () => settings.loadConfig())
   auth = new AuthController(network, connection, new SessionStore(join(app.getPath('userData'), 'sessions'), safeStorage))
-  unregisterIpc = registerIpcHandlers(connection, () => mainWindow, rendererUrl, auth, settings)
+  rooms = new RoomsController(network, auth)
+  unregisterIpc = registerIpcHandlers(connection, () => mainWindow, rendererUrl, auth, settings, rooms)
   await createWindow(rendererUrl)
   if (shuttingDown) return
   app.on('activate', () => {
@@ -62,6 +65,7 @@ app.on('window-all-closed', () => {
 app.on('before-quit', () => {
   shuttingDown = true
   unregisterIpc?.()
+  rooms?.dispose()
   auth?.dispose()
   connection?.dispose()
   network?.dispose()
