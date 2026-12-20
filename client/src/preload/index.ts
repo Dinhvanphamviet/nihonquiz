@@ -9,6 +9,8 @@ export function createDesktopApi(): DesktopAPI {
     connect: () => ipcRenderer.invoke(IPC_CHANNELS.connect),
     disconnect: () => ipcRenderer.invoke(IPC_CHANNELS.disconnect),
     getConnectionStatus: () => ipcRenderer.invoke(IPC_CHANNELS.getConnectionStatus),
+    getConnectionSettings: () => ipcRenderer.invoke(IPC_CHANNELS.getConnectionSettings),
+    saveAndConnect: input => ipcRenderer.invoke(IPC_CHANNELS.saveAndConnect, input),
     getAuthState: () => ipcRenderer.invoke(IPC_CHANNELS.getAuthState),
     register: input => ipcRenderer.invoke(IPC_CHANNELS.register, input),
     login: input => ipcRenderer.invoke(IPC_CHANNELS.login, input),

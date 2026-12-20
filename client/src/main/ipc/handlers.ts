@@ -7,10 +7,23 @@ import type { ConnectionController } from '../network/connection'
 import type { AuthController } from '../auth/controller'
 import { record, requestChecks } from '../network/wireValidation'
 import type { RequestPayloads } from '../../shared/protocol'
+import type { ConnectionSettingsStore } from '../connection-settings'
+import type { AppError } from '../../shared/errors'
+import { normalizeConnectionSettings } from '../../shared/validation'
+import { serverIdentity } from '../auth/session-store'
+
+function sameRendererDocument(actual: string, expected: string): boolean {
+  try {
+    const current = new URL(actual), trusted = new URL(expected)
+    current.hash = ''
+    trusted.hash = ''
+    return current.href === trusted.href
+  } catch { return false }
+}
 
 function trustedWindow(window: BrowserWindow | null, rendererUrl: string): window is BrowserWindow {
   return !!window && !window.isDestroyed() && !window.webContents.isDestroyed()
-    && window.webContents.mainFrame.url === rendererUrl
+    && sameRendererDocument(window.webContents.mainFrame.url, rendererUrl)
 }
 
 export function assertTrustedIpcSender(event: IpcMainInvokeEvent, window: BrowserWindow | null, rendererUrl: string): void {
@@ -19,12 +32,39 @@ export function assertTrustedIpcSender(event: IpcMainInvokeEvent, window: Browse
 }
 
 export function registerIpcHandlers(connection: ConnectionController, getWindow: () => BrowserWindow | null,
-  rendererUrl: string, auth?: AuthController): () => void {
+  rendererUrl: string, auth?: AuthController, settings?: ConnectionSettingsStore): () => void {
+  let switching = false
+  const failure = (code: string, message: string): { ok: false; error: AppError } => ({ ok: false, error: { code, message, details: {} } })
   const handlers: Record<string, (...args: unknown[]) => unknown> = {
     [IPC_CHANNELS.getAppInfo]: (): AppInfo => ({ name: 'NihonQuiz', version: app.getVersion() }),
-    [IPC_CHANNELS.connect]: () => auth ? auth.connect() : connection.connect(),
+    [IPC_CHANNELS.connect]: () => switching ? failure('INVALID_STATE', 'Đang kết nối. Vui lòng chờ hoặc hủy để thử lại.') : auth ? auth.connect() : connection.connect(),
     [IPC_CHANNELS.disconnect]: () => auth ? auth.disconnect() : connection.disconnect(),
     [IPC_CHANNELS.getConnectionStatus]: () => connection.getConnectionStatus(),
+  }
+  handlers[IPC_CHANNELS.getConnectionSettings] = () => {
+    try {
+      return settings ? { ok: true, data: settings.get() }
+        : failure('CONFIGURATION_ERROR', 'Chưa thể đọc cài đặt kết nối. Vui lòng thử lại.')
+    } catch { return failure('SETTINGS_STORAGE_ERROR', 'Không thể đọc cài đặt kết nối đã lưu. Bạn có thể nhập lại địa chỉ và cổng.') }
+  }
+  handlers[IPC_CHANNELS.saveAndConnect] = async input => {
+    const normalized = normalizeConnectionSettings(input)
+    if (!normalized.ok) return failure('INVALID_PAYLOAD', 'Vui lòng nhập địa chỉ máy chủ hợp lệ và cổng từ 1 đến 65535.')
+    if (!settings) return failure('CONFIGURATION_ERROR', 'Chưa thể lưu cài đặt kết nối. Vui lòng thử lại.')
+    if (switching) return failure('INVALID_STATE', 'Đang kết nối. Vui lòng chờ hoặc hủy để thử lại.')
+    switching = true
+    try {
+      try { settings.save(normalized.value) } catch { return failure('SETTINGS_STORAGE_ERROR', 'Không thể lưu cài đặt kết nối. Vui lòng thử lại.') }
+      let alreadyConnected = false
+      try {
+        const config = settings.loadConfig()
+        alreadyConnected = !!config && connection.getConnectionStatus().state === 'connected'
+          && connection.getServerIdentity() === serverIdentity(config)
+      } catch { /* The normal connection path reports configuration errors safely. */ }
+      if (auth) { if (!alreadyConnected) auth.disconnect(); return await auth.connect() }
+      if (!alreadyConnected) connection.disconnect()
+      return await connection.connect()
+    } finally { switching = false }
   }
   const inputs = new Map<string, 'LOGIN' | 'REGISTER' | 'UPDATE_PROFILE' | 'LOGOUT' | 'GET_PROFILE'>()
   if (auth) {
@@ -44,6 +84,10 @@ export function registerIpcHandlers(connection: ConnectionController, getWindow:
     ipcMain.handle(channel, (event, ...args: unknown[]) => {
       assertTrustedIpcSender(event, getWindow(), rendererUrl)
       const action = inputs.get(channel)
+      if (channel === IPC_CHANNELS.saveAndConnect) {
+        if (args.length !== 1) return failure('INVALID_PAYLOAD', 'Vui lòng nhập địa chỉ máy chủ và cổng.')
+        return handler(args[0])
+      }
       if (!action) {
         if (args.length !== 0) throw new Error('Invalid IPC arguments')
         return handler()
@@ -51,7 +95,7 @@ export function registerIpcHandlers(connection: ConnectionController, getWindow:
       const empty = action === 'LOGOUT' || action === 'GET_PROFILE'
       const input = empty && args.length === 0 ? {} : args[0]
       if (args.length > 1 || (!empty && args.length !== 1) || !requestChecks[action](input) || !record(input)) {
-        return { ok: false, error: { code: 'INVALID_PAYLOAD', message: 'Thông tin tài khoản không hợp lệ.', details: {} } }
+        return { ok: false, error: { code: 'INVALID_PAYLOAD', message: 'Vui lòng kiểm tra lại thông tin đã nhập.', details: {} } }
       }
       const clean = action === 'LOGIN' ? { username: input.username, password: input.password }
         : action === 'REGISTER' ? { username: input.username, password: input.password, display_name: input.display_name }

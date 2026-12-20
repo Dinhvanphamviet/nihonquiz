@@ -11,26 +11,26 @@ import { requestChecks } from '../network/wireValidation'
 import type { SessionStore } from './session-store'
 
 const messages: Record<string, string> = {
-  INVALID_PAYLOAD: 'Thông tin tài khoản không hợp lệ.',
+  INVALID_PAYLOAD: 'Vui lòng kiểm tra lại thông tin đã nhập.',
   INVALID_CREDENTIALS: 'Tên đăng nhập hoặc mật khẩu không đúng.',
-  USERNAME_TAKEN: 'Tên đăng nhập đã được sử dụng.',
-  ALREADY_AUTHENTICATED: 'Kết nối đã đăng nhập.',
-  AUTH_REQUIRED: 'Bạn cần đăng nhập.',
-  INVALID_SESSION: 'Phiên không còn hiệu lực. Hãy đăng nhập lại.',
-  INVALID_STATE: 'Thao tác chưa thể thực hiện ở trạng thái hiện tại.',
-  SERVER_BUSY: 'Máy chủ đang bận. Hãy thử lại.',
-  INTERNAL_ERROR: 'Không thể hoàn tất thao tác tài khoản.',
-  CONNECTION_CLOSED: 'Kết nối đã đóng.',
-  CONNECTION_ERROR: 'Không thể liên lạc với máy chủ.',
-  CONNECT_TIMEOUT: 'Kết nối quá thời gian chờ.',
-  REQUEST_TIMEOUT: 'Máy chủ chưa phản hồi đúng hạn.',
-  TLS_ERROR: 'Không thể xác minh kết nối bảo mật.',
-  PROTOCOL_ERROR: 'Dữ liệu từ máy chủ không hợp lệ.',
-  UNSUPPORTED_VERSION: 'Phiên bản giao thức không tương thích.',
-  REQUEST_LIMIT: 'Đã đạt giới hạn yêu cầu đang theo dõi.',
-  QUEUE_OVERFLOW: 'Hàng đợi gửi đã đầy.',
-  SESSION_STORAGE_ERROR: 'Không thể cập nhật phiên đã lưu trên máy.',
-  OUTCOME_UNKNOWN: 'Chưa xác định được kết quả thao tác. Không tự gửi lại yêu cầu.',
+  USERNAME_TAKEN: 'Tên đăng nhập đã được sử dụng. Vui lòng chọn tên khác.',
+  ALREADY_AUTHENTICATED: 'Bạn đã đăng nhập. Hãy đăng xuất trước khi đổi tài khoản.',
+  AUTH_REQUIRED: 'Vui lòng đăng nhập để tiếp tục.',
+  INVALID_SESSION: 'Phiên đăng nhập đã kết thúc. Vui lòng đăng nhập lại.',
+  INVALID_STATE: 'Chưa thể thực hiện yêu cầu này. Vui lòng thử lại.',
+  SERVER_BUSY: 'Máy chủ đang bận. Vui lòng thử lại sau.',
+  INTERNAL_ERROR: 'Không thể hoàn tất yêu cầu. Vui lòng thử lại.',
+  CONNECTION_CLOSED: 'Đã ngắt kết nối máy chủ.',
+  CONNECTION_ERROR: 'Không thể kết nối máy chủ. Vui lòng kiểm tra mạng và thử lại.',
+  CONNECT_TIMEOUT: 'Kết nối quá thời gian chờ. Vui lòng thử lại.',
+  REQUEST_TIMEOUT: 'Máy chủ phản hồi chậm. Vui lòng thử lại sau.',
+  TLS_ERROR: 'Không thể xác minh máy chủ. Vui lòng kiểm tra cài đặt kết nối.',
+  PROTOCOL_ERROR: 'Không thể đọc phản hồi từ máy chủ. Vui lòng kết nối lại.',
+  UNSUPPORTED_VERSION: 'Ứng dụng và máy chủ không tương thích. Vui lòng liên hệ người quản lý máy chủ.',
+  REQUEST_LIMIT: 'Có quá nhiều yêu cầu cùng lúc. Vui lòng chờ một chút rồi thử lại.',
+  QUEUE_OVERFLOW: 'Chưa thể gửi yêu cầu. Vui lòng chờ một chút rồi thử lại.',
+  SESSION_STORAGE_ERROR: 'Không thể cập nhật thông tin đăng nhập đã lưu trên máy. Vui lòng thử lại.',
+  OUTCOME_UNKNOWN: 'Chưa xác nhận được kết quả do mất kết nối. Vui lòng kết nối lại và kiểm tra trước khi thử lại.',
 }
 
 const retryable = new Set(['CONNECTION_CLOSED', 'CONNECTION_ERROR', 'CONNECT_TIMEOUT', 'REQUEST_TIMEOUT', 'FRAME_TIMEOUT', 'SERVER_BUSY'])
@@ -146,7 +146,11 @@ export class AuthController {
       if (revoked.status === 'rejected') throw revoked.reason
       return { ok: true, data: {} }
     } catch (error) {
-      return { ok: false, error: publicError(error) }
+      const failure = publicError(error)
+      if (failure.code === 'CONNECTION_CLOSED') {
+        failure.message = 'Đã đăng xuất trên máy này. Chưa thể xác nhận đăng xuất với máy chủ vì mất kết nối.'
+      }
+      return { ok: false, error: failure }
     } finally {
       this.loggingOut = false
       if (generation === this.network.connectionGeneration) this.connection.disconnect()
