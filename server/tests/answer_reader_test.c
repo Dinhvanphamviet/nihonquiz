@@ -215,6 +215,71 @@ static void test_handler_validation_and_wire(void)
     assert_changed_wire(&req,&error,3); protocol_request_free(&req);
 }
 
+static void test_json_envelope_pipeline(void)
+{
+    sparse();
+    const struct {
+        const char *id, *wire;
+        AppErrorCode expected;
+        size_t count;
+        int64_t first_position, next_position;
+    } cases[]={
+        {"env-first", "{\"version\":1,\"type\":\"request\",\"request_id\":\"env-first\","
+            "\"action\":\"GET_EXAM_ANSWERS\",\"payload\":{\"exam_id\":21,\"answers_revision\":3,\"after_position\":0,\"limit\":2}}",
+            APP_OK,2,1,3},
+        {"env-default", "{\"version\":1,\"type\":\"request\",\"request_id\":\"env-default\","
+            "\"action\":\"GET_EXAM_ANSWERS\",\"extension\":true,"
+            "\"payload\":{\"exam_id\":21,\"answers_revision\":3,\"user_id\":1,\"extension\":{\"label\":\"phục hồi\"}}}",
+            APP_OK,3,1,0},
+        {"env-last", "{\"version\":1,\"type\":\"request\",\"request_id\":\"env-last\","
+            "\"action\":\"GET_EXAM_ANSWERS\",\"payload\":{\"exam_id\":21,\"answers_revision\":3,\"after_position\":3,\"limit\":2}}",
+            APP_OK,1,5,0},
+        {"env-stale", "{\"version\":1,\"type\":\"request\",\"request_id\":\"env-stale\","
+            "\"action\":\"GET_EXAM_ANSWERS\",\"payload\":{\"exam_id\":21,\"answers_revision\":2}}",
+            APP_ANSWERS_CHANGED,0,0,0}
+    };
+    for(size_t i=0;i<sizeof cases/sizeof *cases;++i) {
+        ProtocolRequest req={0}; ProtocolResponse response={0}; EventBatch events={0}; AppError error={0};
+        bool must_close=true;
+        OK(protocol_parse_request((const unsigned char *)cases[i].wire,strlen(cases[i].wire),&req,&must_close,&error));
+        assert(!must_close && req.version==1 && req.action==ACTION_GET_EXAM_ANSWERS && !strcmp(req.request_id,cases[i].id));
+        EXPECT(handle_get_exam_answers(&services,&learner,&req,now,&response,&events,&error),cases[i].expected);
+        if(cases[i].expected!=APP_OK) {
+            assert(!response.payload && error.has_answers_revision && error.answers_revision==3);
+            /* Cùng error builder mà tầng net sẽ gọi; chưa đi qua router hoặc socket. */
+            OK(protocol_build_error(&req,&error,now,&response,NULL));
+        }
+        /* Response sở hữu dữ liệu độc lập: hủy request đã parse trước khi encode. */
+        protocol_request_free(&req);
+        OwnedBytes bytes={0}; OK(protocol_response_encode(&response,&bytes,NULL));
+        assert(bytes.length<NQ_MAX_FRAME_BYTES && !events.count && sqlite3_get_autocommit(services.db));
+        json_t *root=json_loadb((const char *)bytes.data,bytes.length,JSON_REJECT_DUPLICATES,NULL); assert(root);
+        assert(json_integer_value(json_object_get(root,"version"))==1
+            && !strcmp(json_string_value(json_object_get(root,"type")),"response")
+            && !strcmp(json_string_value(json_object_get(root,"request_id")),cases[i].id)
+            && !strcmp(json_string_value(json_object_get(root,"action")),"GET_EXAM_ANSWERS")
+            && json_integer_value(json_object_get(root,"server_time"))==now);
+        if(cases[i].expected==APP_OK) {
+            json_t *payload=json_object_get(root,"payload"), *items=json_object_get(payload,"items");
+            assert(json_is_true(json_object_get(root,"ok")) && !json_object_get(root,"error")
+                && json_integer_value(json_object_get(payload,"exam_id"))==21
+                && json_integer_value(json_object_get(payload,"answers_revision"))==3
+                && json_integer_value(json_object_get(payload,"answer_count"))==3
+                && json_array_size(items)==cases[i].count
+                && json_integer_value(json_object_get(json_array_get(items,0),"position"))==cases[i].first_position);
+            json_t *next=json_object_get(payload,"next_after_position");
+            assert(cases[i].next_position ? json_is_integer(next) && json_integer_value(next)==cases[i].next_position : json_is_null(next));
+        } else {
+            json_t *failure=json_object_get(root,"error"), *details=json_object_get(failure,"details");
+            assert(json_is_false(json_object_get(root,"ok")) && !json_object_get(root,"payload")
+                && !strcmp(json_string_value(json_object_get(failure,"code")),"ANSWERS_CHANGED")
+                && json_is_integer(json_object_get(details,"answers_revision"))
+                && json_integer_value(json_object_get(details,"answers_revision"))==3);
+        }
+        json_decref(root); owned_bytes_free(&bytes); protocol_response_free(&response); event_batch_free(&events);
+    }
+}
+
 static void expired_room(void)
 {
     sql("INSERT INTO exams(id,mode,owner_id,room_code,easy_count,duration_seconds,created_at) "
@@ -439,7 +504,7 @@ static void test_read_failure_and_no_mutation(void)
 int main(void)
 {
     void (*const tests[])(void)={test_repository_contract,test_sparse_paging_and_closed,test_changed_revision,test_permissions,
-        test_handler_validation_and_wire,test_timeout_and_stale,test_timeout_failure_and_committed_events,
+        test_handler_validation_and_wire,test_json_envelope_pipeline,test_timeout_and_stale,test_timeout_failure_and_committed_events,
         test_transaction_and_allocations,test_handler_failure_after_timeout_commit,test_wal_snapshot_and_reader_with_writer,test_timeout_busy,
         test_previous_section_and_submitted,test_large_answer_recovery,test_read_failure_and_no_mutation};
     for(size_t i=0;i<sizeof tests/sizeof *tests;++i) { setup(); tests[i](); teardown(); }
