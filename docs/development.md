@@ -172,9 +172,9 @@ if (!(Test-Path .env)) { Copy-Item .env.example .env }
 npm run dev
 ```
 
-Mẫu `.env.example` đã cấu hình `127.0.0.1:8443`, xác minh tên `localhost` và dùng chứng chỉ `../server/data/tls/server-cert.pem`. Có thể sửa `.env` theo server thực tế; T06 đọc lại file khi mở một lần kết nối mới: ngắt kết nối rồi bấm Kết nối. Nếu trước đó đã đặt `$env:NIHONQUIZ_*` trong PowerShell, các giá trị đó vẫn ghi đè `.env`; dùng terminal mới hoặc bỏ từng biến khi muốn dùng hoàn toàn cấu hình file.
+Mẫu `.env.example` đã cấu hình `127.0.0.1:8443`, xác minh tên `localhost` và dùng chứng chỉ `../server/data/tls/server-cert.pem`. Khi chưa lưu địa chỉ qua UI, biến môi trường ghi đè `.env` như T05. Sau khi dùng `Cài đặt → Lưu và kết nối`, IP/cổng đã lưu trong userData được ưu tiên hơn cả hai nguồn này; CA và tên xác minh TLS vẫn đọc từ biến môi trường/`.env`. Đổi IP/cổng qua UI có hiệu lực ngay, không phải khởi động lại app.
 
-Main ghi `Client network: HELLO ready` sau khi kết nối khởi động xác minh TLS và HELLO thành công. Heartbeat PING của T05 chạy sau 20 giây không gửi request. Lỗi cấu hình/kết nối chỉ ghi mã lỗi cố định, không ghi payload hoặc lỗi thư viện chứa dữ liệu đầu vào. T06 đã nối trạng thái/UI; không tự reconnect, đăng nhập hoặc resume ở bước này.
+Main khởi tạo transport nhưng không tự kết nối khi mở app. Người dùng mở Cài đặt, kiểm tra/nhập địa chỉ và cổng rồi bấm `Lưu và kết nối` để bắt đầu TLS/HELLO. Có cài đặt hoặc token lưu sẵn cũng không tự mở socket. Heartbeat PING của T05 chỉ chạy khi đã kết nối, sau 20 giây không gửi request. Lỗi cấu hình/kết nối không ghi payload hoặc lỗi thư viện chứa dữ liệu đầu vào; reconnect/resume sau thao tác kết nối chủ động dùng cơ chế T08.
 
 Chứng chỉ mẫu chỉ dành cho phát triển và có tên `localhost`. Khi nối qua LAN, dùng host và CA/tên chứng chỉ phù hợp server đó; không tắt xác minh TLS. Biến `NIHONQUIZ_SERVER_NAME` chọn danh tính phải khớp chứng chỉ, không bỏ qua kiểm tra CA.
 
@@ -231,10 +231,10 @@ Phân loại lỗi kết nối theo mã lỗi Node/OpenSSL, không dựa riêng 
 
 | Trường hợp | Mã lỗi cục bộ | UI |
 | --- | --- | --- |
-| Server chưa chạy/từ chối kết nối, DNS lỗi, không tới được mạng hoặc socket bị reset | CONNECTION_ERROR | Kiểm tra mạng và server |
-| Chứng chỉ hết hạn/chưa có hiệu lực, sai CA/tên chứng chỉ, lỗi bắt tay TLS/OpenSSL | TLS_ERROR | Kiểm tra chứng chỉ và cấu hình TLS |
+| Server chưa chạy/từ chối kết nối, DNS lỗi, không tới được mạng hoặc socket bị reset | CONNECTION_ERROR | Không thể kết nối máy chủ. Vui lòng kiểm tra mạng và thử lại. |
+| Chứng chỉ hết hạn/chưa có hiệu lực, sai CA/tên chứng chỉ, lỗi bắt tay TLS/OpenSSL | TLS_ERROR | Không thể xác minh máy chủ. Vui lòng kiểm tra cài đặt kết nối. |
 | ETIMEDOUT trước khi TLS được xác minh hoặc hết timer mở kết nối 15 giây | CONNECT_TIMEOUT | Kết nối quá thời gian chờ |
-| Lỗi socket sau xác minh TLS không có mã TLS/X509, gồm ETIMEDOUT | CONNECTION_ERROR | Kiểm tra mạng và server |
+| Lỗi socket sau xác minh TLS không có mã TLS/X509, gồm ETIMEDOUT | CONNECTION_ERROR | Không thể kết nối máy chủ. Vui lòng kiểm tra mạng và thử lại. |
 
 Lỗi không nhận diện được mã dùng CONNECTION_ERROR; không phân loại bằng message thư viện. Timer chờ HELLO vẫn là REQUEST_TIMEOUT. Cùng một cách phân loại áp dụng cho lỗi ném đồng bộ khi tạo socket và sự kiện error. Không đưa mã lỗi gốc/message/đường dẫn/chứng chỉ vào IPC hoặc log; vẫn đóng transport khi lỗi, không bỏ xác minh TLS hoặc tự retry. Tham khảo [mã lỗi hệ thống Node.js](https://nodejs.org/docs/latest-v22.x/api/errors.html#common-system-errors) và [mã lỗi chứng chỉ X509](https://nodejs.org/docs/latest-v22.x/api/tls.html#x509-certificate-error-codes).
 
@@ -311,7 +311,7 @@ Xóa cục bộ và LOGOUT từ xa chạy độc lập: không chờ mã hóa/x�
 
 test:auth:electron cần build trước, mở cửa sổ ẩn và dùng IPC, sandbox Preload cùng safeStorage thật của Electron/Windows. Mạng trong test này là giả; không cần server C và không chứng minh auth TCP/TLS end-to-end. Thư mục hồ sơ thử nằm trong Temp, không dùng kho token ứng dụng đang chạy. Windows có thể giữ lại file cache Chromium của hồ sơ thử sau khi app thoát; test xóa token thử khi logout.
 
-**Điểm tích hợp cho UI sau:** dùng các phương thức cụ thể trên window.desktop: register/login/logout/getProfile/updateProfile, getAuthState và onAuthState. Login/register trả User; profile trả {user}; listener nhận {status,user} và trả unsubscribe. Đọc snapshot và đăng ký listener phải tránh snapshot cũ ghi đè event mới, tương tự hook kết nối T06. Connected chỉ nói TLS/HELLO đã xong; cần AuthState.authenticated để mở chức năng cần đăng nhập. Không lấy token, gọi RESUME_SESSION hoặc mở socket từ Renderer.
+**Điểm tích hợp UI:** `AuthProvider`/`useAuth` dùng các phương thức cụ thể trên window.desktop: register/login/logout/getProfile/updateProfile, getAuthState và onAuthState. Login/register trả User; profile trả {user}; listener nhận {status,user} và trả unsubscribe. Listener được đăng ký trước khi đọc snapshot, bỏ snapshot/kết quả cũ và dọn listener khi unmount. Connected chỉ nói TLS/HELLO đã xong; cần AuthState.authenticated để mở chức năng cần đăng nhập. Không lấy token, gọi RESUME_SESSION hoặc mở socket từ Renderer.
 
 Kho phiên là userData/sessions/<server-identity>.bin, với server-identity băm host/port/serverName và nội dung CA. Dùng isAsyncEncryptionAvailable/encryptStringAsync/decryptStringAsync theo Electron 45, không gọi API đồng bộ đã deprecated. Nếu backend không an toàn/không xác minh được hoặc không mã hóa/lưu được, chỉ giữ token trong RAM; nếu không thể xóa bản mã cũ thì báo SESSION_STORAGE_ERROR và chặn nạp lại trong tiến trình hiện tại. Lỗi quyền filesystem phải được khắc phục trước khi có thể bảo đảm token đã xóa khỏi đĩa. Không lưu mật khẩu hoặc token vào .env/localStorage/repo/log. API tham chiếu: [Electron safeStorage](https://www.electronjs.org/docs/latest/api/safe-storage).
 
@@ -320,6 +320,56 @@ Main dùng server_time đã kiểm tra và đồng hồ đơn điệu để ki�
 Sau khi đã có server_time tin cậy trong tiến trình, Main giữ deadline hết hạn ngay cả khi socket đóng hoặc đang thử kết nối lại; hết hạn xóa token và dừng phục hồi phiên đó. Chuyển sang token/server khác hủy deadline cũ; thoát app dọn timer. Khi mới mở app và chưa có thời gian server đã xác minh, không dùng đồng hồ Windows để kết luận token lưu sẵn hết hạn; đối chiếu sau TLS/HELLO. Logout online chọn server đã xác minh; offline chọn server của lần thử đang chờ/đã thất bại, hoặc cấu hình hiện tại nếu chưa từng thử, rồi xóa đúng kho phiên đó.
 
 Main có registerRecoveryHook để T13/T14 gắn logic đọc lại phòng/bài sau resume. Đợt T08 này chưa gọi LIST_MY_EXAMS/GET_EXAM/GET_EXAM_ANSWERS/GET_ROOM và không tạo lại tài nguyên. Sáu API tài khoản hiện đã có route TLS trên server C, xem mục 8.
+
+### Giao diện auth và tích hợp server C (T08)
+
+Giao diện auth/trang chủ được lấy từ `NihonQuiz-FE-Prototype`; dự án không phụ thuộc đường dẫn prototype khi chạy. Màu sắc, bố cục và minh họa theo bản mẫu; Main/Preload/kho phiên của dự án hiện tại tiếp tục quản lý dữ liệu thật. Không dùng mock đăng nhập hoặc lưu token ở Renderer.
+
+Thông báo nhập liệu dùng ngôn ngữ dành cho người dùng: ví dụ `Vui lòng nhập mật khẩu.`, `Mật khẩu quá ngắn. Vui lòng nhập mật khẩu dài hơn.` hoặc `Tên hiển thị quá dài. Vui lòng rút gọn.` Giới hạn byte/Unicode vẫn kiểm nội bộ theo protocol, không hiển thị byte/UTF-8 và không thay bằng giới hạn số ký tự. Lỗi đăng nhập/đăng ký/hồ sơ chỉ hiển thị tại form/dialog tương ứng; lỗi đọc trạng thái và đăng xuất giữ ở banner chung để không bị mất khi trang thay đổi.
+
+Riêng trường hợp bấm đăng nhập/đăng ký khi chưa kết nối: hiện toast Sonner ở góc dưới phải với nút `Kết nối` để mở dialog, không chèn khung cảnh báo vào form. Toast dùng chung ID để bấm nhiều lần không xếp chồng; lỗi nhập liệu vẫn nằm cạnh trường tương ứng.
+
+Chạy server TLS và cấu hình `client/.env` như phần T05/T06, rồi trong PowerShell tại `client`:
+
+```powershell
+npm install
+npm run dev
+```
+
+App mới mở luôn ở trạng thái chưa kết nối. Lần đầu, hai ô `Địa chỉ máy chủ` và `Cổng` trống, kể cả khi `.env` có giá trị; placeholder chỉ minh họa, không phải dữ liệu được gửi. Main lưu IP/cổng do người dùng xác nhận vào `userData/connection-settings.json`; các lần sau chỉ điền lại để người dùng kiểm tra/sửa, không tự kết nối. Chỉ bấm `Lưu và kết nối` mới bắt đầu kết nối. Sau thao tác chủ động đó, nếu server chưa chạy, địa chỉ vẫn được lưu và client thử lại; nút ngắt/hủy dừng vòng retry.
+
+Sau khi kết nối, mở Đăng ký để tạo tài khoản mới rồi đăng nhập. Có thể xem/sửa tên tại menu tài khoản góc phải. Tài khoản demo trong demo.sql bị vô hiệu hóa, không dùng để thử đăng nhập. Trang chào không có banner kết nối khi chưa thực hiện thao tác; trạng thái/lỗi kết nối nằm trong dialog và toast khi thao tác auth cần kết nối.
+
+Đổi đích kết nối dừng transport cũ trước khi mở đích mới bằng AuthController hiện có; Main xác minh TLS/HELLO rồi chỉ resume token thuộc đúng host/port/serverName/CA. Lưu lại đúng cấu hình của kết nối đang mở không buộc ngắt phiên hiện tại. Hai API IPC cụ thể `getConnectionSettings()` và `saveAndConnect({host, port})` không nhận hoặc trả CA, đường dẫn tệp, serverName, mật khẩu hoặc token. Payload sai, lưu file lỗi và đọc file hỏng có lỗi cục bộ đã làm sạch; lưu file lỗi không đóng kết nối hiện tại. CA/chứng chỉ và tên xác minh TLS vẫn phải được chuẩn bị qua cấu hình Main, chưa có UI chọn CA và không bỏ kiểm tra chứng chỉ để nối LAN.
+
+F5 không đăng nhập lại bằng mật khẩu: Renderer đọc trạng thái Main. Đóng/mở app chỉ khôi phục qua token sau khi người dùng chủ động xác nhận kết nối, nếu hệ điều hành cho phép safeStorage; khi chỉ dùng RAM thì cần đăng nhập lại sau khi thoát. Mất mạng trong quá trình sử dụng vẫn dùng reconnect/resume của T08; đang restoring có thể hủy và đăng xuất. Logout offline/lỗi storage không được trình bày là đã thu hồi phiên từ xa.
+
+Kiểm tra hook, ràng buộc UTF-8 và lỗi race không cần server:
+
+```powershell
+npm run test:auth:ui
+npm run test:connection-settings
+node --test tests/auth.test.cjs tests/auth-ui.test.cjs tests/connection-settings.test.cjs tests/ipc.test.cjs tests/network.test.cjs
+```
+
+Nghiệm thu UI thật với server C (Windows + WSL Ubuntu, có sqlite3 và openssl):
+
+```powershell
+# Tại thư mục gốc, build server hiện có trước:
+wsl -d Ubuntu -- bash -lc 'cd /mnt/c/Users/ADMIN/Desktop/LTM/NihonQuiz && make -C server'
+cd client
+npm run build
+npm run test:startup:electron
+npm run test:auth:ui:electron
+```
+
+Test tự tạo chứng chỉ CA tin cậy cho localhost, DB v6 rỗng, tài khoản thử, cổng riêng và userData tạm, rồi dừng server/dọn dữ liệu. Không dùng `.env`, tài khoản hoặc DB đang chạy của bạn. Có thể đặt `NIHONQUIZ_TEST_WSL` nếu distro khác Ubuntu; trên Linux cần build server cùng repo và có Electron chạy được trong desktop/Xvfb. Bản này đã chạy nghiệm thu trên Windows với server C trong WSL.
+
+`test:startup:electron` chạy production Main thật bằng hai hồ sơ tạm: lần đầu có env hợp lệ và lần mở lại có IP/cổng đã lưu. Test xác nhận không gọi TLS, không tự resume/retry; form đầu tiên để trống và submit trống không lấy placeholder, form mở lại chỉ điền giá trị đã lưu. Cửa sổ được giữ ẩn trong test.
+
+Phạm vi test gồm: route cần đăng nhập, toast offline không gửi LOGIN/REGISTER, byte UTF-8 và thông báo dễ hiểu, form IP/cổng từ chối dữ liệu sai, lưu/đọc lại cài đặt qua IPC, REGISTER không tự LOGIN, sai/đúng mật khẩu có khoảng trắng, GET/UPDATE_PROFILE thật, F5 không LOGIN lại, đổi sang cổng không có server rồi trở lại đích cũ khôi phục đúng phiên mà không LOGIN lại, đứt mạng rồi TLS/HELLO/RESUME_SESSION, Renderer không có token hoặc storage phiên, từ chối cửa sổ lạ, logout thu hồi DB/xóa token và phiên bị thu hồi đưa UI về login. Kiểm tra form không tràn ngang ở 900×650. Các dòng `Invalid IPC sender` từ cửa sổ lạ là lỗi mong đợi của test. Ảnh và log thử nằm trong `client/out` đã được Git bỏ qua.
+
+`test:auth:electron` vẫn dùng mạng giả để kiểm safeStorage/IPC bản địa; `test:auth:ui:electron` mới nghiệm thu giao diện tới server C thật. Test T06 `test:ipc:electron` dùng dialog kết nối hiện tại thay cho hai nút HTML cũ và vẫn cần server TLS/.env đã cấu hình. Phòng thi/luyện tập/lịch sử chưa nối API trong đợt UI auth này. Chi tiết tại [bàn giao T08](implementation-plan.md#bàn-giao-t08--giao-diện-client-auth-và-tích-hợp).
 
 ## 10. Danh mục admin ngân hàng
 

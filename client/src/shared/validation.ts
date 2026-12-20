@@ -1,5 +1,27 @@
 /* Helper T01; kiểm tra JSON/response đầy đủ thuộc task codec T03. */
+import type { ConnectionSettings } from './ipc'
 export type ValidationResult<T> = { ok: true; value: T } | { ok: false; code: 'INVALID_PAYLOAD' }
+
+export function isValidConnectionHost(host: string): boolean {
+  if (!host || host.length > 253) return false
+  if (host.includes(':')) {
+    try { return new URL(`http://[${host}]/`).hostname.startsWith('[') } catch { return false }
+  }
+  if (/^[0-9.]+$/.test(host)) {
+    return host.split('.').length === 4 && host.split('.').every(part => /^(0|[1-9][0-9]{0,2})$/.test(part) && Number(part) <= 255)
+  }
+  return host.split('.').every(label => /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/.test(label))
+}
+
+export function normalizeConnectionSettings(input: unknown): ValidationResult<ConnectionSettings> {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return { ok: false, code: 'INVALID_PAYLOAD' }
+  const value = input as Record<string, unknown>
+  if (Object.keys(value).length !== 2 || typeof value.host !== 'string'
+    || !isValidConnectionHost(value.host.trim()) || !isSafeInteger(value.port, 1, 65535)) {
+    return { ok: false, code: 'INVALID_PAYLOAD' }
+  }
+  return { ok: true, value: { host: value.host.trim(), port: value.port } }
+}
 
 export function isSafeInteger(value: unknown, min = 0, max = Number.MAX_SAFE_INTEGER): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value)

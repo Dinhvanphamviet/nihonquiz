@@ -3,6 +3,8 @@ export const IPC_CHANNELS = {
   connect: 'connection:connect',
   disconnect: 'connection:disconnect',
   getConnectionStatus: 'connection:get-status',
+  getConnectionSettings: 'connection:get-settings',
+  saveAndConnect: 'connection:save-and-connect',
   connectionStatusChanged: 'connection:status-changed',
   getAuthState: 'auth:get-state',
   authStateChanged: 'auth:state-changed',

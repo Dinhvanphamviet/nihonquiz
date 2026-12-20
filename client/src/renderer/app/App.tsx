@@ -1,24 +1,28 @@
-import type { ReactElement } from 'react'
-import { useConnectionStatus } from '@/hooks/useConnectionStatus'
+import { HashRouter, Navigate, Route, Routes } from 'react-router'
+import { lazy, Suspense } from 'react'
+import { AppProviders } from './providers'
+import { PublicLayout } from '@/components/layout/publicLayout'
+import { AppLayout } from '@/components/layout/appLayout'
+import { LoginPage } from '@/features/auth/pages/loginPage'
+import { RegisterPage } from '@/features/auth/pages/registerPage'
+import { HomePage } from '@/features/home/pages/homePage'
+import { FeaturePendingPage } from '@/features/home/pages/featurePendingPage'
 
-const labels = {
-  disconnected: 'Chưa kết nối', connecting: 'Đang kết nối',
-  connected: 'Đã kết nối', reconnecting: 'Đang kết nối lại',
-}
+const WelcomePage = lazy(() => import('@/features/auth/pages/welcomePage').then(module => ({ default: module.WelcomePage })))
 
-export default function App(): ReactElement {
-  const { status, loading, pending, error, connect, disconnect } = useConnectionStatus()
-
-  return (
-    <div>
-      NihonQuiz
-      <p role="status" aria-live="polite">
-        Kết nối máy chủ: {loading ? 'Đang kiểm tra' : labels[status.state]}
-      </p>
-      {(error || status.message) && <p role="alert">{error ?? status.message}</p>}
-      {status.state === 'connected' && <p>Bạn chưa đăng nhập.</p>}
-      <button disabled={loading || pending || status.state !== 'disconnected'} onClick={() => { void connect() }}>Kết nối</button>
-      <button disabled={loading || status.state === 'disconnected'} onClick={() => { void disconnect() }}>Ngắt kết nối</button>
-    </div>
-  )
+export default function App() {
+  return <AppProviders><HashRouter><Routes>
+    <Route element={<PublicLayout />}>
+      <Route index element={<Suspense fallback={<p role="status">Đang tải…</p>}><WelcomePage /></Suspense>} />
+      <Route path="login" element={<LoginPage />} />
+      <Route path="register" element={<RegisterPage />} />
+    </Route>
+    <Route path="app" element={<AppLayout />}>
+      <Route index element={<HomePage />} />
+      <Route path="practice" element={<FeaturePendingPage title="Luyện tập" />} />
+      <Route path="rooms" element={<FeaturePendingPage title="Phòng thi" />} />
+      <Route path="history" element={<FeaturePendingPage title="Lịch sử & thống kê" />} />
+    </Route>
+    <Route path="*" element={<Navigate to="/" replace />} />
+  </Routes></HashRouter></AppProviders>
 }

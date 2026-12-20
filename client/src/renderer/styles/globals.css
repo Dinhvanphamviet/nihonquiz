@@ -9,15 +9,16 @@
   --color-foreground: var(--foreground);
   --color-card: var(--card);
   --color-card-foreground: var(--card-foreground);
-  --color-popover: var(--card);
+  --color-popover: var(--popover);
   --color-popover-foreground: var(--foreground);
   --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
   --color-primary-foreground: var(--primary-foreground);
   --color-secondary: var(--secondary);
-  --color-secondary-foreground: var(--foreground);
+  --color-secondary-foreground: var(--secondary-foreground);
   --color-muted: var(--secondary);
   --color-muted-foreground: var(--muted-foreground);
-  --color-accent: var(--secondary);
+  --color-accent: var(--accent);
   --color-accent-foreground: var(--foreground);
   --color-destructive: oklch(0.577 0.245 27.325);
   --color-border: var(--border);
@@ -39,15 +40,19 @@
 
 :root {
   --radius: 0.75rem;
-  --background: #f7f7f5;
-  --foreground: #202622;
+  --background: #f7f5f1;
+  --foreground: #292725;
   --card: #ffffff;
-  --primary: #285b49;
+  --primary: #a53a3d;
+  --primary-hover: #8e3034;
+  --popover: #fcfbf8;
   --primary-foreground: #ffffff;
-  --secondary: #eef2ee;
-  --muted-foreground: #657069;
-  --border: #dce3dd;
-  --ring: #42775f;
+  --secondary: #f3f1ec;
+  --secondary-foreground: #55514d;
+  --accent: #f5f3ef;
+  --muted-foreground: #6e6a65;
+  --border: #d8d4ce;
+  --ring: #a53a3d;
   --sidebar: hsl(0 0% 98%);
   --sidebar-foreground: hsl(240 5.3% 26.1%);
   --sidebar-primary: hsl(240 5.9% 10%);
@@ -73,4 +78,48 @@
   --sidebar-accent-foreground: hsl(240 4.8% 95.9%);
   --sidebar-border: hsl(240 3.7% 15.9%);
   --sidebar-ring: hsl(217.2 91.2% 59.8%);
+}
+
+/* Figma Make prototype layout. System fonts keep the desktop preview offline. */
+
+@layer base {
+  html {
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  html,
+  body {
+    height: 100%;
+    min-width: 1024px;
+    min-height: 768px;
+    overflow: hidden;
+    background: #f7f5f1;
+    font-family: "Noto Sans", "Noto Sans JP", "Segoe UI", "Yu Gothic UI", sans-serif;
+  }
+
+  /* App shells size to the real viewport; their main region owns vertical scrolling. */
+  html:has([data-slot="auth-page"]),
+  body:has([data-slot="auth-page"]),
+  html:has(.welcome-page),
+  body:has(.welcome-page),
+  html:has([data-slot="app-layout"]),
+  body:has([data-slot="app-layout"]),
+  html:has([data-slot="exam-layout"]),
+  body:has([data-slot="exam-layout"]) {
+    min-width: 0;
+    min-height: 0;
+  }
+
+  button {
+    cursor: pointer;
+  }
+
+  button:disabled {
+    cursor: not-allowed;
+  }
+
+  #root {
+    height: 100%;
+  }
 }

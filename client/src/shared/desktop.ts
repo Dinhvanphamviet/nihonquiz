@@ -1,6 +1,6 @@
 import type { AssetMetadata, User } from './models'
 import type { RequestPayloads } from './protocol'
-import type { BankCall, AssetResource, AuthState, ConnectionStatus, IpcResult, PublicCall, PublicEventListener, Unsubscribe } from './ipc'
+import type { BankCall, AssetResource, AuthState, ConnectionSettings, ConnectionStatus, IpcResult, PublicCall, PublicEventListener, Unsubscribe } from './ipc'
 
 export interface AppInfo {
   name: string
@@ -13,6 +13,8 @@ export interface DesktopAPI {
   connect(): Promise<IpcResult<ConnectionStatus>>
   disconnect(): Promise<IpcResult<ConnectionStatus>>
   getConnectionStatus(): Promise<ConnectionStatus>
+  getConnectionSettings(): Promise<IpcResult<ConnectionSettings | null>>
+  saveAndConnect(input: ConnectionSettings): Promise<IpcResult<ConnectionStatus>>
   onConnectionStatus(listener: (status: ConnectionStatus) => void): Unsubscribe
   getAuthState(): Promise<AuthState>
   onAuthState(listener: (state: AuthState) => void): Unsubscribe

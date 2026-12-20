@@ -1,0 +1,39 @@
+const encoder = new TextEncoder()
+const validText = (value: string) => !value.includes('\0') && new TextDecoder().decode(encoder.encode(value)) === value
+type Fields = 'username' | 'password' | 'displayName' | 'confirmPassword'
+export type FieldErrors = Partial<Record<Fields, string>>
+
+function usernameError(value: string): string | undefined {
+  if (!value.trim()) return 'Vui lòng nhập tên đăng nhập.'
+  return /^[A-Za-z0-9_-]{3,32}$/.test(value) ? undefined
+    : 'Tên đăng nhập phải có 3–32 ký tự, chỉ dùng chữ cái tiếng Anh, số, _ hoặc -.'
+}
+function passwordError(value: string): string | undefined {
+  if (!value) return 'Vui lòng nhập mật khẩu.'
+  if (!validText(value)) return 'Mật khẩu chứa ký tự không được hỗ trợ. Vui lòng nhập lại.'
+  const length = encoder.encode(value).length
+  if (length < 8) return 'Mật khẩu quá ngắn. Vui lòng nhập mật khẩu dài hơn.'
+  if (length > 128) return 'Mật khẩu quá dài. Vui lòng dùng mật khẩu ngắn hơn.'
+  return undefined
+}
+export function displayNameError(value: string): string | undefined {
+  if (!value.trim()) return 'Vui lòng nhập tên hiển thị.'
+  if (!validText(value)) return 'Tên hiển thị chứa ký tự không được hỗ trợ. Vui lòng nhập lại.'
+  const length = encoder.encode(value.trim()).length
+  return length <= 200 ? undefined : 'Tên hiển thị quá dài. Vui lòng rút gọn.'
+}
+export function validateSignIn(values: { username: string; password: string }): FieldErrors {
+  const errors: FieldErrors = {}
+  const username = usernameError(values.username), password = passwordError(values.password)
+  if (username) errors.username = username
+  if (password) errors.password = password
+  return errors
+}
+export function validateSignUp(values: { username: string; password: string; displayName: string; confirmPassword: string }): FieldErrors {
+  const errors = validateSignIn(values)
+  const name = displayNameError(values.displayName)
+  if (name) errors.displayName = name
+  if (!values.confirmPassword) errors.confirmPassword = 'Vui lòng nhập lại mật khẩu.'
+  else if (values.password !== values.confirmPassword) errors.confirmPassword = 'Mật khẩu nhập lại không khớp.'
+  return errors
+}
