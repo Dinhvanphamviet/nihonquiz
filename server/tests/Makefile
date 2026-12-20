@@ -21,9 +21,10 @@ COMMON_SOURCES := ../src/common/errors.c ../src/common/models.c \
            ../src/exam/exam_repository.c ../src/exam/exam_groups.c ../src/exam/exam_service.c \
            ../src/exam/exam_timer.c ../src/exam/exam_handler.c \
            ../src/exam/answer_reader_repository.c ../src/exam/answer_reader_service.c ../src/exam/answer_reader_handler.c \
+           ../src/history/history_repository.c ../src/history/history_service.c ../src/history/history_handler.c \
            ../src/assets/asset_repository.c ../src/assets/asset_service.c ../src/assets/asset_handler.c \
            ../src/rooms/room_repository.c ../src/rooms/room_service.c ../src/rooms/room_handler.c
-HEADERS := $(wildcard ../include/*.h ../src/protocol/*.h ../src/net/*.h ../src/auth/*.h ../src/questions/*.h ../src/question_bank/*.h ../src/exam/*.h ../src/rooms/*.h)
+HEADERS := $(wildcard ../include/*.h ../src/protocol/*.h ../src/net/*.h ../src/auth/*.h ../src/questions/*.h ../src/question_bank/*.h ../src/exam/*.h ../src/rooms/*.h ../src/history/*.h)
 TARGET := ../build/interfaces-test
 PROTOCOL_TARGET := ../build/protocol-test
 AUTH_TARGET := ../build/auth-test
@@ -35,9 +36,10 @@ BANK_WRITE_TARGET := ../build/bank-write-test
 BANK_STATUS_TARGET := ../build/bank-status-test
 EXAM_RUNTIME_TARGET := ../build/exam-runtime-test
 ANSWER_READER_TARGET := ../build/answer-reader-test
+HISTORY_TARGET := ../build/history-test
 
 .PHONY: test test-auth test-exam-plan test-bank-catalog test-bank-groups test-exam-runtime sanitize
-test: $(TARGET) $(PROTOCOL_TARGET) $(AUTH_TARGET) $(EXAM_PLAN_TARGET) $(BANK_CATALOG_TARGET) $(BANK_GROUPS_TARGET) $(EXAM_RUNTIME_TARGET) $(BANK_WRITE_TARGET) $(BANK_STATUS_TARGET) $(ANSWER_READER_TARGET)
+test: $(TARGET) $(PROTOCOL_TARGET) $(AUTH_TARGET) $(EXAM_PLAN_TARGET) $(BANK_CATALOG_TARGET) $(BANK_GROUPS_TARGET) $(EXAM_RUNTIME_TARGET) $(BANK_WRITE_TARGET) $(BANK_STATUS_TARGET) $(ANSWER_READER_TARGET) $(HISTORY_TARGET)
 	./$(TARGET)
 	./$(PROTOCOL_TARGET)
 	./$(AUTH_TARGET)
@@ -48,6 +50,20 @@ test: $(TARGET) $(PROTOCOL_TARGET) $(AUTH_TARGET) $(EXAM_PLAN_TARGET) $(BANK_CAT
 	./$(BANK_WRITE_TARGET)
 	./$(BANK_STATUS_TARGET)
 	./$(ANSWER_READER_TARGET)
+	./$(HISTORY_TARGET)
+
+.PHONY: test-history sanitize-history
+test-history: $(HISTORY_TARGET)
+	./$(HISTORY_TARGET)
+
+$(HISTORY_TARGET): history_test.c $(COMMON_SOURCES) $(HEADERS) ../sql/schema.sql ../sql/demo.sql
+	mkdir -p ../build
+	$(CC) $(CPPFLAGS) $(CFLAGS) history_test.c $(COMMON_SOURCES) $(LDLIBS) -Wl,--wrap=calloc -o $@
+
+sanitize-history:
+	mkdir -p ../build
+	$(CC) $(CPPFLAGS) $(CFLAGS) -fsanitize=address,undefined -fno-omit-frame-pointer history_test.c $(COMMON_SOURCES) $(LDLIBS) -Wl,--wrap=calloc -o $(HISTORY_TARGET)-asan
+	ASAN_OPTIONS=detect_leaks=1 ./$(HISTORY_TARGET)-asan
 
 .PHONY: test-answer-reader sanitize-answer-reader
 test-answer-reader: $(ANSWER_READER_TARGET)
@@ -132,6 +148,7 @@ $(PROTOCOL_TARGET): protocol_test.c $(COMMON_SOURCES) $(HEADERS)
 	$(CC) $(CPPFLAGS) $(CFLAGS) protocol_test.c $(COMMON_SOURCES) $(LDLIBS) -o $@
 
 sanitize:
+	$(MAKE) sanitize-history
 	$(MAKE) sanitize-answer-reader
 	$(MAKE) sanitize-bank-status
 	$(MAKE) sanitize-bank-write

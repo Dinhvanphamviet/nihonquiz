@@ -35,6 +35,8 @@ export function createDesktopApi(): DesktopAPI {
     leaveRoom: input => ipcRenderer.invoke(IPC_CHANNELS.leaveRoom, input),
     startRoom: input => ipcRenderer.invoke(IPC_CHANNELS.startRoom, input),
     closeRoom: input => ipcRenderer.invoke(IPC_CHANNELS.closeRoom, input),
+    listMyExams: input => ipcRenderer.invoke(IPC_CHANNELS.listMyExams, input),
+    getHistory: input => ipcRenderer.invoke(IPC_CHANNELS.getHistory, input),
     onRoomListUpdated: listener => roomListener<'ROOM_LIST_UPDATED'>(IPC_CHANNELS.roomListUpdated, listener),
     onRoomUpdated: listener => roomListener<'ROOM_UPDATED'>(IPC_CHANNELS.roomUpdated, listener),
     onExamStarted: listener => roomListener<'EXAM_STARTED'>(IPC_CHANNELS.examStarted, listener),

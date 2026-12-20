@@ -25,6 +25,7 @@ SOURCES := src/main.c src/app.c src/config.c src/router.c \
            src/exam/exam_repository.c src/exam/exam_groups.c src/exam/exam_service.c \
            src/exam/exam_timer.c src/exam/exam_handler.c \
            src/exam/answer_reader_repository.c src/exam/answer_reader_service.c src/exam/answer_reader_handler.c \
+           src/history/history_repository.c src/history/history_service.c src/history/history_handler.c \
            src/assets/asset_repository.c src/assets/asset_service.c src/assets/asset_handler.c \
            src/rooms/room_repository.c src/rooms/room_service.c src/rooms/room_handler.c
 OBJECTS := $(patsubst src/%.c,$(BUILD_DIR)/%.o,$(SOURCES))
@@ -69,6 +70,13 @@ test-bank-groups:
 .PHONY: test-answer-reader sanitize-answer-reader
 test-answer-reader:
 	$(MAKE) -C tests test-answer-reader
+
+.PHONY: test-history sanitize-history
+test-history:
+	$(MAKE) -C tests test-history
+
+sanitize-history:
+	$(MAKE) -C tests sanitize-history
 
 sanitize-answer-reader:
 	$(MAKE) -C tests sanitize-answer-reader

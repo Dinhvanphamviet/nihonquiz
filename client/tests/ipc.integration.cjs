@@ -64,7 +64,7 @@ async function run() {
       ['connect', 'disconnect', 'getAppInfo', 'getAuthState', 'getConnectionSettings', 'getConnectionStatus', 'getProfile', 'login',
         'logout', 'onAuthState', 'onConnectionStatus', 'register', 'saveAndConnect', 'updateProfile',
         'listTopics', 'listQuestionTypes', 'createRoom', 'listRooms', 'joinRoom', 'getRoom', 'listRoomMembers', 'leaveRoom', 'startRoom', 'closeRoom',
-        'onRoomListUpdated', 'onRoomUpdated', 'onExamStarted', 'onExamClosed'].sort())
+        'onRoomListUpdated', 'onRoomUpdated', 'onExamStarted', 'onExamClosed', 'listMyExams', 'getHistory'].sort())
     assert.equal(await window.webContents.executeJavaScript('typeof window.require'), 'undefined')
     assert.equal(await window.webContents.executeJavaScript('typeof window.process'), 'undefined')
     assert.equal((await window.webContents.executeJavaScript('window.desktop.getAppInfo()')).name, 'NihonQuiz')

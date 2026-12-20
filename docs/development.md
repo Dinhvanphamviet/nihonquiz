@@ -574,3 +574,36 @@ Client tải danh mục chủ đề một lần khi mở trang; chỉ đọc kho
 Kho lớn từng làm START_ROOM vượt timeout 15 giây do lấy media qua view toàn kho và lặp lại phép kiểm readiness sau khi đã đối chiếu snapshot. `schema.sql` giới hạn duyệt media/nút câu ★ trong nhóm đang đọc; trigger bắt đầu vẫn đối chiếu snapshot với kho hiện tại trước, sau đó kiểm quota theo dạng và số lựa chọn/cách trình bày/thứ tự dạng trực tiếp trên snapshot đã xác minh cùng catalog JLPT. Tập đơn vị chọn theo dạng chỉ dựng một lần cho bài đang bắt đầu. Không đổi quota, nội dung snapshot, quy tắc chấm hay timeout. Seeder đồng bộ hai view `bank_ready_groups`, `bank_group_payloads` và trigger `exams_validate_start` vào DB v6 hiện có trong cùng transaction; không đổi user_version hoặc dữ liệu bài cũ. Regression kiểm payload nguyên byte trước/sau, đủ bốn nguồn media, cập nhật DB v6 cũ, từ chối quota/số loại đơn vị sai, lựa chọn JLPT/thứ tự dạng sai và chấp nhận đề hợp lệ, kể cả nhóm chưa chấm độ khó trong quota bất kỳ. Không tự replay thao tác ghi khi chưa rõ kết quả.
 
 Nghiệm thu Electron/TLS với `NIHONQUIZ_TEST_WIDE_BANK=1` đã qua trên kho 9.960 nhóm/13.140 câu: JLPT N1–N5 mỗi đề 50 câu (START_ROOM khoảng 9–10,6 giây trong lượt đo cục bộ), custom 50 câu lọc chủ đề, by_type chọn hai nhóm thành ba câu và tải ảnh/audio đối chiếu kích thước/SHA-256. Đây là số đo từng thao tác trên máy thử, không phải cam kết độ trễ cho tải đồng thời. Bộ SQLite có 21 test, gồm seeder cộng thêm, chạy lại, rollback và cập nhật view/trigger của DB v6 cũ. Server phải dùng `--media-root server/data/media` để đọc đúng file đã seed khi chạy từ gốc repo.
+
+## API đọc lượt và lịch sử cá nhân (T15.1)
+
+`server/src/history/` có repository/service/handler thật cho LIST_MY_EXAMS và GET_HISTORY trên DB v6 hiện có; không có migration, seed lại hoặc sửa dữ liệu người dùng. `history.h` quy định ownership trang/response/EventBatch. Hai hàm free dùng lại implementation trong `models.c`.
+
+- LIST_MY_EXAMS lọc status toàn đề và xếp exam_id DESC. Lượt đã nộp sớm có submitted_at nhưng vẫn status=running nếu phòng chưa đóng.
+- GET_HISTORY đọc attempt_history của user có phiên, lọc room/practice và xếp submitted_at DESC, exam_id DESC. Số câu đúng dùng snapshot cũ qua view hiện có, không dùng đáp án ngân hàng mới.
+- Phân trang limit mặc định 20, tối đa 100; offset mặc định 0. Chỉ omit mới dùng mặc định. Kết quả có items/limit/offset/has_more, giữ null cho mã phòng practice và timestamp chưa có giá trị.
+- Service xác minh phiên/DB và chỉ đọc dữ liệu cá nhân, kể cả với admin. Luồng bình thường không lấy khóa ghi. Đề quá hạn thuộc các lượt của user được hoàn tất bằng helper public `exam_finalize_due_tx` của Quân trước khi đọc trang mới, không giới hạn theo trang/filter hiện tại. Timeout COMMIT riêng; event đã commit vẫn trả cho net khi bước đọc/encode sau đó lỗi. Không tự phát event hoặc điều khiển socket.
+
+Chạy tại gốc repo trong WSL/Linux:
+
+```bash
+make -C server
+make -C server test-history
+make -C server sanitize-history
+make -C server test
+```
+
+`test-history` có 14 nhóm, dùng DB schema+demo trong RAM hoặc file tạm: quyền giữa user/admin, phiên hết hạn/thu hồi, phân trang/filter/thứ tự/null, nộp sớm, snapshot sau sửa ngân hàng, hoàn tất quá hạn ngoài trang/filter, rollback và event đã commit khi đọc/encode lỗi. Kiểm tra thêm parser JSON envelope → handler → encoder thật, allocation sweep, DB busy/reader cùng writer, giới hạn toàn envelope 1 MiB. `sanitize-history` bật AddressSanitizer/UndefinedBehaviorSanitizer và phát hiện leak. Những test này không sửa DB runtime.
+
+Trong thư mục client, chạy PowerShell:
+
+```powershell
+npm run test:history
+npm run test:contracts
+npm run build
+npm run test:history:electron
+```
+
+Main/IPC/Preload đã có `listMyExams(input)` và `getHistory(input)`; dùng DTO chung, kiểm sender/payload/auth/generation, không đưa token hoặc lỗi SQL qua Renderer, không tự retry. Có 7 test history; bộ regression network/auth/IPC/connection-settings/rooms/history gồm 134 test. Smoke Electron dùng Preload/IPC/HistoryController thật và transport kiểm thử để kiểm sender lạ, payload lỗi, response cũ và cleanup. Dòng `Invalid IPC sender` trong ca âm là kết quả từ chối được mong đợi. Đây không phải test server qua TCP/TLS.
+
+**Tích hợp còn chờ Quân:** router hiện chưa đăng ký ACTION_LIST_MY_EXAMS → handle_list_my_exams và ACTION_GET_HISTORY → handle_get_history. Vì vậy hai lệnh vẫn trả action chưa sẵn sàng trên server thường cho tới khi Quân nối route; không đánh dấu đã nghiệm thu TLS theo test handler hoặc smoke IPC. Các ca TLS và quy tắc luôn xử lý/free EventBatch đã commit, kể cả handler trả lỗi, nằm trong [bàn giao T15.1](implementation-plan.md#bàn-giao-t151--api-đọc-cá-nhân). Phần này không đổi router/net/app, timer, ghi/chấm bài, GET_ROOM_RESULTS hoặc schema của Quân. Giao diện lịch sử/kết quả/biểu đồ và phục hồi player thuộc T15.2/T14.
