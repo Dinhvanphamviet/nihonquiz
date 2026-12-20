@@ -62,7 +62,9 @@ async function run() {
     await waitFor(window, `document.querySelector('[role="status"]')?.textContent.includes('Chưa kết nối')`)
     assert.deepEqual(await window.webContents.executeJavaScript('Object.keys(window.desktop).sort()'),
       ['connect', 'disconnect', 'getAppInfo', 'getAuthState', 'getConnectionSettings', 'getConnectionStatus', 'getProfile', 'login',
-        'logout', 'onAuthState', 'onConnectionStatus', 'register', 'saveAndConnect', 'updateProfile'])
+        'logout', 'onAuthState', 'onConnectionStatus', 'register', 'saveAndConnect', 'updateProfile',
+        'listTopics', 'listQuestionTypes', 'createRoom', 'listRooms', 'joinRoom', 'getRoom', 'listRoomMembers', 'leaveRoom', 'startRoom', 'closeRoom',
+        'onRoomListUpdated', 'onRoomUpdated', 'onExamStarted', 'onExamClosed'].sort())
     assert.equal(await window.webContents.executeJavaScript('typeof window.require'), 'undefined')
     assert.equal(await window.webContents.executeJavaScript('typeof window.process'), 'undefined')
     assert.equal((await window.webContents.executeJavaScript('window.desktop.getAppInfo()')).name, 'NihonQuiz')
