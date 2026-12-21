@@ -14,6 +14,7 @@
 #include "protocol.h"
 
 typedef struct { bool has_value; bool value; } NullableBool;
+typedef enum { BANK_ENTRY_ANY = 0, BANK_ENTRY_SINGLE, BANK_ENTRY_GROUP } BankEntryKind;
 typedef struct {
     Pagination page;
     NullableBool is_active;
@@ -22,6 +23,7 @@ typedef struct {
     bool has_jlpt_level, has_question_type;
     JlptLevel jlpt_level;
     QuestionType question_type;
+    BankEntryKind entry_kind; /* Omit = ANY; wire accepts only single/group. */
 } BankFilter;
 
 typedef struct {
@@ -51,7 +53,7 @@ typedef struct {
 typedef struct { bool eligible_now; NullableBool jlpt_options_valid; } BankReadiness;
 typedef struct {
     int64_t id, question_count;
-    NullableInt difficulty;
+    NullableInt difficulty, question_difficulty;
     bool is_active, is_referenced;
     BankReadiness readiness;
 } BankGroupSummary;
@@ -276,31 +278,6 @@ AppErrorCode bank_asset_insert_tx(sqlite3 *db, const AssetAccess *version, Asset
 AppErrorCode bank_list_topics(ServiceContext *services, const RequestContext *context, const Pagination *page,
                               int64_t now, TopicPage *out, AppError *error);
 /**
- * Thêm chủ đề admin bằng transaction ghi; kiểm tra kích thước response trước commit.
- * @param services DB/registry mượn; dịch vụ tự BEGIN/COMMIT/ROLLBACK.
- * @param context Phiên được kiểm tra với role hiện tại trong DB.
- * @param name Tên UTF-8 mượn; trim hai đầu, không tự cắt tên hoặc thêm giới hạn ký tự.
- * @param now Unix giây kiểm tra phiên.
- * @param out Topic thuộc caller chỉ sau commit; dùng topic_free.
- * @param error Lỗi tĩnh, có thể NULL.
- * @return APP_OK hoặc lỗi quyền/nhập/DB/frame; lỗi không để lại chủ đề mới.
- */
-AppErrorCode bank_create_topic(ServiceContext *services, const RequestContext *context, StringView name,
-                               int64_t now, Topic *out, AppError *error);
-/**
- * Đổi tên chủ đề bằng quyền admin, giữ nguyên khóa và dữ liệu tham chiếu.
- * @param services DB/registry mượn; tự quản lý transaction ghi.
- * @param context Key phiên hiện hành.
- * @param topic_id ID an toàn, thiếu trả INVALID_PAYLOAD.
- * @param name Tên UTF-8 mượn; chuẩn hóa như khi thêm.
- * @param now Unix giây kiểm tra phiên.
- * @param out Topic thuộc caller; giải phóng bằng topic_free.
- * @param error Lỗi tĩnh, có thể NULL.
- * @return APP_OK hoặc lỗi quyền/nhập/DB/frame; commit lỗi giữ nguyên tên cũ.
- */
-AppErrorCode bank_update_topic(ServiceContext *services, const RequestContext *context, int64_t topic_id,
-                               StringView name, int64_t now, Topic *out, AppError *error);
-/**
  * Tự mở transaction đọc, xác minh admin rồi lấy toàn bộ catalog dạng/cấp JLPT.
  * @param services DB/registry mượn, không có transaction đang mở.
  * @param context Key phiên admin; role đọc lại từ DB.
@@ -431,8 +408,8 @@ AppErrorCode bank_upload_abort(ServiceContext *services, const RequestContext *c
     StringView upload_id, int64_t now, AppError *error);
 
 #define NQ_BANK_ACTIONS(X) \
-    X(BANK_LIST_TOPICS, bank_list_topics) X(BANK_CREATE_TOPIC, bank_create_topic) \
-    X(BANK_UPDATE_TOPIC, bank_update_topic) X(BANK_GET_TYPE_CATALOG, bank_get_type_catalog) \
+    X(BANK_LIST_TOPICS, bank_list_topics) \
+    X(BANK_GET_TYPE_CATALOG, bank_get_type_catalog) \
     X(BANK_LIST_GROUPS, bank_list_groups) X(BANK_GET_GROUP, bank_get_group) \
     X(BANK_CREATE_GROUP, bank_create_group) X(BANK_UPDATE_GROUP, bank_update_group) \
     X(BANK_SET_GROUP_ACTIVE, bank_set_group_active) X(BANK_LIST_ASSETS, bank_list_assets) \

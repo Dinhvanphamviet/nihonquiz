@@ -215,6 +215,7 @@ export interface AssetChunk {
 
 /* DTO admin ngân hàng T09.2. */
 export interface BankFilter extends PageRequest {
+  entry_kind?: 'single' | 'group'
   is_active?: boolean
   topic_id?: PositiveInt
   jlpt_level?: JlptLevel | null
@@ -246,6 +247,8 @@ export interface BankGroupSummary extends BankReadiness {
   id: PositiveInt
   question_count: NonNegativeInt
   difficulty: Difficulty | null
+  /** Sole question's difficulty; omitted by older servers, null for empty/multi-question groups. */
+  question_difficulty?: Difficulty | null
   is_active: boolean
   is_referenced: boolean
 }

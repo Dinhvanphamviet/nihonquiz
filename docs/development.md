@@ -1,5 +1,202 @@
 # Môi trường phát triển T00
 
+## Kiểm tra toàn nhánh trước commit/push
+
+Đã sửa hai lỗi test phát hiện khi chạy lại toàn nhánh: `interfaces_test.c` cập nhật 42 action/13 bank handler sau khi bỏ hai API ghi chủ đề, giữ nguyên 29 core handler và 19 handler Quân; test khởi tạo DB dùng `contextlib.closing` để đóng SQLite trước khi dọn thư mục tạm trên Windows. Không đổi hành vi runtime trong hai sửa này.
+
+Kết quả: contract client 42 action PASS; 17 test IPC/protocol PASS; 29 test SQL/catalog/seed trên Windows PASS; `make -C server -j2 all test test-bank-admin-network` PASS (toàn bộ unit C và 6 admin network cases); `make -C server test-network` PASS (21 ca TCP/TLS). Các kiểm tra UI/build/70 model/render và Electron đã ghi ở mục bàn giao tương ứng. `git diff --check` sạch. DB/media runtime, log và khóa không nằm trong danh sách file mới chờ commit. Các thay đổi vẫn ở working tree trên `feat/t09-bank-admin-integration`; cần commit cả source/test/docs/assets mẫu trước khi push.
+
+Đã bỏ nhắc thường trực “Đã dùng trong đề thi/Chỉnh sửa sẽ tạo bản mới” ở danh sách và trang soạn; cơ chế lưu phiên bản và snapshot giữ nguyên.
+
+## Bàn giao đọc ngắn trực tiếp và hàng phân loại bốn cột
+
+Đọc ngắn dùng cùng thứ tự form đơn: **Trình độ – Chủ đề – Dạng – Độ khó ở đầu → Đoạn đọc → Câu hỏi → Lựa chọn/đáp án**. Bỏ hoàn toàn khối Đoạn đọc dùng chung và các nút thêm đoạn/ảnh tài liệu chung ở form đọc ngắn một câu; ô đoạn đọc được hiển thị ngay, không yêu cầu thêm ngữ liệu trước khi gõ. Không thêm câu hỏi dùng chung cho đoạn ngắn mới.
+
+`ShortReadingPassage` giữ payload stimulus hiện có để tương thích DB/protocol. Ô rỗng chỉ là trạng thái hiển thị, không tự ghi dữ liệu khi mở form. Lần nhập đầu tạo stimulus đầu; sửa tiếp giữ label, vị trí, media và toàn bộ stimulus cũ khác. Câu ngắn cũ có nhiều ngữ liệu vẫn được giữ đầy đủ với nhãn Đoạn đọc 1/2; không flatten/chia/xóa tài liệu. Nhóm cũ nhiều câu tiếp tục được bảo toàn.
+
+Tất cả dạng đọc ưu tiên văn bản: ô chữ đứng trước ảnh ở đoạn đọc, câu hỏi và lựa chọn. Ảnh chưa gắn chỉ hiện nút tùy chọn nhỏ bên dưới ô chữ; ảnh đã có giữ đầy đủ xem/thay/bỏ. Bài đọc nhóm đặt Thêm đoạn đọc trước Thêm ảnh và dùng nút chính cho thao tác thêm chữ. Tìm thông tin giữ bảng chỉnh trực tiếp. Audio và tranh nghe giữ thứ tự đúng chính sách cũ.
+
+Phân loại luôn ở phía trên ngữ liệu. Form nhóm đồng nhất có **Trình độ – Chủ đề – Dạng – Độ khó nhóm** cùng một grid bốn cột ở màn desktop; không đặt độ khó nhóm ở hàng riêng. Nhóm cũ khác phân loại hiển thị bộ chọn của câu hiện tại cùng độ khó nhóm ở cột thứ tư. Độ khó từng câu của nhóm vẫn nằm trong câu tương ứng. Tablet/điện thoại được phép xuống hai/một cột để tránh tràn ngang.
+
+Đã thêm regression Electron `test:bank:reading:electron`: form đọc ngắn không còn shared controls, thứ tự metadata/đoạn/câu/đáp án, ưu tiên chữ trước ảnh, focus thiếu đoạn, sửa chữ giữ ảnh/target/ruby/label/dữ liệu cũ, save/F5 và màn hẹp. Suite `test:bank:authoring` đo vị trí bốn dropdown trên đủ 21 dạng bằng bounding box; các control phải cùng hàng ở viewport desktop. Test đổi dạng cũng dùng ô đoạn đọc trực tiếp. Chỉ Renderer/tests/docs/scripts, giữ schema/protocol/Main/net/server/phần Quân và không seed DB người dùng.
+
+Kết quả lượt sửa này: build/typecheck và **70 test model/render/Main/media PASS**; ba suite Electron `test:bank:reading:electron`, `test:bank:authoring`, `test:bank:new-type:electron` đều PASS. Đã xác nhận trực quan form đọc ngắn và đo bốn dropdown cùng hàng trên cả 21 dạng ở viewport desktop. Ca đọc giữ đủ đoạn cũ/ảnh/ruby/ID/target/đáp án/độ khó qua sửa/lưu/F5; màn hẹp không tràn ngang. Không đổi dữ liệu runtime của người dùng.
+
+## Bàn giao một nút tạo và tự chọn form theo dạng
+
+Trang kho chỉ còn **Thêm câu hỏi**. Trước khi chọn dạng, tiêu đề là Thêm câu hỏi; sau Trình độ → Chủ đề → Dạng, tự hiện form câu đơn hoặc nhóm. Quy tắc 21 dạng đầy đủ tại [bank-authoring-units.md](bank-authoring-units.md); mục này thay thế các ghi chú mặc định sáu dạng nghe đơn hoặc mọi bài đọc nhóm phía dưới.
+
+Theo yêu cầu chốt: **đọc ngắn là đơn; đọc vừa, đọc dài và tra cứu thông tin là nhóm**. Đọc dài có sẵn tại N3/N1 trong catalog nên không hiện ở N5; không sửa tập cấp hợp lệ. Ngữ pháp văn bản và nghe tổng hợp dùng nhóm. Các dạng khác mặc định đơn; đọc tổng hợp A/B và hiểu chủ đề có nút thêm câu dùng chung nếu cần, khi đó chuyển sang nhóm. Nhóm cũ nhiều câu giữ nguyên, kể cả loại hiện mặc định đơn; không bổ sung câu mới cho các loại độc lập.
+
+Đọc một câu vẫn có khối ngữ liệu cần thiết; A/B vẫn đủ hai văn bản. Năm dạng nghe độc lập có audio/tranh riêng, không có audio chung/thêm câu/độ khó nhóm. Form nhóm có metadata chung, độ khó nhóm, ngữ liệu/audio chung và các câu. Một nhóm có thể có một câu; lựa chọn form theo loại không áp đặt tối thiểu hai câu.
+
+`authoringMode.ts` tách bố cục soạn khỏi selection_unit của bộ ghép đề. Không đổi DB/schema/protocol/Main/net/server hoặc phần Quân. Các record đọc/nghe đơn giữ payload aggregate một câu; đồng bộ độ khó khi người soạn đổi, bảo toàn dữ liệu/độ khó/media cũ khi chỉ mở/lưu lại. Legacy URL tạo nhóm vẫn được giữ để tương thích, màn danh sách chỉ có một điểm tạo mới.
+
+Regression: `npm run build`, các suite unit ngân hàng/model/render; sau build chạy `test:bank:mode:electron`, `test:bank:listening:electron`, `test:bank:authoring`, `test:bank:electron`. Có kiểm một nút, tự chuyển đơn/nhóm, đọc ngắn không thêm câu chung, đoạn dài chỉ N3/N1, đọc A/B một câu, nghe tổng hợp hai câu/một audio, nháp/sử dụng/F5 và nhóm cũ. SQLite/media/userData kiểm thử dùng thư mục tạm; không seed dữ liệu người dùng.
+
+Kết quả bản cuối: build/typecheck và **70 test model/render/Main/media PASS**. Năm suite Electron `test:bank:mode:electron`, `test:bank:listening:electron`, `test:bank:authoring`, `test:bank:electron`, `test:bank:groups:electron` đều PASS. Suite mode kiểm trực tiếp menu N5 không có Đoạn dài, N3/N1 chọn được Đoạn dài và mở nhóm; Đoạn vừa/Tra cứu nhóm; Đoạn ngắn đơn không có nút thêm câu chung. Có hồi quy đủ 21 dạng, dữ liệu cũ, nháp/sử dụng/F5, media, quyền/IPC và phân trang. Test không sửa DB/media người dùng.
+
+## Bàn giao soạn nghe từng câu
+
+Theo lựa chọn mới nhất, cả sáu dạng nghe được soạn riêng từng câu. Form một câu nghe chỉ có Trình độ → Chủ đề → Dạng, độ khó câu, audio, tranh/ảnh khi dạng hỗ trợ, lựa chọn và đáp án. Không có khối phân loại nhóm/độ khó nhóm, audio chung hoặc nút thêm câu trong form nghe mới. Áp dụng cả khi vào từ Thêm câu đơn và Thêm nhóm câu hỏi; lưu/F5 vẫn giữ bố cục Câu nghe. Hướng dẫn và lời thoại vẫn là mục tùy chọn, preview mở modal.
+
+Audio mới gắn vào prompt của câu. Phương án số/chữ/ảnh và số lượng 3/4 lựa chọn vẫn theo catalog/policy. Lưu nháp cho phép thiếu audio; Lưu và sử dụng báo thiếu audio/tranh tại chính phần câu hỏi và đưa focus tới đó, không mở nhầm mục hướng dẫn.
+
+Giữ nguyên schema/protocol và selection_unit trong catalog: mỗi nội dung nghe mới là aggregate hiện có chứa đúng một câu. Khi chưa có độ khó aggregate, model lấy từ độ khó câu để tương thích readiness/chọn đề. Khi người soạn sửa độ khó câu nghe đơn, hai giá trị đồng bộ. Giá trị aggregate khác độ khó câu trong bản ghi cũ không bị đổi chỉ vì mở hoặc lưu lại.
+
+Nhóm nghe cũ nhiều câu vẫn mở/sửa đủ mọi câu và audio chung; không tự tách bản ghi, cắt/ghép audio, chuyển vị trí media hoặc xóa câu. Bản ghi nghe một câu có ngữ liệu cũ giữ mục Ngữ liệu đang gắn riêng. Danh sách và bộ lọc entry_kind tiếp tục theo catalog; nhãn Câu nghe là bố cục soạn, không đổi phân loại server. Các phần bàn giao audio chung cho form mới ở dưới được thay thế bởi mục này.
+
+Regression: `npm run build`, `npm run test:bank:groups` (thêm hai ca bảo toàn aggregate/độ khó), `npm run test:bank:listening:electron` (đủ 6 dạng, hai đường tạo, nháp/sử dụng/F5, focus thiếu audio/tranh, độ khó, nhóm cũ) và `npm run test:bank:authoring` (21 dạng/media/bảng). Dữ liệu test dùng DB/media/userData tạm. Chỉ Renderer/model/tests/docs và scripts test; không đổi Main/net/server, DB/protocol hoặc phần Quân, không seed DB người dùng.
+
+## Bàn giao bốn mẫu nhóm còn lại
+
+Đã hoàn thiện đợt UX tối giản cho **ngữ pháp trong văn bản, đọc hiểu, nghe có chữ/ảnh và nghe chọn số**, nối tiếp mẫu text và ★. Mục này là trạng thái hiện tại; các phần định dạng/nâng cao và luồng lưu cũ phía dưới là lịch sử bàn giao.
+
+Nhóm đồng nhất chọn Trình độ → Chủ đề → Dạng một lần ở đầu form; các câu con chỉ nhập độ khó, câu hỏi, lựa chọn và đáp án. Câu mới kế thừa phân loại. Nhóm cũ khác phân loại vẫn có metadata từng câu, không tự sửa dữ liệu khi mở. Không xóa được câu cuối khiến form mất chỗ chọn phân loại. Đổi dạng của **nhóm mới dùng phân loại chung** có nội dung cần xác nhận và bắt đầu nhóm trống một câu; bản ghi đã có ID tiếp tục giữ nội dung/luồng version. Nhóm cũ không đồng nhất vẫn đổi từng câu.
+
+- Ngữ pháp trong văn bản: **Chèn ô trống** ngay trong đoạn. Tự liên kết câu chưa có target hoặc tạo câu mới đúng mẫu catalog, không sao chép đáp án của câu trước. Bấm Ô trống N chọn câu tương ứng. Xóa ô/đoạn bỏ đúng target liên quan, giữ câu và các lựa chọn để lưu nháp/sửa tiếp.
+- Đọc: đoạn dài dùng hết chiều ngang; tổng hợp nhiều văn bản có A/B; tìm thông tin có bảng nhập trực tiếp từng ô. Ảnh tài liệu chọn/tải tại chỗ. Không có preview cạnh form.
+- Nghe: audio chung/riêng, ảnh câu/ảnh lựa chọn/tranh tình huống có nút trực tiếp. Phần chữ kèm audio dùng chung có thể thu gọn nếu trống. Nghe chọn số hiển thị radio 3/4 số theo catalog; nghe tổng hợp vẫn hỗ trợ câu có nội dung và câu chỉ số trong cùng nhóm, xác nhận trước khi bỏ chữ/ảnh.
+
+Mọi mẫu dùng **Lưu nháp / Lưu và sử dụng** ở cuối trang, thay switch và nút lưu chung trên header. Nháp cho phép thiếu nội dung nhưng phải hợp lệ về cấu trúc/phân loại/tham chiếu. Sử dụng kiểm tra ngữ liệu thật, câu hỏi đọc, lựa chọn có nội dung/số lượng, audio/tranh/ô trống và độ khó nhóm khi selection_unit=group. Lỗi nằm cạnh trường và đưa focus đến đúng câu/trường; không gửi write khi thiếu.
+
+Không thêm furigana hay cây định dạng vào luồng nhập mới. `ManagedTextInput` chỉ chỉnh đoạn text liên tục, giữ nguyên node ảnh/audio/bảng, vị trí và cấu trúc bao quanh. Nội dung cũ phức tạp có **Sửa nội dung cũ** thu gọn; không flatten hoặc tự cắt lựa chọn dư. Câu đơn/nghe có media cũ vẫn sửa và lưu được.
+
+Phạm vi lượt này: Renderer/model/tests/docs và scripts test trong package.json; **không thay DB/schema/protocol/Main/net/server hay phần Quân**, không sửa/seed DB/media người dùng. Các thay đổi backend/protocol đã có trên nhánh thuộc những lượt trước.
+
+Kiểm tra trong `client`: `npm run build`, `npm run test:bank:groups` (8 ca model mới); `npm run test:bank:groups:electron`, `npm run test:bank:authoring` sau build. Các suite model/render/media liên quan có 67 ca. Suite Electron dùng C server TLS, SQLite/media và userData tạm. F5 client dev để nạp Renderer; không cần migrate/seed/rebuild server cho phần UI này. Kế hoạch hiện tại tại [bank-authoring-ux-plan.md](bank-authoring-ux-plan.md).
+
+Kết quả xác nhận: build/typecheck và 67 ca model/render/Main/media liên quan đều PASS. Sáu suite Electron `test:bank:groups:electron`, `test:bank:authoring` (đủ 21 dạng), `test:bank:classification`, `test:bank:new-type:electron`, `test:bank:instructions`, `test:bank:electron` đều PASS. Suite nhóm còn kiểm nhóm cũ khác phân loại không bị hợp nhất, hủy/chấp nhận reset nhóm mới và không ghi ngầm. Suite tổng thể dùng rõ Lưu nháp cho fixture nháp, giữ các kiểm tra phiên bản/snapshot, phân trang, quyền và IPC sender. Đáp án nghe chỉ số dùng radio + số gọn, giữ nhãn truy cập và đáp án đúng; kiểm render 3/4 số đã qua.
+
+## Bàn giao nội dung tối giản, không furigana
+
+Yêu cầu mới nhất thay thế phần định dạng của các phiên bản trước: form text/câu đơn ★ **không còn Định dạng và sắp xếp**, tab định dạng hay công cụ thêm/sửa cách đọc. Người soạn nhập câu hỏi/đầu-cuối câu, các lựa chọn và chọn đáp án đúng; giữ nút đánh dấu từ/chèn ô trống/chọn vị trí ★ khi dạng cần. Hướng dẫn tùy chọn cũng là ô nhập ngắn, không có nút định dạng. Các mục bàn giao định dạng ở dưới là mô tả phiên bản cũ, không còn là UI hiện tại.
+
+Không tạo mới ruby/furigana trong kho: bỏ nút Thêm cách đọc, mục Chú thích cách đọc trong menu node và hai component QuestionFormatting/DocumentFormatting. ContentView hiển thị ruby cũ bằng chữ gốc như văn bản thường, không render ruby/rt. Khi sửa chữ gốc, giữ reading đã lưu và các ID/target/markup xung quanh; không migrate/flatten/xóa dữ liệu ruby trong DB hoặc protocol.
+
+`SimpleContentInput` dùng textarea cho cấu trúc đơn giản. Chỉ tài liệu cũ phức tạp (bảng/media/nhiều paragraph…) có mục nhỏ **Sửa nội dung cũ**; editor này chỉ mount khi mở, không phải panel nâng cao thường trực. Node ruby cũ chỉ có ô sửa chữ gốc; không có ô cách đọc hoặc menu tạo ruby. Lựa chọn dư/cách hiển thị cũ giữ nguyên; nút dùng đúng số lựa chọn chỉ hiện khi lệch mẫu, xác nhận trước khi bỏ nội dung dư. Luồng lưu nháp/sử dụng, đổi dạng mới có xác nhận, target và phiên bản/snapshot không đổi.
+
+Đọc/nghe giữ các nút ảnh/audio/bảng đúng vị trí; chỉ bỏ furigana khỏi công cụ nhập chung. Không thay DB/schema/protocol/Main/net/server/phần Quân và không seed DB người dùng.
+
+Kiểm tra trong `client`: `npm run build`, `npm run test:bank`, `npm run test:bank:formatting` (bây giờ kiểm UI không có furigana, chữ gốc/reading cũ được bảo toàn và preview ★ liền dòng), các test simple-text/composition/new-type/preview. Suite Electron `test:bank:composition:electron`, `test:bank:simple-text:electron`, `test:bank:instructions`, `test:bank:authoring`, `test:bank:electron` được cập nhật để kiểm form không có control định dạng, không tạo cách đọc mới, vẫn giữ bảng/media/nội dung cũ khi sửa/lưu/F5. Test picker hướng dẫn dùng fixture ảnh cũ, không phụ thuộc menu định dạng đã bỏ. F5 client dev để nạp renderer.
+
+Kết quả lượt này: build/typecheck, 59 test model/render/Main/media (29 bank + 8 simple-text + 9 composition + 4 new-type + 5 minimal render + 4 preview) và năm suite Electron composition/simple-text/instructions/authoring đủ 21 dạng/ngân hàng tổng thể đều PASS. DB/media/userData của test là dữ liệu tạm.
+
+## Bàn giao đổi dạng khi tạo mới
+
+Trong form **chưa lưu lần đầu** (`groupId` chưa có), chọn dạng khác sẽ bắt đầu lại nội dung theo mẫu mới. Nếu đã nhập câu/lựa chọn/hướng dẫn/ngữ liệu, UI hỏi **Đổi dạng câu hỏi?** với **Ở lại** và **Đổi dạng và xóa nội dung**. Hủy hoặc Escape giữ nguyên dạng, nội dung và đáp án; không dùng hộp native. Form trống đổi ngay, không hỏi. Thao tác này không gửi write tới server.
+
+Sau xác nhận: xóa prompt/ảnh/audio/mark/slot/target và nội dung lựa chọn, đặt đáp án về lựa chọn 1, tạo đúng số/cách hiển thị lựa chọn theo catalog/policy của dạng mới. Với aggregate mới chỉ có một câu, đồng thời xóa hướng dẫn/stimuli/transcript/độ khó nhóm và đưa nhóm về nháp; giữ trình độ/chủ đề/độ khó câu đang chọn. Với nhóm mới nhiều câu, chỉ reset câu hiện tại, giữ các câu khác và tài liệu chung. Mẫu ★ tự tạo slot mới sau reset; tab định dạng và hướng dẫn cũng được đóng để không mang trạng thái từ mẫu trước.
+
+Đây là thay đổi cho form tạo mới, không tự xóa nội dung của bản ghi đã lưu. Sửa dạng của bản ghi có ID vẫn đi theo luồng edit không phá nội dung và Save/version/snapshot hiện có. Đổi cấp/chủ đề riêng chưa xóa nội dung; việc reset xảy ra khi người dùng chọn dạng ở dropdown, bao gồm chọn dạng sau khi cấp/chủ đề làm mã dạng cũ mất hiệu lực. Các quy tắc giữ nội dung khi đổi dạng trong mục bàn giao trước chỉ còn áp dụng cho bản ghi đã lưu.
+
+`newQuestionType.ts` quản lý phát hiện nội dung/reset thuần; `GroupEditorPage` quản lý confirm, kiểm snapshot trang/câu để bỏ kết quả xác nhận đến muộn sau chuyển trang, và remount bộ soạn. Chỉ renderer/tests/docs, giữ DB/schema/protocol/Main/net/server/phần Quân; không xóa file media đã upload khỏi kho.
+
+Kiểm tra: `npm run test:bank:new-type` (typecheck + 4 test model); sau `npm run build`, chạy `test:bank:new-type:electron`, `test:bank:classification`, `test:bank:instructions`. Suite mới kiểm cancel/Escape, xóa và khởi tạo mẫu trống, metadata giữ, reset bộ soạn cùng family, xóa đoạn đọc dùng chung của aggregate một câu, không ghi ngầm, bản ghi đã lưu giữ nguyên trong DB/F5. Suite phân loại/hướng dẫn được cập nhật để xác nhận theo hành vi mới. F5 client dev để nạp renderer.
+
+Kết quả lượt này: build/typecheck, 4 test mới + 29 test ngân hàng/Main và ba suite Electron new-type/classification/instructions đều PASS; các suite dùng DB/media/userData tạm.
+
+## Bàn giao định dạng và preview câu hỏi
+
+Nhãn giao diện mẫu ★ dùng **Các lựa chọn**, **Lựa chọn 1–4** và **Chọn lựa chọn đúng tại ★**, đồng bộ placeholder/tab/thông báo lỗi/xác nhận phương án dư. Tên dạng trong catalog tiếp tục theo README; không đổi dữ liệu hay protocol.
+
+Theo yêu cầu mới nhất, **Định dạng và sắp xếp** thay nhãn “Nâng cao” ở mẫu text/★. Bộ chọn tab ngắn (Câu hỏi hoặc Đầu câu/Cuối câu, Phương án A…/Mảnh 1…) chỉ mở một phần nội dung tại một thời điểm. Mảnh/phương án đang chọn có Đưa lên/Đưa xuống; đáp án đúng vẫn đi theo nội dung. Không bung tất cả editor cây và menu dài lặp dưới từng phương án.
+
+`QuestionFormatting` điều phối tab, hỗ trợ phím trái/phải/Home/End. `DocumentFormatting` có textarea thường, chọn chữ → Thêm cách đọc → nhập kana → Áp dụng; sửa/bỏ cách đọc đã có trực tiếp. Ruby mới không đè lên blank/mark/ruby cũ; giữ ID/target và các nội dung xung quanh. Text custom vẫn có nút thêm ảnh/audio phù hợp; không đổi khả năng của các dạng đọc/nghe. Editor cây giữ trong disclosure **Chỉnh sửa bố cục nội dung cũ**, chỉ mount khi mở; phục vụ bảng/media/cấu trúc cũ mà không flatten. Menu của editor này hiển thị nhãn ngắn **Loại nội dung**, aria-label vẫn phân biệt từng trường.
+
+Preview `sentence_composition` render paragraph chỉ chứa bốn slot thành span inline: đầu câu – bốn slot – cuối câu cùng một dòng nếu đủ chỗ, không đổi JSON để sửa hiển thị. Ngắt dòng do người soạn nhập và paragraph thật vẫn giữ nguyên; bảng/media và render các dạng khác không bị ép về một dòng. `GroupPreview` chỉ áp chế độ này cho prompt của sentence_composition, không cho ngữ liệu hay lựa chọn.
+
+Đã bỏ nút chuyển nhóm/đơn ở cuối trang. Câu đơn mới vẫn chỉ có hướng dẫn tùy chọn; ngữ liệu/transcript cũ giữ mục riêng. Giữ DB/schema/protocol/Main/net/server và phần Quân, không seed DB người dùng.
+
+Regression: `npm run test:bank:formatting` (5 test ruby/render), cùng `test:bank:simple-text`, `test:bank:composition`, `test:bank:preview` và `test:bank`. Sau `npm run build`, chạy các suite Electron `test:bank:composition:electron`, `test:bank:simple-text:electron`, `test:bank:instructions`, `test:bank:electron`. Ca Electron ★ đo tọa độ text đầu/cuối trong modal để xác nhận cùng dòng, kiểm ngắt dòng thật, thêm reading qua UI/lưu/F5, tab chỉ mở một editor, reorder giữ đáp án và các dữ liệu cũ. Artifact: `client/out/bank-formatting.png`, `client/out/bank-composition-inline-preview.png`. F5 client dev để nạp renderer.
+
+Kết quả kiểm tra bản này: build/typecheck, 55 test model/render/Main/media (29 ngân hàng + 8 simple-text + 9 composition + 5 formatting + 4 preview) và năm suite Electron composition, simple-text, instructions, authoring đủ 21 dạng, ngân hàng tổng thể đều PASS. Dữ liệu test nằm trong DB/media/userData tạm; không sửa DB người dùng.
+
+## Bàn giao hướng dẫn, ngữ liệu và chuyển nhóm
+
+Câu đơn mới chỉ có mục **Hướng dẫn làm bài (tùy chọn)** thu gọn, với một textarea khi mở. Không còn khối “Thông tin bổ sung và tuỳ chọn nâng cao”, menu thêm node/ô trống hoặc ngữ liệu chung rỗng nằm trong mục này. Nút **Định dạng hướng dẫn** mở editor đầy đủ khi cần; nội dung cũ có ruby/đánh dấu/bảng/ảnh/audio được giữ nguyên và có thể sửa qua đây. Có nhãn “Đã có nội dung” trên hướng dẫn đã nhập.
+
+Ngữ liệu mới được thêm khi soạn nhóm. Nếu câu đơn theo catalog đã có `stimuli`, UI hiển thị mục riêng **Ngữ liệu đang gắn (N)** để xem/sửa dữ liệu cũ; không tự xóa hoặc chuyển ngữ liệu vào prompt/hướng dẫn. Mục này không có nút tạo thêm ngữ liệu chung; chuyển sang form nhóm để thêm. `SharedMaterialsEditor` giữ hành vi mặc định đầy đủ ở form nhóm. Lời thoại tách thành mục riêng **Lời thoại (chỉ admin thấy)** cho bài nghe hoặc dữ liệu cũ có transcript; preview vẫn không hiển thị transcript.
+
+Đã bỏ hoàn toàn thanh/nút **Chuyển thành nhóm câu hỏi / Dùng form câu đơn** theo yêu cầu mới nhất. Tạo câu đơn/nhóm từ danh sách hoặc chọn đúng dạng trong catalog; không có chuyển form thủ công ở cuối trang. Không đổi selection_unit, cấu trúc dữ liệu hoặc cách phân loại nhóm một câu. Các hướng dẫn chuyển form ở mục bàn giao cũ bên dưới chỉ mô tả phiên bản trước.
+
+`QuestionInstructions` dùng `SimpleContentInput` cho đường nhập ngắn, `ContentEditor` chỉ mở khi yêu cầu định dạng. Nội dung cũ không bị flatten khi mở/đóng hoặc chuyển form. Với câu đơn chưa có stimuli, mục hướng dẫn vẫn giữ đích focus cho lỗi tham chiếu/ID toàn nhóm (`shared`), tránh mất vị trí điều hướng lỗi sau khi bỏ khối ngữ liệu rỗng.
+
+Phạm vi lượt này: renderer/components, regression tests và tài liệu. Không đổi DB/schema, protocol, Main/Preload/IPC/net/server, không seed DB người dùng và không sửa phần của Quân.
+
+Chạy trong `client`:
+
+```bash
+npm run test:bank
+npm run test:bank:composition
+npm run test:bank:simple-text
+npm run build
+npm run test:bank:instructions
+npm run test:bank:authoring
+npm run test:bank:electron
+```
+
+Suite mới `bank-instructions.cjs` kiểm UI → Preload/IPC/Main → C TLS/DB tạm: mặc định gọn, hướng dẫn nhập/lưu/F5, không còn nút chuyển form, focus khi trùng ID, ruby/mark/bảng/ảnh/audio cũ, stimuli/transcript/group difficulty và đáp án được giữ qua sửa/lưu/F5; preview không lộ transcript. Suite tổng thể được cập nhật đường mở định dạng hướng dẫn và vẫn kiểm media picker/hash, phiên bản/snapshot, phân trang và quyền. Helper click đợi trạng thái `:disabled` thực tế, kể cả khóa từ fieldset cha.
+
+Nạp lại renderer bằng **F5** trong client đang chạy dev; không cần migrate/seed hoặc đổi cách chạy server. Artifact sau test: `client/out/bank-instructions-single.png`.
+
+## Bàn giao mẫu sắp xếp câu ★
+
+Phạm vi lượt này là renderer/model/tests/docs của `sentence_composition`. Giữ DB/schema, protocol, Main/Preload/IPC, net/server và phần Quân; không seed hoặc sửa DB người dùng. Không bổ sung bộ chọn/ghép/chấm đề hay thứ tự lời giải đầy đủ. UI lưu đúng bốn phương án và đáp án tại ★ theo hợp đồng hiện tại.
+
+- Chọn Trình độ → Ngữ pháp → Sắp xếp câu, chọn mảnh tại ★. Form tự chuẩn bị một star/ba blank cho câu chưa có slot, bù các ô mảnh còn thiếu. Nhập **Đầu câu**, **Cuối câu** nếu có; bấm một trong bốn vị trí để chuyển sao; radio cạnh mỗi mảnh chọn đáp án tại ★. Hai phần đầu/cuối đều có thể rỗng.
+- Mã slot/target do UI xử lý. Di chuyển sao giữ ID và các nội dung khác, cập nhật target. Nhãn dành riêng “★” bị bỏ khỏi blank để dữ liệu seed/cũ không hiện nhiều sao; nhãn tùy chỉnh khác được giữ. Không thay slot đã tồn tại, kể cả bố cục sai mẫu hoặc thiếu slot.
+- `compositionParts` ghép lại đúng cấu trúc root/paragraph cũ sau khi sửa đầu/cuối. Dữ liệu có ruby/marked text giữ reading/ID. Table/media/nhiều đoạn được giữ và hiển thị tại chỗ; nội dung/bố cục không thể sửa an toàn bằng textarea mở qua **Nâng cao**. Cây prompt, nội dung giàu định dạng của các mảnh, đổi thứ tự và nút cắt mảnh dư nằm ở đây. Reorder đi theo mảnh đúng; không tự cắt phương án có sẵn; cắt có nội dung hoặc làm mất đáp án hiện tại phải xác nhận.
+- Câu đơn ★ có **Lưu nháp / Lưu và sử dụng** cuối trang, thay switch/nút lưu chung trên header. Nháp cho phép mảnh chưa đủ và cấu trúc chưa sẵn sàng, nhưng vẫn phải đúng phân loại/chủ đề/tham chiếu/thứ tự. Sử dụng kiểm đúng bốn vị trí, một star, target, bốn mảnh có nội dung; lỗi hiển thị tại trường và focus tới chỗ cần sửa. Bố cục/header cuộn theo trang; xem trước vẫn chỉ mở modal.
+- `SimpleContentInput` dùng chung cho mẫu text và ★, không đổi cách sửa text/ruby/mark hoặc fallback rich content của mẫu text. Các mẫu ngữ pháp đoạn văn/đọc/nghe giữ luồng hiện có.
+- Xem trước dùng cùng bước chuẩn bị mẫu như khi lưu, nên câu ★ chưa nhập/chưa lưu cũng hiện đủ bốn vị trí, không lệch với form. Modal đóng mới trả focus về nút mở; test xác nhận chờ cả animation và phục hồi focus trước khi thực hiện thao tác kế tiếp.
+
+Chạy trong `client`, với server test qua WSL và DB/media/userData tạm:
+
+```bash
+npm run test:bank:composition
+npm run test:bank:simple-text
+npm run test:bank
+npm run build
+npm run test:bank:composition:electron
+npm run test:bank:simple-text:electron
+npm run test:bank:authoring
+```
+
+Regression mới: 9 test model cho cấu trúc slot/root/paragraph, ruby/ID/label, nội dung giàu định dạng, câu sai mẫu, mảnh dư/chỉ hiện số, nháp/sử dụng và target. Suite Electron mới kiểm form tự tạo slot, đầu/cuối, F5, nháp/sử dụng, thiếu mảnh không gửi write và focus lỗi, bàn phím chọn ★, reorder/đổi dạng giữ dữ liệu, màn hình hẹp, lưu câu đã được dùng tạo phiên bản và giữ snapshot, dữ liệu seed/ruby/table/mảnh dư, hủy cắt nội dung và giữ bản nháp sai mẫu. Suite 21 dạng được cập nhật phần ★ theo form mới, giữ kiểm tra các family khác.
+
+Chỉ cần **F5** client đang chạy `npm run dev` để nạp renderer mới; không cần migrate/seed lại DB hay khởi động lại server cho thay đổi UI này. Artifact sau test: `client/out/bank-composition.png`, `client/out/bank-composition-narrow.png`. Kế hoạch phần còn lại: [bank-authoring-ux-plan.md](bank-authoring-ux-plan.md).
+
+Kết quả kiểm tra: build/typecheck, 9 test composition + 8 test simple-text + 29 test ngân hàng/Main đều PASS. Ba suite Electron composition (kể cả preview trước khi nhập/lưu), simple-text và authoring đủ 21 dạng đều PASS. Test chạy với DB/media/userData tạm; snapshot đề đã bắt đầu giữ nguyên sau khi sửa câu ★ tạo phiên bản mới.
+
+## Bàn giao mẫu câu chữ thông thường
+
+Phạm vi lượt này: `TextChoiceEditor` cho 7 dạng text trong catalog (đọc kanji, cách viết, cấu tạo từ, từ theo ngữ cảnh, diễn đạt tương đương, cách dùng từ, mẫu ngữ pháp), kèm fallback custom. Năm family khác giữ giao diện và luồng lưu đang có. Không sửa DB/schema, protocol, Main/IPC/net/server hoặc phần của Quân trong lượt này. Những thay đổi nền trên nhánh thuộc các lượt trước.
+
+- Nhập câu hỏi và phương án A–D trực tiếp; radio nằm cạnh phương án. Tự thêm ô còn thiếu theo catalog; custom giữ số lượng linh hoạt. Không cắt lựa chọn cũ hoặc tự đổi lựa chọn chỉ hiện số thành chữ.
+- Chọn chữ rồi bấm **Đánh dấu từ**, hoặc đặt con trỏ và bấm **Chèn ô trống** theo dạng. Tạo ID/target tự động; chọn/bỏ dấu bằng nhãn dễ đọc. Sau thao tác vẫn là textarea, không mở cây node.
+- **Nâng cao** chứa định dạng, ruby, media cũ, liên kết và sắp xếp đáp án. Hủy thao tác cắt phương án dư giữ nguyên dữ liệu. Reorder đi theo đáp án đúng. Table/media/nhiều paragraph cũ được hiển thị tại chỗ, chỉ sửa cấu trúc khi mở Nâng cao; không flatten khi lưu.
+- Câu đơn mẫu này dùng **Lưu nháp** / **Lưu và sử dụng** ở cuối form, thay switch và nút lưu chung. Nháp cho phép prompt/đáp án chưa đủ; sử dụng yêu cầu nội dung đầy đủ và số phương án theo catalog. Chủ đề/phân loại/thứ tự/ID và tham chiếu vẫn kiểm cả khi lưu nháp. Lỗi có thông báo tại trường, tóm tắt và focus tới trường lỗi.
+- `simpleText.ts` xử lý roundtrip text, marked_text, ruby, blank, star, line_break và một paragraph; giữ ID/reading/wrapper, phần sửa bên ngoài dấu không làm giãn vùng đánh dấu. Cấu trúc không thể roundtrip an toàn dùng editor nâng cao. Header cuộn theo trang, preview chỉ mở modal.
+
+Chạy trong `client` (server test dùng WSL như các suite ngân hàng):
+
+```bash
+npm run test:bank:simple-text
+npm run test:bank
+npm run build
+npm run test:bank:simple-text:electron
+npm run test:bank:authoring
+npm run test:bank:electron
+npm run test:bank:classification
+```
+
+Regression mới: 8 test model kiểm mọi khoảng sửa text qua mark/ruby, Unicode, token ô trống, giữ nội dung phức tạp/đáp án cũ, nháp và sử dụng. Suite Electron mới kiểm nhập/đánh dấu/chèn/bỏ dấu không mở cây, lưu/F5 qua C TLS, trạng thái nháp/sử dụng, thiếu phương án không gửi write, focus lỗi, reorder đáp án đúng, bảng/paragraph/target/ruby và phương án dư không bị mất, hủy cắt dữ liệu, màn hình hẹp. Dùng DB/media/userData tạm. SQLite CLI của harness đợi khóa tối đa 5 giây để tránh tranh chấp với read nền của renderer; không sửa cấu hình DB/server người dùng.
+
+Sau cập nhật chỉ cần nạp lại renderer (`F5` trong client đang chạy `npm run dev`). Kế hoạch phần còn lại tại [bank-authoring-ux-plan.md](bank-authoring-ux-plan.md).
+
+Kết quả kiểm tra lượt này: build/typecheck, 8 test model mẫu text, 29 test ngân hàng/Main và các suite Electron `simple-text`, `authoring` (đủ 21 dạng), `classification`, ngân hàng tổng thể đều PASS. Suite tổng thể vẫn kiểm phiên bản/snapshot, phân trang/bộ lọc, media, quyền và từ chối IPC sender lạ. Ảnh form tham khảo sau chạy test: `client/out/bank-simple-text.png` (artifact sinh tự động, không commit).
+
 Dùng **Ubuntu WSL2 cho server C/SQLite** và **Node.js trên Windows cho client Electron**. Không dùng chung `node_modules` giữa Windows và WSL.
 
 ## 1. Cài thư viện server một lần
@@ -98,7 +295,7 @@ npm run build
 
 `test:contracts` kiểm tra kiểu request/response/IPC, bao gồm các trường hợp bắt buộc phải bị TypeScript từ chối, và chạy kiểm tra helper số/phân trang. Chưa có kết nối TCP, auth runtime hoặc API Preload mới trong T01; các chữ ký đó là hợp đồng để triển khai các task sau.
 
-Bộ kiểm tra cũng đối chiếu 44 action chung (29 gốc + 15 admin) giữa protocol/header C/shared TypeScript, 30 mã lỗi, 8 event, tên kênh IPC và mặc định upload 100 MiB/file giữa C/TypeScript. RequestMessage/ResponseMessage dùng chung cho cả admin và thi/luyện tập; có kiểm tra kiểu để payload admin sai action và lời gọi chunk từ Renderer bị từ chối. Có contract và helper nhận diện tên không có nghĩa action đã được đăng ký hoặc có handler nghiệp vụ chạy thật.
+Bộ kiểm tra cũng đối chiếu 42 action chung (29 gốc + 15 admin) giữa protocol/header C/shared TypeScript, 30 mã lỗi, 8 event, tên kênh IPC và mặc định upload 100 MiB/file giữa C/TypeScript. RequestMessage/ResponseMessage dùng chung cho cả admin và thi/luyện tập; có kiểm tra kiểu để payload admin sai action và lời gọi chunk từ Renderer bị từ chối. Có contract và helper nhận diện tên không có nghĩa action đã được đăng ký hoặc có handler nghiệp vụ chạy thật.
 
 ## 5. Kiểm tra và sử dụng codec T03
 
@@ -624,7 +821,7 @@ Chọn hình thức JLPT sẽ hiện ô Thời lượng chỉ đọc theo cấp 
 
 Card bên phải trang tạo phòng theo prototype: **Xem lại trước khi tạo**, tóm tắt cấp độ/thời lượng, tổng số câu và phân bố độ khó; theo dạng tách câu độc lập khỏi nhóm bài. Thay đổi input cập nhật card ngay; dữ liệu không hợp lệ chưa tính được hiển thị “—”. Chế độ JLPT hiện thời lượng từng phần, không điền số câu từng phần giả trước khi server ghép đề. Lỗi gửi form và nút **Tạo phòng thi** nằm ở footer của card. Nút này và nút tham gia bằng mã dùng submit thật; kiểm thử click nút qua Preload/IPC/server, không gọi requestSubmit thay thao tác người dùng.
 
-Để có kho mock rộng trong DB hiện có, chạy `python3 -B server/sql/seed_mock_bank.py server/data/nihonquiz.sqlite --media-root server/data/media` từ gốc repo trong WSL. Mặc định có 12 chủ đề, 9.960 nhóm/13.140 câu, đủ các cấp/dạng/mức khó; chạy lại không thêm trùng cùng bộ mẫu. Server đọc file mẫu bằng `--media-root server/data/media`, client mở lại trang Tạo phòng để tải catalog. Dữ liệu cũ được giữ nguyên; không thêm tài khoản/phòng giả. Xem [hướng dẫn seed](../server/sql/README.md#seed-kho-mock-rộng-vào-db-đang-dùng). Biến test `NIHONQUIZ_TEST_WIDE_BANK=1` bật cùng bộ seed trên DB tạm của test Electron và kiểm tra cả ảnh/audio qua TLS.
+Để có kho mock rộng trong DB hiện có, chạy `python3 -B server/sql/seed_mock_bank.py server/data/nihonquiz.sqlite --media-root server/data/media` từ gốc repo trong WSL. Mặc định có 4 chủ đề Từ vựng/Ngữ pháp/Đọc hiểu/Nghe hiểu, 9.960 nhóm/13.140 câu, đủ các cấp/dạng/mức khó; mỗi dạng chỉ thuộc đúng chủ đề/category tương ứng và có 24 nhóm mỗi cấp/dạng/độ khó; chạy lại không thêm trùng cùng bộ mẫu. Server đọc file mẫu bằng `--media-root server/data/media`, client mở lại trang Tạo phòng để tải catalog. Dữ liệu cũ được giữ nguyên; không thêm tài khoản/phòng giả. Xem [hướng dẫn seed](../server/sql/README.md#seed-kho-mock-rộng-vào-db-đang-dùng). Biến test `NIHONQUIZ_TEST_WIDE_BANK=1` bật cùng bộ seed trên DB tạm của test Electron và kiểm tra cả ảnh/audio qua TLS.
 
 Client tải danh mục chủ đề một lần khi mở trang; chỉ đọc kho dạng khi chọn custom/by_type. Đổi cấp/chủ đề trong chế độ này giữ tối đa một LIST_QUESTION_TYPES đang chờ, bỏ bộ lọc trung gian và chỉ tải bộ lọc mới nhất sau đó. JLPT và custom/total không gọi truy vấn kho dạng để xem trước thời lượng.
 
@@ -698,3 +895,199 @@ Hai regression timestamp mới dùng validator response hiện có để xác nh
 Regression Electron kiểm mở kết quả từ trang bảng thứ hai rồi đóng bằng Escape và nút X, xác nhận document.activeElement trở về chính button mở. Chỉ khôi phục focus khi button còn gắn trong DOM và đang dùng được, tránh focus phần tử cũ sau khi đổi dữ liệu/trang. Kiểm tra thêm bảng, dialog và Chart.js với một/toàn bộ timestamp cực trị được tiêm ở seam transport; đây là kiểm UI qua IPC/Main, không phải seed timestamp cực trị vào DB TLS. Baseline 105 kết quả vẫn chạy xuyên C TLS thật. Hai bản sửa không đổi server/router, schema hoặc protocol của Quân.
 
 Phần này hoàn tất màn lịch sử/thống kê cá nhân và dialog tóm tắt kết quả. Page kết quả phòng, getRoomResults client và chuyển từ player tới kết quả vẫn thuộc phần T15.2/T14 còn lại; không đánh dấu hoàn tất toàn bộ T15.2.
+
+
+## Admin ngân hàng end-to-end T09.2.7/T09.2.8
+
+Phần quản lý kho đã nối đủ 13 action BANK_* từ UI qua Preload/IPC/Main tới C TLS, DB và tệp media. Đăng nhập bằng tài khoản admin hiện có rồi mở **Quản lý kho** ở sidebar. User thường không có menu; gọi IPC hoặc gửi request trực tiếp vẫn bị kiểm quyền. Role được kiểm lại từ DB ở mỗi request; không có cơ chế tự cấp admin hoặc tài khoản demo mặc định.
+
+Chạy server đã build từ gốc repo trong WSL/Linux, dùng **DB và media_root hiện hữu của bạn**. Giữ nguyên đường dẫn DB, chứng chỉ và media_root đang dùng; storage_key trong DB là đường dẫn tương đối bên dưới root này. Không đổi root sang thư mục rỗng, không tạo lại DB, không chạy seed để dùng UI. Nếu chỉ thêm code, dừng server cũ, build lại bằng `make -C server`, rồi chạy lại lệnh cũ với các đường dẫn đó. Client: `cd client`, `npm run dev`, mở cài đặt máy chủ, nhập địa chỉ/cổng và chủ động kết nối như trước.
+
+- **Nhóm câu hỏi:** lọc/phân trang; thêm/sửa nhóm nháp hoặc active; instructions, transcript, tư liệu, câu hỏi, lựa chọn và đáp án. Có editor nội dung V1 và xem trước. Khi sửa nhóm đã được đề tham chiếu, server tạo phiên bản mới và UI chuyển đúng ID trả về; snapshot/đáp án/kết quả đề cũ không đổi. Phòng chờ sử dụng kho hiện tại khi bắt đầu theo dịch vụ ghép có sẵn.
+- **Chủ đề:** thêm và đổi tên; giữ ID, không có xóa chủ đề.
+- **Media:** upload tạo asset mới, chọn asset cũ hoặc xem trước ảnh/âm thanh. Bytes được lưu thành tệp nhị phân trên server; base64 chỉ dùng cho chunk TCP, không lưu tệp thành JSON. Main và UI giới hạn upload/preview 100 MiB, kiểm offset/size/hash. MIME/header được server kiểm; tệp có header hợp lệ nhưng nội dung không giải mã được sẽ được UI báo lỗi xem trước. Không có xóa/ghi đè tệp cũ.
+- Khi kết quả ghi chưa xác định, UI yêu cầu kiểm tra kho trước khi thao tác lại; không tự gửi lại CREATE/UPDATE/FINISH. Hủy upload và rời trang chỉ cleanup best-effort đúng phiên/kết nối. FINISH đã gửi có thể hoàn tất trên server; tải lại media để đối soát.
+
+Kiểm thử dùng DB, tài khoản, chứng chỉ và media_root **tạm**, không đụng dữ liệu đang chạy:
+
+```bash
+# Gốc repo trong WSL/Linux
+make -C server all test
+python3 -B server/sql/test_schema.py
+make -C server test-bank-admin-network
+make -C server test-network
+```
+
+```powershell
+# Thư mục client, Node/Electron đã cài theo hướng dẫn chung
+npm run test:contracts
+npm run test:bank
+npm run build
+npm run test:bank:electron
+```
+
+`bank_admin_network_test.py` có sáu ca TLS: guard/quyền hiện tại cho 15 action, transaction/version/snapshot/kết quả, PNG/WAV upload/preview/hủy và quyền sở hữu upload, phòng chờ ghép lại/draft bật thất bại rollback. Các trường hợp schema/readiness/content/media bất biến tiếp tục nằm trong các suite C và SQLite sẵn có. `bank.test.cjs` có 16 regression: payload/quyền, stale/uncertain, auth lỗi, chunk/hash, hủy, mất FINISH, trang metadata ngắn, kích thước, position v6 và save sau khi unmount.
+
+Electron kiểm UI thật → Preload/IPC/Main → C TLS/DB/tệp: user thường và hạ role, tạo/đổi tên chủ đề, tạo nhóm và phiên bản tham chiếu, preview nội dung, upload ảnh PNG/âm thanh WAV và decode thực, picker, thu hồi Blob URL, phân trang/lọc/F5, viewport 900px, sender lạ và chuyển trang khi save đang chờ. Ảnh kiểm tra: `client/out/bank-admin-ui.png`. Test sửa nhóm đang thi còn xác nhận chấm theo đáp án snapshot cũ và đọc lịch sử đúng; đây không phải triển khai màn hình player T14.
+
+Có thể chạy cùng sáu ca TLS dưới ASan/UBSan trong build riêng:
+
+```bash
+ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 \
+make -C server -j2 BUILD_DIR=build/t09-admin-asan \
+  CFLAGS="-std=c11 -Wall -Wextra -Werror -g -fsanitize=address,undefined -fno-omit-frame-pointer -fno-pie" \
+  LDFLAGS="-fsanitize=address,undefined -no-pie" test-bank-admin-network
+```
+
+Phạm vi tích hợp ở app/router/net chỉ là route admin và vòng đời upload registry/expire; không sửa planner, scorer, schema, giao thức thi hoặc thuật toán timer của Quân. Chưa có optimistic locking cho nhiều admin cùng sửa (contract V1); không thêm bảo đảm đồng bộ ngoài contract. GET_EXAM_ANSWERS/player/phục hồi bài, START_PRACTICE và kết quả player thuộc các task tương ứng, không đánh dấu hoàn thành theo admin.
+
+
+### Tránh tải readiness toàn kho khi mở trang admin
+
+Kho mock 9.960 nhóm làm truy vấn LEFT JOIN bank_ready_groups cũ materialize readiness của toàn kho trước LIMIT. Danh sách admin hiện lấy nhóm theo bộ lọc/thứ tự/phân trang trước, rồi bind group_id cụ thể khi đọc readiness từng nhóm trong trang; summary/chi tiết cũng bind ID hằng, không dùng outer correlated ID để lọc view. Các phép đọc vẫn ở cùng transaction/snapshot và dùng nguyên view/readiness chuẩn, không cache cờ hoặc đổi quy tắc bộ ghép.
+
+`bank_groups_test.c` có thêm regression kho 1.000 nhóm với ngân sách SQLite VM (không phụ thuộc tốc độ máy), kiểm trang 12 nhóm và helper summary/readiness. Suite admin TLS thêm kho tạm 9.960 nhóm/13.140 câu, đọc trang đầu/trang sau/trang cuối và chi tiết với timeout socket 3 giây. Sau khi cập nhật code, phải dừng rồi build/chạy lại server để binary đang phục vụ có truy vấn mới; chỉ F5 client không thay server cũ. DB/media hiện hữu được giữ nguyên, không cần seed lại.
+
+
+### UI câu đơn và nhóm câu hỏi
+
+Tab **Câu hỏi** dùng cùng danh sách admin, phân trang và bộ lọc server. Item nhiều câu hoặc nhóm nháp rỗng hiển thị **Nhóm #ID**. Với một câu có dạng JLPT, phải đối chiếu selection_unit từ catalog: group vẫn hiển thị **Nhóm #ID · 1 câu**, question mới là **Câu đơn #ID**; không suy loại từ số câu hoặc tên chủ đề. Câu custom chưa gắn dạng chỉ dùng form câu đơn khi đúng một câu và không có stimuli chung. Không lọc loại bằng cách chỉ lọc trang đang có, vì như vậy sẽ làm sai phân trang server. Có hai lối thêm rõ ràng: **Thêm câu đơn** (`/app/bank/questions/new`) và **Thêm nhóm câu hỏi** (`/app/bank/groups/new`). URL chỉnh sửa hiện hữu `/app/bank/groups/:groupId` vẫn hoạt động; form chọn chế độ theo cùng classifier catalog/structure với danh sách. Nhóm một câu dạng text_grammar, đọc hoặc nghe chọn theo group vẫn mở form nhóm sau lưu và F5.
+
+Form câu đơn chỉ có một câu, không có nút thêm/xóa/sắp thứ tự câu; nút bật/tắt áp dụng đồng thời trạng thái aggregate và câu đó khi người dùng đổi nó. Nội dung/đáp án văn bản đơn giản dùng textarea trực tiếp. Nút **Định dạng, ảnh và âm thanh** mở editor V1 đầy đủ. Document nhiều node hoặc định dạng phức tạp mở editor đầy đủ ngay, không chuyển thành văn bản thuần.
+
+Hướng dẫn, transcript, ngữ liệu và độ khó nhóm nằm trong phần nâng cao của câu đơn; phần này tự mở khi dữ liệu đã có các nội dung đó. Không xóa hoặc bỏ các trường ẩn khỏi payload. Dạng JLPT chọn theo nhóm vẫn có thông báo đặt độ khó nhóm trong phần nâng cao. **Chuyển thành nhóm câu hỏi** mở quản lý nhiều câu mà giữ nguyên dữ liệu đang nhập; chỉ có thể dùng lại form câu đơn khi classifier xác nhận là câu đơn; một câu thuộc dạng chọn theo nhóm không có nút chuyển sang form câu đơn. Đổi dạng từ question sang group sẽ mở form nhóm, giữ nội dung đang nhập; không tự xóa câu để chuyển chế độ. Form nhóm giữ ngữ liệu chung và thêm/bớt/sắp thứ tự câu như trước.
+
+Đây chỉ là cách trình bày UI: câu đơn vẫn gửi BANK_CREATE_GROUP/BANK_UPDATE_GROUP với aggregate có một câu. Không thêm kind/flag/bảng/cột hoặc action mới, không migrate/seed DB, không đổi API Main/Preload, versioning hoặc readiness. Test Electron bổ sung tạo/lưu/mở lại câu đơn qua TLS, form gọn, chuyển chế độ không mất nội dung/media, tạo nhóm hai câu có ngữ liệu và nhãn danh sách. Regression model xác nhận nhận diện một/nhiều/không câu, mở phần nâng cao với dữ liệu cũ và không làm phẳng rich document. Ảnh kiểm tra: `client/out/bank-single-form.png`, `client/out/bank-group-form.png`.
+
+
+### Chuẩn hoá chủ đề kho mock theo bốn category JLPT
+
+Seeder hiện dùng bốn tên Từ vựng, Ngữ pháp, Đọc hiểu, Nghe hiểu và ánh xạ từ category trong catalog DB v6. Độ phủ giữ 83 tổ hợp cấp–dạng × 5 mức khó × 24 mẫu = 9.960 nhóm/13.140 câu; chạy lại không tạo trùng. Mặc định vẫn chỉ thêm dữ liệu, không sửa kho có sẵn. Với kho cũ 12 chủ đề, `--normalize-legacy-topics` tạo backup SQLite vào server/data/backups rồi chuẩn hoá topic và nhãn mock trong transaction. Giữ group/question IDs, đáp án/nội dung, flags, asset bytes/metadata, tài khoản/phiên, exams/sections/snapshot và attempts/answers. ID topic mà bài đã bắt đầu tham chiếu được giữ để đặt tên chuẩn; tên chủ đề tra cứu của bài cũ do đó có thể đổi, nhưng hàng bài/snapshot/kết quả không bị sửa. Không cập nhật schema/protocol hoặc planner.
+
+Sáu test seed bao phủ category đúng, idempotency, media thật, rollback, refresh view v6, backup/phân loại lại mock có bài đã bắt đầu và từ chối chủ đề có nội dung riêng hoặc bài chờ. Chế độ test kho rộng T13 dùng Từ vựng cho custom, Đọc hiểu/Nghe hiểu cho dạng media phù hợp; quota theo nhóm kiểm số câu thực từ các nhóm được chọn, không giả định hai nhóm luôn có đúng ba câu. Xem server/sql/README.md để chạy và các điều kiện từ chối chuẩn hoá.
+
+
+### Regression phân loại theo catalog, kể cả nhóm một câu
+
+Nguồn phân loại chung nằm tại client/src/renderer/features/bank/model/classification.ts. Khi xem Tất cả, BankGroupSummary chưa có question_type/selection_unit, nên Renderer đọc chi tiết bằng getBankGroup hiện có **chỉ cho các item một câu trong trang hiện tại**, tối đa ba yêu cầu cùng lúc, rồi đối chiếu catalog từ getBankTypeCatalog. Item nhiều câu/rỗng là nhóm mà không cần đọc bổ sung. Khi request có entry_kind, server đã phân loại theo catalog trước phân trang nên UI dùng loại đã được server lọc, không đọc lại chi tiết từng item. Không thêm trường vào summary/wire hoặc lọc item tại client; offset/limit/has_more/thứ tự/số item của trang được giữ nguyên.
+
+Nếu chi tiết quá frame hoặc nhóm vừa bị xoá, item vẫn nằm trên trang với nhãn trung tính Nội dung #ID và thông báo chưa xác định loại, không gán bừa Câu đơn. Không cache suy đoán qua lần tải lại, tài khoản hoặc kết nối. Lỗi phiên/quyền/mạng tiếp tục theo luồng lỗi đọc hiện có; cleanup của useBankRead abort hàng chờ đọc chi tiết khi đổi trang/bộ lọc hoặc rời workspace. Không sửa DB, seeder, backend hoặc protocol trong lượt sửa phân loại UI này.
+
+29 test bank có regression cho group một câu text_grammar/reading/listening, question một câu, catalog thay selection_unit, thiếu catalog, custom/ngữ liệu, nhóm rỗng/nhiều câu, chi tiết thiếu/quá lớn/không khớp, concurrency, giữ trang và huỷ hàng chờ. Electron tạo nhóm text_grammar một câu qua API thật, kiểm nhãn/nút/form, F5 và lưu vẫn là nhóm; đổi dạng trong form câu đơn mở form nhóm mà không mất nội dung.
+
+
+### Lọc câu đơn/nhóm trên server bằng entry_kind
+
+Dropdown **Loại nội dung** gửi entry_kind=single/group qua API/IPC cố định hiện có; chọn Tất cả xoá trường khỏi request. Bộ lọc khác giữ nguyên, đổi loại sẽ reset offset về 0. BankFilter dùng thêm enum nội bộ ANY/SINGLE/GROUP ở C; validator TypeScript, parser C và handler trực tiếp kiểm omit so với null/sai enum. Schema DB, view, 42 action và response summary không đổi.
+
+SQL phân loại toàn aggregate theo catalog trước LIMIT/OFFSET, không dựa vào số câu còn khớp bộ lọc chủ đề/độ khó và không chỉ dựa readiness. Các mục rỗng/nhiều câu là nhóm; một câu có dạng theo selection_unit; custom một câu có stimuli chung vẫn là nhóm. UI dùng loại của kết quả entry_kind do server lọc; chỉ trang Tất cả cần bổ sung detail/catalog, không tự bỏ item khỏi trang; has_more/offset/số lượng là kết quả server đã lọc.
+
+Regression C đọc nhóm có thêm lọc single/group xuyên nhiều trang và cuối tập, kết hợp topic/cấp/dạng/độ khó/trạng thái, custom có ngữ liệu và catalog question ưu tiên, omit giữ hành vi cũ, parser→handler→encoder và input sai. Budget VM trên 1.000 nhóm kiểm cả hai loại để tránh tính readiness toàn kho trước LIMIT. Sáu ca TLS bao gồm nhóm một câu, tập xen kẽ và kho tạm 9.960 nhóm với trang đầu/sau/cuối/hết dữ liệu của từng loại. Main/codec/typecheck kiểm trường truyền nguyên vẹn, giá trị sai bị từ chối trước transport. Electron kiểm đổi loại từ trang thứ hai về trang đầu, trang cuối/has_more, nhóm một câu và kết hợp trạng thái.
+
+Sau khi cập nhật phải dừng server cũ, `make -C server` và chạy lại lệnh server cũ với DB/media_root hiện hữu, rồi F5 hoặc khởi động lại client. Không seed, migrate hay tạo lại DB cho tính năng này; server cũ chưa hiểu entry_kind có thể bỏ qua trường và trả tập chưa lọc.
+
+
+### Thao tác menu Loại nội dung trong Electron
+
+Bộ lọc loại dùng Select/SelectTrigger/SelectContent/SelectItem shadcn hiện có thay cho select HTML native. Ba item Tất cả loại nội dung/Câu đơn/Nhóm câu hỏi luôn có sẵn và enabled; menu render trong DOM qua portal, không phụ thuộc popup native của hệ điều hành. onValueChange giữ nguyên entry_kind và reset trang như trước; không đổi API, schema hoặc dữ liệu.
+
+Regression Electron mở popup bằng trusted Chromium mouse input, kiểm đủ ba option, đóng Escape và trả focus về trigger; mở bằng ArrowDown, di chuyển focus rồi Enter chọn Câu đơn. Các lượt chọn nhóm/câu đơn/tất cả tiếp theo dùng mouse press/release vào option đang render, không dùng setter value/dispatch change trực tiếp cho dropdown này. Sau chọn tiếp tục kiểm dữ liệu/phân trang/bộ lọc trạng thái qua C TLS thật. Input debugger chỉ nằm trong test, không bật trong app sản phẩm. Ảnh kiểm tra menu mở: client/out/bank-kind-dropdown.png. Khi cập nhật UI, F5 hoặc mở lại client để nạp component mới.
+
+
+### Độ khó theo loại nội dung và toàn bộ dropdown thanh lọc
+
+Toàn bộ bảy trường trong thanh lọc ngân hàng dùng BankFilterSelect bọc Select shadcn (không zoom khi mở/đóng để vị trí option ổn định khi bấm): loại nội dung, trạng thái, chủ đề, trình độ, dạng câu, độ khó câu, độ khó nhóm. Trình độ/dạng/độ khó nhóm vẫn phân biệt Mọi (omit) với Chưa gắn (null), không đổi wire contract. Câu đơn chỉ hiển thị độ khó câu; Nhóm chỉ hiển thị độ khó nhóm; Tất cả hiển thị cả hai. Hai loại có sáu trường nên bố cục desktop là hai hàng ba cột.
+
+updateBankFilter xoá field độ khó không phù hợp ngay khi đổi loại và chuẩn hoá lại trước khi gửi request. Giá trị đã ẩn không tiếp tục lọc ngầm và không tự khôi phục khi quay lại Tất cả. Các field khác giữ nguyên, offset luôn về 0 khi thay bộ lọc. API/raw clients vẫn có thể kết hợp bộ lọc theo protocol; đây là quy tắc UX của thanh lọc, không sửa server/schema hoặc dữ liệu.
+
+Regression model kiểm không mutate input, xoá group_difficulty (kể cả null) khi single, xoá question_difficulty khi group và giữ đúng omit/null của field khác. Electron chọn bằng chuột trên cả bảy popup shadcn; kiểm visibility của hai độ khó, ghi nhận request Main/TLS để xác nhận field ẩn bị loại bỏ, giữ độ khó phù hợp, không khôi phục giá trị cũ, lọc kết hợp và Mọi/Chưa gắn. Escape/focus và phím mũi tên/Enter ở menu loại vẫn được kiểm. Khi cập nhật chỉ cần tải lại client.
+
+### Đổi bộ lọc không hiển thị kết quả cũ trong lúc tải
+
+useBankRead gắn kết quả với dependencies của truy vấn. Khi đổi bộ lọc, trang hoặc ID, dữ liệu/lỗi cũ bị ẩn ngay trong render, trước cả effect tải mới; cleanup bỏ qua response về muộn. Chỉ nút tải lại với cùng truy vấn giữ dữ liệu hiện tại. Danh sách ngân hàng dùng skeleton thay cho dòng Đang tải dữ liệu đứng trên card cũ; không hiện số lượng/phân trang cũ khi chưa có trang mới. Tải lại cùng bộ lọc có chỉ báo Đang cập nhật nhỏ bên cạnh nút.
+
+Catalog chủ đề/dạng được đọc một lần trong vòng đời trang, vẫn có sẵn khi đổi bộ lọc. Trang single/group dùng kết quả entry_kind đã được server phân loại để bỏ các request BANK_GET_GROUP chỉ phục vụ gắn nhãn. Trang Tất cả vẫn đối chiếu catalog/detail như trên. Không thay DB, protocol hoặc server.
+
+Regression model xác nhận trang server đã lọc không gọi detail, giữ nguyên item/offset/has_more và tôn trọng abort. Regression Electron giữ response TLS tại seam Main: chọn Câu đơn chỉ có skeleton, không card Nhóm/số trang cũ/dòng tải cũ; đổi Nhóm rồi Câu đơn khi response Nhóm còn bị giữ và xác nhận response cũ không ghi đè kết quả mới. Bộ đếm kiểm không có detail đọc thừa khi lọc single/group và không tải lại type catalog khi lọc/đổi trang.
+
+### Readiness câu đơn và toast sau lưu
+
+Trang Câu đơn có thể gặp nhiều sentence_composition liên tiếp; view readiness phải kiểm mã dấu sao/ngữ liệu JSON. Trước đây repository gọi view hai lần cho cùng ID để lấy eligible_now và jlpt_options_valid. Nay một scalar subquery lấy jlpt_options_valid: row có boolean 0/1 nghĩa là ready, SQL NULL nghĩa là không có row ready. ID không tồn tại vẫn trả QUESTION_NOT_FOUND; nhóm ready với jlpt_options_valid=false vẫn giữ eligible_now=true. Summary sau ghi cũng dùng cùng helper một lần, trong transaction cũ. Không sửa schema/view readiness, protocol hoặc phần ghép/chấm đề.
+
+Đo chỉ đọc trên DB hiện hữu 9.960 nhóm/13.140 câu, trang 12 câu đơn #9880…#9869: lấy ID khoảng 2,4 ms; riêng readiness giảm từ khoảng 2.758 ms còn 1.380 ms trong một lượt đo trên máy phát triển. Đây là số đo SQL, không phải cam kết thời gian UI/mạng; phép kiểm JSON của view vẫn có chi phí. Regression C dùng kho 1.000 nhóm và câu sentence_composition có bốn blank/star để so ngân sách VM của readiness/summary với một lần đọc view chuẩn, cho phép overhead nhưng bắt được việc tính view hai lần. Các ca ready/không ready/thiếu ID và nullable flag hiện có vẫn áp dụng.
+
+Thông báo lưu câu đơn, nhóm và tạo phiên bản dùng toast.success của Sonner hiện có sau khi Main trả thành công. Không còn banner bankNotice trong form hoặc lưu thông báo vào navigation state, nên F5/quay lại không phát lại thông báo. Điều hướng tới ID mới và cơ chế phiên bản/giữ đề cũ giữ nguyên. Regression Electron kiểm success toast, không có banner thành công và F5 không phát lại.
+
+Sau cập nhật cần build lại và khởi động lại server với DB/media_root hiện hữu để dùng truy vấn mới, rồi F5 client. Không seed/migrate/tạo lại DB.
+
+### Độ khó câu đơn trong danh sách ngân hàng
+
+BankGroupSummary bổ sung question_difficulty: độ khó của câu duy nhất nếu question_count=1, null với aggregate rỗng/nhiều câu. Trường difficulty vẫn là độ khó nhóm, không đổi ý nghĩa. Hai SELECT summary/list lấy question_difficulty từ questions trong cùng snapshot, chỉ cho item trả về; không thêm request BANK_GET_GROUP, không đổi schema hay cách phân loại theo catalog. Nhóm một câu vẫn hiển thị difficulty nhóm; Câu đơn hiển thị question_difficulty cạnh tiêu đề.
+
+Protocol và model TypeScript đánh dấu extension optional để đọc được summary từ server cũ. Server mới luôn gửi field trong BANK_LIST_GROUPS và BANK_SET_GROUP_ACTIVE. Validator kiểm miền 1..5 và quan hệ với question_count; null chỉ hợp lệ cho aggregate không có đúng một câu. Nếu server cũ omit field, UI báo Chưa tải được độ khó, không suy từ difficulty nhóm hay bộ lọc. Cần build/khởi động lại server và F5 client để nhận trường mới; không seed hoặc migrate DB.
+
+Regression C (18 nhóm test bank-groups) kiểm độ khó câu=1 khác độ khó nhóm=5, singleton group và aggregate nhiều/rỗng, summary sau ghi và JSON handler/encoder. Regression protocol TS kiểm summary cũ/mới, null, sai kiểu/miền và metadata không nhất quán trên cả hai action. Electron kiểm một câu có group difficulty=5 nhưng hiển thị Độ khó 1, đồng thời giữ assertion không đọc chi tiết thừa khi lọc Câu đơn/Nhóm.
+
+### Form biên soạn theo dạng bài (admin)
+
+Form dùng toàn bộ chiều rộng; tiêu đề và các nút cuộn theo trang, không sticky/overlay lên nội dung. Theo phản hồi UI, bỏ cột preview và tab preview cạnh form; chỉ nút Xem trước nội dung mở Dialog riêng. Preview lấy ngữ liệu chung và câu đang chọn, không đưa transcript hoặc đáp án đúng vào nội dung thí sinh. Single hiển thị phân loại → nội dung → đáp án trước; không có độ khó nhóm. Hướng dẫn/ngữ liệu bổ sung và thao tác chuyển form nằm trong details cuối trang, thu gọn khi mở. Giá trị gốc trong details vẫn giữ nguyên khi lưu, không tự xoá transcript/hướng dẫn/difficulty cũ. Transcript hiển thị cho dạng nghe hoặc khi dữ liệu cũ đã có, để vẫn sửa được mà không mất dữ liệu.
+
+Trình độ/dạng/chủ đề/độ khó và loại node dùng Select shadcn; công tắc dùng Switch hiện có. Catalog server quyết định levels, selection_unit và option_count. Đổi trình độ ưu tiên giữ dạng còn hợp lệ. Đổi dạng giữ prompt, lựa chọn có nội dung, target và đáp án đúng; chỉ options hoàn toàn rỗng của câu mới được tự chuyển sang mẫu 3/4. Khi lựa chọn cũ không đúng mẫu, hiển thị cảnh báo và nút áp mẫu có confirm trước khi cắt lựa chọn/chuyển number_only. Hủy confirm giữ nguyên draft. Không tự chuyển topic theo category vì topic và loại JLPT là hai trường độc lập của protocol.
+
+sentence_composition có nút thêm bốn blank/star trong cùng paragraph và bộ chọn vị trí ★. Di chuyển sao giữ nguyên ID, các node/định dạng khác và cập nhật target_ref_id. Prompt cũ không đúng bốn vị trí cùng parent được giữ ở editor đầy đủ để kiểm tra, không bị thay âm thầm. Text grammar có nút chèn blank tại con trỏ trong đoạn văn, picker target chỉ lấy blank trong stimuli. Các dạng khác lấy marked/blank/star hợp lệ trong prompt của chính câu hoặc stimuli; không dùng ID từ instructions/options/câu khác. Chèn blank/marked/ruby dùng ID tự sinh, phần mã liên kết kỹ thuật thu gọn. Văn bản/ruby/bảng/ảnh/âm thanh hiện có vẫn được biên tập theo cây node, không flatten dữ liệu cũ.
+
+Nhóm dùng các nút Câu 1, Câu 2… chọn một câu để biên tập, hỗ trợ thêm/xoá/đổi thứ tự; thêm câu giữ phân loại và mẫu lựa chọn của câu hiện tại nhưng không sao chép nội dung/ID node/target. Khu ngữ liệu đổi nhãn theo reading/text_grammar/listening; nghe có nút chọn audio trực tiếp, listening_utterance thêm ảnh, transcript chỉ admin. Hai dạng catalog 3 lựa chọn dùng number_only; các dạng khác gợi ý bốn lựa chọn. Reading_integrated hướng dẫn hai đoạn đọc. Chuẩn lưu nháp inactive và server readiness vẫn theo protocol, không siết số lựa chọn của custom thành JLPT.
+
+authoringIssues trả field/message để hiển thị lỗi cạnh nội dung và bản tóm tắt có nút đi tới lỗi đầu tiên; nếu lỗi ở câu khác sẽ chuyển câu rồi focus đúng control. Kiểm tra liên kết/trùng ID cả với nháp; các yêu cầu sẵn sàng như audio/ảnh/hai đoạn đọc chỉ kiểm trước khi bật. Main/server vẫn xác minh toàn bộ input. Không sửa schema, protocol hoặc router/net/service của Quân trong lượt làm form.
+
+Kiểm thử:
+
+```bash
+cd client
+npm run test:bank
+npm run build
+npm run test:bank:authoring
+npm run test:bank:electron
+```
+
+29 test model/Main có bốn nhóm authoring mới: đổi dạng giữ rich content, thao tác star giữ ID, target đúng nguồn, và yêu cầu theo dạng/nháp. Suite authoring Electron tạo draft thực cho đủ 21 dạng từ catalog, so loại single/group, số lựa chọn, transcript; kiểm star → save/F5, blank ngữ liệu → target → save, chuyển câu không mất draft, hủy/áp mẫu 3 lựa chọn, feedback/focus, đọc tổng hợp hai đoạn, picker audio/ảnh thật, preview không lộ transcript và viewport hẹp. Header được đo cuộn theo trang và không có sidebar preview. Test dùng DB/media/userData tạm; không seed/sửa DB người dùng. Harness giữ process sống qua cleanup để lỗi test trả exit code thất bại chính xác.
+
+### Sáu bộ soạn và media trực tiếp theo catalog
+
+Lượt tách editor tiếp theo thay phần nhập tổng quát bằng sáu component thực trong `client/src/renderer/features/bank/components/authoring/`: TextChoiceEditor (7 dạng), SentenceCompositionEditor (1), ClozePassageEditor (1), ReadingGroupEditor (6), ListeningChoiceEditor (3), ListeningNumberedEditor (3). QuestionAuthor chỉ chọn editor và nối QuestionMetadataFields. Bảng ánh xạ đầy đủ, vị trí media và nguồn đối chiếu tại [bank-authoring-design.md](bank-authoring-design.md). Câu custom dùng nhánh riêng của TextChoiceEditor, không tính thành dạng catalog thứ 22.
+
+`authoringPolicy.ts` ánh xạ mã dạng → family/variant/capability/presentation mặc định; không đoán theo label hoặc số lựa chọn. Catalog server vẫn là nguồn cấp độ, option_count và selection_unit. Outline mặc định bốn số; utterance/quick ba số; integrated chọn content hoặc number_only cho từng câu. Chuyển trình độ/dạng chỉ tự áp mẫu khi choices mới hoàn toàn rỗng; dữ liệu cũ/rich giữ nguyên và chỉ chuyển mẫu có xác nhận. Thay đổi cách hiển thị đáp án không sửa DB/protocol hoặc thêm audio_url bên ngoài ContentDocument.
+
+`MediaAttachmentField` thao tác trên document đúng đích: audio/ảnh dùng chung ở stimuli, media riêng từng câu ở prompt, ảnh đáp án ở content option. Có nút thêm trực tiếp, xem/nghe thử, thay, bỏ và mô tả ảnh. Xóa khỏi nội dung chỉ bỏ tham chiếu, không xóa asset/file phiên bản. `documentMedia.ts` tìm path lồng nhau và cập nhật đúng node, giữ text/ruby/marked/ID/bảng/thuộc tính và thứ tự, kể cả một file được tham chiếu nhiều lần. Bỏ ảnh cuối trong choice vẫn tạo input content hợp lệ để có thể lưu nháp. Các node ảnh/audio cũ ngoài mẫu vẫn được giữ và có thể chỉnh sửa.
+
+Ngữ liệu do SharedMaterialsEditor điều phối theo dạng. Reading comparison giữ ngữ liệu A/B; reading information có nút thêm ảnh tài liệu/bảng và TableEditor nhập từng ô/thêm-xóa hàng/cột. PassageEditor/ContentEditor chỉnh text mà giữ nguyên bảng và media trong cùng document, không chép riêng phần văn bản rồi ghi đè các block còn lại. Cấu trúc bảng cũ không đúng hàng/ô chuẩn đi qua editor cây để không làm mất dữ liệu. Các loại node nâng cao vẫn có sẵn khi cần; khả năng nhập chính truyền qua props tools/rows/mediaManaged/tablesManaged.
+
+authoringIssues giữ ngữ nghĩa readiness hiện hữu: audio/ảnh chính có thể ở bất kỳ prompt hoặc stimulus nào của nhóm (hỗ trợ nhóm cũ đặt audio chung ở prompt câu đầu), không tính media nằm trong option/instructions để thỏa điều kiện bài nghe. Nháp inactive được lưu một lựa chọn hợp lệ; nhóm bật vẫn cần đủ readiness phía server. Target sao chỉ lấy star trong prompt chính câu, không lấy sao từ stimulus; text grammar chỉ lấy blank từ stimulus. Mọi thao tác lưu, phiên bản, toast, quyền và snapshot dùng luồng Main/server cũ.
+
+Kiểm tra lượt này: 29 test model/Main; build/typecheck; Electron authoring đủ sáu family/21 dạng và roundtrip media từng đích, ảnh+bảng, outline 4 số, integrated nhiều câu/content-number_only hỗn hợp; Electron admin E2E hiện hữu cho version/snapshot/quyền/filter/F5. Không cần rebuild server, seed hoặc migrate DB cho lượt tách Renderer này; tải lại client để nạp UI mới.
+
+
+### Chủ đề chỉ đọc và xác nhận trong giao diện kho
+
+Theo phạm vi cập nhật, kho chỉ dùng bốn chủ đề Từ vựng, Ngữ pháp, Đọc hiểu và Nghe hiểu. Bỏ tab/màn CRUD Chủ đề; URL `/app/bank/topics` chuyển về danh sách câu hỏi. Gỡ BANK_CREATE_TOPIC/BANK_UPDATE_TOPIC khỏi wire, validation, handler đăng ký route, Main/IPC/Preload và DesktopAPI. Tên action cũ trả UNKNOWN_ACTION; giữ hai API đọc BANK_LIST_TOPICS/LIST_TOPICS và ID DB hiện có cho bộ lọc, tạo câu hỏi và tạo đề. Các mô tả CRUD chủ đề ở phần T09.2.2 cũ là lịch sử, không còn là API được hỗ trợ. Không sửa schema, không xoá/chuyển ID dữ liệu đang dùng; init_db.py tạo DB mới có sẵn bốn chủ đề, cả với và không có --demo, không thay file DB có sẵn.
+
+Kho không còn dùng window.confirm. BankConfirmProvider dùng AlertDialog, nút hủy nhận focus, Escape tương đương hủy; “Ở lại” giữ nguyên bản nháp, “Bỏ thay đổi và rời” mới bỏ thay đổi. Xoá câu/ngữ liệu/bảng/tệp và chuyển mẫu đáp án dùng chung dialog này; không xoá dữ liệu âm thầm hoặc dùng toast để xin xác nhận. Không thay transport/net; router chỉ gỡ hai dòng đăng ký handler cũ.
+
+Regression `npm --prefix client run test:bank:topics-ui` kiểm không có tab/API ghi, redirect URL cũ, danh sách bốn chủ đề, focus, cancel/Escape giữ bản nháp và chấp nhận rời trang; chặn native confirm để phát hiện hồi quy. Test authoring dùng nút xác nhận thật cho áp mẫu và bỏ media. Contract còn 42 action (29 gốc + 13 BANK_*); TLS kiểm action cũ bị từ chối, đọc role hiện tại và các luồng kho/phòng/media vẫn hoạt động. Sau cập nhật cần khởi động lại server đang chạy và mở lại client để nạp Main/Preload mới; không khởi tạo lại hoặc seed đè DB người dùng.
+
+Regression nhanh `npm --prefix client run test:bank:choice-confirm` kiểm dropdown nghe tổng hợp mở dialog, chỉ chuyển từ chữ/ảnh sang bốn số sau khi chấp nhận. Helper dropdown đợi quyết định của dialog trước khi so giá trị, không bỏ qua bước xác nhận hoặc gọi native confirm.
+
+### Giao diện Media đồng bộ kho câu hỏi
+
+Media dùng hàng gọn, hai cột ở màn hình rộng/một cột khi hẹp, cùng border/radius/khoảng cách và toolbar/pager với danh sách câu hỏi. Nút “Tải tệp lên” tiếng Việt thay file input mặc định; hỗ trợ bàn phím, chặn thao tác lặp trong khi đọc/tải tệp. Tải thành công dùng toast ngắn, không hiện mô tả phiên bản kỹ thuật. Có skeleton khi mở/chuyển trang, refresh cùng trang giữ danh sách, preview chỉ mở theo yêu cầu. Giữ API, phân trang server, kiểm quyền, giới hạn tệp, picker và thu hồi Blob URL. Không đổi DB/protocol/net. `npm --prefix client run test:bank:media-ui` kiểm upload PNG/WAV và giải mã thật, chọn tệp/lưu vào câu hỏi, URL cleanup, tệp rỗng và bố cục hai/một cột không tràn ngang.
+
+Nút “Xem tệp” trong Media mở Dialog giữa màn hình, tự tải ảnh hoặc trình phát âm thanh; không mở rộng hàng danh sách, không tự phát âm thanh. Modal có nút đóng/Escape, trả focus về nút mở và huỷ Blob URL/tài nguyên khi đóng. Trạng thái tải/lỗi và nút thử lại nằm trong modal. Regression media-ui kiểm vị trí giữa màn hình, chiều cao hàng giữ nguyên, giải mã PNG/WAV thật và cleanup khi đóng. Không đổi API, DB hay protocol.
+
+Preview tự tải trì hoãn việc gọi IPC qua một microtask và kiểm hiệu ứng còn hoạt động trước khi tải. Điều này tránh lượt setup đầu đã bị cleanup của React StrictMode dev chiếm khoá preview ở Main rồi làm lượt setup tiếp theo lỗi. Giữ nguyên khoá Main; đóng trong lúc tải bỏ bytes trả muộn, đóng sau tải thu hồi Blob URL. Lỗi hữu ích từ API được giữ trong modal. `npm --prefix client run test:bank:preview` có bốn regression cho StrictMode setup/cleanup/setup, đóng trước khi tải, đóng giữa lúc tải và thông báo lỗi từ server.
+
+`npm --prefix client run test:bank:preview:electron` tải WAV/PNG qua TLS thật, mở modal, kiểm WAV giải mã và play với currentTime tiến lên (thẻ audio được mute riêng trong test), kiểm PNG giải mã, đóng bằng Escape và thu hồi URL. Không thay âm lượng hệ thống.
+
+
+Bộ chọn phân loại trong editor theo thứ tự Trình độ → Chủ đề → Dạng câu → Độ khó. Danh sách dạng lấy category/levels từ BANK_GET_TYPE_CATALOG, đối chiếu bốn tên chủ đề, không hardcode ID hoặc tự chọn dạng đầu tiên. 21 tên dạng hiển thị đúng bảng server/sql/README.md. Đổi cấp/chủ đề chỉ giữ dạng cũ nếu còn hợp lệ; nội dung, media, target, lựa chọn và đáp án vẫn giữ. Trình độ chưa chọn dạng được giữ riêng trong state UI và đi theo câu khi chọn/thêm/sắp xếp/xóa; không gửi cặp level/type chưa hoàn chỉnh lên wire. Save chặn lựa chọn còn thiếu hoặc dữ liệu cũ sai chủ đề. DB/protocol và phần net không đổi.
+
+Regression: test:bank có 29 test; test:bank:classification kiểm UI/phím/chuột, lưu/F5, chặn lưu dở/sai chủ đề và giữ draft khi chuyển/sắp xếp/xóa câu. test_catalog_readme.py so đủ 21 tên, bốn nhóm và 83 cặp cấp/dạng giữa README, schema và UI. Đã seed riêng 22 media (11 ảnh, 11 audio tiếng Nhật) vào DB người dùng, tổng 24; không sửa nhóm/câu/tài khoản/đề cũ.

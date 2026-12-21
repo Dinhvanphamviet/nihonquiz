@@ -92,9 +92,20 @@ python3 server/sql/generate_exam.py server/data/demo.sqlite 12 --quota reading_s
 python3 -B server/sql/seed_mock_bank.py server/data/nihonquiz.sqlite --media-root server/data/media
 ```
 
-Mặc định thêm 12 chủ đề, 9.960 nhóm và 13.140 câu hỏi: đủ 83 tổ hợp cấp–dạng được schema hỗ trợ, 5 mức khó, 2 nhóm cho mỗi tổ hợp chủ đề/cấp/dạng/độ khó. Có câu độc lập và nhóm 1/2/3 câu, câu sắp xếp ★, ô trống trong ngữ liệu, bài đọc A/B, bảng và câu nghe 3 hoặc 4 lựa chọn. Nhóm nhiều câu luôn được ghép nguyên nhóm. Nội dung được ghi nhãn `NihonQuiz mock v1` để phân biệt dữ liệu thử; mẫu câu/media có lặp để test chức năng, không phải bộ đề luyện thi chuẩn hóa.
+Mặc định dùng đúng bốn chủ đề mẫu **Từ vựng, Ngữ pháp, Đọc hiểu, Nghe hiểu**, thêm 9.960 nhóm và 13.140 câu hỏi: đủ 83 tổ hợp cấp–dạng được schema hỗ trợ, 5 mức khó, 24 nhóm cho mỗi tổ hợp cấp/dạng/độ khó. Mỗi dạng chỉ được seed vào chủ đề tương ứng category của jlpt_question_types, không nhân chéo dạng từ vựng vào Đọc hiểu hoặc Nghe hiểu. Schema phân biệt category JLPT với bảng topics đặt tên tự do; đây là quy tắc của bộ seed, không thêm ràng buộc hay đổi schema/protocol. Có câu độc lập và nhóm 1/2/3 câu, câu sắp xếp ★, ô trống trong ngữ liệu, bài đọc A/B, bảng và câu nghe 3 hoặc 4 lựa chọn. Nhóm nhiều câu luôn được ghép nguyên nhóm. Nội dung được ghi nhãn `NihonQuiz mock v1` để phân biệt dữ liệu thử; mẫu câu/media có lặp để test chức năng, không phải bộ đề luyện thi chuẩn hóa.
 
-Chạy lại cùng tham số sẽ bỏ qua nhóm đã seed dựa trên nhãn cố định; không dùng REPLACE hoặc cập nhật bản cũ. Có thể tăng `--groups-per-cell 4` để bổ sung mẫu số 003–004, giữ nguyên các mẫu đã có. Khi không lọc chủ đề, mặc định mỗi cấp/dạng/độ khó có 24 nhóm; nếu lọc một chủ đề thì có 2 nhóm. Số lượng theo dạng là đơn vị câu/nhóm từ catalog, không coi mỗi nhóm là một câu.
+Chạy lại cùng tham số sẽ bỏ qua nhóm đã seed dựa trên nhãn cố định; không dùng REPLACE hoặc cập nhật bản cũ. Có thể dùng `--groups-per-cell 2` cho kho nhỏ 830 nhóm/1.095 câu, hoặc tăng từ mặc định 24 lên `--groups-per-cell 32` để bổ sung mẫu 025–032, giữ các mẫu đã có. Mỗi cấp/dạng/độ khó có 24 nhóm trong đúng chủ đề chuyên môn của dạng đó. Lọc chủ đề sẽ chỉ thấy các dạng thuộc chủ đề tương ứng; không thể ghép đề JLPT đầy đủ các phần nếu đồng thời lọc chỉ Từ vựng. Số lượng theo dạng là đơn vị câu/nhóm từ catalog, không coi mỗi nhóm là một câu.
+
+Nếu đã dùng bản seed cũ có 12 chủ đề theo bối cảnh (Đời sống, Du lịch...), có thể chuẩn hoá **chỉ dữ liệu mock mang nhãn của script**:
+
+```bash
+python3 -B server/sql/seed_mock_bank.py server/data/nihonquiz.sqlite \
+  --media-root server/data/media --normalize-legacy-topics
+```
+
+Chế độ này sao lưu SQLite nhất quán (gồm dữ liệu WAL) vào `server/data/backups/*-before-topics-*.sqlite` trước khi ghi, rồi chuẩn hoá trong một transaction: giữ ID nhóm/câu, nội dung/đáp án, cờ hoạt động và media; đổi topic_id của câu mock theo category, chuẩn hoá nhãn mẫu và bỏ các chủ đề mock cũ không còn dùng. Nếu bài thi đã bắt đầu tham chiếu ID chủ đề cũ, ID đó được giữ để đặt tên một chủ đề chuẩn; vì vậy tên chủ đề hiển thị của bài cũ có thể đổi như thao tác đổi tên chủ đề admin. Không đổi hàng exams, payload snapshot, attempts/answers/kết quả, tài khoản hoặc phiên.
+
+Script từ chối và rollback nếu chủ đề cũ còn chứa câu không thuộc mock, có phòng/bài chờ chưa bắt đầu đang lọc chủ đề cũ, hoặc không thể giữ đủ các ID lịch sử trong bốn tên chuẩn. Chủ đề riêng không thuộc 12 tên mock cũ được giữ nguyên; script không phải công cụ xoá sạch ngân hàng. Chạy lại không tạo trùng. Sau khi chuẩn hoá, F5 client để tải lại danh sách chủ đề; không cần tạo lại DB hoặc media.
 
 Ảnh PNG và audio WAV lấy từ `demo-assets/`, sao chép nguyên byte vào `server/data/media/mock-bank-v1/`; DB chỉ lưu metadata và tham chiếu phiên bản. Dùng chung 2 file media để kiểm tra tải ảnh/audio, không lưu file dưới dạng JSON/base64 trong DB. File và metadata được đối chiếu SHA-256/kích thước. Chạy server từ gốc repo với thư mục media tương ứng:
 
@@ -184,3 +195,15 @@ python3 -B -m unittest discover -s server/sql -v
 ```
 
 Bộ kiểm thử tạo database trong bộ nhớ và kiểm tra 21 dạng JLPT, việc ghép đề theo tổng số câu hoặc theo dạng bài, tính điểm, giới hạn thời gian, khóa đề đã phát, phiên đăng nhập, role và revision đáp án.
+
+DB tạo mới bằng init_db.py luôn có bốn chủ đề Từ vựng, Ngữ pháp, Đọc hiểu và Nghe hiểu, kể cả khi không dùng --demo. UI/API không cho thêm hoặc đổi tên chủ đề. Lệnh khởi tạo không thay DB hiện hữu; không cần tạo lại hay seed lại DB khi cập nhật giao diện này.
+
+
+## Thêm riêng 22 media mẫu
+
+```sh
+python3 server/sql/seed_mock_media.py server/data/nihonquiz.sqlite --media-root server/data/media
+python3 -B -m unittest discover -s server/sql -p test_seed_mock_media.py -v
+```
+
+Thêm 11 PNG và 11 WAV tiếng Nhật từ demo-assets/media-pack-v1, không thêm/sửa câu hỏi, nhóm, đề hoặc tài khoản. Nội dung gồm đồng hồ, giờ mở cửa, thực đơn, sơ đồ trường, lịch tàu, tuyến xe buýt, thời khóa biểu, thời tiết, nội quy thư viện, mua sắm và kế hoạch tuần. Script tự sao lưu SQLite vào data/backups trước lần thêm đầu tiên; tệp/metadata cũ giữ nguyên. ID/đường dẫn theo digest: chạy lại không tạo trùng, file/metadata xung đột trả lỗi thay vì ghi đè. Cần truyền đúng media-root đang dùng bởi server. Chỉ bấm Tải lại media trên client, không cần seed lại kho câu hỏi hoặc khởi động lại server.

@@ -125,3 +125,7 @@ sanitize:
 	$(MAKE) -C tests sanitize
 
 -include $(DEPS)
+
+.PHONY: test-bank-admin-network
+test-bank-admin-network: $(TARGET)
+	python3 -B tests/bank_admin_network_test.py --server $(TARGET)

@@ -35,8 +35,6 @@ export const IPC_CHANNELS = {
   submitExam: 'exam:submit',
   getHistory: 'history:get',
   listBankTopics: 'bank:list-topics',
-  createBankTopic: 'bank:create-topic',
-  updateBankTopic: 'bank:update-topic',
   getBankTypeCatalog: 'bank:get-type-catalog',
   listBankGroups: 'bank:list-groups',
   getBankGroup: 'bank:get-group',
@@ -46,6 +44,8 @@ export const IPC_CHANNELS = {
   listBankAssets: 'bank:list-assets',
   uploadBankAsset: 'bank:upload-asset',
   previewBankAsset: 'bank:preview-asset',
+  cancelBankUpload: 'bank:cancel-upload',
+  bankUploadProgress: 'bank:upload-progress',
   roomListUpdated: 'events:room-list-updated',
   roomUpdated: 'events:room-updated',
   examStarted: 'events:exam-started',
@@ -67,4 +67,11 @@ export const HISTORY_METHODS = { listMyExams: 'LIST_MY_EXAMS', getHistory: 'GET_
 export const ROOM_EVENTS = {
   roomListUpdated: 'ROOM_LIST_UPDATED', roomUpdated: 'ROOM_UPDATED',
   examStarted: 'EXAM_STARTED', examClosed: 'EXAM_CLOSED',
+} as const
+
+export const BANK_METHODS = {
+  listBankTopics: 'BANK_LIST_TOPICS',
+  getBankTypeCatalog: 'BANK_GET_TYPE_CATALOG', listBankGroups: 'BANK_LIST_GROUPS', getBankGroup: 'BANK_GET_GROUP',
+  createBankGroup: 'BANK_CREATE_GROUP', updateBankGroup: 'BANK_UPDATE_GROUP', setBankGroupActive: 'BANK_SET_GROUP_ACTIVE',
+  listBankAssets: 'BANK_LIST_ASSETS',
 } as const

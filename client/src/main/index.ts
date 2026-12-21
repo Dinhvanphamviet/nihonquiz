@@ -8,6 +8,7 @@ import { ConnectionController } from './network/connection'
 import { AuthController } from './auth/controller'
 import { SessionStore } from './auth/session-store'
 import { RoomsController } from './rooms/controller'
+import { BankController } from './bank/controller'
 import { HistoryController } from './history/controller'
 
 let network: TcpClient | undefined
@@ -15,6 +16,7 @@ let connection: ConnectionController | undefined
 let auth: AuthController | undefined
 let rooms: RoomsController | undefined
 let history: HistoryController | undefined
+let bank: BankController | undefined
 let mainWindow: BrowserWindow | null = null
 let unregisterIpc: (() => void) | undefined
 let shuttingDown = false
@@ -48,7 +50,8 @@ app.whenReady().then(async () => {
   auth = new AuthController(network, connection, new SessionStore(join(app.getPath('userData'), 'sessions'), safeStorage))
   rooms = new RoomsController(network, auth)
   history = new HistoryController(network, auth)
-  unregisterIpc = registerIpcHandlers(connection, () => mainWindow, rendererUrl, auth, settings, rooms, history)
+  bank = new BankController(network, auth)
+  unregisterIpc = registerIpcHandlers(connection, () => mainWindow, rendererUrl, auth, settings, rooms, history, bank)
   await createWindow(rendererUrl)
   if (shuttingDown) return
   app.on('activate', () => {
@@ -69,7 +72,7 @@ app.on('before-quit', () => {
   shuttingDown = true
   unregisterIpc?.()
   rooms?.dispose()
-  history?.dispose()
+  history?.dispose(); bank?.dispose()
   auth?.dispose()
   connection?.dispose()
   network?.dispose()

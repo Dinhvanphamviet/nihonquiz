@@ -250,7 +250,7 @@ static void read_client_frames(const char *path)
     while ((length = fread(bytes, 1, sizeof bytes, file)) != 0)
         assert(frame_decoder_feed(decoder, bytes, length, parse_client_frame, &count, &error) == APP_OK);
     assert(!ferror(file) && !frame_decoder_has_pending(decoder));
-    assert(fclose(file) == 0 && count == 44);
+    assert(fclose(file) == 0 && count == 42);
     frame_decoder_destroy(&decoder);
     puts("T03 TypeScript -> C request interoperability OK");
 }

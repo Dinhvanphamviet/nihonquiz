@@ -14,7 +14,7 @@ Thư mục này chứa kiểu dữ liệu, hằng số và helper dùng chung ch
 | `channels.ts` | Tên các kênh IPC, tránh lặp chuỗi giữa Main và Preload |
 | `validation.ts` | Helper kiểm tra số nguyên an toàn, phân trang và địa chỉ/cổng kết nối |
 
-`DesktopAPI` mô tả API đã được nối vào Preload. `PlannedDesktopAPI` và `PlannedBankDesktopAPI` là hợp đồng cho các task tiếp theo; chỉ đưa phương thức vào DesktopAPI khi Main/Preload đã nối đầy đủ. BANK_* thuộc cùng Action/RequestPayloads/ResponsePayloads/RequestMessage/ResponseMessage với các lệnh khác, tổng 44 action; helper nhận diện tên phía C đã có đủ 44 lệnh. T03 có codec/parser và kiểm tra dữ liệu trên dây trong `main/network/codec.ts`/`wireValidation.ts`; handler, router, transport và IPC runtime tiếp tục theo task, chưa có API quản trị chạy thật.
+`DesktopAPI` mô tả API đã nối vào Preload, gồm `BankDesktopAPI` của T09.2.7. `PlannedBankDesktopAPI` giữ tương thích kiểu; API thi chưa tích hợp vẫn nằm trong `PlannedDesktopAPI`. BANK_* dùng chung 42 action/request/response và codec runtime; đủ 13 route admin đã chạy qua C TLS. Renderer chỉ gọi API cụ thể, không có IPC/action/SQL/đường dẫn tùy ý. Main giữ upload_id, kiểm phiên/quyền/generation, điều phối chunk 49.152 byte, kiểm offset/kích thước/hash và không tự retry thao tác ghi. `cancelBankUpload`/`onBankUploadProgress` là IPC cục bộ có cleanup, không phải action/event wire. Preview trả metadata công khai và bytes đã xác minh, giới hạn 100 MiB; UI tạo và thu hồi Blob URL. Phân trang tăng offset theo số item thực nhận để hỗ trợ trang ngắn.
 
 T05 đã nối TLS transport, request broker và event listener trong Main, dùng trực tiếp kiểu wire và hằng số của shared. Cấu hình `.env` được đọc riêng trong Main; shared/Renderer không đọc file hoặc nhận các biến cấu hình này. Lỗi mạng/timeout cục bộ không phải mã lỗi mới trên dây. Hướng dẫn cấu hình/test ở [development.md](../../../docs/development.md#6-client-network-t05).
 
@@ -64,3 +64,8 @@ Từ thư mục `client/`, chạy `npm run typecheck` và `npm run test:contract
 Validator `ExamState` kiểm tra quan hệ trạng thái với thời điểm, phần thi, số câu/đáp án và kết quả theo mục 5 của protocol. Phòng `running` vẫn có thể chứa bài cá nhân đã nộp cùng `result` và phần hiện tại; luyện tập đã nộp thì đề phải `finished`. Parser không có danh tính phiên để đối chiếu `result.user_id`; phần này do service phía server bảo đảm, không lấy từ request client.
 
 Response `START_ROOM` bổ sung ràng buộc `mode: room`, `status: running`; `START_PRACTICE` bổ sung `mode: practice`, `status: running`. `GET_EXAM` dùng validator chung để nhận trạng thái hiện tại, gồm phòng chờ, bài đang chạy và bài đã kết thúc.
+
+
+`BankFilter.entry_kind?: 'single' | 'group'` là filter wire tuỳ chọn của BANK_LIST_GROUPS. Omit là tất cả; null/all hoặc sai kiểu bị từ chối. Main chuyển nguyên field đã kiểm tra, C áp dụng theo catalog trước phân trang. Không đổi response summary hoặc schema DB. Client cũ omit vẫn dùng được; client có dropdown mới cần server đã hỗ trợ field, vì server cũ có thể bỏ qua trường chưa biết.
+
+Chủ đề chỉ đọc: bốn mục Từ vựng, Ngữ pháp, Đọc hiểu và Nghe hiểu. Không còn createBankTopic/updateBankTopic, kênh IPC ghi chủ đề hoặc BANK_CREATE_TOPIC/BANK_UPDATE_TOPIC. Action cũ bị từ chối UNKNOWN_ACTION.

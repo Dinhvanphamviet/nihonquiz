@@ -1,6 +1,6 @@
 import { app, BrowserWindow, ipcMain } from 'electron'
 import type { IpcMainInvokeEvent } from 'electron'
-import { IPC_CHANNELS, ROOM_METHODS, ROOM_EVENTS, HISTORY_METHODS } from '@shared/channels'
+import { IPC_CHANNELS, ROOM_METHODS, ROOM_EVENTS, HISTORY_METHODS, BANK_METHODS } from '@shared/channels'
 import type { AppInfo } from '@shared/desktop'
 
 import type { ConnectionController } from '../network/connection'
@@ -11,6 +11,7 @@ import type { ConnectionSettingsStore } from '../connection-settings'
 import type { AppError } from '../../shared/errors'
 import { normalizeConnectionSettings } from '../../shared/validation'
 import { serverIdentity } from '../auth/session-store'
+import type { BankController, BankMethodAction } from '../bank/controller'
 import type { RoomsController, RoomAction } from '../rooms/controller'
 import type { HistoryController, HistoryAction } from '../history/controller'
 
@@ -35,7 +36,7 @@ export function assertTrustedIpcSender(event: IpcMainInvokeEvent, window: Browse
 
 export function registerIpcHandlers(connection: ConnectionController, getWindow: () => BrowserWindow | null,
   rendererUrl: string, auth?: AuthController, settings?: ConnectionSettingsStore, rooms?: RoomsController,
-  history?: HistoryController): () => void {
+  history?: HistoryController, bank?: BankController): () => void {
   let switching = false
   const failure = (code: string, message: string): { ok: false; error: AppError } => ({ ok: false, error: { code, message, details: {} } })
   const handlers: Record<string, (...args: unknown[]) => unknown> = {
@@ -95,12 +96,27 @@ export function registerIpcHandlers(connection: ConnectionController, getWindow:
     historyInputs.set(channel, action)
     handlers[channel] = input => history.call(action, input as RequestPayloads[typeof action])
   }
+  const bankInputs = new Map<string, BankMethodAction>()
+  if (bank) {
+    for (const [method, action] of Object.entries(BANK_METHODS)) {
+      const channel = IPC_CHANNELS[method as keyof typeof BANK_METHODS]
+      bankInputs.set(channel, action)
+      handlers[channel] = input => bank.call(action, input as RequestPayloads[typeof action])
+    }
+    handlers[IPC_CHANNELS.uploadBankAsset] = input => bank.uploadAsset(input)
+    handlers[IPC_CHANNELS.previewBankAsset] = input => bank.previewAsset(input)
+    handlers[IPC_CHANNELS.cancelBankUpload] = () => bank.cancelUpload()
+  }
   for (const [channel, handler] of Object.entries(handlers)) {
     ipcMain.handle(channel, (event, ...args: unknown[]) => {
       assertTrustedIpcSender(event, getWindow(), rendererUrl)
-      const roomAction = roomInputs.get(channel) ?? historyInputs.get(channel)
+      const roomAction = roomInputs.get(channel) ?? historyInputs.get(channel) ?? bankInputs.get(channel)
       if (roomAction) {
         if (args.length !== 1 || !requestChecks[roomAction](args[0])) return failure('INVALID_PAYLOAD', 'Vui lòng kiểm tra lại thông tin đã nhập.')
+        return handler(args[0])
+      }
+      if (channel === IPC_CHANNELS.uploadBankAsset || channel === IPC_CHANNELS.previewBankAsset) {
+        if (args.length !== 1) return failure('INVALID_PAYLOAD', 'Vui lòng kiểm tra dữ liệu media.')
         return handler(args[0])
       }
       const action = inputs.get(channel)
@@ -135,6 +151,10 @@ export function registerIpcHandlers(connection: ConnectionController, getWindow:
       try { window.webContents.send(IPC_CHANNELS.authStateChanged, state) } catch {}
     }
   })
+  const unsubscribeBank = bank?.onProgress(progress => {
+    const window = getWindow()
+    if (trustedWindow(window, rendererUrl)) { try { window.webContents.send(IPC_CHANNELS.bankUploadProgress, progress) } catch {} }
+  })
   let registered = true
   const roomUnsubscribes = rooms ? Object.entries(ROOM_EVENTS).map(([channel, name]) => rooms.onEvent(name, payload => {
     const window = getWindow()
@@ -144,7 +164,7 @@ export function registerIpcHandlers(connection: ConnectionController, getWindow:
   })) : []
   return () => {
     if (!registered) return
-    registered = false
+    registered = false; unsubscribeBank?.()
     unsubscribe()
     unsubscribeAuth?.()
     roomUnsubscribes.forEach(unsubscribe => unsubscribe())

@@ -1,13 +1,31 @@
 import hashlib
+from contextlib import closing
 import json
 from pathlib import Path
 import sqlite3
 import unittest
+import tempfile
+from init_db import initialize
 
 from generate_exam import prepare_exam, replace_type_quotas, select_groups
 
 
 DIRECTORY = Path(__file__).resolve().parent
+
+
+class InitializationTest(unittest.TestCase):
+    def test_new_database_has_four_topics_and_existing_database_is_never_replaced(self):
+        expected = ['Từ vựng', 'Ngữ pháp', 'Đọc hiểu', 'Nghe hiểu']
+        with tempfile.TemporaryDirectory() as folder:
+            for demo in (False, True):
+                destination = Path(folder) / f'bank-{demo}.sqlite'
+                initialize(destination, demo)
+                with closing(sqlite3.connect(destination)) as db:
+                    self.assertEqual([row[0] for row in db.execute('SELECT name FROM topics ORDER BY id')], expected)
+                before = destination.read_bytes()
+                with self.assertRaises(FileExistsError):
+                    initialize(destination, demo)
+                self.assertEqual(destination.read_bytes(), before)
 
 
 class SchemaTest(unittest.TestCase):

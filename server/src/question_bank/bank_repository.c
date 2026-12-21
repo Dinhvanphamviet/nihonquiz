@@ -151,11 +151,14 @@ static AppErrorCode read_summary(sqlite3_stmt *stmt, BankGroupSummary *out)
 {
     *out = (BankGroupSummary){.id = sqlite3_column_int64(stmt, 0), .question_count = sqlite3_column_int64(stmt, 1),
         .difficulty = {sqlite3_column_type(stmt, 2) != SQLITE_NULL, sqlite3_column_int64(stmt, 2)},
+        .question_difficulty = {sqlite3_column_type(stmt, 7) != SQLITE_NULL, sqlite3_column_int64(stmt, 7)},
         .is_active = sqlite3_column_int(stmt, 3) != 0, .is_referenced = sqlite3_column_int(stmt, 4) != 0,
         .readiness = {.eligible_now = sqlite3_column_int(stmt, 5) != 0,
             .jlpt_options_valid = {sqlite3_column_type(stmt, 6) != SQLITE_NULL, sqlite3_column_int(stmt, 6) != 0}}};
     if (!bank_id(out->id) || out->question_count < 0 || out->question_count > NQ_MAX_SAFE_INTEGER
-        || (out->difficulty.has_value && (out->difficulty.value < 1 || out->difficulty.value > 5))) return APP_INTERNAL_ERROR;
+        || (out->difficulty.has_value && (out->difficulty.value < 1 || out->difficulty.value > 5))
+        || (out->question_difficulty.has_value != (out->question_count == 1))
+        || (out->question_difficulty.has_value && (out->question_difficulty.value < 1 || out->question_difficulty.value > 5))) return APP_INTERNAL_ERROR;
     return APP_OK;
 }
 
@@ -167,14 +170,16 @@ AppErrorCode bank_group_summary_tx(sqlite3 *db, int64_t id, BankGroupSummary *ou
     sqlite3_stmt *stmt = NULL;
     int rc = sqlite3_prepare_v2(db, "SELECT g.id,(SELECT count(*) FROM questions q WHERE q.group_id=g.id),"
         "g.difficulty,g.is_active,EXISTS(SELECT 1 FROM exam_groups e WHERE e.group_id=g.id),"
-        "b.group_id IS NOT NULL,b.jlpt_options_valid FROM question_groups g "
-        "LEFT JOIN bank_ready_groups b ON b.group_id=g.id WHERE g.id=?1", -1, &stmt, NULL);
+        "0,NULL,CASE WHEN (SELECT count(*) FROM questions q WHERE q.group_id=g.id)=1 "
+        "THEN (SELECT q.difficulty FROM questions q WHERE q.group_id=g.id LIMIT 1) END "
+        "FROM question_groups g WHERE g.id=?1", -1, &stmt, NULL);
     if (rc == SQLITE_OK) rc = sqlite3_bind_int64(stmt, 1, id);
     if (rc == SQLITE_OK) rc = sqlite3_step(stmt);
     BankGroupSummary result = {0};
     AppErrorCode code = rc == SQLITE_ROW ? read_summary(stmt, &result)
         : rc == SQLITE_DONE ? APP_QUESTION_NOT_FOUND : db_result(db, rc, false);
     sqlite3_finalize(stmt);
+    if (code == APP_OK) code = bank_group_readiness_tx(db, id, &result.readiness, error);
     if (code == APP_OK) *out = result;
     return bank_error(error, code);
 }
@@ -249,12 +254,22 @@ AppErrorCode bank_groups_page_tx(sqlite3 *db, const BankFilter *filter, BankGrou
     /* Bước 1: mọi bộ lọc cấp câu phải khớp cùng một câu; omit vẫn cho phép nhóm rỗng. */
     const char *query =
         "SELECT g.id,(SELECT count(*) FROM questions q WHERE q.group_id=g.id),g.difficulty,g.is_active,"
-        "EXISTS(SELECT 1 FROM exam_groups e WHERE e.group_id=g.id),b.group_id IS NOT NULL,b.jlpt_options_valid "
-        "FROM question_groups g LEFT JOIN bank_ready_groups b ON b.group_id=g.id "
+        "EXISTS(SELECT 1 FROM exam_groups e WHERE e.group_id=g.id),0,NULL,"
+        "CASE WHEN (SELECT count(*) FROM questions q WHERE q.group_id=g.id)=1 "
+        "THEN (SELECT q.difficulty FROM questions q WHERE q.group_id=g.id LIMIT 1) END "
+        "FROM question_groups g "
         "WHERE (?1 IS NULL OR g.is_active=?1) AND (?2=0 OR g.difficulty IS ?3) "
         "AND (?4=0 OR EXISTS(SELECT 1 FROM questions q WHERE q.group_id=g.id "
         "AND (?5 IS NULL OR q.topic_id=?5) AND (?6=0 OR q.jlpt_level IS ?7) "
         "AND (?8=0 OR q.question_type IS ?9) AND (?10 IS NULL OR q.difficulty=?10))) "
+        /* Classify the aggregate before LIMIT, independent of the question-level EXISTS above.
+         * Catalog owns typed selection units. Custom singletons with shared stimuli stay groups. */
+        "AND (?13=0 OR CASE WHEN (SELECT count(*) FROM questions q WHERE q.group_id=g.id)<>1 THEN 2 "
+        "ELSE coalesce((SELECT CASE WHEN q.question_type IS NULL AND q.jlpt_level IS NULL "
+        "THEN CASE WHEN EXISTS(SELECT 1 FROM stimuli s WHERE s.group_id=g.id) THEN 2 ELSE 1 END "
+        "WHEN EXISTS(SELECT 1 FROM jlpt_level_question_types l WHERE l.question_type=q.question_type AND l.jlpt_level=q.jlpt_level) "
+        "THEN CASE t.selection_unit WHEN 'question' THEN 1 WHEN 'group' THEN 2 ELSE 0 END ELSE 0 END "
+        "FROM questions q LEFT JOIN jlpt_question_types t ON t.code=q.question_type WHERE q.group_id=g.id LIMIT 1),0) END=?13) "
         "ORDER BY g.id DESC LIMIT ?11 OFFSET ?12";
     BankGroupPage result = {.page = filter->page, .items = calloc((size_t)filter->page.limit, sizeof *result.items)};
     sqlite3_stmt *stmt = NULL;
@@ -275,11 +290,16 @@ AppErrorCode bank_groups_page_tx(sqlite3 *db, const BankFilter *filter, BankGrou
     if (rc == SQLITE_OK) rc = filter->question_difficulty.has_value ? sqlite3_bind_int64(stmt, 10, filter->question_difficulty.value) : sqlite3_bind_null(stmt, 10);
     if (rc == SQLITE_OK) rc = sqlite3_bind_int64(stmt, 11, filter->page.limit + 1);
     if (rc == SQLITE_OK) rc = sqlite3_bind_int64(stmt, 12, filter->page.offset);
+    if (rc == SQLITE_OK) rc = sqlite3_bind_int(stmt, 13, filter->entry_kind);
     code = db_result(db, rc, false);
     /* Bước 2: lấy limit+1 nhưng chỉ sở hữu tối đa limit summary. */
     while (code == APP_OK && (rc = sqlite3_step(stmt)) == SQLITE_ROW) {
         if (result.count == (size_t)filter->page.limit) { result.has_more = true; rc = SQLITE_DONE; break; }
         code = read_summary(stmt, &result.items[result.count]);
+        /* Chỉ tính readiness cho nhóm trong trang, bind ID hằng để SQLite đẩy lọc vào view.
+         * JOIN/correlated outer ID khiến view bị materialize cho toàn bộ kho trước LIMIT. */
+        if (code == APP_OK) code = bank_group_readiness_tx(db, result.items[result.count].id,
+            &result.items[result.count].readiness, error);
         if (code == APP_OK) ++result.count;
     }
     if (code == APP_OK) code = db_result(db, rc, false);
@@ -298,15 +318,18 @@ static AppErrorCode group_status(sqlite3 *db, int64_t id, bool referenced, bool 
     sqlite3_stmt *stmt = NULL;
     int rc = sqlite3_prepare_v2(db, referenced
         ? "SELECT EXISTS(SELECT 1 FROM exam_groups e WHERE e.group_id=g.id) FROM question_groups g WHERE g.id=?1"
-        : "SELECT b.group_id IS NOT NULL,b.jlpt_options_valid FROM question_groups g "
-          "LEFT JOIN bank_ready_groups b ON b.group_id=g.id WHERE g.id=?1", -1, &stmt, NULL);
+        : "SELECT (SELECT b.jlpt_options_valid FROM bank_ready_groups b WHERE b.group_id=?1) "
+          "FROM question_groups g WHERE g.id=?1", -1, &stmt, NULL);
     if (rc == SQLITE_OK) rc = sqlite3_bind_int64(stmt, 1, id);
     if (rc == SQLITE_OK) rc = sqlite3_step(stmt);
     AppErrorCode code = rc == SQLITE_ROW ? APP_OK : rc == SQLITE_DONE ? APP_QUESTION_NOT_FOUND : db_result(db, rc, false);
     if (code == APP_OK) {
         if (referenced) *out_reference = sqlite3_column_int(stmt, 0) != 0;
-        else *out_ready = (BankReadiness){.eligible_now = sqlite3_column_int(stmt, 0) != 0,
-            .jlpt_options_valid = {sqlite3_column_type(stmt, 1) != SQLITE_NULL, sqlite3_column_int(stmt, 1) != 0}};
+        /* The view emits a non-NULL boolean for every ready group. A missing row
+         * yields SQL NULL, so one scalar read supplies both readiness fields.
+         * Two separate subqueries repeat costly document checks for star questions. */
+        else *out_ready = (BankReadiness){.eligible_now = sqlite3_column_type(stmt, 0) != SQLITE_NULL,
+            .jlpt_options_valid = {sqlite3_column_type(stmt, 0) != SQLITE_NULL, sqlite3_column_int(stmt, 0) != 0}};
     }
     sqlite3_finalize(stmt);
     return bank_error(error, code);

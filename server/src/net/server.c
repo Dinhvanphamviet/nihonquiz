@@ -1,9 +1,9 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "net_internal.h"
+#include "question_bank.h"
 #include "clock.h"
 #include "exam.h"
-#include "question_bank.h"
 
 #include <errno.h>
 #include <fcntl.h>

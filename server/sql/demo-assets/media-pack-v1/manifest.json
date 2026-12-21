@@ -1,0 +1,145 @@
+[
+  {
+    "filename": "01-station-clock.png",
+    "kind": "image",
+    "media_type": "image/png",
+    "label": "駅の時計"
+  },
+  {
+    "filename": "01-station-clock.wav",
+    "kind": "audio",
+    "media_type": "audio/wav",
+    "label": "駅の時計",
+    "transcript": "電車は午前九時半に出発します。今は九時十五分です。あと十五分あります。"
+  },
+  {
+    "filename": "02-shop-hours.png",
+    "kind": "image",
+    "media_type": "image/png",
+    "label": "店の営業時間"
+  },
+  {
+    "filename": "02-shop-hours.wav",
+    "kind": "audio",
+    "media_type": "audio/wav",
+    "label": "店の営業時間",
+    "transcript": "この店は午前九時から午後六時までです。月曜日は休みです。火曜日に来てください。"
+  },
+  {
+    "filename": "03-cafe-menu.png",
+    "kind": "image",
+    "media_type": "image/png",
+    "label": "喫茶店のメニュー"
+  },
+  {
+    "filename": "03-cafe-menu.wav",
+    "kind": "audio",
+    "media_type": "audio/wav",
+    "label": "喫茶店のメニュー",
+    "transcript": "コーヒーは四百円、お茶は三百円です。ケーキは五百円です。コーヒーとケーキを一つずつください。"
+  },
+  {
+    "filename": "04-campus-map.png",
+    "kind": "image",
+    "media_type": "image/png",
+    "label": "学校の案内"
+  },
+  {
+    "filename": "04-campus-map.wav",
+    "kind": "audio",
+    "media_type": "audio/wav",
+    "label": "学校の案内",
+    "transcript": "図書室は二階にあります。階段を上がって、右へ行ってください。教室の隣です。"
+  },
+  {
+    "filename": "05-train-times.png",
+    "kind": "image",
+    "media_type": "image/png",
+    "label": "電車の時刻表"
+  },
+  {
+    "filename": "05-train-times.wav",
+    "kind": "audio",
+    "media_type": "audio/wav",
+    "label": "電車の時刻表",
+    "transcript": "次の電車は十時十五分に出ます。その次は十時四十五分です。京都まで三十分かかります。"
+  },
+  {
+    "filename": "06-bus-route.png",
+    "kind": "image",
+    "media_type": "image/png",
+    "label": "バスのルート"
+  },
+  {
+    "filename": "06-bus-route.wav",
+    "kind": "audio",
+    "media_type": "audio/wav",
+    "label": "バスのルート",
+    "transcript": "バスは駅から出ます。銀行の次が図書館です。図書館で降りて、歩いて学校へ行きます。"
+  },
+  {
+    "filename": "07-class-schedule.png",
+    "kind": "image",
+    "media_type": "image/png",
+    "label": "今日の時間割"
+  },
+  {
+    "filename": "07-class-schedule.wav",
+    "kind": "audio",
+    "media_type": "audio/wav",
+    "label": "今日の時間割",
+    "transcript": "日本語の授業は九時からです。数学は十時半からです。昼休みは十二時から一時間あります。"
+  },
+  {
+    "filename": "08-weather.png",
+    "kind": "image",
+    "media_type": "image/png",
+    "label": "明日の天気"
+  },
+  {
+    "filename": "08-weather.wav",
+    "kind": "audio",
+    "media_type": "audio/wav",
+    "label": "明日の天気",
+    "transcript": "明日の午前中は晴れますが、午後から雨が降ります。出かけるときは傘を持って行ってください。"
+  },
+  {
+    "filename": "09-library-rules.png",
+    "kind": "image",
+    "media_type": "image/png",
+    "label": "図書館のお知らせ"
+  },
+  {
+    "filename": "09-library-rules.wav",
+    "kind": "audio",
+    "media_type": "audio/wav",
+    "label": "図書館のお知らせ",
+    "transcript": "図書館では食べ物を食べないでください。この本は金曜日までに返してください。図書館は六時に閉まります。"
+  },
+  {
+    "filename": "10-shopping-list.png",
+    "kind": "image",
+    "media_type": "image/png",
+    "label": "買い物のメモ"
+  },
+  {
+    "filename": "10-shopping-list.wav",
+    "kind": "audio",
+    "media_type": "audio/wav",
+    "label": "買い物のメモ",
+    "transcript": "りんごは一つ百五十円、バナナは二百円、牛乳は百八十円です。牛乳を二本買ってください。"
+  },
+  {
+    "filename": "11-weekly-events.png",
+    "kind": "image",
+    "media_type": "image/png",
+    "label": "今週の予定"
+  },
+  {
+    "filename": "11-weekly-events.wav",
+    "kind": "audio",
+    "media_type": "audio/wav",
+    "label": "今週の予定",
+    "transcript": "水曜日の午後一時から試験があります。土曜日の午前十時に図書館で友達と会います。日曜日は休みです。"
+  }
+]

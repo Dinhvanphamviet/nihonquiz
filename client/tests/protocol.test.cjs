@@ -89,6 +89,10 @@ const maximumChunk = Buffer.alloc(49152, 1).toString('base64')
 assert.doesNotThrow(() => encodeFrame(request('BANK_UPLOAD_CHUNK', { upload_id: 'u', offset: 0, data_base64: maximumChunk })))
 invalid(() => encodeFrame(request('START_PRACTICE', { config: { ...cases.START_PRACTICE.config, duration_seconds: 1 } })))
 
+for(const entry_kind of ['single','group'])assert.doesNotThrow(()=>encodeFrame(request('BANK_LIST_GROUPS',{entry_kind,limit:1,offset:1})))
+for(const entry_kind of [null,undefined,'all','SINGLE','',1,true,[],{},'group\0'])invalid(()=>encodeFrame(request('BANK_LIST_GROUPS',{entry_kind})))
+assert.doesNotThrow(()=>encodeFrame(request('BANK_LIST_GROUPS',{})))
+
 const byTypeConfig = { exam_format: 'custom', selection_mode: 'by_type', topic_id: null, jlpt_level: 'N3',
   duration_seconds: 900, type_quotas: [{ question_type: 'reading_short', difficulty: null, quantity: 1 }] }
 for (const bad of [NaN, Infinity, -Infinity]) {
@@ -134,6 +138,16 @@ const summary = { id: 1, question_count: 1, difficulty: null, is_active: false, 
 const write = { group_id: 1, previous_group_id: null, created_version: false }
 const upload = { upload_id: 'upload-1', next_offset: 0, byte_size: 1, expires_at: 220 }
 const page = item => ({ items: [item], limit: 20, offset: 0, has_more: false })
+// New summaries carry the sole question's difficulty without redefining group difficulty.
+for (const action of ['BANK_LIST_GROUPS','BANK_SET_GROUP_ACTIVE']) {
+  const wrap = item => action === 'BANK_LIST_GROUPS' ? page(item) : {group:item}
+  const check = item => parse(response(action,wrap(item)))
+  check(summary) // Older servers may omit the extension.
+  check({...summary,difficulty:5,question_difficulty:1})
+  for(const count of [0,2])check({...summary,question_count:count,question_difficulty:null})
+  for(const question_difficulty of [null,0,6,'1',true])invalid(()=>check({...summary,question_difficulty}))
+  invalid(()=>check({...summary,question_count:2,question_difficulty:1}))
+}
 const responses = {
   HELLO: { protocol_version: 1, max_frame_bytes: 1048576, heartbeat_interval_seconds: 20, idle_timeout_seconds: 60 }, PING: {},
   REGISTER: { user }, LOGIN: { user, session: { resume_token: cases.RESUME_SESSION.resume_token, expires_at: 86500 } },
@@ -151,7 +165,7 @@ const responses = {
       options: [{ position: 1, presentation: 'number_only', content: null }] }] }], next_after_group_position: null },
   GET_ASSET: { exam_id: 1, ...chunk }, UPDATE_ANSWER: { exam_id: 1, position: 1, selected_option_position: 1, answers_revision: 1 },
   CLEAR_ANSWER: { exam_id: 1, position: 1, selected_option_position: null, answers_revision: 1 }, SUBMIT_EXAM: { result }, GET_HISTORY: page(result),
-  BANK_LIST_TOPICS: page(topic), BANK_CREATE_TOPIC: { topic }, BANK_UPDATE_TOPIC: { topic },
+  BANK_LIST_TOPICS: page(topic),
   BANK_GET_TYPE_CATALOG: { items: [{ code: 'reading_short', category: 'reading', position: 1, option_count: 4, selection_unit: 'group', levels: ['N5'] }] },
   BANK_LIST_GROUPS: page(summary), BANK_GET_GROUP: { group: { ...bankGroup, id: 1, is_referenced: false, eligible_now: false, jlpt_options_valid: null,
     questions: bankGroup.questions.map(q => ({ ...q, id: 1 })), assets: [asset] } },
@@ -351,4 +365,4 @@ if (process.argv[2]) {
   console.log('T03 C → TypeScript response/event interoperability OK')
 }
 if (process.argv[3]) fs.writeFileSync(process.argv[3], Buffer.concat(Object.entries(cases).map(([action, payload]) => encodeFrame(request(action, payload)))))
-console.log('T03 client protocol: framing, 44 request/response schemas, strict JSON and events OK')
+console.log('T03 client protocol: framing, 42 request/response schemas, strict JSON and events OK')

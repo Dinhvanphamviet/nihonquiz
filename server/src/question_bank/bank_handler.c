@@ -1,6 +1,8 @@
 /* T09.2.2–T09.2.4 - Đinh Văn Phạm Việt: adapter danh mục/đọc nhóm và serializer admin dùng chung. */
 #include "bank_internal.h"
 #include <string.h>
+#include <stdlib.h>
+#include <sodium.h>
 
 /** Kiểm tra envelope trước nghiệp vụ để request không hợp lệ không ghi DB. */
 static AppErrorCode prepare(const ProtocolRequest *request, ProtocolAction action, int64_t now,
@@ -81,48 +83,6 @@ AppErrorCode handle_bank_list_topics(ServiceContext *services, const RequestCont
     return bank_error(error, code);
 }
 
-/** Tạo/đổi tên chỉ lấy name/topic_id, bỏ qua mọi trường role/user_id do client gửi. */
-static AppErrorCode write_topic(ServiceContext *services, const RequestContext *context,
-    const ProtocolRequest *request, ProtocolAction action, int64_t now, ProtocolResponse *out,
-    EventBatch *events, AppError *error)
-{
-    AppErrorCode code = prepare(request, action, now, out, events, error);
-    const json_t *name = request ? json_object_get(request->payload, "name") : NULL;
-    const json_t *id = request ? json_object_get(request->payload, "topic_id") : NULL;
-    if (code == APP_OK && (!json_is_string(name) || (action == ACTION_BANK_UPDATE_TOPIC
-        && (!json_is_integer(id) || !bank_id(json_integer_value(id)))))) code = APP_INVALID_PAYLOAD;
-    Topic result = {0};
-    const StringView text = {json_string_value(name), json_string_length(name)};
-    if (code == APP_OK) code = action == ACTION_BANK_CREATE_TOPIC
-        ? bank_create_topic(services, context, text, now, &result, error)
-        : bank_update_topic(services, context, json_integer_value(id), text, now, &result, error);
-    if (code == APP_OK) code = respond(request, now, json_pack("{s:o}", "topic", topic_json(&result)), out, error);
-    topic_free(&result);
-    return bank_error(error, code);
-}
-
-/**
- * Thêm chủ đề bằng quyền admin, trả id/name sau commit.
- * @param services DB/registry mượn. @param context Key phiên hiện hành.
- * @param request BANK_CREATE_TOPIC chứa name. @param now Unix giây.
- * @param out Response sở hữu payload. @param events Không thêm event.
- * @param error Lỗi tĩnh, có thể NULL. @return APP_OK hoặc lỗi nhập/quyền/DB/frame.
- */
-AppErrorCode handle_bank_create_topic(ServiceContext *services, const RequestContext *context,
-    const ProtocolRequest *request, int64_t now, ProtocolResponse *out, EventBatch *events, AppError *error)
-{ return write_topic(services, context, request, ACTION_BANK_CREATE_TOPIC, now, out, events, error); }
-
-/**
- * Đổi tên chủ đề, giữ nguyên ID và các tham chiếu hiện có.
- * @param services DB/registry mượn. @param context Phiên admin còn hạn.
- * @param request BANK_UPDATE_TOPIC chứa topic_id/name. @param now Unix giây.
- * @param out Response sở hữu payload. @param events Không thêm event.
- * @param error Lỗi tĩnh, có thể NULL. @return APP_OK hoặc INVALID_PAYLOAD/quyền/DB/frame.
- */
-AppErrorCode handle_bank_update_topic(ServiceContext *services, const RequestContext *context,
-    const ProtocolRequest *request, int64_t now, ProtocolResponse *out, EventBatch *events, AppError *error)
-{ return write_topic(services, context, request, ACTION_BANK_UPDATE_TOPIC, now, out, events, error); }
-
 /**
  * Trả toàn bộ dạng JLPT và cấp được dùng, không phụ thuộc kho câu hỏi hiện tại.
  * @param services DB/registry mượn. @param context Phiên admin hiện hành.
@@ -179,8 +139,9 @@ static json_t *document_json(const ContentDocument *document)
 /** Dựng summary admin; readiness không có dòng tương ứng phải trả null. */
 static json_t *group_summary_json(const BankGroupSummary *group)
 {
-    return json_pack("{s:I,s:I,s:o,s:b,s:b,s:b,s:o}", "id", (json_int_t)group->id,
+    return json_pack("{s:I,s:I,s:o,s:o,s:b,s:b,s:b,s:o}", "id", (json_int_t)group->id,
         "question_count", (json_int_t)group->question_count, "difficulty", nullable_number(group->difficulty),
+        "question_difficulty", nullable_number(group->question_difficulty),
         "is_active", (int)group->is_active, "is_referenced", (int)group->is_referenced,
         "eligible_now", (int)group->readiness.eligible_now, "jlpt_options_valid",
         group->readiness.jlpt_options_valid.has_value ? json_boolean(group->readiness.jlpt_options_valid.value) : json_null());
@@ -190,6 +151,13 @@ static json_t *group_summary_json(const BankGroupSummary *group)
 static AppErrorCode read_filter(const json_t *payload, BankFilter *out)
 {
     AppErrorCode code = read_page(payload, &out->page);
+    const json_t *kind = json_object_get(payload, "entry_kind");
+    if (kind) {
+        if (!json_is_string(kind) || strlen(json_string_value(kind)) != json_string_length(kind)) return APP_INVALID_PAYLOAD;
+        if (!strcmp(json_string_value(kind), "single")) out->entry_kind = BANK_ENTRY_SINGLE;
+        else if (!strcmp(json_string_value(kind), "group")) out->entry_kind = BANK_ENTRY_GROUP;
+        else return APP_INVALID_PAYLOAD;
+    }
     const json_t *value = json_object_get(payload, "is_active");
     if (value && !json_is_boolean(value)) return APP_INVALID_PAYLOAD;
     out->is_active = (NullableBool){value != NULL, json_is_true(value)};
@@ -366,3 +334,182 @@ AppErrorCode handle_bank_get_group(ServiceContext *services, const RequestContex
     bank_group_detail_free(&result);
     return bank_error(error, code);
 }
+
+
+/* T09.2.7: adapter ghi aggregate và media; mọi quyền/transaction vẫn ở service. */
+typedef struct { BankGroupEdit edit; json_t *documents; } WireGroup;
+
+/** Mượn chuỗi JSON, giữ phân biệt NULL và chuỗi rỗng trong suốt lời gọi service. */
+static StringView wire_text(const json_t *value)
+{ return (StringView){json_string_value(value),json_string_length(value)}; }
+
+/** Giữ document đã serialize trong pool sở hữu để mọi StringView sống đến hết service. */
+static AppErrorCode wire_document(json_t *pool,const json_t *document,StringView *out)
+{
+    char *encoded=json_dumps(document,JSON_COMPACT);
+    if (!encoded) return APP_INTERNAL_ERROR;
+    json_t *text=json_string(encoded); free(encoded);
+    if (!text) return APP_INTERNAL_ERROR;
+    *out=wire_text(text);
+    return json_array_append_new(pool,text) ? APP_INTERNAL_ERROR : APP_OK;
+}
+
+/** Chuyển payload đã qua validator T03 thành input borrowed; caller luôn dọn edit/pool. */
+static AppErrorCode wire_group(const json_t *value,WireGroup *out)
+{
+    BankGroupEdit *edit=&out->edit; const json_t *stimuli=json_object_get(value,"stimuli"), *questions=json_object_get(value,"questions");
+    size_t ns=json_array_size(stimuli), nq=json_array_size(questions), no=0;
+    for (size_t i=0;i<nq;++i) no+=json_array_size(json_object_get(json_array_get(questions,i),"options"));
+    out->documents=json_array();
+    edit->stimuli=ns?calloc(ns,sizeof *edit->stimuli):NULL;
+    edit->questions=nq?calloc(nq,sizeof *edit->questions):NULL;
+    edit->options=no?calloc(no,sizeof *edit->options):NULL;
+    if (!out->documents || (ns&&!edit->stimuli) || (nq&&!edit->questions) || (no&&!edit->options)) return APP_INTERNAL_ERROR;
+    edit->input=(BankGroupInput){.stimuli=edit->stimuli,.stimulus_count=ns,.questions=edit->questions,.question_count=nq,
+        .transcript=wire_text(json_object_get(value,"transcript")),.is_active=json_is_true(json_object_get(value,"is_active"))};
+    const json_t *difficulty=json_object_get(value,"difficulty");
+    edit->input.difficulty=(NullableInt){!json_is_null(difficulty),json_integer_value(difficulty)};
+    AppErrorCode code=wire_document(out->documents,json_object_get(value,"instructions"),&edit->input.instructions_json);
+    /* Bước 1: giữ nguyên position client; chuẩn hóa dữ liệu v6 cũ thuộc UI khi chuẩn bị biên tập. */
+    for (size_t i=0;code==APP_OK&&i<ns;++i) {
+        const json_t *item=json_array_get(stimuli,i); BankStimulusInput *target=&edit->stimuli[i];
+        target->position=json_integer_value(json_object_get(item,"position")); target->label=wire_text(json_object_get(item,"label"));
+        code=wire_document(out->documents,json_object_get(item,"content"),&target->content_json);
+    }
+    /* Bước 2: mảng options liên tục, các chuỗi khác mượn trực tiếp payload request. */
+    size_t offset=0;
+    for (size_t i=0;code==APP_OK&&i<nq;++i) {
+        const json_t *item=json_array_get(questions,i), *options=json_object_get(item,"options");
+        BankQuestionInput *target=&edit->questions[i];
+        target->position=json_integer_value(json_object_get(item,"position")); target->topic_id=json_integer_value(json_object_get(item,"topic_id"));
+        target->difficulty=json_integer_value(json_object_get(item,"difficulty"));
+        target->correct_option_position=json_integer_value(json_object_get(item,"correct_option_position"));
+        target->is_active=json_is_true(json_object_get(item,"is_active")); target->target_ref_id=wire_text(json_object_get(item,"target_ref_id"));
+        const char *level=json_string_value(json_object_get(item,"jlpt_level")), *type=json_string_value(json_object_get(item,"question_type"));
+        if (level) for (int j=1;j<=5;++j) if (!strcmp(level,bank_levels[j])) target->jlpt_level=(JlptLevel)j;
+        if (type) for (int j=QUESTION_KANJI_READING;j<=QUESTION_LISTENING_INTEGRATED;++j)
+            if (!strcmp(type,question_type_string((QuestionType)j))) target->question_type=(QuestionType)j;
+        code=wire_document(out->documents,json_object_get(item,"prompt"),&target->prompt_json);
+        target->options=edit->options?edit->options+offset:NULL; target->option_count=json_array_size(options);
+        for (size_t j=0;code==APP_OK&&j<target->option_count;++j) {
+            const json_t *option=json_array_get(options,j); BankOptionInput *dest=&edit->options[offset+j];
+            dest->position=json_integer_value(json_object_get(option,"position"));
+            dest->presentation=!strcmp(json_string_value(json_object_get(option,"presentation")),"content")?OPTION_CONTENT:OPTION_NUMBER_ONLY;
+            if (dest->presentation==OPTION_CONTENT) code=wire_document(out->documents,json_object_get(option,"content"),&dest->content_json);
+        }
+        offset+=target->option_count;
+    }
+    return code;
+}
+
+/** Ghi nhóm qua service hiện có; response chỉ công bố ID/phiên bản sau COMMIT. */
+static AppErrorCode write_group(ServiceContext *services,const RequestContext *context,const ProtocolRequest *request,
+    int64_t now,ProtocolAction action,ProtocolResponse *out,EventBatch *events,AppError *error)
+{
+    AppErrorCode code=prepare(request,action,now,out,events,error);
+    if (code==APP_OK) code=protocol_validate_request_payload(action,request->payload);
+    WireGroup parsed={0}; BankWriteResult result={0};
+    if (code==APP_OK) code=wire_group(json_object_get(request->payload,"group"),&parsed);
+    if (code==APP_OK) {
+        if (action==ACTION_BANK_CREATE_GROUP) code=bank_create_group(services,context,&parsed.edit.input,now,&result,error);
+        else code=bank_update_group(services,context,json_integer_value(json_object_get(request->payload,"group_id")),&parsed.edit.input,now,&result,error);
+    }
+    if (code==APP_OK) code=respond(request,now,json_pack("{s:I,s:o,s:b}","group_id",(json_int_t)result.group_id,
+        "previous_group_id",nullable_number(result.previous_group_id),"created_version",(int)result.created_version),out,error);
+    bank_group_edit_free(&parsed.edit); json_decref(parsed.documents); return bank_error(error,code);
+}
+
+/** Adapter tạo nhóm admin, gồm nội dung/câu/options trong cùng transaction của service. */
+AppErrorCode handle_bank_create_group(ServiceContext *s,const RequestContext *c,const ProtocolRequest *r,int64_t n,ProtocolResponse *o,EventBatch *e,AppError *x)
+{ return write_group(s,c,r,n,ACTION_BANK_CREATE_GROUP,o,e,x); }
+/** Adapter sửa nhóm; service giữ nguyên snapshot và tạo phiên bản khi đã tham chiếu. */
+AppErrorCode handle_bank_update_group(ServiceContext *s,const RequestContext *c,const ProtocolRequest *r,int64_t n,ProtocolResponse *o,EventBatch *e,AppError *x)
+{ return write_group(s,c,r,n,ACTION_BANK_UPDATE_GROUP,o,e,x); }
+
+/** Đổi cờ qua service readiness/frame hiện có, không áp lại quy tắc biên tập lên nhóm cũ. */
+AppErrorCode handle_bank_set_group_active(ServiceContext *s,const RequestContext *c,const ProtocolRequest *r,int64_t n,ProtocolResponse *o,EventBatch *e,AppError *x)
+{
+    AppErrorCode code=prepare(r,ACTION_BANK_SET_GROUP_ACTIVE,n,o,e,x); BankGroupSummary result={0};
+    if (code==APP_OK) code=protocol_validate_request_payload(r->action,r->payload);
+    if (code==APP_OK) code=bank_set_group_active(s,c,json_integer_value(json_object_get(r->payload,"group_id")),json_is_true(json_object_get(r->payload,"is_active")),n,&result,x);
+    if (code==APP_OK) code=respond(r,n,json_pack("{s:o}","group",group_summary_json(&result)),o,x);
+    return bank_error(x,code);
+}
+
+/** Dựng metadata công khai của phiên bản media, không xuất storage_key. */
+static json_t *asset_json(const AssetMetadata *asset)
+{ return json_pack("{s:s%,s:s,s:s%,s:s,s:I}","id",asset->id.data,asset->id.length,"kind",asset->kind==ASSET_IMAGE?"image":"audio",
+    "media_type",asset->media_type.data,asset->media_type.length,"sha256",asset->sha256,"byte_size",(json_int_t)asset->byte_size); }
+
+/** Danh sách media có thể ngắn hơn limit để vừa frame; giữ has_more của service. */
+AppErrorCode handle_bank_list_assets(ServiceContext *s,const RequestContext *c,const ProtocolRequest *r,int64_t n,ProtocolResponse *o,EventBatch *e,AppError *x)
+{
+    AppErrorCode code=prepare(r,ACTION_BANK_LIST_ASSETS,n,o,e,x); Pagination page={0}; BankAssetPage result={0}; json_t *items=NULL;
+    if (code==APP_OK) code=protocol_validate_request_payload(r->action,r->payload);
+    if (code==APP_OK) code=read_page(r->payload,&page);
+    if (code==APP_OK) code=bank_list_assets(s,c,&page,n,&result,x);
+    if (code==APP_OK) { items=json_array(); if (!items) code=APP_INTERNAL_ERROR; }
+    for (size_t i=0;code==APP_OK&&i<result.count;++i) {
+        json_t *item=asset_json(&result.items[i]); if (!item||json_array_append_new(items,item)) code=APP_INTERNAL_ERROR;
+    }
+    if (code==APP_OK) code=respond(r,n,json_pack("{s:O,s:I,s:I,s:b}","items",items,"limit",(json_int_t)result.page.limit,
+        "offset",(json_int_t)result.page.offset,"has_more",(int)result.has_more),o,x);
+    json_decref(items); bank_asset_page_free(&result); return bank_error(x,code);
+}
+
+/** Đọc chunk preview admin qua helper file hiện có, mặc định 49152 byte chỉ khi omit. */
+AppErrorCode handle_bank_get_asset_chunk(ServiceContext *s,const RequestContext *c,const ProtocolRequest *r,int64_t n,ProtocolResponse *o,EventBatch *e,AppError *x)
+{
+    AppErrorCode code=prepare(r,ACTION_BANK_GET_ASSET_CHUNK,n,o,e,x); BankAssetChunk result={0};
+    if (code==APP_OK) code=protocol_validate_request_payload(r->action,r->payload);
+    if (code==APP_OK) {
+        const json_t *length=json_object_get(r->payload,"length");
+        BankAssetChunkInput input={wire_text(json_object_get(r->payload,"asset_id")),json_integer_value(json_object_get(r->payload,"offset")),length?json_integer_value(length):NQ_MAX_ASSET_CHUNK_BYTES};
+        code=bank_get_asset_chunk(s,c,&input,n,&result,x);
+    }
+    if (code==APP_OK) code=respond(r,n,json_pack("{s:s%,s:I,s:I,s:s%,s:b}","asset_id",result.asset_id.data,result.asset_id.length,
+        "offset",(json_int_t)result.offset,"byte_size",(json_int_t)result.byte_size,
+        "data_base64",result.data_base64.data,result.data_base64.length,"eof",(int)result.eof),o,x);
+    bank_asset_chunk_free(&result); return bank_error(x,code);
+}
+
+/** Điều phối 4 lệnh upload, chỉ CHUNK giải mã base64; bytes không được lưu dưới dạng JSON. */
+static AppErrorCode upload_handler(ServiceContext *s,const RequestContext *c,const ProtocolRequest *r,int64_t n,
+    ProtocolAction action,ProtocolResponse *o,EventBatch *e,AppError *x)
+{
+    AppErrorCode code=prepare(r,action,n,o,e,x); BankUploadState state={0}; AssetMetadata asset={0};
+    if (code==APP_OK) code=protocol_validate_request_payload(action,r->payload);
+    if (code==APP_OK && action==ACTION_BANK_UPLOAD_BEGIN) {
+        BankUploadInput input={.kind=!strcmp(json_string_value(json_object_get(r->payload,"kind")),"image")?ASSET_IMAGE:ASSET_AUDIO,
+            .media_type=wire_text(json_object_get(r->payload,"media_type")),.byte_size=json_integer_value(json_object_get(r->payload,"byte_size"))};
+        code=bank_upload_begin(s,c,s->bank_uploads,&input,n,&state,x);
+    } else if (code==APP_OK) {
+        StringView id=wire_text(json_object_get(r->payload,"upload_id"));
+        if (action==ACTION_BANK_UPLOAD_FINISH) code=bank_upload_finish(s,c,s->bank_uploads,id,n,&asset,x);
+        else if (action==ACTION_BANK_UPLOAD_ABORT) code=bank_upload_abort(s,c,s->bank_uploads,id,n,x);
+        else {
+            unsigned char bytes[NQ_MAX_ASSET_CHUNK_BYTES]; size_t length=0; StringView encoded=wire_text(json_object_get(r->payload,"data_base64"));
+            if (sodium_base642bin(bytes,sizeof bytes,encoded.data,encoded.length,NULL,&length,NULL,sodium_base64_VARIANT_ORIGINAL)||!length) code=APP_INVALID_PAYLOAD;
+            else code=bank_upload_write_chunk(s,c,s->bank_uploads,id,json_integer_value(json_object_get(r->payload,"offset")),bytes,length,n,&state,x);
+        }
+    }
+    if (code==APP_OK) {
+        json_t *payload=action==ACTION_BANK_UPLOAD_ABORT?json_object():action==ACTION_BANK_UPLOAD_FINISH?json_pack("{s:o}","asset",asset_json(&asset)):
+            json_pack("{s:s%,s:I,s:I,s:I}","upload_id",state.upload_id.data,state.upload_id.length,"next_offset",(json_int_t)state.next_offset,
+                "byte_size",(json_int_t)state.byte_size,"expires_at",(json_int_t)state.expires_at);
+        code=respond(r,n,payload,o,x);
+    }
+    bank_upload_state_free(&state); asset_metadata_free(&asset); return bank_error(x,code);
+}
+/** Adapter BEGIN upload admin. */
+AppErrorCode handle_bank_upload_begin(ServiceContext *s,const RequestContext *c,const ProtocolRequest *r,int64_t n,ProtocolResponse *o,EventBatch *e,AppError *x)
+{ return upload_handler(s,c,r,n,ACTION_BANK_UPLOAD_BEGIN,o,e,x); }
+/** Adapter CHUNK upload admin. */
+AppErrorCode handle_bank_upload_chunk(ServiceContext *s,const RequestContext *c,const ProtocolRequest *r,int64_t n,ProtocolResponse *o,EventBatch *e,AppError *x)
+{ return upload_handler(s,c,r,n,ACTION_BANK_UPLOAD_CHUNK,o,e,x); }
+/** Adapter FINISH upload admin. */
+AppErrorCode handle_bank_upload_finish(ServiceContext *s,const RequestContext *c,const ProtocolRequest *r,int64_t n,ProtocolResponse *o,EventBatch *e,AppError *x)
+{ return upload_handler(s,c,r,n,ACTION_BANK_UPLOAD_FINISH,o,e,x); }
+/** Adapter ABORT upload admin. */
+AppErrorCode handle_bank_upload_abort(ServiceContext *s,const RequestContext *c,const ProtocolRequest *r,int64_t n,ProtocolResponse *o,EventBatch *e,AppError *x)
+{ return upload_handler(s,c,r,n,ACTION_BANK_UPLOAD_ABORT,o,e,x); }

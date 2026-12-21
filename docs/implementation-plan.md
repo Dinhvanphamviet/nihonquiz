@@ -1,5 +1,51 @@
 # Kế hoạch triển khai NihonQuiz V1
 
+## Điều chỉnh form đọc và độ khó hiện tại
+
+Đọc ngắn: phân loại bốn ô ở đầu, nhập trực tiếp đoạn đọc/câu hỏi/đáp án; bỏ khối Đoạn đọc dùng chung. Các dạng đọc đều đặt ô chữ trước nút ảnh tùy chọn; thêm đoạn đọc là thao tác chính. Form nhóm đặt độ khó nhóm cùng hàng với ba bộ chọn phân loại, không còn hàng riêng. Bàn giao và regression tại [development.md](development.md#bàn-giao-đọc-ngắn-trực-tiếp-và-hàng-phân-loại-bốn-cột). Các mô tả vị trí control cũ bên dưới được thay thế bởi mục này.
+
+## Quy tắc hiện tại: một điểm tạo, form theo dạng
+
+Một nút **Thêm câu hỏi**, tự chọn đơn/nhóm sau khi chọn cấp/chủ đề/dạng. Đọc ngắn đơn; đọc vừa/dài/tra cứu nhóm; ngữ pháp văn bản/nghe tổng hợp nhóm. Bảng đủ 21 dạng và giới hạn cấp đọc dài ở [bank-authoring-units.md](bank-authoring-units.md). Các mô tả bố cục cũ phía dưới là lịch sử. Giữ DB/protocol/catalog ghép đề và dữ liệu cũ.
+
+### Điều chỉnh UX: sáu dạng nghe soạn từng câu
+
+Đã thay luồng tạo nghe theo nhóm bằng form một câu với audio/tranh, lựa chọn và độ khó riêng; không có audio chung/thêm câu/độ khó nhóm trong form mới. Giữ aggregate/catalog/schema/protocol hiện tại và toàn bộ nhóm nghe cũ; không sửa player/chọn đề của Quân. Regression model và Electron mới `bank-listening-question.cjs`; cập nhật hồi quy 21 dạng. Bàn giao tại [development.md](development.md#bàn-giao-soạn-nghe-từng-câu).
+
+### Tiến độ bổ sung: hoàn thiện bốn mẫu nhóm tối giản
+
+Đã triển khai ngữ pháp trong văn bản, sáu biến thể đọc, ba dạng nghe chữ/ảnh và ba dạng nghe số theo tinh thần mẫu text/★: textarea trực tiếp, media/bảng tại chỗ, không furigana hay công cụ định dạng lặp. Nhóm đồng nhất phân loại một lần, từng câu có độ khó riêng; chèn ô trống tự liên kết/tạo câu và chọn câu bằng chip. Mọi mẫu có Lưu nháp / Lưu và sử dụng với xác thực/focus lỗi. Dữ liệu cũ khác phân loại, ID/target/media/bảng và lựa chọn dư được giữ. Đổi dạng nhóm mới có nội dung cần xác nhận; form đã lưu không bị reset.
+
+Bốn mẫu này đã hoàn thành đợt đơn giản hóa UX; các ghi chú “còn lại/tiếp theo” trong mục lịch sử bên dưới đã được thay thế. Regression model mới `group-authoring.test.cjs`, Electron `bank-group-editors.cjs`, hồi quy 21 dạng `bank-authoring.cjs`. Bàn giao/lệnh chạy tại [development.md](development.md#bàn-giao-bốn-mẫu-nhóm-còn-lại). Chỉ Renderer/model/tests/docs và scripts; giữ DB/schema/protocol/Main/net/server/phần Quân, không seed DB người dùng.
+
+### Tiến độ bổ sung: nội dung tối giản, bỏ furigana
+
+Đã bỏ panel/tab định dạng ở text/★ và nút định dạng hướng dẫn; bỏ tạo ruby/cách đọc trên editor chung, gỡ QuestionFormatting/DocumentFormatting. Ruby cũ render chữ gốc và giữ reading/ID trong dữ liệu khi sửa/lưu. Tài liệu legacy phức tạp có editor thu gọn chỉ khi cần; media đọc/nghe và DB/protocol/Main/net/server/phần Quân không đổi. Regression model/render và các suite Electron đã cập nhật theo form tối giản. Chi tiết [bàn giao](development.md#bàn-giao-nội-dung-tối-giản-không-furigana).
+
+### Tiến độ bổ sung: reset mẫu mới khi đổi dạng
+
+Form tạo mới chưa có ID hỏi xác nhận trước khi bỏ nội dung đã nhập; chấp nhận thì reset prompt/lựa chọn/target/đáp án và trạng thái editor theo mẫu mới. Aggregate một câu reset cả tài liệu chung, nhóm nhiều câu chỉ reset câu hiện tại. Hủy/Escape giữ nguyên, không ghi DB; bản ghi đã lưu không tự bị xóa khi đổi dạng. Có 4 test model và suite Electron `test:bank:new-type:electron`, cập nhật regression phân loại/hướng dẫn. Chỉ renderer/tests/docs, giữ DB/protocol/phần Quân. Chi tiết tại [development.md](development.md#bàn-giao-đổi-dạng-khi-tạo-mới).
+
+### Tiến độ bổ sung: định dạng gọn và preview ★ liền dòng
+
+Đã thay phần Nâng cao dài bằng Định dạng và sắp xếp theo tab một mục mỗi lần, thêm/sửa/bỏ ruby trực tiếp, cây bố cục cũ thu riêng và label menu ngắn. Bỏ nút chuyển nhóm/đơn cuối trang. Render paragraph chỉ chứa bốn slot inline trong prompt ★, giữ ngắt dòng thật và bố cục dữ liệu cũ. Có regression ruby/render + Electron đo vị trí text, thêm reading/lưu/F5/tab/reorder và không có nút chuyển form. Chỉ renderer/tests/docs, giữ DB/schema/protocol/Main/net/server/phần Quân. Bàn giao tại [development.md](development.md#bàn-giao-định-dạng-và-preview-câu-hỏi).
+
+### Tiến độ bổ sung: thu gọn hướng dẫn câu đơn
+
+Đã thay khối bổ sung/nâng cao chung bằng hướng dẫn tùy chọn gọn; định dạng chỉ mở khi yêu cầu. Câu đơn mới không có ngữ liệu chung rỗng, stimuli cũ và transcript có mục riêng để giữ/sửa. Nút chuyển form nhóm/đơn cuối trang đã bỏ theo yêu cầu mới nhất; không thay selection_unit, câu hỏi/đáp án/ngữ liệu hay tự ghi DB. Nhóm đọc/nghe/ngữ pháp đoạn văn giữ đầy đủ ngữ liệu chung theo catalog. Có regression Electron `bank-instructions.cjs`, cập nhật suite ngân hàng tổng thể và [bàn giao](development.md#bàn-giao-hướng-dẫn-ngữ-liệu-và-chuyển-nhóm). Lượt này chỉ renderer/tests/docs; giữ DB/schema/protocol/Main/net/server và phần Quân.
+
+### Tiến độ bổ sung: mẫu sắp xếp câu ★
+
+Đã triển khai mẫu `sentence_composition`: đầu/cuối câu tùy chọn, bốn vị trí ★ tự chuẩn bị, bốn ô mảnh câu/radio; không phải tạo cây node/ID/target thủ công. Câu đơn dùng Lưu nháp / Lưu và sử dụng. Nâng cao chứa định dạng/nội dung cũ/sắp xếp, thao tác cắt dữ liệu có xác nhận. Giữ slot/ID/reading/wrapper và mảnh cũ; câu sai mẫu không bị tự thay thế. Không thêm thứ tự lời giải ngoài protocol chỉ lưu đáp án tại ★. Các mẫu text/đoạn văn/đọc/nghe giữ đúng phạm vi đã có; bốn mẫu sau vẫn còn đợt đơn giản hóa UX riêng.
+
+Regression mới tại `composition.test.cjs` và `bank-composition.cjs`, kèm hồi quy mẫu text/21 dạng. Bàn giao/lệnh chạy ở [development.md](development.md#bàn-giao-mẫu-sắp-xếp-câu-). Lượt này chỉ renderer/model/tests/docs, không sửa DB/schema/protocol/Main/net/server hoặc phần Quân; không seed DB người dùng.
+
+### Tiến độ bổ sung: mẫu câu chữ thông thường
+
+Đã triển khai form gọn cho 7 dạng text theo catalog và custom: textarea câu hỏi, phương án A–D/radio, đánh dấu từ/chèn ô trống trực tiếp, Nâng cao chỉ mở khi cần. Giữ ruby/ID/target/paragraph và toàn bộ rich content cũ; bổ sung ô thiếu nhưng không tự cắt nội dung. Câu đơn mẫu text có Lưu nháp / Lưu và sử dụng cuối trang với kiểm tra/focus lỗi; các family ★, ngữ pháp đoạn văn, đọc và nghe giữ luồng hiện có. Chưa tính các family này đã hoàn tất đợt đơn giản hóa UX tiếp theo.
+
+Regression tại `simple-text.test.cjs` (8 ca model) và `bank-simple-text.cjs` (Electron → Main → C TLS/DB tạm), cùng các suite ngân hàng/21 dạng/phân loại/phiên bản hiện có. Bàn giao và lệnh chạy tại [development.md](development.md#bàn-giao-mẫu-câu-chữ-thông-thường), kế hoạch tại [bank-authoring-ux-plan.md](bank-authoring-ux-plan.md). Lượt này chỉ renderer/model/tests/docs, không đổi DB/schema/protocol hoặc Main/net/server/phần Quân; không seed lại DB người dùng.
+
 Kế hoạch này chia công việc từ [protocol.md](protocol.md) theo module và người phụ trách trong [bảng phân công](PhanCongNhiemVu.md). Tên file/hàm dưới đây là API đề xuất để hai người thống nhất trước khi code, không phải danh sách hàm đã tồn tại. Helper nội bộ có thể bổ sung khi cần; hành vi giao thức phải giữ đúng protocol.
 
 Mục tiêu đầu tiên: Electron gọi được HELLO/PING tới server C. Mục tiêu tiếp theo: một người luyện tập trọn bài, rồi mới mở rộng sang phòng nhiều người. Chưa triển khai quản lý ngân hàng qua giao diện hoặc xem đáp án đúng sau thi.
@@ -138,7 +184,7 @@ Header chốt chữ ký, mã trả về và kiểu đầu ra của các API. Quy
 Cả hai phần T01 đã được triển khai trên nhánh `chore/t01-interfaces` theo yêu cầu làm tiếp phần Quân. Bảng phân công chủ sở hữu module ở trên giữ nguyên. Các chữ ký cụ thể trong header là API để triển khai tiếp; tên hàm ở các bảng task phía dưới vẫn là mô tả ban đầu. Ví dụ, helper được ghép trong transaction dùng hậu tố `_tx`; decoder dùng `create/destroy` vì kiểu được giữ opaque. Chưa có xác nhận review trực tiếp của Quân; checklist dưới đây ghi nhận sản phẩm code và kiểm tra kỹ thuật.
 
 - [x] Model C và TypeScript cho cấu hình, tài khoản/role/phiên, phòng, bài làm, nội dung/media, kết quả và phân trang; `AnswerPage` luôn có revision. `GroupPage` C tương ứng `SectionPage` trên wire.
-- [x] Envelope request/response/event cho 44 action (29 gốc + 15 admin), 30 mã lỗi, 8 event và batch sự kiện nội bộ. `NQ_ACTIONS`/`ProtocolAction` và helper nhận diện tên C bao gồm đủ 44 lệnh; TypeScript dùng chung Action/RequestPayloads/ResponsePayloads/RequestMessage/ResponseMessage. `protocol.h` khai báo 10 handler gốc của Việt; hai handler danh mục và GET_ASSET thuộc Quân. Chữ ký 15 handler admin vẫn trong `question_bank.h`, hành vi tại mục 7.4 của protocol; chưa đăng ký route.
+- [x] Envelope request/response/event cho 42 action (29 gốc + 15 admin), 30 mã lỗi, 8 event và batch sự kiện nội bộ. `NQ_ACTIONS`/`ProtocolAction` và helper nhận diện tên C bao gồm đủ 44 lệnh; TypeScript dùng chung Action/RequestPayloads/ResponsePayloads/RequestMessage/ResponseMessage. `protocol.h` khai báo 10 handler gốc của Việt; hai handler danh mục và GET_ASSET thuộc Quân. Chữ ký 15 handler admin vẫn trong `question_bank.h`, hành vi tại mục 7.4 của protocol; chưa đăng ký route.
 - [x] Header của Việt cho auth/user repository, password/session/permissions, practice, đọc lựa chọn, lịch sử và DTO dùng chung; áp dụng quy ước API chung trong README của include.
 - [x] Helper thực thi: đổi tên action/lỗi/dạng câu hỏi; kiểm tra safe integer, trường JSON số nguyên và phân trang; free kết quả lồng nhau và xóa token/hash khỏi buffer do helper sở hữu.
 - [x] DTO và tên kênh IPC. `PlannedDesktopAPI` mô tả các phương thức sẽ nối vào Preload ở task sau; `DesktopAPI` hiện tại vẫn chỉ có phương thức đã thực thi. Login trả `User` cho Renderer; không có phương thức lấy token, resume hoặc gửi action tùy ý.
@@ -147,7 +193,7 @@ Cả hai phần T01 đã được triển khai trên nhánh `chore/t01-interface
 **Phần T01 do Quân phụ trách đã bổ sung:**
 
 - [x] `service_context.h`: định nghĩa `ServiceContext` (DB/config/logger/session registry) và `RequestContext` (connection ID + generation, handshake, định danh phiên/user do server giữ). Module dịch vụ không có con trỏ socket. Quyền vẫn phải được kiểm tra lại qua session/DB.
-- [x] Header net/router/config/logger/clock và API vòng đời app; trạng thái TLS `OK/WANT_READ/WANT_WRITE/CLOSED/ERROR`, queue/close theo key, giới hạn 50 client, hook detach/refresh phiên và event bus. `router.h` khai báo 19 handler của Quân, gồm LIST_TOPICS/LIST_QUESTION_TYPES/GET_ASSET; cùng 10 handler gốc và 15 handler admin của Việt, test kiểm tra tổng 44 action phủ đúng một lần và cùng chữ ký callback.
+- [x] Header net/router/config/logger/clock và API vòng đời app; trạng thái TLS `OK/WANT_READ/WANT_WRITE/CLOSED/ERROR`, queue/close theo key, giới hạn 50 client, hook detach/refresh phiên và event bus. `router.h` khai báo 19 handler của Quân, gồm LIST_TOPICS/LIST_QUESTION_TYPES/GET_ASSET; cùng 10 handler gốc và 15 handler admin của Việt, test kiểm tra tổng 42 action phủ đúng một lần và cùng chữ ký callback.
 - [x] `assets.h` thuộc Quân: tra cứu/kiểm tra quyền media, đọc chunk và dịch vụ GET_ASSET; Việt phụ trách gọi tải, ghép, kiểm tra và hiển thị phía client ở T14.
 - [x] `questions.h`/`exam_plan.h` thuộc Quân: danh mục cấu hình, kiểm tra kho, chọn nhóm, dựng phần và lưu snapshot dùng chung. Việt gọi lại khi điều phối luyện tập; admin quản lý kho có header/contract riêng của Việt ở T09.2.1.
 - [x] Header `exam.h`/`rooms.h`: model/trang dữ liệu và API repository/service; `exam_start_tx`, `exam_finalize_due_tx`, `exam_get_state_tx`, `exam_require_active_section_tx` để practice/history/asset gọi mà không lồng transaction hoặc viết lại logic thời gian. Hàm free cho các output mới đã thực thi.
@@ -213,7 +259,7 @@ T04 tích hợp khởi tạo TLS, vòng I/O và đóng kết nối qua API ở t
 ### Bàn giao T03 — codec và envelope của Việt
 
 - [x] C: `codec.c` thực thi create/feed/destroy, frame_encode và helper has_pending cho T04; header 4 byte big-endian, giới hạn payload 1 MiB, giữ byte dở, giao frame theo thứ tự và ngừng khi lỗi không phục hồi.
-- [x] C: `message.c` parse request bằng Jansson với kiểm tra key trùng/Unicode/envelope; giữ ID/action để trả lỗi khi hợp lệ, trả must_close đúng nhóm lỗi. `validation.c` kiểm tra payload wire cho 44 action, gồm BANK_*, không truy vấn DB hoặc thay thế validator nghiệp vụ.
+- [x] C: `message.c` parse request bằng Jansson với kiểm tra key trùng/Unicode/envelope; giữ ID/action để trả lỗi khi hợp lệ, trả must_close đúng nhóm lỗi. `validation.c` kiểm tra payload wire cho 42 action, gồm BANK_*, không truy vấn DB hoặc thay thế validator nghiệp vụ.
 - [x] C: build/deep-copy success và event, build error với details object và answers_revision cho ANSWERS_CHANGED; serialize response/8 event, kiểm tra kích thước toàn envelope. Hàm free T01 tiếp tục dùng cho output.
 - [x] Client: `main/network/codec.ts` có FrameDecoder/feed/reset/finish, encodeFrame và parseServerMessage; `wireValidation.ts` kiểm tra 44 payload request/response, 8 event và DTO lồng nhau ở runtime. JSON/UTF-8/key trùng/NUL/surrogate được kiểm tra trước khi dùng DTO; event mở rộng trả null, mã lỗi mở rộng vẫn được nhận.
 - [x] Bên nhận chấp nhận trường bổ sung ở payload không có trường bắt buộc. Client đối chiếu token JSON gốc cho trường số nguyên, gồm timestamp, ID/revision, trường lồng trong mảng và số cố định của envelope; không để JSON.parse làm tròn số thực rồi lọt validator. Trường chưa biết vẫn được bỏ qua và giá trị gốc sau parse được giữ khi trả message.
@@ -498,7 +544,7 @@ Phạm vi là đọc danh mục và kho hợp lệ để cấu hình/chọn đ�
 
 ## T09.2 — Admin quản lý ngân hàng câu hỏi
 
-**Phụ trách:** Việt, mục 15 và UI mục 17. Quân cung cấp bộ ghép T09.1 và helper đọc tệp của `assets.h`; Việt gọi lại khi xem trước media. **Trạng thái:** T09.2.1 đã có contract; bốn handler danh mục T09.2.2 đã được Quân nối TLS. T09.2.3 đã có repository/service/hai handler đọc nhóm và Quân đã nối cả hai route TLS. Phần client thuộc T09.2.7. T09.2.4 đã có validator/repository/service thêm và sửa nhóm; chưa có hai handler ghi hoặc route ghi. T09.2.5 đã có repository/service bật/tắt nhóm, chưa nối handler/route trạng thái. T09.2.6 đã có repository/service/registry media-upload và test C, đã nối vòng đời app/loop và kiểm thử cleanup; handler/route và client/UI còn ở T09.2.7. Phần này không chặn T09.1/T11/T12. API DB cần T07; UI cần IPC T06; preview cần helper media của Quân ở T10. Upload ghi vào ngân hàng là nghiệp vụ admin của Việt, khác với API GET_ASSET cấp media bài thi của Quân.
+**Phụ trách:** Việt, mục 15 và UI mục 17. **Trạng thái hiện tại:** T09.2.1–T09.2.6 đã có contract và dịch vụ; T09.2.7 đã nối đủ 13 handler/route admin, Main/Preload và UI; T09.2.8 đã có kiểm thử xuyên UI → IPC → C TLS → DB/tệp tạm. Vòng đời registry upload đã tích hợp vào app/loop, kèm kiểm thử khởi tạo, timer, shutdown và rollback khi khởi tạo lỗi. Các đoạn bàn giao theo từng mốc bên dưới giữ lịch sử phạm vi ở thời điểm triển khai; xem bàn giao T09.2.7/T09.2.8 cho trạng thái tích hợp hiện tại. Quân tiếp tục sở hữu bộ ghép, chấm điểm và vòng đời bài/phòng; admin gọi lại dịch vụ đã có, không thay đổi schema hoặc nghiệp vụ thi.
 
 **File khi triển khai:** `server/include/question_bank.h`; `src/question_bank/bank_handler.c`, `bank_service.c`, `bank_repository.c`, `bank_validation.c`, `bank_upload.c`; tái sử dụng `require_admin_tx` đã có trong T07, không viết lại kiểm tra quyền. Client dùng các file chung trong `shared/`: DTO ở `models.ts`, request/response ở `protocol.ts`, API Preload ở `desktop.ts`, kiểu lời gọi ở `ipc.ts`; triển khai API Main/Preload và page quản lý kho ở các task sau. Giữ comment tổng quan đầu header; Doxygen từng hàm bổ sung khi triển khai. Không đưa CRUD admin vào `questions.h` hoặc đổi chủ sở hữu `assets.h`.
 
@@ -535,7 +581,7 @@ Không giả định có `updated_at`, revision ngân hàng, lịch sử phiên 
 - [x] Chốt mã lỗi theo contract; dùng mã sẵn có, không lộ SQL.
 - [x] T01 chốt đủ 44 tên action trong protocol.h và helper đổi tên/nhận diện; request/response admin gộp vào kiểu chung TypeScript. Mặc định upload đã có ở NQ_BANK_UPLOAD_DEFAULT_LIMITS: 100 MiB/file, chờ 120 giây giữa các chunk, tối đa 2 upload đồng thời.
 - [x] T03 có kiểm tra kiểu/trường payload runtime cho BANK_* theo contract chung, chưa kiểm tra quyền hoặc dữ liệu DB.
-- [ ] T09.2.7 hoàn thiện validator nghiệp vụ/handler admin và đăng ký router khi có handler thực tế, rồi nối Main/Preload/UI và kiểm thử runtime/IPC. Không tạo handler giả trả thành công; chỉ thêm phương thức vào DesktopAPI khi Main/Preload đã nối đầy đủ.
+- [x] T09.2.7 hoàn thiện validator nghiệp vụ/handler admin và đăng ký router khi có handler thực tế, rồi nối Main/Preload/UI và kiểm thử runtime/IPC. Không tạo handler giả trả thành công; chỉ thêm phương thức vào DesktopAPI khi Main/Preload đã nối đầy đủ.
 
 **Xong khi:** header C include/compile được; DTO TypeScript typecheck được; chữ ký và contract khớp cột DB v6, khai báo rõ mọi action cần admin. Test kiểm tra dữ liệu runtime ở codec/handler và test chặn user thường hoàn thiện cùng các task nghiệp vụ tiếp theo. Không đánh dấu đã có API chạy thật chỉ vì đã khai báo tên hàm/action.
 
@@ -698,22 +744,39 @@ Test đọc nhóm demo 30 có stimuli.position=2 nhưng vẫn bank_ready_groups,
 
 ### T09.2.7 — Handler, IPC và page quản lý ngân hàng
 
-- [ ] Việt viết handler quản trị tương ứng các dịch vụ trên; mỗi handler chỉ đọc/kiểm tra payload và tạo response. Quân tích hợp đăng ký route ở router khi có handler thực tế; không chuyển nghiệp vụ admin sang Quân. Dùng danh sách 44 action/kiểu request-response chung đã có từ T01.
-- [ ] Bổ sung API Main/Preload cụ thể: `listBankGroups`, `getBankGroup`, `createBankGroup`, `updateBankGroup`, `setBankGroupActive`, `listBankTopics`, `createBankTopic`, `updateBankTopic`, `getBankTypeCatalog`, `listBankAssets`, `uploadBankAsset`, `previewBankAsset` và các listener/cleanup cần thiết. Không expose thao tác SQL hoặc đường dẫn server.
-- [ ] Page danh sách ngân hàng: lọc/phân trang, bật/tắt nhóm, phân biệt inactive/eligible_now/JLPT-compatible; không chỉ hiển thị các nhóm sẵn sàng như danh mục chọn đề của Quân.
-- [ ] Page biên tập nhóm: instructions/transcript, tư liệu, câu hỏi, chủ đề/độ khó, cấp/dạng, lựa chọn và đáp án đúng; thêm/bớt/sắp thứ tự trong cùng aggregate, render document bằng component nội dung của client.
-- [ ] Page/media picker và xem trước dùng API admin riêng; sau tạo phiên bản nhóm mới chuyển UI sang group_id trả về. Không coi ẩn nút ở UI là kiểm tra quyền server.
+- [x] Việt viết handler quản trị tương ứng các dịch vụ trên; mỗi handler chỉ đọc/kiểm tra payload và tạo response. Quân tích hợp đăng ký route ở router khi có handler thực tế; không chuyển nghiệp vụ admin sang Quân. Dùng danh sách 42 action/kiểu request-response chung đã có từ T01.
+- [x] Bổ sung API Main/Preload cụ thể: `listBankGroups`, `getBankGroup`, `createBankGroup`, `updateBankGroup`, `setBankGroupActive`, `listBankTopics`, `getBankTypeCatalog`, `listBankAssets`, `uploadBankAsset`, `previewBankAsset` và các listener/cleanup cần thiết. Không expose thao tác SQL hoặc đường dẫn server.
+- [x] Page danh sách ngân hàng: lọc/phân trang, bật/tắt nhóm, phân biệt inactive/eligible_now/JLPT-compatible; không chỉ hiển thị các nhóm sẵn sàng như danh mục chọn đề của Quân.
+- [x] Page biên tập nhóm: instructions/transcript, tư liệu, câu hỏi, chủ đề/độ khó, cấp/dạng, lựa chọn và đáp án đúng; thêm/bớt/sắp thứ tự trong cùng aggregate, render document bằng component nội dung của client.
+- [x] Page/media picker và xem trước dùng API admin riêng; sau tạo phiên bản nhóm mới chuyển UI sang group_id trả về. Không coi ẩn nút ở UI là kiểm tra quyền server.
 
 ### T09.2.8 — Kiểm thử và nghiệm thu mục 15 trên DB v6
 
-- [ ] `test_bank_admin_permissions`: chưa đăng nhập/user thường bị từ chối; role đổi trong DB có hiệu lực ở request sau; admin không được vượt quyền bài/phòng cá nhân.
-- [ ] `test_bank_group_transaction`: tạo nhóm/câu/options cùng transaction, đáp án trỏ option không tồn tại gây lỗi commit và rollback không để lại dữ liệu dở.
-- [ ] `test_bank_inactive_and_readiness`: đọc được nhóm tắt/chưa đủ điều kiện; bật nhóm sai bị rollback; tắt một nhóm làm mất khỏi kho chọn mới nhưng không đổi snapshot.
-- [ ] `test_bank_content_rules`: chủ đề/cấp/dạng/độ khó, number_only/content, target, ID trùng, node, asset kind, ★, ngữ liệu đọc/nghe và ba/bốn lựa chọn theo catalog; đối chiếu bank_ready_groups/jlpt_options_valid.
-- [ ] `test_bank_edit_referenced_group`: sửa nhóm được exam_groups tham chiếu tạo id mới; payload, đáp án chấm, thời điểm và kết quả đề đã bắt đầu giữ nguyên. Phòng chờ phải ghép lại qua API Quân khi bắt đầu.
-- [ ] `test_bank_topic_constraints`: thêm/đổi tên, trùng UNIQUE, tên rỗng; không vô tình xóa chủ đề còn tham chiếu.
-- [ ] `test_bank_asset_versions`: UPDATE/DELETE asset cũ bị DB chặn; upload mới kiểm hash/size/MIME/path/chunk, quyền admin, hủy/restart và lỗi giữa file/DB; đề cũ vẫn tải được file cũ.
-- [ ] `test_bank_client_flow`: API/IPC, phân trang, lỗi, preview, ID nhóm mới sau sửa, mất response và cleanup. Chạy cùng bộ test schema hiện có và build C/client trước nghiệm thu.
+- [x] `test_bank_admin_permissions`: chưa đăng nhập/user thường bị từ chối; role đổi trong DB có hiệu lực ở request sau; admin không được vượt quyền bài/phòng cá nhân.
+- [x] `test_bank_group_transaction`: tạo nhóm/câu/options cùng transaction, đáp án trỏ option không tồn tại gây lỗi commit và rollback không để lại dữ liệu dở.
+- [x] `test_bank_inactive_and_readiness`: đọc được nhóm tắt/chưa đủ điều kiện; bật nhóm sai bị rollback; tắt một nhóm làm mất khỏi kho chọn mới nhưng không đổi snapshot.
+- [x] `test_bank_content_rules`: chủ đề/cấp/dạng/độ khó, number_only/content, target, ID trùng, node, asset kind, ★, ngữ liệu đọc/nghe và ba/bốn lựa chọn theo catalog; đối chiếu bank_ready_groups/jlpt_options_valid.
+- [x] `test_bank_edit_referenced_group`: sửa nhóm được exam_groups tham chiếu tạo id mới; payload, đáp án chấm, thời điểm và kết quả đề đã bắt đầu giữ nguyên. Phòng chờ phải ghép lại qua API Quân khi bắt đầu.
+- [x] `test_bank_topic_constraints`: thêm/đổi tên, trùng UNIQUE, tên rỗng; không vô tình xóa chủ đề còn tham chiếu.
+- [x] `test_bank_asset_versions`: UPDATE/DELETE asset cũ bị DB chặn; upload mới kiểm hash/size/MIME/path/chunk, quyền admin, hủy/restart và lỗi giữa file/DB; đề cũ vẫn tải được file cũ.
+- [x] `test_bank_client_flow`: API/IPC, phân trang, lỗi, preview, ID nhóm mới sau sửa, mất response và cleanup. Chạy cùng bộ test schema hiện có và build C/client trước nghiệm thu.
+- [x] Danh sách hiển thị độ khó câu đơn từ extension question_difficulty của summary; nhóm vẫn dùng difficulty nhóm theo catalog. Không đọc detail để lấy độ khó; không đổi schema. Server mới gửi field trên list/set-active; client chấp nhận omit từ server cũ và không lấy nhầm độ khó nhóm. Test C/codec/protocol/Electron dùng trường hợp hai độ khó khác nhau; cần restart server khi nhận bàn giao.
+- [x] Form admin theo catalog: phân loại/nội dung/đáp án ở trước, ngữ liệu theo reading/listening/text_grammar, công cụ bốn vị trí ★, chèn blank/marked/ruby và target theo nguồn; số lựa chọn 3/4 từ catalog, dữ liệu cũ được giữ khi đổi dạng. Nhóm có bộ chọn câu và sắp xếp, single không có độ khó nhóm. Form toàn chiều rộng; tiêu đề cuộn theo trang, preview chỉ mở Dialog theo yêu cầu UI. Lỗi gần trường + focus; save/phiên bản/toast cũ giữ nguyên. 29 test client và suite Electron riêng cho 21 dạng, save/F5, media, target và không mất draft; không đổi DB/protocol/phần Quân. Hướng dẫn chi tiết tại development.md, mục Form biên soạn theo dạng bài.
+- [x] Tách tiếp thành sáu editor theo AuthoringPolicy đủ 21 mã (7/1/1/6/3/3); dùng chung metadata/choices/media. Nút ảnh/audio trực tiếp theo đích shared/prompt/option; xem/thay/bỏ giữ nguyên asset cũ. Reading information có ảnh+bảng nhập từng ô; outline 4 số, quick/utterance 3 số, integrated cho content/number_only từng câu. Không suy policy từ số lựa chọn hay label; giữ model/DB/protocol và phần Quân. 25 regression model và suite Electron Main/C TLS kiểm các đích media, roundtrip, correct-answer reorder, lựa chọn hỗn hợp, bảng, F5 và snapshot. Bàn giao tại [bank-authoring-design.md](bank-authoring-design.md) và development.md mục Sáu bộ soạn.
+
+**Bàn giao T09.2.7/T09.2.8 — admin end-to-end:**
+
+- Chín handler còn lại chuyển DTO JSON sang input dịch vụ hiện có, giữ vòng đời borrowed strings/document và giải phóng dữ liệu tạm; trả response qua encoder thật. Đã nối route tương ứng, tạo/hủy upload registry ở app và gọi expire trong tick hiện có. Đây là phần tích hợp tối thiểu để chạy end-to-end; không sửa thuật toán ghép/chấm, timer bài thi, transport hoặc schema của Quân.
+- Main kiểm phiên/quyền/generation, kiểm payload, tuần tự hóa thao tác ghi và không tự phát lại thao tác có kết quả chưa rõ. Preload chỉ expose API cố định; token, upload_id, đường dẫn tệp và action tùy ý không tới Renderer. Upload kiểm kích thước trước đọc/copy, gửi chunk tối đa 49.152 byte, kiểm offset/hash; hủy best-effort trên đúng phiên/kết nối. Preview kiểm kích thước, offset/EOF/hash trước tạo Blob URL; UI thu hồi URL khi đóng/chuyển trang.
+- UI có nhóm/chủ đề/media, bộ lọc/phân trang theo số phần tử thực trả về, sửa nội dung V1 bằng component, picker ảnh/âm thanh, đáp án và thứ tự aggregate. Tách is_active/eligible_now/jlpt_options_valid; sửa nhóm tham chiếu chuyển sang group_id mới. Nhóm v6 được sao chép và chuẩn hóa riêng position ngữ liệu khi chuyển sang input chỉnh sửa. Hạ quyền được xác minh lại từ DB; response cũ hoặc save hoàn tất sau khi trang đã đóng không điều hướng trang mới.
+- Bằng chứng nghiệm thu: các suite C catalog/groups/write/status/media và schema hiện có; `bank_admin_network_test.py` có 6 ca TLS tổng hợp cho đủ 13 action/quyền hiện tại, rollback, phiên bản/snapshot/chấm điểm, phòng chờ ghép lại, upload PNG/WAV/preview/hủy và chủ sở hữu phiên; thêm kho tạm 9.960 nhóm kiểm trang đầu/sau/cuối và chi tiết. Danh sách/summary/readiness chỉ tính cho ID trong trang; regression C 1.000 nhóm đặt ngân sách SQLite VM để ngăn materialize readiness toàn kho trước LIMIT. Readiness/summary chỉ đánh giá view một lần mỗi ID; thêm câu dấu sao sentence_composition trong kho lớn và so VM với một lần đọc view, giữ đúng nhóm ready với jlpt_options_valid=false, nhóm không ready và ID thiếu. `bank.test.cjs` có 29 regression Main/hook/editor/classification/filter/authoring; Electron chạy UI thật với Preload/Main/C TLS, upload và giải mã ảnh/âm thanh thật, picker, phân trang/lọc/F5, URL cleanup, sender lạ và hạ quyền. Lưu/tạo phiên bản dùng success toast, không giữ bankNotice hay phát lại sau F5. Đổi truy vấn ẩn dữ liệu cũ ngay, dùng skeleton; chỉ refresh cùng truy vấn giữ card hiện tại. Trang entry_kind single/group không đọc detail để phân loại lại, catalog giữ trong vòng đời trang. Regression trì hoãn response tại Main kiểm skeleton, không hiện card/số trang cũ, đổi loại liên tiếp và bỏ response muộn. Ca mất response dùng seam transport có kiểm soát, không được mô tả là thử mất điện vật lý.
+- Chính sách tài nguyên client: upload và preview tối đa 100 MiB mỗi tệp; preview chỉ một lượt tại một thời điểm. `cancelBankUpload`/`onBankUploadProgress` là IPC cục bộ, không thêm action/event wire. Không có xóa/ghi đè asset, không tự cấp admin và không seed hoặc đổi DB thật. Chạy server với đúng media_root của dữ liệu hiện hữu; hướng dẫn ở [development.md](development.md#admin-ngân-hàng-end-to-end-t0927t0928).
+
+**Bổ sung UI câu đơn/nhóm:** tab Câu hỏi và hai lối thêm riêng. Danh sách/form dùng chung classifier theo selection_unit trong catalog: một câu thuộc dạng chọn group vẫn là nhóm; chỉ dạng chọn question một câu hoặc custom một câu không có stimuli chung mới là câu đơn. Nhóm rỗng/nhiều câu vẫn là nhóm. Summary thiếu dạng nên chỉ bổ sung chi tiết cho item một câu trong trang, tối đa ba lượt đồng thời, giữ nguyên phân trang; thiếu thông tin thì ghi Nội dung/chưa xác định, không đoán loại. Form câu đơn dùng textarea gọn khi document chỉ có một node text; nội dung phong phú giữ editor đầy đủ. Hướng dẫn/ngữ liệu/transcript/độ khó nhóm ở phần nâng cao, tự mở khi dữ liệu đã có; chuyển chế độ giữ nguyên draft và không tự xóa câu; không cho đổi nhóm một câu thuộc selection_unit=group sang form câu đơn. Huỷ hàng chờ phân loại khi rời trang, không cache qua tài khoản/kết nối. API vẫn tạo/sửa aggregate nhóm, không đổi DB/protocol hay phần Quân. Unit regression và Electron TLS kiểm tạo một câu, nhóm hai câu/ngữ liệu, nhãn, chuyển chế độ và bảo toàn nội dung/media; hướng dẫn chi tiết ở development.md.
+
+**Bổ sung seed đúng category:** bốn chủ đề mẫu Từ vựng/Ngữ pháp/Đọc hiểu/Nghe hiểu ánh xạ đúng jlpt_question_types.category; 24 mẫu mỗi cấp/dạng/độ khó giữ kho 9.960 nhóm/13.140 câu. Có chế độ chuẩn hoá mock cũ với SQLite backup, giữ ID nhóm/câu và ID topic đang được bài đã bắt đầu tham chiếu, bảo toàn nội dung/đáp án/media và toàn bộ hàng bài/snapshot/kết quả/tài khoản. Tên topic lịch sử có thể đổi theo tên chuẩn. Từ chối đoán nội dung riêng hoặc thay bộ lọc của bài chờ. Sáu test seed và nghiệm thu TLS kiểm dữ liệu mẫu, không đổi schema/protocol hay phần Quân.
+
+**Bổ sung bộ lọc entry_kind:** request BANK_LIST_GROUPS nhận tuỳ chọn single/group; omit là tất cả, null/all/sai kiểu bị từ chối ở codec/validator/handler. Server phân loại toàn aggregate theo catalog/custom stimuli trước LIMIT/OFFSET và kết hợp AND với bộ lọc cũ. UI thêm Loại nội dung và reset trang khi đổi, không lọc cục bộ sau phân trang. Đã bổ sung regression C, Main/codec/typecheck, sáu ca admin TLS (gồm dữ liệu xen kẽ và kho 9.960 nhóm) và Electron cho đổi loại/phân trang/kết hợp trạng thái. Mở rộng protocol request theo phê duyệt; schema DB, response và phần planner/chấm của Quân giữ nguyên. Nâng và restart server trước khi dùng client mới; client cũ omit trường vẫn hoạt động. Toàn bộ dropdown thanh lọc đã đổi sang shadcn Select; chọn Câu đơn chỉ hiện độ khó câu, chọn Nhóm chỉ hiện độ khó nhóm, Tất cả hiện cả hai. Xoá giá trị độ khó bị ẩn trong state và trước request, không phục hồi ngầm; regression dùng input chuột/bàn phím Chromium thật để mở/chọn ba item, Escape/focus, rồi xác minh kết quả lọc/phân trang. Không chỉ đặt value/phát change trong DOM như test cũ.
 
 **Thứ tự triển khai:** T09.2.1 → T09.2.2 → T09.2.3 → T09.2.4 → T09.2.5; T09.2.6 làm khi DTO/upload đã chốt, trước hoàn tất picker ở T09.2.7; T09.2.8 bổ sung trong từng bước và chạy tích hợp cuối. Tích hợp theo thứ tự dịch vụ → handler/validator → đăng ký router → Main/Preload → UI → kiểm thử tích hợp. Dịch vụ nhận ServiceContext/RequestContext/now và trả output/AppError theo quy ước chung; repository nhận sqlite3* và dùng transaction caller. Các chữ ký/DTO chính thức đã có ở header T09.2.1, chưa có stub nghiệp vụ trong T01.
 
@@ -962,7 +1025,7 @@ Giữ guard HELLO/phiên, validator T03 và cơ chế log/response/event hiện 
 - Regression bổ sung: xác nhận response timestamp 0, biên Date, biên+1 và MAX_SAFE_INTEGER qua validator hiện có; kiểm formatter/series, không đổi dữ liệu và tổng. Electron giữ baseline C TLS thật, tiêm timestamp cực trị ở seam transport để kiểm bảng/dialog/Chart.js với một hoặc toàn bộ ngày không biểu diễn được; kiểm focus thực tế sau Escape và nút đóng. Typecheck/build, 58 test client và Electron đều đạt. Bản sửa hai lỗi chỉ đổi feature lịch sử/test/tài liệu, không sửa thêm file server hoặc phần của Quân.
 - Phạm vi UI hoàn tất ở màn lịch sử/thống kê và dialog cá nhân. Page kết quả phòng, getRoomResults client và nối kết quả từ player chưa triển khai; T14 và toàn bộ T15.2 chưa được đánh dấu hoàn tất.
 
-## Bảng nối 44 action → handler → API client
+## Bảng nối 42 action → handler → API client
 
 Toàn bộ API client/Preload ở cột cuối do **Việt** viết, kể cả khi handler C tương ứng do Quân viết. API Main có thể trả wire payload. API Preload cho Renderer phải loại SessionCredentials; không expose resumeSession nhận token từ UI.
 
@@ -998,8 +1061,6 @@ Toàn bộ API client/Preload ở cột cuối do **Việt** viết, kể cả k
 | SUBMIT_EXAM | handle_submit_exam | Quân | submitExam |
 | GET_HISTORY | handle_get_history | Việt | getHistory |
 | BANK_LIST_TOPICS | handle_bank_list_topics | Việt | listBankTopics |
-| BANK_CREATE_TOPIC | handle_bank_create_topic | Việt | createBankTopic |
-| BANK_UPDATE_TOPIC | handle_bank_update_topic | Việt | updateBankTopic |
 | BANK_GET_TYPE_CATALOG | handle_bank_get_type_catalog | Việt | getBankTypeCatalog |
 | BANK_LIST_GROUPS | handle_bank_list_groups | Việt | listBankGroups |
 | BANK_GET_GROUP | handle_bank_get_group | Việt | getBankGroup |
@@ -1056,3 +1117,19 @@ Các hàm test là tên ca đề xuất, chọn framework phù hợp từng ph�
 **Admin quản lý kho:** T09.2.1–T09.2.8 đã có kế hoạch chi tiết theo DB v6, triển khai sau đặc tả protocol/DTO quản trị. Các mốc V1 phía trên không được dùng để đánh dấu mục 15 đã hoàn thành.
 
 Không cần hoàn thiện giao diện đẹp ở mốc đầu. Mỗi PR nên có một hành vi thử được, interface cần thiết và kiểm thử tương ứng; tránh một PR chứa toàn bộ server hoặc toàn bộ client.
+
+
+### Chủ đề chỉ đọc và xác nhận trong giao diện kho
+
+Theo phạm vi cập nhật, kho chỉ dùng bốn chủ đề Từ vựng, Ngữ pháp, Đọc hiểu và Nghe hiểu. Bỏ tab/màn CRUD Chủ đề; URL `/app/bank/topics` chuyển về danh sách câu hỏi. Gỡ BANK_CREATE_TOPIC/BANK_UPDATE_TOPIC khỏi wire, validation, handler đăng ký route, Main/IPC/Preload và DesktopAPI. Tên action cũ trả UNKNOWN_ACTION; giữ hai API đọc BANK_LIST_TOPICS/LIST_TOPICS và ID DB hiện có cho bộ lọc, tạo câu hỏi và tạo đề. Các mô tả CRUD chủ đề ở phần T09.2.2 cũ là lịch sử, không còn là API được hỗ trợ. Không sửa schema, không xoá/chuyển ID dữ liệu đang dùng; init_db.py tạo DB mới có sẵn bốn chủ đề, cả với và không có --demo, không thay file DB có sẵn.
+
+Kho không còn dùng window.confirm. BankConfirmProvider dùng AlertDialog, nút hủy nhận focus, Escape tương đương hủy; “Ở lại” giữ nguyên bản nháp, “Bỏ thay đổi và rời” mới bỏ thay đổi. Xoá câu/ngữ liệu/bảng/tệp và chuyển mẫu đáp án dùng chung dialog này; không xoá dữ liệu âm thầm hoặc dùng toast để xin xác nhận. Không thay transport/net; router chỉ gỡ hai dòng đăng ký handler cũ.
+
+Regression `npm --prefix client run test:bank:topics-ui` kiểm không có tab/API ghi, redirect URL cũ, danh sách bốn chủ đề, focus, cancel/Escape giữ bản nháp và chấp nhận rời trang; chặn native confirm để phát hiện hồi quy. Test authoring dùng nút xác nhận thật cho áp mẫu và bỏ media. Contract còn 42 action (29 gốc + 13 BANK_*); TLS kiểm action cũ bị từ chối, đọc role hiện tại và các luồng kho/phòng/media vẫn hoạt động. Sau cập nhật cần khởi động lại server đang chạy và mở lại client để nạp Main/Preload mới; không khởi tạo lại hoặc seed đè DB người dùng.
+
+Regression nhanh `npm --prefix client run test:bank:choice-confirm` kiểm dropdown nghe tổng hợp mở dialog, chỉ chuyển từ chữ/ảnh sang bốn số sau khi chấp nhận. Helper dropdown đợi quyết định của dialog trước khi so giá trị, không bỏ qua bước xác nhận hoặc gọi native confirm.
+
+
+Bộ chọn phân loại trong editor theo thứ tự Trình độ → Chủ đề → Dạng câu → Độ khó. Danh sách dạng lấy category/levels từ BANK_GET_TYPE_CATALOG, đối chiếu bốn tên chủ đề, không hardcode ID hoặc tự chọn dạng đầu tiên. 21 tên dạng hiển thị đúng bảng server/sql/README.md. Đổi cấp/chủ đề chỉ giữ dạng cũ nếu còn hợp lệ; nội dung, media, target, lựa chọn và đáp án vẫn giữ. Trình độ chưa chọn dạng được giữ riêng trong state UI và đi theo câu khi chọn/thêm/sắp xếp/xóa; không gửi cặp level/type chưa hoàn chỉnh lên wire. Save chặn lựa chọn còn thiếu hoặc dữ liệu cũ sai chủ đề. DB/protocol và phần net không đổi.
+
+Regression: test:bank có 29 test; test:bank:classification kiểm UI/phím/chuột, lưu/F5, chặn lưu dở/sai chủ đề và giữ draft khi chuyển/sắp xếp/xóa câu. test_catalog_readme.py so đủ 21 tên, bốn nhóm và 83 cặp cấp/dạng giữa README, schema và UI. Đã seed riêng 22 media (11 ảnh, 11 audio tiếng Nhật) vào DB người dùng, tổng 24; không sửa nhóm/câu/tài khoản/đề cũ.
