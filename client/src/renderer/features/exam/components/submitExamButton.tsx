@@ -22,7 +22,7 @@ export function SubmitExamButton({ answered, total, disabled, onSubmit }: {
         <DialogTitle>Nộp bài thi?</DialogTitle>
         <DialogDescription className="mt-3 leading-6">
           Bạn đã trả lời {answered}/{total} câu{answered < total ? `, còn ${total - answered} câu chưa trả lời` : ""}.
-          {" "}Sau khi nộp, bạn không thể sửa đáp án. Nộp bài cá nhân không kết thúc phòng của mọi người.
+          {" "}Chỉ những đáp án đã lưu mới được chấm. Sau khi nộp, bạn không thể sửa đáp án. Nộp bài cá nhân không kết thúc phòng của mọi người.
         </DialogDescription>
         {error && <p role="alert" className="mt-4 text-sm text-[#a53a3d]">{error}</p>}
         <div className="mt-6 flex justify-end gap-3">

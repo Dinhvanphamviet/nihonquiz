@@ -20,7 +20,7 @@ export function ExitExamButton({disabled,onSubmit}:{disabled:boolean;onSubmit:()
     <Dialog open={open} onOpenChange={value=>{if(!busy)setOpen(value);}}>
       <DialogContent showCloseButton={!busy}>
         <DialogTitle>Nộp bài ngay?</DialogTitle>
-        <DialogDescription className="mt-3 leading-6">Bạn sẽ nộp bài và xem kết quả. Sau khi nộp, bạn không thể sửa đáp án.</DialogDescription>
+        <DialogDescription className="mt-3 leading-6">Bạn sẽ nộp bài và xem kết quả. Chỉ những đáp án đã lưu mới được chấm. Sau khi nộp, bạn không thể sửa đáp án.</DialogDescription>
         <div className="mt-6 flex flex-wrap justify-end gap-3">
           <Button variant="outline" disabled={busy} onClick={()=>setOpen(false)}>Tiếp tục làm bài</Button>
           <Button disabled={disabled || busy} onClick={()=>void confirm()}>{busy&&<LoaderCircle className="size-4 animate-spin" />}{busy?"Đang nộp bài…":"Nộp bài"}</Button>

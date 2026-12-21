@@ -42,7 +42,9 @@ export function ExamPage() {
     sectionRemaining,
     closed,
     reload,
-    choose,
+    getDraft,
+    setDraft,
+    saveAnswer,
     submit,
   } = useExam(examId);
   const [activePosition, setActivePosition] = useState<number | null>(null);
@@ -60,7 +62,7 @@ export function ExamPage() {
   const answered = data ? Object.keys(data.answers).length : 0;
   const total = exam?.question_count ?? 0;
   const result = exam?.result;
-  const disabled = closed || loading || saving || submitting;
+  const disabled = closed || loading || submitting;
   const backUrl = examId.startsWith("preview-") ? examId.includes("room") ? "/app/rooms" : "/app/practice" : data?.session.room_code
     ? `/app/rooms/${examId}`
     : "/app/practice";
@@ -161,20 +163,14 @@ export function ExamPage() {
                   question={entry.question}
                   answers={data.answers}
                   assets={examId.startsWith("preview-") ? data.assets : media.assets}
-                  disabled={disabled}
+                  disabled={disabled || saving}
                   marked={marked.includes(entry.question.position)}
                   markDisabled={closed || loading || submitting}
                   onToggleMark={()=>toggleMark(entry.question.position)}
-                  saving={saving}
                   saveError={saveError}
-                  onSave={() => {
-                    const selected = data.answers[entry.question.position];
-                    if (selected !== undefined) void choose(entry.question.position, selected);
-                  }}
-                  onChoose={(option) =>
-                    void choose(entry.question.position, option)
-                  }
-                  onClear={() => void choose(entry.question.position, null)}
+                  draftChoice={getDraft(entry.question.position)}
+                  onDraftChange={option => setDraft(entry.question.position, option)}
+                  onSave={() => void saveAnswer(entry.question.position)}
                   onNavigate={goTo}
                 />
               </>) : (
@@ -191,7 +187,7 @@ export function ExamPage() {
                 <div data-slot="exam-question-actions" className="mt-auto flex shrink-0 justify-between gap-3 border-t border-[#eeeae4] px-5 py-5 [@media(max-height:800px)]:py-3">
                   <Button
                     variant="outline"
-                    disabled={index === 0 || loading || saving || submitting}
+                    disabled={index === 0 || loading || submitting}
                     onClick={() => goTo(entries[index - 1].question.position)}
                   >
                     <ArrowLeft className="size-4" />
@@ -199,7 +195,7 @@ export function ExamPage() {
                   </Button>
                   <Button
                     variant="outline"
-                    disabled={index === entries.length - 1 || loading || saving || submitting}
+                    disabled={index === entries.length - 1 || loading || submitting}
                     onClick={() => goTo(entries[index + 1].question.position)}
                   >
                     Câu tiếp
@@ -253,7 +249,7 @@ export function ExamPage() {
                   <Button variant="outline" size="icon"
                     key={question.position}
                     type="button"
-                    disabled={loading || saving || submitting}
+                    disabled={loading || submitting}
                     aria-label={`Câu ${question.position}${data.answers[question.position] !== undefined ? ", đã trả lời" : ", chưa trả lời"}${marked.includes(question.position) ? ", đã đánh dấu" : ""}`}
                     aria-current={
                       entry?.question.position === question.position
@@ -277,7 +273,7 @@ export function ExamPage() {
                 <SubmitExamButton
                   answered={answered}
                   total={total}
-                  disabled={disabled || submitting || !entry}
+                  disabled={disabled || saving || !entry}
                   onSubmit={submit}
                 />
               </div>

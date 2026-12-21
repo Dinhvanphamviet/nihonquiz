@@ -3,13 +3,19 @@ import { useExamGateway } from "./gateway";
 import { isPreviewExam } from "./previewAdapter";
 import { loadExam, type ExamData } from "./loadExam";
 
+function applyAnswer(answers: ExamData["answers"], position: number, selected: number | null) {
+  if (selected === null) delete answers[position];
+  else answers[position] = selected;
+}
+
 export function useExam(examId: string) {
   const api = useExamGateway();
   const [data, setData] = useState<ExamData | null>(null);
   const current = useRef<ExamData | null>(null);
+  const draftAnswers = useRef(new Map<number, number | null>());
   const [error, setError] = useState(""), [saveError, setSaveError] = useState("");
   const [loading, setLoading] = useState(true), [saving, setSaving] = useState(false), [submitting, setSubmitting] = useState(false);
-  const [saveStatus, setSaveStatus] = useState(""), [now, setNow] = useState(0);
+  const [now, setNow] = useState(0);
   const generation = useRef(0), savingRef = useRef(false), submittingRef = useRef(false);
   const anchor = useRef({ server: 0, local: 0 });
   const preview = isPreviewExam(examId);
@@ -19,7 +25,10 @@ export function useExam(examId: string) {
   const requiredRevision = useRef(0);
   const [notifiedRevision, setNotifiedRevision] = useState(0);
 
-  const commit = useCallback((value: ExamData) => { current.current = value; setData(value); }, []);
+  const commit = useCallback((value: ExamData) => {
+    current.current = value;
+    setData(value);
+  }, []);
   const reload = useCallback(async () => {
     if (!ready.current) return;
     const request = ++generation.current;
@@ -29,6 +38,14 @@ export function useExam(examId: string) {
       if (request !== generation.current) return;
       anchor.current = { server: next.session.server_time, local: performance.now() };
       const previous = current.current;
+      if (previous?.session.exam.current_section_position !== next.session.exam.current_section_position ||
+        next.session.exam.attempt.submitted_at !== null) {
+        draftAnswers.current.clear();
+      } else {
+        for (const [position, selected] of draftAnswers.current) {
+          if (selected === (next.answers[position] ?? null)) draftAnswers.current.delete(position);
+        }
+      }
       // A live section is an immutable snapshot. Keep its media mounted on answer refresh.
       const sameSection = !preview && previous?.session.exam.exam_id === next.session.exam.exam_id
         && previous.session.exam.current_section_position === next.session.exam.current_section_position
@@ -41,7 +58,7 @@ export function useExam(examId: string) {
   }, [examId, commit, api, preview]);
 
   useEffect(() => {
-    current.current = null; setData(null); checkedBoundary.current = ""; setSaveError(""); setSaveStatus("");
+    current.current = null; draftAnswers.current.clear(); setData(null); checkedBoundary.current = ""; setSaveError("");
     requiredRevision.current = 0; setNotifiedRevision(0);
     let alive = true, connectionRevision = 0, authRevision = 0;
     let connected = preview, authenticated = preview;
@@ -54,10 +71,10 @@ export function useExam(examId: string) {
       if (!next) {
         generation.current++;
         current.current = null;
+        draftAnswers.current.clear();
         setData(null);
         requiredRevision.current = 0; setNotifiedRevision(0);
         setSaveError("");
-        setSaveStatus("");
         setLoading(false);
         setError("Đang kết nối lại. Đáp án và trạng thái nộp sẽ được đọc từ máy chủ.");
       } else if (!wasReady) {
@@ -92,7 +109,7 @@ export function useExam(examId: string) {
         syncReady();
       }).catch(() => { if (alive && !ready.current) syncReady(); });
     }
-    const recover = () => { if (document.visibilityState === "visible") void reload(); };
+    const recover = () => { if (document.visibilityState === "visible" && !savingRef.current) void reload(); };
     document.addEventListener("visibilitychange", recover);
     return () => { alive = false; ready.current = false; generation.current++; unsubscribe(); offAttempt?.(); offConnection?.(); offAuth?.(); document.removeEventListener("visibilitychange", recover); };
   }, [examId, reload, api, preview]);
@@ -123,35 +140,48 @@ export function useExam(examId: string) {
     }
   }, [exam, now, sectionDeadline, loading, reload]);
 
-  async function choose(position: number, selected: number | null) {
-    if (!ready.current || savingRef.current || submittingRef.current || loading || closed || !current.current
-      || requiredRevision.current > current.current.session.exam.attempt.answers_revision) return;
-    savingRef.current = true; setSaving(true); setSaveError(""); setSaveStatus("Đang lưu…");
+  function getDraft(position: number): number | null {
+    const choice = draftAnswers.current.get(position);
+    return choice === undefined ? (current.current?.answers[position] ?? null) : choice;
+  }
+
+  function setDraft(position: number, selected: number | null) {
+    if (selected === (current.current?.answers[position] ?? null)) draftAnswers.current.delete(position);
+    else draftAnswers.current.set(position, selected);
+  }
+
+  async function saveAnswer(position: number) {
+    const confirmed = current.current;
+    const selected = draftAnswers.current.get(position);
+    if (!ready.current || submittingRef.current || savingRef.current || loading || closed || !confirmed || selected === undefined) return;
+    const revision = confirmed.session.exam.attempt.answers_revision;
+    if (requiredRevision.current > revision) return;
+    if (selected === (confirmed.answers[position] ?? null)) {
+      draftAnswers.current.delete(position);
+      return;
+    }
+
+    savingRef.current = true;
+    setSaving(true);
+    setSaveError("");
     const request = generation.current;
-    const previous = current.current.answers[position];
-    const baseRevision = current.current.session.exam.attempt.answers_revision;
-    const expectedRevision = baseRevision + Number(previous !== (selected ?? undefined));
-    const next = { ...current.current, answers: { ...current.current.answers } };
-    if (selected === null) delete next.answers[position]; else next.answers[position] = selected;
-    commit(next);
     try {
       const response = await api.saveExamAnswer(examId, position, selected);
-      if (request !== generation.current || !current.current) return;
-      if (response.answers_revision !== expectedRevision || requiredRevision.current > response.answers_revision) {
+      if (request !== generation.current) return;
+      if (response.answers_revision !== revision + 1 || requiredRevision.current > response.answers_revision) {
         await reload();
         return;
       }
-      commit({ ...current.current, session: { ...current.current.session, exam: { ...current.current.session.exam,
-        attempt: { ...current.current.session.exam.attempt, answers_revision: response.answers_revision,
-          answer_count: Object.keys(current.current.answers).length } } } });
-      setSaveStatus("Đã lưu đáp án");
+      if (draftAnswers.current.get(position) === selected) draftAnswers.current.delete(position);
+      const answers = { ...confirmed.answers };
+      applyAnswer(answers, position, selected);
+      commit({ ...confirmed, answers, session: { ...confirmed.session, exam: { ...confirmed.session.exam,
+        attempt: { ...confirmed.session.exam.attempt, answers_revision: response.answers_revision,
+          answer_count: Object.keys(answers).length } } } });
     } catch (e) {
-      if (request !== generation.current || !current.current) return;
-      const rollback = { ...current.current, answers: { ...current.current.answers } };
-      if (previous === undefined) delete rollback.answers[position]; else rollback.answers[position] = previous;
-      commit(rollback); setSaveStatus("");
-      setSaveError(e instanceof Error ? e.message : "Chưa lưu được đáp án. Vui lòng chọn lại.");
-      void reload();
+      if (request !== generation.current) return;
+      setSaveError(e instanceof Error ? e.message : "Chưa lưu được đáp án. Vui lòng bấm Lưu đáp án để thử lại.");
+      await reload();
     } finally { savingRef.current = false; setSaving(false); }
   }
   async function submit() {
@@ -169,5 +199,5 @@ export function useExam(examId: string) {
     }
     finally { submittingRef.current = false; setSubmitting(false); }
   }
-  return { data, error, saveError, loading, saving, submitting, saveStatus, now, remaining, sectionRemaining, closed, reload, choose, submit };
+  return { data, error, saveError, loading, saving, submitting, now, remaining, sectionRemaining, closed, reload, getDraft, setDraft, saveAnswer, submit };
 }
