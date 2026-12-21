@@ -5,6 +5,7 @@
 #include "permissions.h"
 #include "router.h"
 
+#include <sodium.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -26,6 +27,12 @@ void connection_destroy(NetConnection *connection)
         OutboundFrame *frame = connection->head;
         connection->head = frame->next;
         free(frame);
+    }
+    while (connection->pending_head != NULL) {
+        OutboundFrame *pending = connection->pending_head;
+        connection->pending_head = pending->next;
+        sodium_memzero(pending->bytes, pending->length);
+        free(pending);
     }
     frame_decoder_destroy(&connection->decoder);
     SSL_free(connection->ssl);
@@ -122,8 +129,6 @@ static AppErrorCode respond(const unsigned char *bytes, size_t length, void *con
     NetServer *server = connection->server;
     if (connection->close_after_write) return APP_INVALID_STATE;
 
-    connection->last_request_ms = connection->received_ms;
-    connection->frame_started_ms = -1;
     ProtocolRequest request = {0};
     ProtocolResponse response = {0};
     EventBatch events = {0};
@@ -145,6 +150,7 @@ static AppErrorCode respond(const unsigned char *bytes, size_t length, void *con
         goto done;
     }
     const bool had_session = connection->request.has_session;
+    const int64_t previous_user = had_session ? connection->request.user_id : 0;
     if (outcome == APP_OK || outcome == APP_UNKNOWN_ACTION || outcome == APP_INVALID_PAYLOAD) {
         AppErrorCode prior = router_rejection(&connection->request, &request);
         if (prior == APP_OK && router_requires_session(request.action))
@@ -182,13 +188,23 @@ static AppErrorCode respond(const unsigned char *bytes, size_t length, void *con
     if (code == APP_OK) code = frame_encode(json.data, json.length, &framed, NULL);
     if (code == APP_OK) code = connection_queue_frame(server, connection->request.connection, &framed, NULL);
 
+    const char *action = protocol_action_string(request.action);
+    if (!action) action = "UNKNOWN_ACTION";
     LogContext log = {
         .timestamp = now,
         .connection = connection->request.connection,
         .request_id = { request.request_id, strlen(request.request_id) },
-        .action = { request.action_name, strlen(request.action_name) }
+        .action = { action, strlen(action) },
+        .user_id = {connection->request.has_session || previous_user > 0,
+                    connection->request.has_session ? connection->request.user_id : previous_user}
     };
     logger_request_result(server->services->logger, &log, code == APP_OK ? outcome : code);
+    if (outcome == APP_OK && (request.action == ACTION_LOGIN || request.action == ACTION_RESUME_SESSION ||
+                             request.action == ACTION_LOGOUT)) {
+        const char *message = request.action == ACTION_LOGIN ? "session_login" :
+                              (request.action == ACTION_RESUME_SESSION ? "session_resume" : "session_logout");
+        logger_write(server->services->logger, LOG_INFO, LOG_SESSION, &log, (StringView){message, strlen(message)});
+    }
 
     if (code == APP_OK && request.action == ACTION_HELLO && outcome == APP_OK)
         connection->request.hello_complete = true;
@@ -197,6 +213,9 @@ static AppErrorCode respond(const unsigned char *bytes, size_t length, void *con
                                      connection->received_ms);
     /* Thử xếp response trước; event của giao dịch đã commit vẫn cần phát nếu peer gọi bị lỗi. */
     if (events.count != 0) event_bus_publish(server, &events, now, NULL);
+    /* A burst of expensive requests must not defer deadline maintenance to its end. */
+    const int64_t tick = clock_monotonic_ms();
+    if (tick >= 0) net_run_timers(server, tick);
 
 done:
     owned_bytes_free(&framed);
@@ -205,6 +224,65 @@ done:
     protocol_response_free(&response);
     protocol_request_free(&request);
     return code;
+}
+
+/* Keep business work outside the all-socket read pass. Each connection has
+   a bounded FIFO, including subsequent PINGs, so wire order cannot overtake work. */
+static AppErrorCode enqueue_or_respond(const unsigned char *bytes, size_t length, void *context)
+{
+    NetConnection *connection = context;
+    if (connection->close_after_write) return APP_INVALID_STATE;
+    /* Completion belongs to reception, not deferred dispatch: preserve the next
+       partial frame's original deadline while earlier requests are processed. */
+    connection->last_request_ms = connection->received_ms;
+    connection->frame_started_ms = -1;
+    if (!connection->pending_head) {
+        ProtocolRequest request = {0};
+        bool close_after = false;
+        protocol_parse_request(bytes, length, &request, &close_after, NULL);
+        const bool immediate = request.action == ACTION_HELLO || request.action == ACTION_PING;
+        protocol_request_free(&request);
+        if (immediate) return respond(bytes, length, context);
+    }
+    if (length > NET_QUEUE_LIMIT - connection->pending_bytes) {
+        connection->close_reason = DISCONNECT_QUEUE_FULL;
+        return APP_PAYLOAD_TOO_LARGE;
+    }
+    OutboundFrame *pending = malloc(sizeof *pending + length);
+    if (!pending) return APP_INTERNAL_ERROR;
+    *pending = (OutboundFrame){.length = length};
+    memcpy(pending->bytes, bytes, length);
+    if (connection->pending_tail) connection->pending_tail->next = pending;
+    else connection->pending_head = pending;
+    connection->pending_tail = pending;
+    connection->pending_bytes += length;
+    return APP_OK;
+}
+
+/* One completed request per round; DB/session state stays on the select thread.
+   No cancellation/transaction boundaries are introduced inside a handler. */
+void connection_dispatch_pending(NetServer *server)
+{
+    for (size_t visited = 0; visited < server->capacity; ++visited) {
+        const size_t index = server->next_pending;
+        server->next_pending = (index + 1) % server->capacity;
+        NetConnection *connection = server->clients[index];
+        if (!connection || connection->close_after_write || !connection->pending_head) continue;
+        const ConnectionKey key = connection->request.connection;
+        OutboundFrame *pending = connection->pending_head;
+        connection->pending_head = pending->next;
+        if (!connection->pending_head) connection->pending_tail = NULL;
+        connection->pending_bytes -= pending->length;
+        AppErrorCode code = respond(pending->bytes, pending->length, connection);
+        sodium_memzero(pending->bytes, pending->length);
+        free(pending);
+        if (code != APP_OK && !connection->close_after_write) {
+            DisconnectReason reason = connection->close_reason;
+            if (reason == DISCONNECT_IO_ERROR && code != APP_INTERNAL_ERROR) reason = DISCONNECT_PROTOCOL;
+            connection_close(server, key, reason);
+        }
+        return;
+    }
 }
 
 AppErrorCode connection_on_readable(NetServer *server, ConnectionKey key, AppError *error)
@@ -229,7 +307,7 @@ AppErrorCode connection_on_readable(NetServer *server, ConnectionKey key, AppErr
         return net_error(error, APP_INTERNAL_ERROR, "Cannot read the monotonic clock");
     }
     const AppErrorCode code = frame_decoder_feed(connection->decoder, connection->read_buffer,
-                                                  result.count, respond, connection, error);
+                                                  result.count, enqueue_or_respond, connection, error);
     if (code != APP_OK && !connection->close_after_write) {
         DisconnectReason reason = connection->close_reason;
         if (reason == DISCONNECT_IO_ERROR && code != APP_INTERNAL_ERROR) reason = DISCONNECT_PROTOCOL;

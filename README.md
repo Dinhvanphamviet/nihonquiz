@@ -69,10 +69,10 @@ Từ thư mục gốc, tạo database và chạy kiểm tra khởi động serve
 ```sh
 python3 server/sql/init_db.py
 make -C server
-make -C server run
+# Cấu hình cặp TLS rồi mở listener theo hướng dẫn bên dưới.
 ```
 
-Server mở database SQLite và kiểm tra phiên bản schema khi khởi động. [Hướng dẫn cài đặt database và chạy thử](server/sql/README.md)
+Server mở database SQLite và kiểm tra phiên bản schema khi khởi động. Cần truyền đủ `--tls-cert` và `--tls-key` để mở cổng phục vụ client; không có TLS thì chương trình chỉ kiểm DB rồi thoát. Hướng dẫn đầy đủ từ checkout mới, cấu hình TLS, chạy hai máy và test ở [cài đặt server](docs/server-deployment.md). [Hướng dẫn cài đặt database và chạy thử](server/sql/README.md)
 
 ### Chạy client desktop
 

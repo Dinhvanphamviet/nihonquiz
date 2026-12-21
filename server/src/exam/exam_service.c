@@ -43,12 +43,18 @@ AppErrorCode exam_finish(ServiceContext *services, AppErrorCode code, EventBatch
 {
     if (code == APP_OK) {
         code = database_commit(services->db);
+        if (code != APP_OK)
+            logger_write(services->logger, LOG_ERROR, LOG_APPLICATION, NULL,
+                         (StringView){"database_commit_failed", sizeof "database_commit_failed" - 1});
         if (code == APP_OK) {
             *out = *pending;
             *pending = (EventBatch){0};
             return exam_error(error, APP_OK);
         }
     }
+    if (code == APP_INTERNAL_ERROR || code == APP_SERVER_BUSY)
+        logger_write(services->logger, LOG_ERROR, LOG_APPLICATION, NULL,
+                     (StringView){"exam_transaction_failed", sizeof "exam_transaction_failed" - 1});
     database_rollback(services->db);
     event_batch_free(pending);
     return exam_error(error, code);

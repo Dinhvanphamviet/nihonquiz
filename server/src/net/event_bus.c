@@ -2,6 +2,7 @@
 #include "clock.h"
 #include "database.h"
 #include "permissions.h"
+#include <string.h>
 
 static bool room_recipient(ServiceContext *services, const DomainEvent *event, int64_t user)
 {
@@ -11,6 +12,47 @@ static bool room_recipient(ServiceContext *services, const DomainEvent *event, i
     if (code == APP_OK) code = database_commit(services->db);
     if (code != APP_OK) database_rollback(services->db);
     return code == APP_OK;
+}
+
+/* Log committed lifecycle metadata once per event, independent of its recipient count. */
+static void log_lifecycle(ServiceContext *services, const DomainEvent *event, int64_t now)
+{
+    LogContext log = {.timestamp = now};
+    const char *message = NULL;
+    LogKind kind = LOG_DEADLINE;
+    switch (event->payload.type) {
+    case EVENT_EXAM_STARTED:
+        log.exam_id = (NullableInt){true, event->payload.data.exam_started.exam_id};
+        message = "exam_started";
+        break;
+    case EVENT_SECTION_CHANGED:
+        log.exam_id = (NullableInt){true, event->payload.data.section_changed.exam_id};
+        log.user_id = (NullableInt){true, event->target_id};
+        message = "section_changed";
+        break;
+    case EVENT_ATTEMPT_SUBMITTED: {
+        const Result *result = &event->payload.data.attempt_submitted;
+        log.exam_id = (NullableInt){true, result->exam_id};
+        log.user_id = (NullableInt){true, result->user_id};
+        message = result->submit_reason == SUBMIT_TIMEOUT ? "attempt_timeout" : "attempt_submitted";
+        break;
+    }
+    case EVENT_EXAM_CLOSED:
+        log.exam_id = (NullableInt){true, event->payload.data.exam_closed.exam_id};
+        message = event->payload.data.exam_closed.reason == CLOSE_TIMEOUT ? "exam_deadline" : "exam_closed";
+        break;
+    case EVENT_SESSION_ENDED:
+        kind = LOG_SESSION;
+        log.connection = event->connection;
+        switch (event->payload.data.session_ended.reason) {
+        case SESSION_EXPIRED: message = "session_expired"; break;
+        case SESSION_REVOKED: message = "session_revoked"; break;
+        case SESSION_REPLACED: message = "session_replaced"; break;
+        }
+        break;
+    default: break;
+    }
+    if (message) logger_write(services->logger, LOG_INFO, kind, &log, (StringView){message, strlen(message)});
 }
 
 AppErrorCode event_bus_publish(NetServer *server, const EventBatch *batch, int64_t now, AppError *error)
@@ -27,6 +69,7 @@ AppErrorCode event_bus_publish(NetServer *server, const EventBatch *batch, int64
             return net_error(error, APP_INVALID_PAYLOAD, "Unknown event audience");
         }
 
+        log_lifecycle(server->services, item, now);
         const bool terminal = item->payload.type == EVENT_SESSION_ENDED;
         if (terminal && item->audience != AUDIENCE_CONNECTION)
             return net_error(error, APP_INVALID_PAYLOAD, "Session event requires a connection key");

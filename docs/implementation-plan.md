@@ -221,8 +221,8 @@ Lệnh kiểm tra T01 nằm trong [development.md](development.md#4-kiểm-tra-t
 | `app_run(app)` | Chạy vòng I/O và công việc định kỳ |
 | `app_shutdown(app)` | Ngừng nhận kết nối, giải phóng socket/TLS/map phiên, DB và logger |
 
-- [ ] Không log mật khẩu, token, password hash hoặc dữ liệu xác thực trong lỗi thư viện.
-- [ ] Ghi cả event nội bộ: kết nối đóng, resume, deadline, tự nộp và lỗi lưu DB.
+- [x] Không log mật khẩu, token, password hash hoặc dữ liệu xác thực trong lỗi thư viện.
+- [x] Ghi cả event nội bộ: kết nối đóng, resume, deadline, tự nộp và lỗi lưu DB.
 
 **Xong khi:** khởi động/dừng không rò tài nguyên; log đối chiếu được request với kết quả.
 
@@ -306,9 +306,9 @@ Quân viết các hàm ở T04; Việt cung cấp codec/serializer T03, quy ư�
 | `handle_ping(context, request)` | Trả response rỗng có server_time |
 | `event_bus_publish(app, event_batch)` | Lọc người nhận hợp lệ, serialize và xếp event sau commit |
 
-- [ ] Bộ transport trả trạng thái kiểu `OK/WANT_READ/WANT_WRITE/CLOSED/ERROR`; caller không coi WANT_WRITE khi đang đọc là lỗi.
-- [ ] Chọn timeout select theo timer gần nhất; không sleep chặn vòng I/O để chờ heartbeat/deadline.
-- [ ] Không để công việc chọn đề/băm mật khẩu kéo dài làm bỏ lỡ timer; chốt cơ chế xử lý công việc nặng và đo ở T16, giữ socket I/O theo select.
+- [x] Bộ transport trả trạng thái kiểu `OK/WANT_READ/WANT_WRITE/CLOSED/ERROR`; caller không coi WANT_WRITE khi đang đọc là lỗi.
+- [x] Chọn timeout select theo timer gần nhất; không sleep chặn vòng I/O để chờ heartbeat/deadline.
+- [x] Chốt cơ chế giữ socket I/O theo select: request nghiệp vụ vào FIFO riêng từng kết nối, xử lý luân phiên một request mỗi vòng; HELLO/PING chỉ đi nhanh khi không có request cũ cùng kết nối. Ưu tiên gửi queue, timer chạy sau từng request và ngân sách đọc socket mềm 25 ms. DB/session vẫn chỉ dùng trên luồng select; handler/hash không bị ngắt giữa chừng. Đã đo tải nghiệp vụ ở T16, không cam kết thời gian thực cứng.
 
 **Xong khi:** công cụ client gọi được HELLO/PING qua TLS, xử lý được gửi thiếu và client đóng giữa frame.
 
@@ -317,8 +317,8 @@ Quân viết các hàm ở T04; Việt cung cấp codec/serializer T03, quy ư�
 - [x] Nối OpenSSL và listener TCP không chặn vào vòng đời ứng dụng. Chạy `select()` theo timer gần nhất, giới hạn kết nối và dọn socket/TLS khi dừng.
 - [x] Mỗi kết nối có decoder, timer và hàng đợi riêng. Xử lý frame bị chia, nhiều frame chung một lần đọc, EOF giữa frame, gửi tiếp từ offset cũ và giới hạn hàng đợi. Giữ danh sách 64 request ID gần nhất để phát hiện việc dùng lại ID trong cửa sổ này.
 - [x] Router xử lý HELLO/PING thật, bảo toàn thứ tự ưu tiên lỗi của protocol và gửi UNSUPPORTED_VERSION trước khi đóng. Kiểm thử thực qua TLS bằng `make -C server test-network`. Cả 8 ca đạt trên bản build thường và bản có ASan/UBSan. Bộ test C hiện có và 16 ca SQLite cũng đạt.
-- [ ] Nối kiểm tra/gỡ session thật ở T07. Event bus đã có đường encode/xếp frame nhưng chưa phát sự kiện nghiệp vụ khi chưa có kiểm tra phiên và membership.
-- [ ] Đo tải kết hợp nghiệp vụ chọn đề/băm mật khẩu ở T16 khi các module tương ứng có mặt.
+- [x] Đã nối kiểm tra/gỡ session T07, detach khi đóng socket, thay binding khi resume và lọc event theo phiên/quyền/membership thật. Test TLS kiểm session thay thế/hết hạn/thu hồi và audience bài/phòng.
+- [x] Đo tải kết hợp nghiệp vụ chọn đề/băm mật khẩu ở T16 khi các module tương ứng có mặt.
 
 ## T05 — Client network và request broker
 
@@ -1101,14 +1101,16 @@ Toàn bộ API client/Preload ở cột cuối do **Việt** viết, kể cả k
 Các hàm test là tên ca đề xuất, chọn framework phù hợp từng phần. Không thay test TCP/TLS bằng test trực tiếp SQL rồi coi luồng mạng đã chạy.
 
 - [ ] Thực hiện đủ ca mục 12 protocol, gồm dữ liệu nhạy cảm không rò trong log/IPC/payload làm bài.
+- [x] Phần Quân: đối chiếu các nhóm server mục 12 bằng test C/schema/TLS, bổ sung kiểm log/rollback/payload công khai và fairness. Ma trận bằng chứng tại [server-v1-acceptance.md](server-v1-acceptance.md). Ô tổng còn mở cho IPC/Renderer/recovery/UI của Việt và kiểm hai máy thật.
 - [x] Đo TCP/TLS, LOGIN và PING với 50 client cục bộ, gồm PING trong đợt LOGIN. Lệnh chạy ở [development.md](development.md#12-đo-tải-tcptls-với-50-client-t16).
 - [x] Đo tải một phòng thi với 50 client qua TLS, gồm vào phòng, đọc đề, lưu đáp án, nộp theo đợt và kiểm tra tự chốt. Lệnh chạy ở [development.md](development.md#13-đo-tải-phòng-thi-với-50-client-t16).
 - [x] Kiểm thử restart với phòng quá hạn. Đối chiếu SQLite trước khi client kết nối và đọc lại kết quả qua TLS. Xem [development.md](development.md#14-kiểm-thử-khởi-động-lại-với-phòng-quá-hạn-t16).
 - [x] Đo PING ở 1, 10, 25 và 49 lượt đăng nhập đồng thời, 5 đợt mỗi mức. Xem [development.md](development.md#16-đo-ping-theo-mức-đăng-nhập-đồng-thời-t16).
-- [ ] Đo độ trễ khi nhiều client cùng bắt đầu/nộp, đặc biệt ghép đề và băm mật khẩu; xử lý công việc nặng để vòng I/O không bị chặn kéo dài.
+- [x] Đo 50 kết nối TLS với 49 phòng bắt đầu/nộp đồng thời và đợt hỗn hợp 12 bắt đầu + 12 nộp + 25 LOGIN, có PING và phòng quá hạn độc lập. Công cụ business_load_test.py kiểm snapshot/điểm/revision/deadline, báo p50/p95/max, có FIFO nghiệp vụ và lượt I/O công bằng. Xem [nghiệm thu server](server-v1-acceptance.md).
 - [x] Kiểm thử TLS với client đọc chậm và 32 lượt mở/đóng socket; chạy bộ test mạng với server build bật cảnh báo compiler, ASan, UBSan và kiểm tra rò bộ nhớ. Xem [development.md](development.md#15-kiểm-thử-socket-và-tài-nguyên-server-t16).
 - [ ] Client typecheck/build thành công; timer/listener/ObjectURL được cleanup.
 - [ ] README có cách tạo DB, cấu hình TLS, chạy hai máy và chạy test; kiểm tra từ checkout mới.
+- [x] Phần server: có [hướng dẫn checkout mới và triển khai TLS/LAN](server-deployment.md), kiểm build/DB/TLS/test bằng checkout sạch. Hướng dẫn hai máy đã viết; chưa có máy LAN thứ hai để nghiệm thu thực tế, không đánh dấu phần đó hoàn tất.
 
 ## Các mốc để merge theo từng phần
 

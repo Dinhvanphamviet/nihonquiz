@@ -140,3 +140,10 @@ sanitize-practice:
 
 test-practice-network: $(TARGET)
 	python3 -B tests/practice_network_test.py --server $(TARGET)
+
+.PHONY: test-business-load test-server-acceptance
+test-business-load: $(TARGET)
+	python3 -B tests/business_load_test.py --server $(TARGET)
+
+test-server-acceptance: $(TARGET)
+	python3 -B tests/server_acceptance_test.py --server $(TARGET)

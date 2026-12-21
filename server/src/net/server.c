@@ -179,9 +179,9 @@ static void service_connection(NetServer *server, NetConnection *connection, boo
         connection_on_writable(server, key, NULL);
 }
 
-static void run_timers(NetServer *server, int64_t monotonic_ms)
+void net_run_timers(NetServer *server, int64_t monotonic_ms)
 {
-    if (monotonic_ms < server->next_tick_ms) return;
+    if (monotonic_ms < 0 || monotonic_ms < server->next_tick_ms) return;
     server->next_tick_ms = monotonic_ms + 1000;
 
     const int64_t now = clock_unix_seconds();
@@ -223,7 +223,7 @@ AppErrorCode net_server_run_once(NetServer *server, int64_t timeout_ms, AppError
         if (socket_waits_for_write(connection)) FD_SET(connection->fd, &writes);
         if (connection->fd > maximum) maximum = connection->fd;
         const int64_t remaining = connection_deadline(connection) - now;
-        if (decrypted_pending(connection)) timeout_ms = 0;
+        if (decrypted_pending(connection) || (connection->pending_head && !connection->close_after_write)) timeout_ms = 0;
         else if (remaining < timeout_ms) timeout_ms = remaining;
     }
     struct timeval wait = { .tv_sec = timeout_ms / 1000, .tv_usec = (timeout_ms % 1000) * 1000 };
@@ -235,13 +235,29 @@ AppErrorCode net_server_run_once(NetServer *server, int64_t timeout_ms, AppError
     now = clock_monotonic_ms();
     if (now < 0) return net_error(error, APP_INTERNAL_ERROR, "Cannot read the monotonic clock");
     connection_check_timeouts(server, now);
+    /* Flush already-queued replies/events before another batch of CPU-heavy reads.
+       Keep OpenSSL retry direction and its same-buffer requirements intact. */
     for (size_t i = 0; i < server->capacity; ++i) {
+        NetConnection *connection = server->clients[i];
+        if (connection && connection->secure && connection->head &&
+            connection->write_wait == IO_OK && connection->read_wait != IO_WANT_WRITE &&
+            FD_ISSET(connection->fd, &writes))
+            connection_on_writable(server, connection->request.connection, NULL);
+    }
+    const int64_t slice_started = clock_monotonic_ms();
+    for (size_t visited = 0; visited < server->capacity; ++visited) {
+        const size_t i = server->next_client;
+        server->next_client = (i + 1) % server->capacity;
         NetConnection *connection = server->clients[i];
         if (connection != NULL)
             service_connection(server, connection, FD_ISSET(connection->fd, &reads),
                                FD_ISSET(connection->fd, &writes), now);
+        /* Yield between handlers, never interrupt a SQLite transaction or hash.
+           Rotate the first client so a busy low-numbered slot cannot starve peers. */
+        if (clock_monotonic_ms() - slice_started >= NET_IO_SLICE_MS) break;
     }
-    run_timers(server, now);
+    connection_dispatch_pending(server);
+    net_run_timers(server, clock_monotonic_ms());
     if (FD_ISSET(server->listener, &reads)) return net_accept_clients(server, error);
     return net_error(error, APP_OK, NULL);
 }
