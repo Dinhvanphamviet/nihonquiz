@@ -2,6 +2,8 @@
 
 from contextlib import closing, contextmanager
 import json
+import os
+import signal
 from pathlib import Path
 import socket
 import sqlite3
@@ -94,10 +96,34 @@ class LocalTlsServer:
             return (context or self.context).wrap_socket(transport, server_hostname=host)
 
     @contextmanager
+    def paused_in_select(self):
+        """Linux/WSL fixture barrier: resume with queued TLS input before the next timer tick."""
+        proc = Path(f"/proc/{self.process.pid}")
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            if self.process.poll() is not None:
+                raise RuntimeError("Server exited before the select barrier")
+            syscall = (proc / "syscall").read_text()
+            waiting = (proc / "wchan").read_text()
+            if waiting.startswith(("poll_schedule_timeout", "do_select")):
+                os.kill(self.process.pid, signal.SIGSTOP)
+                try:
+                    _, status = os.waitpid(self.process.pid, os.WUNTRACED)
+                    # Verify the stopped process is still in the sampled select syscall.
+                    # A race to another point in the loop must retry, not weaken the test.
+                    if os.WIFSTOPPED(status) and (proc / "syscall").read_text() == syscall:
+                        yield
+                        return
+                finally:
+                    os.kill(self.process.pid, signal.SIGCONT)
+            time.sleep(0.01)
+        raise TimeoutError("Server did not reach the select barrier")
+
+    @contextmanager
     def running(self):
         # Each process must write its own startup and shutdown records.
         self.log.unlink(missing_ok=True)
-        process = subprocess.Popen(self.command)
+        process = self.process = subprocess.Popen(self.command)
         try:
             self.wait_until_listening(process)
             yield self

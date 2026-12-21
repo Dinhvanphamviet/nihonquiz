@@ -497,6 +497,101 @@ class NetworkTests(unittest.TestCase):
             self.assertEqual(after_submit["answer_count"], 2)
             self.assertIsNone(after_submit["next_after_position"])
 
+    def test_get_exam_answers_timeout_error_keeps_committed_events(self):
+        action = "GET_EXAM_ANSWERS"
+        # A dedicated server needs four audiences and a process barrier; the shared
+        # two-client fixture remains untouched, including its timer state.
+        with local_tls_server(BINARY, max_clients=4) as server:
+            _, group = seed_room_stock(server.database, "T10 request-triggered timeout")
+            with server.connect() as owner, server.connect() as member, \
+                    server.connect() as outsider, server.connect() as anonymous:
+                for peer in (owner, member, outsider, anonymous):
+                    self.request(peer, "hello", "HELLO", HELLO)
+                users = []
+                for peer, username in ((owner, "tls_due_owner"), (member, "tls_due_member"),
+                                       (outsider, "tls_due_outsider")):
+                    users.append(self.register(peer, username))
+                    self.login(peer, username)
+                owner_user, member_user, _ = users
+
+                with server.paused_in_select():
+                    with closing(sqlite3.connect(server.database)) as db, db:
+                        db.execute("PRAGMA foreign_keys=ON")
+                        exam_id = db.execute(
+                            "INSERT INTO exams(mode,room_code,owner_id,easy_count,duration_seconds) "
+                            "VALUES('room','TLS-DUE',?,1,5)", (owner_user["id"],),
+                        ).lastrowid
+                        db.execute("INSERT INTO attempts(exam_id,user_id) VALUES(?,?)",
+                                   (exam_id, member_user["id"]))
+                        db.execute("INSERT INTO exam_sections VALUES(?,1,'custom',5)", (exam_id,))
+                        db.execute("INSERT INTO exam_groups SELECT ?,1,1,group_id,payload_json "
+                                   "FROM bank_group_payloads WHERE group_id=?", (exam_id, group))
+                        db.execute("UPDATE exams SET started_at=unixepoch() WHERE id=?", (exam_id,))
+                        db.execute("INSERT INTO answers(exam_id,user_id,position,selected_option_position) "
+                                   "VALUES(?,?,1,1)", (exam_id, owner_user["id"]))
+                        deadline, = db.execute("SELECT deadline_at FROM exams WHERE id=?", (exam_id,)).fetchone()
+                        # Fixture audit proves neither the timer nor repeat reads write twice.
+                        db.executescript("""
+                            CREATE TABLE timeout_audit(kind TEXT, user_id INTEGER);
+                            CREATE TRIGGER audit_timeout_close AFTER UPDATE OF closed_at ON exams
+                            WHEN OLD.closed_at IS NULL AND NEW.closed_at IS NOT NULL
+                            BEGIN INSERT INTO timeout_audit VALUES('close',NULL); END;
+                            CREATE TRIGGER audit_timeout_submit AFTER UPDATE OF submitted_at ON attempts
+                            WHEN OLD.submitted_at IS NULL AND NEW.submitted_at IS NOT NULL
+                            BEGIN INSERT INTO timeout_audit VALUES('submit',NEW.user_id); END;
+                        """)
+                    until = time.monotonic() + 7
+                    while time.time() <= deadline:
+                        self.assertLess(time.monotonic(), until, "Fixture deadline did not elapse")
+                        time.sleep(0.02)
+                    exam = {"exam_id": exam_id}
+                    with closing(sqlite3.connect(server.database)) as db:
+                        self.assertEqual(db.execute("SELECT closed_at FROM exams WHERE id=?", (exam_id,)).fetchone(),
+                                         (None,))
+                        self.assertEqual(db.execute("SELECT count(*) FROM timeout_audit").fetchone(), (0,))
+                    # This frame is ready when select resumes; no timer can finalize first.
+                    owner.sendall(make_frame("due-stale", action, {**exam, "answers_revision": 0}))
+
+                error = self.assert_reply(owner, "due-stale", action, "ANSWERS_CHANGED")
+                self.assertEqual(error["error"]["details"], {"answers_revision": 1})
+                self.assertNotIn("payload", error)
+                for peer, user, correct in ((owner, owner_user, 1), (member, member_user, 0)):
+                    submitted = self.assert_room_event(peer, "ATTEMPT_SUBMITTED")["result"]
+                    self.assertEqual((submitted["exam_id"], submitted["user_id"], submitted["submit_reason"],
+                                      submitted["submitted_at"], submitted["correct_count"], submitted["question_count"]),
+                                     (exam_id, user["id"], "timeout", deadline, correct, 1))
+                    self.assert_room_event(peer, "EXAM_CLOSED", exam_id)
+                    self.assert_room_event(peer, "ROOM_LIST_UPDATED")
+                self.assert_room_event(outsider, "ROOM_LIST_UPDATED")
+                self.request(outsider, "outside-barrier", "PING")
+                self.request(anonymous, "anonymous-barrier", "PING")
+
+                def persisted():
+                    with closing(sqlite3.connect(server.database)) as db:
+                        closed = db.execute("SELECT closed_at FROM exams WHERE id=?", (exam_id,)).fetchone()[0]
+                        attempts = db.execute("SELECT user_id,submitted_at,submit_reason,answers_revision "
+                                              "FROM attempts WHERE exam_id=? ORDER BY user_id", (exam_id,)).fetchall()
+                        audit = db.execute("SELECT kind,user_id FROM timeout_audit ORDER BY kind,user_id").fetchall()
+                    return closed, attempts, audit
+
+                committed = persisted()
+                self.assertGreaterEqual(committed[0], deadline)
+                self.assertEqual(committed[1], [(owner_user["id"], deadline, "timeout", 1),
+                                               (member_user["id"], deadline, "timeout", 0)])
+                self.assertEqual(committed[2], [("close", None), ("submit", owner_user["id"]),
+                                               ("submit", member_user["id"])])
+                self.request(owner, "stale-again", action, {**exam, "answers_revision": 0}, failure="ANSWERS_CHANGED")
+                page = self.request(owner, "read-after-timeout", action, {**exam, "answers_revision": 1})
+                self.assertEqual(page, {**exam, "answers_revision": 1, "answer_count": 1,
+                                       "items": [{"position": 1, "selected_option_position": 1}],
+                                       "next_after_position": None})
+                # Allow another real timer tick, then use response-first barriers to
+                # reject duplicate events or a leak of private events to other users.
+                time.sleep(1.1)
+                for peer in (owner, member, outsider, anonymous):
+                    self.request(peer, "no-repeated-events", "PING")
+                self.assertEqual(persisted(), committed)
+
     def assert_room_event(self, peer, event, exam_id=None):
         message = receive_frame(peer)
         self.assertEqual((message["type"], message["event"]), ("event", event))
