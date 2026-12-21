@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import type { ConnectionStatus } from '@shared/ipc'
+import type { ConnectionSettings, ConnectionStatus } from '@shared/ipc'
 
 export function useConnectionStatus() {
   const [status, setStatus] = useState<ConnectionStatus>({ state: 'disconnected', message: null })
@@ -25,20 +25,20 @@ export function useConnectionStatus() {
       if (active && statusRevision.current === initialRevision) { setStatus(initial); setLoading(false) }
     }, () => {
       if (active && statusRevision.current === initialRevision) {
-        setError('Không thể đọc trạng thái kết nối. Hãy mở lại ứng dụng.')
+        setError('Không thể kiểm tra kết nối. Vui lòng thử lại.')
         setLoading(false)
       }
     })
     return () => { active = false; mounted.current = false; ++action.current; unsubscribe() }
   }, [])
 
-  const run = async (method: 'connect' | 'disconnect'): Promise<void> => {
+  const run = async (method: 'connect' | 'disconnect' | 'saveAndConnect', input?: ConnectionSettings): Promise<void> => {
     const current = ++action.current
     const revision = statusRevision.current
     setPending(true)
     setError(null)
     try {
-      const result = await window.desktop[method]()
+      const result = method === 'saveAndConnect' ? await window.desktop.saveAndConnect(input!) : await window.desktop[method]()
       if (!mounted.current || current !== action.current || revision !== statusRevision.current) return
       if (result.ok) {
         ++statusRevision.current
@@ -48,12 +48,13 @@ export function useConnectionStatus() {
       } else setError(result.error.message)
     } catch {
       if (mounted.current && current === action.current && revision === statusRevision.current) {
-        setError('Không thể thực hiện thao tác kết nối. Hãy thử lại.')
+        setError('Không thể kết nối hoặc ngắt kết nối lúc này. Vui lòng thử lại.')
       }
     } finally {
       if (mounted.current && current === action.current) setPending(false)
     }
   }
 
-  return { status, loading, pending, error, connect: () => run('connect'), disconnect: () => run('disconnect') }
+  return { status, loading, pending, error, connect: () => run('connect'), disconnect: () => run('disconnect'),
+    saveAndConnect: (input: ConnectionSettings) => run('saveAndConnect', input) }
 }

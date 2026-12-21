@@ -258,7 +258,7 @@ WHERE g.is_active = 1
           OR (q.question_type IN ('sentence_composition', 'text_grammar') AND q.target_ref_id IS NULL)
           OR (q.question_type = 'sentence_composition' AND NOT EXISTS (
               SELECT count(*) FROM bank_group_nodes AS n
-              WHERE n.question_id = q.id AND n.source = 'prompt' AND n.node_type IN ('blank', 'star')
+              WHERE n.group_id = q.group_id AND n.question_id = q.id AND n.source = 'prompt' AND n.node_type IN ('blank', 'star')
               HAVING count(*) = 4 AND sum(n.node_type = 'star') = 1
                  AND min(n.parent_path) = max(n.parent_path) AND min(n.parent_type = 'array') = 1
           ))
@@ -333,8 +333,18 @@ SELECT g.group_id, json_object(
         SELECT json_object('id', a.id, 'kind', a.kind, 'storage_key', a.storage_key,
                            'media_type', a.media_type, 'sha256', a.sha256, 'byte_size', a.byte_size) AS entry
         FROM assets AS a WHERE a.id IN (
-            SELECT n.asset_id FROM bank_group_nodes AS n WHERE n.group_id = g.group_id
-              AND n.node_type IN ('image', 'audio')
+            SELECT json_extract(node, '$.asset_version_id') FROM (
+                SELECT j.value AS node FROM json_tree(b.instructions_json, '$.blocks') AS j WHERE j.type = 'object'
+                UNION ALL
+                SELECT j.value FROM stimuli AS s, json_tree(s.content_json, '$.blocks') AS j
+                WHERE s.group_id = b.id AND j.type = 'object'
+                UNION ALL
+                SELECT j.value FROM questions AS q, json_tree(q.prompt_json, '$.blocks') AS j
+                WHERE q.group_id = b.id AND j.type = 'object'
+                UNION ALL
+                SELECT j.value FROM questions AS q JOIN question_options AS o ON o.question_id = q.id,
+                     json_tree(o.content_json, '$.blocks') AS j WHERE q.group_id = b.id AND j.type = 'object'
+            ) WHERE json_extract(node, '$.type') IN ('image', 'audio')
         ) ORDER BY a.id
     ))),
     'group_difficulty', b.difficulty
@@ -722,24 +732,33 @@ BEGIN
 
     SELECT RAISE(ABORT, 'Group snapshot does not match per-type quotas')
     WHERE NEW.selection_mode = 'by_type' AND (
-        NOT EXISTS (SELECT 1 FROM exam_type_quotas WHERE exam_id = OLD.id)
-        OR (SELECT count(*) FROM exam_selected_units WHERE exam_id = OLD.id) <>
+        -- Freshness above proves these units match the bank; materialize only this exam.
+        WITH selected AS MATERIALIZED (
+            SELECT t.code AS question_type,
+                   CASE WHEN t.selection_unit = 'group'
+                        THEN json_extract(g.payload_json, '$.group_difficulty')
+                        ELSE json_extract(g.payload_json, '$.questions[0].difficulty') END AS difficulty
+            FROM exam_groups AS g JOIN jlpt_question_types AS t
+              ON t.code = json_extract(g.payload_json, '$.questions[0].question_type')
+            WHERE g.exam_id = OLD.id AND (t.selection_unit = 'group'
+               OR (t.selection_unit = 'question' AND json_array_length(g.payload_json, '$.questions') = 1))
+        )
+        SELECT NOT EXISTS (SELECT 1 FROM exam_type_quotas WHERE exam_id = OLD.id)
+        OR (SELECT count(*) FROM selected) <>
            (SELECT coalesce(sum(quantity), 0) FROM exam_type_quotas WHERE exam_id = OLD.id)
         OR (SELECT count(*) FROM exam_groups WHERE exam_id = OLD.id) <>
-           (SELECT count(*) FROM exam_selected_units WHERE exam_id = OLD.id)
+           (SELECT count(*) FROM selected)
         OR EXISTS (
             SELECT q.question_type FROM exam_type_quotas AS q WHERE q.exam_id = OLD.id
             GROUP BY q.question_type
             HAVING sum(q.quantity) <> (
-                SELECT count(*) FROM exam_selected_units AS s
-                WHERE s.exam_id = OLD.id AND s.question_type = q.question_type
+                SELECT count(*) FROM selected AS s WHERE s.question_type = q.question_type
             )
         )
         OR EXISTS (
             SELECT 1 FROM exam_type_quotas AS q WHERE q.exam_id = OLD.id AND q.difficulty IS NOT NULL
               AND q.quantity > (
-                  SELECT count(*) FROM exam_selected_units AS s
-                  WHERE s.exam_id = OLD.id AND s.question_type = q.question_type
+                  SELECT count(*) FROM selected AS s WHERE s.question_type = q.question_type
                     AND s.difficulty = q.difficulty
               )
         )
@@ -747,17 +766,26 @@ BEGIN
 
     SELECT RAISE(ABORT, 'Option count or presentation does not match JLPT question type')
     WHERE NEW.exam_format = 'jlpt' AND EXISTS (
-        SELECT 1 FROM exam_groups AS g JOIN bank_ready_groups AS b ON b.group_id = g.group_id
-        WHERE g.exam_id = OLD.id AND NOT b.jlpt_options_valid
+        -- Snapshots were matched to the current bank above; do not rescan the bank.
+        SELECT 1 FROM exam_groups AS g, json_each(g.payload_json, '$.questions') AS q
+        LEFT JOIN jlpt_question_types AS t ON t.code = json_extract(q.value, '$.question_type')
+        WHERE g.exam_id = OLD.id AND (
+            t.code IS NULL OR json_array_length(q.value, '$.options') <> t.option_count
+            OR (t.option_count = 3 AND EXISTS (
+                SELECT 1 FROM json_each(q.value, '$.options') AS o
+                WHERE json_extract(o.value, '$.presentation') IS NOT 'number_only'
+            ))
+        )
     );
 
     SELECT RAISE(ABORT, 'JLPT question types must follow section order')
     WHERE NEW.exam_format = 'jlpt' AND EXISTS (
         SELECT 1 FROM (
-            SELECT b.type_position, lag(b.type_position) OVER (
+            SELECT t.position AS type_position, lag(t.position) OVER (
                 PARTITION BY g.section_position ORDER BY g.position
             ) AS previous_type
-            FROM exam_groups AS g JOIN bank_ready_groups AS b ON b.group_id = g.group_id
+            FROM exam_groups AS g JOIN jlpt_question_types AS t
+              ON t.code = json_extract(g.payload_json, '$.questions[0].question_type')
             WHERE g.exam_id = OLD.id
         ) WHERE type_position < previous_type
     );

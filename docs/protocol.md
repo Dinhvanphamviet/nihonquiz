@@ -879,6 +879,8 @@ Response thành công của `START_PRACTICE` trả `exam.mode = practice`, `exam
 
 `next_after_position` là vị trí cuối vừa trả nếu còn đáp án, ngược lại `null`. Không có đáp án hoặc cursor qua cuối trả `items: []`, cursor `null`. `answer_count` là tổng số lựa chọn tại phiên bản đang đọc. Kiểm tra phiên bản, đếm và đọc trang trong cùng snapshot đọc SQLite; phiên bản khác request trả `ANSWERS_CHANGED` với `details: {"answers_revision": <phiên bản hiện tại>}`, không trả trang dữ liệu trộn phiên bản.
 
+Đọc lựa chọn không yêu cầu phần thi còn mở hoặc bài chưa nộp, không khôi phục quyền sửa phần đã qua. Nếu request làm hoàn tất đề quá hạn, server chỉ phát sự kiện của lần hoàn tất đã COMMIT. `ANSWERS_CHANGED` hoặc lỗi đọc/dựng response sau đó không hủy lần hoàn tất và các sự kiện đã commit; client vẫn xử lý metadata kết thúc bài và tải lại revision khi cần.
+
 Client lấy `GET_EXAM`, tải từng trang với cùng phiên bản và cursor server trả, lưu vào bộ đệm tạm rồi mới thay toàn bộ tập đáp án khi tải xong. Gặp `ANSWERS_CHANGED`, bỏ bộ đệm, đọc lại `GET_EXAM` và tải từ cursor 0. Trong lúc phục hồi, tạm khóa sửa đáp án trên chính màn hình đó. Kết nối khác vẫn có thể sửa; event có revision mới hơn bộ đệm thì phải đồng bộ lại, không áp bộ đệm cũ đè lựa chọn mới. Trường bị bỏ qua mới dùng mặc định; sai kiểu, `null` hoặc ngoài phạm vi trả `INVALID_PAYLOAD`.
 
 Ví dụ payload request trang đầu với revision lấy từ `GET_EXAM`:

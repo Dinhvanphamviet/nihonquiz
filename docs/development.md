@@ -172,9 +172,9 @@ if (!(Test-Path .env)) { Copy-Item .env.example .env }
 npm run dev
 ```
 
-Mẫu `.env.example` đã cấu hình `127.0.0.1:8443`, xác minh tên `localhost` và dùng chứng chỉ `../server/data/tls/server-cert.pem`. Có thể sửa `.env` theo server thực tế; T06 đọc lại file khi mở một lần kết nối mới: ngắt kết nối rồi bấm Kết nối. Nếu trước đó đã đặt `$env:NIHONQUIZ_*` trong PowerShell, các giá trị đó vẫn ghi đè `.env`; dùng terminal mới hoặc bỏ từng biến khi muốn dùng hoàn toàn cấu hình file.
+Mẫu `.env.example` đã cấu hình `127.0.0.1:8443`, xác minh tên `localhost` và dùng chứng chỉ `../server/data/tls/server-cert.pem`. Khi chưa lưu địa chỉ qua UI, biến môi trường ghi đè `.env` như T05. Sau khi dùng `Cài đặt → Lưu và kết nối`, IP/cổng đã lưu trong userData được ưu tiên hơn cả hai nguồn này; CA và tên xác minh TLS vẫn đọc từ biến môi trường/`.env`. Đổi IP/cổng qua UI có hiệu lực ngay, không phải khởi động lại app.
 
-Main ghi `Client network: HELLO ready` sau khi kết nối khởi động xác minh TLS và HELLO thành công. Heartbeat PING của T05 chạy sau 20 giây không gửi request. Lỗi cấu hình/kết nối chỉ ghi mã lỗi cố định, không ghi payload hoặc lỗi thư viện chứa dữ liệu đầu vào. T06 đã nối trạng thái/UI; không tự reconnect, đăng nhập hoặc resume ở bước này.
+Main khởi tạo transport nhưng không tự kết nối khi mở app. Người dùng mở Cài đặt, kiểm tra/nhập địa chỉ và cổng rồi bấm `Lưu và kết nối` để bắt đầu TLS/HELLO. Có cài đặt hoặc token lưu sẵn cũng không tự mở socket. Heartbeat PING của T05 chỉ chạy khi đã kết nối, sau 20 giây không gửi request. Lỗi cấu hình/kết nối không ghi payload hoặc lỗi thư viện chứa dữ liệu đầu vào; reconnect/resume sau thao tác kết nối chủ động dùng cơ chế T08.
 
 Chứng chỉ mẫu chỉ dành cho phát triển và có tên `localhost`. Khi nối qua LAN, dùng host và CA/tên chứng chỉ phù hợp server đó; không tắt xác minh TLS. Biến `NIHONQUIZ_SERVER_NAME` chọn danh tính phải khớp chứng chỉ, không bỏ qua kiểm tra CA.
 
@@ -231,10 +231,10 @@ Phân loại lỗi kết nối theo mã lỗi Node/OpenSSL, không dựa riêng 
 
 | Trường hợp | Mã lỗi cục bộ | UI |
 | --- | --- | --- |
-| Server chưa chạy/từ chối kết nối, DNS lỗi, không tới được mạng hoặc socket bị reset | CONNECTION_ERROR | Kiểm tra mạng và server |
-| Chứng chỉ hết hạn/chưa có hiệu lực, sai CA/tên chứng chỉ, lỗi bắt tay TLS/OpenSSL | TLS_ERROR | Kiểm tra chứng chỉ và cấu hình TLS |
+| Server chưa chạy/từ chối kết nối, DNS lỗi, không tới được mạng hoặc socket bị reset | CONNECTION_ERROR | Không thể kết nối máy chủ. Vui lòng kiểm tra mạng và thử lại. |
+| Chứng chỉ hết hạn/chưa có hiệu lực, sai CA/tên chứng chỉ, lỗi bắt tay TLS/OpenSSL | TLS_ERROR | Không thể xác minh máy chủ. Vui lòng kiểm tra cài đặt kết nối. |
 | ETIMEDOUT trước khi TLS được xác minh hoặc hết timer mở kết nối 15 giây | CONNECT_TIMEOUT | Kết nối quá thời gian chờ |
-| Lỗi socket sau xác minh TLS không có mã TLS/X509, gồm ETIMEDOUT | CONNECTION_ERROR | Kiểm tra mạng và server |
+| Lỗi socket sau xác minh TLS không có mã TLS/X509, gồm ETIMEDOUT | CONNECTION_ERROR | Không thể kết nối máy chủ. Vui lòng kiểm tra mạng và thử lại. |
 
 Lỗi không nhận diện được mã dùng CONNECTION_ERROR; không phân loại bằng message thư viện. Timer chờ HELLO vẫn là REQUEST_TIMEOUT. Cùng một cách phân loại áp dụng cho lỗi ném đồng bộ khi tạo socket và sự kiện error. Không đưa mã lỗi gốc/message/đường dẫn/chứng chỉ vào IPC hoặc log; vẫn đóng transport khi lỗi, không bỏ xác minh TLS hoặc tự retry. Tham khảo [mã lỗi hệ thống Node.js](https://nodejs.org/docs/latest-v22.x/api/errors.html#common-system-errors) và [mã lỗi chứng chỉ X509](https://nodejs.org/docs/latest-v22.x/api/tls.html#x509-certificate-error-codes).
 
@@ -311,7 +311,7 @@ Xóa cục bộ và LOGOUT từ xa chạy độc lập: không chờ mã hóa/x�
 
 test:auth:electron cần build trước, mở cửa sổ ẩn và dùng IPC, sandbox Preload cùng safeStorage thật của Electron/Windows. Mạng trong test này là giả; không cần server C và không chứng minh auth TCP/TLS end-to-end. Thư mục hồ sơ thử nằm trong Temp, không dùng kho token ứng dụng đang chạy. Windows có thể giữ lại file cache Chromium của hồ sơ thử sau khi app thoát; test xóa token thử khi logout.
 
-**Điểm tích hợp cho UI sau:** dùng các phương thức cụ thể trên window.desktop: register/login/logout/getProfile/updateProfile, getAuthState và onAuthState. Login/register trả User; profile trả {user}; listener nhận {status,user} và trả unsubscribe. Đọc snapshot và đăng ký listener phải tránh snapshot cũ ghi đè event mới, tương tự hook kết nối T06. Connected chỉ nói TLS/HELLO đã xong; cần AuthState.authenticated để mở chức năng cần đăng nhập. Không lấy token, gọi RESUME_SESSION hoặc mở socket từ Renderer.
+**Điểm tích hợp UI:** `AuthProvider`/`useAuth` dùng các phương thức cụ thể trên window.desktop: register/login/logout/getProfile/updateProfile, getAuthState và onAuthState. Login/register trả User; profile trả {user}; listener nhận {status,user} và trả unsubscribe. Listener được đăng ký trước khi đọc snapshot, bỏ snapshot/kết quả cũ và dọn listener khi unmount. Connected chỉ nói TLS/HELLO đã xong; cần AuthState.authenticated để mở chức năng cần đăng nhập. Không lấy token, gọi RESUME_SESSION hoặc mở socket từ Renderer.
 
 Kho phiên là userData/sessions/<server-identity>.bin, với server-identity băm host/port/serverName và nội dung CA. Dùng isAsyncEncryptionAvailable/encryptStringAsync/decryptStringAsync theo Electron 45, không gọi API đồng bộ đã deprecated. Nếu backend không an toàn/không xác minh được hoặc không mã hóa/lưu được, chỉ giữ token trong RAM; nếu không thể xóa bản mã cũ thì báo SESSION_STORAGE_ERROR và chặn nạp lại trong tiến trình hiện tại. Lỗi quyền filesystem phải được khắc phục trước khi có thể bảo đảm token đã xóa khỏi đĩa. Không lưu mật khẩu hoặc token vào .env/localStorage/repo/log. API tham chiếu: [Electron safeStorage](https://www.electronjs.org/docs/latest/api/safe-storage).
 
@@ -320,6 +320,56 @@ Main dùng server_time đã kiểm tra và đồng hồ đơn điệu để ki�
 Sau khi đã có server_time tin cậy trong tiến trình, Main giữ deadline hết hạn ngay cả khi socket đóng hoặc đang thử kết nối lại; hết hạn xóa token và dừng phục hồi phiên đó. Chuyển sang token/server khác hủy deadline cũ; thoát app dọn timer. Khi mới mở app và chưa có thời gian server đã xác minh, không dùng đồng hồ Windows để kết luận token lưu sẵn hết hạn; đối chiếu sau TLS/HELLO. Logout online chọn server đã xác minh; offline chọn server của lần thử đang chờ/đã thất bại, hoặc cấu hình hiện tại nếu chưa từng thử, rồi xóa đúng kho phiên đó.
 
 Main có registerRecoveryHook để T13/T14 gắn logic đọc lại phòng/bài sau resume. Đợt T08 này chưa gọi LIST_MY_EXAMS/GET_EXAM/GET_EXAM_ANSWERS/GET_ROOM và không tạo lại tài nguyên. Sáu API tài khoản hiện đã có route TLS trên server C, xem mục 8.
+
+### Giao diện auth và tích hợp server C (T08)
+
+Giao diện auth/trang chủ được lấy từ `NihonQuiz-FE-Prototype`; dự án không phụ thuộc đường dẫn prototype khi chạy. Màu sắc, bố cục và minh họa theo bản mẫu; Main/Preload/kho phiên của dự án hiện tại tiếp tục quản lý dữ liệu thật. Không dùng mock đăng nhập hoặc lưu token ở Renderer.
+
+Thông báo nhập liệu dùng ngôn ngữ dành cho người dùng: ví dụ `Vui lòng nhập mật khẩu.`, `Mật khẩu quá ngắn. Vui lòng nhập mật khẩu dài hơn.` hoặc `Tên hiển thị quá dài. Vui lòng rút gọn.` Giới hạn byte/Unicode vẫn kiểm nội bộ theo protocol, không hiển thị byte/UTF-8 và không thay bằng giới hạn số ký tự. Lỗi đăng nhập/đăng ký/hồ sơ chỉ hiển thị tại form/dialog tương ứng; lỗi đọc trạng thái và đăng xuất giữ ở banner chung để không bị mất khi trang thay đổi.
+
+Riêng trường hợp bấm đăng nhập/đăng ký khi chưa kết nối: hiện toast Sonner ở góc dưới phải với nút `Kết nối` để mở dialog, không chèn khung cảnh báo vào form. Toast dùng chung ID để bấm nhiều lần không xếp chồng; lỗi nhập liệu vẫn nằm cạnh trường tương ứng.
+
+Chạy server TLS và cấu hình `client/.env` như phần T05/T06, rồi trong PowerShell tại `client`:
+
+```powershell
+npm install
+npm run dev
+```
+
+App mới mở luôn ở trạng thái chưa kết nối. Lần đầu, hai ô `Địa chỉ máy chủ` và `Cổng` trống, kể cả khi `.env` có giá trị; placeholder chỉ minh họa, không phải dữ liệu được gửi. Main lưu IP/cổng do người dùng xác nhận vào `userData/connection-settings.json`; các lần sau chỉ điền lại để người dùng kiểm tra/sửa, không tự kết nối. Chỉ bấm `Lưu và kết nối` mới bắt đầu kết nối. Sau thao tác chủ động đó, nếu server chưa chạy, địa chỉ vẫn được lưu và client thử lại; nút ngắt/hủy dừng vòng retry.
+
+Sau khi kết nối, mở Đăng ký để tạo tài khoản mới rồi đăng nhập. Có thể xem/sửa tên tại menu tài khoản góc phải. Tài khoản demo trong demo.sql bị vô hiệu hóa, không dùng để thử đăng nhập. Trang chào không có banner kết nối khi chưa thực hiện thao tác; trạng thái/lỗi kết nối nằm trong dialog và toast khi thao tác auth cần kết nối.
+
+Đổi đích kết nối dừng transport cũ trước khi mở đích mới bằng AuthController hiện có; Main xác minh TLS/HELLO rồi chỉ resume token thuộc đúng host/port/serverName/CA. Lưu lại đúng cấu hình của kết nối đang mở không buộc ngắt phiên hiện tại. Hai API IPC cụ thể `getConnectionSettings()` và `saveAndConnect({host, port})` không nhận hoặc trả CA, đường dẫn tệp, serverName, mật khẩu hoặc token. Payload sai, lưu file lỗi và đọc file hỏng có lỗi cục bộ đã làm sạch; lưu file lỗi không đóng kết nối hiện tại. CA/chứng chỉ và tên xác minh TLS vẫn phải được chuẩn bị qua cấu hình Main, chưa có UI chọn CA và không bỏ kiểm tra chứng chỉ để nối LAN.
+
+F5 không đăng nhập lại bằng mật khẩu: Renderer đọc trạng thái Main. Đóng/mở app chỉ khôi phục qua token sau khi người dùng chủ động xác nhận kết nối, nếu hệ điều hành cho phép safeStorage; khi chỉ dùng RAM thì cần đăng nhập lại sau khi thoát. Mất mạng trong quá trình sử dụng vẫn dùng reconnect/resume của T08; đang restoring có thể hủy và đăng xuất. Logout offline/lỗi storage không được trình bày là đã thu hồi phiên từ xa.
+
+Kiểm tra hook, ràng buộc UTF-8 và lỗi race không cần server:
+
+```powershell
+npm run test:auth:ui
+npm run test:connection-settings
+node --test tests/auth.test.cjs tests/auth-ui.test.cjs tests/connection-settings.test.cjs tests/ipc.test.cjs tests/network.test.cjs
+```
+
+Nghiệm thu UI thật với server C (Windows + WSL Ubuntu, có sqlite3 và openssl):
+
+```powershell
+# Tại thư mục gốc, build server hiện có trước:
+wsl -d Ubuntu -- bash -lc 'cd /mnt/c/Users/ADMIN/Desktop/LTM/NihonQuiz && make -C server'
+cd client
+npm run build
+npm run test:startup:electron
+npm run test:auth:ui:electron
+```
+
+Test tự tạo chứng chỉ CA tin cậy cho localhost, DB v6 rỗng, tài khoản thử, cổng riêng và userData tạm, rồi dừng server/dọn dữ liệu. Không dùng `.env`, tài khoản hoặc DB đang chạy của bạn. Có thể đặt `NIHONQUIZ_TEST_WSL` nếu distro khác Ubuntu; trên Linux cần build server cùng repo và có Electron chạy được trong desktop/Xvfb. Bản này đã chạy nghiệm thu trên Windows với server C trong WSL.
+
+`test:startup:electron` chạy production Main thật bằng hai hồ sơ tạm: lần đầu có env hợp lệ và lần mở lại có IP/cổng đã lưu. Test xác nhận không gọi TLS, không tự resume/retry; form đầu tiên để trống và submit trống không lấy placeholder, form mở lại chỉ điền giá trị đã lưu. Cửa sổ được giữ ẩn trong test.
+
+Phạm vi test gồm: route cần đăng nhập, toast offline không gửi LOGIN/REGISTER, byte UTF-8 và thông báo dễ hiểu, form IP/cổng từ chối dữ liệu sai, lưu/đọc lại cài đặt qua IPC, REGISTER không tự LOGIN, sai/đúng mật khẩu có khoảng trắng, GET/UPDATE_PROFILE thật, F5 không LOGIN lại, đổi sang cổng không có server rồi trở lại đích cũ khôi phục đúng phiên mà không LOGIN lại, đứt mạng rồi TLS/HELLO/RESUME_SESSION, Renderer không có token hoặc storage phiên, từ chối cửa sổ lạ, logout thu hồi DB/xóa token và phiên bị thu hồi đưa UI về login. Kiểm tra form không tràn ngang ở 900×650. Các dòng `Invalid IPC sender` từ cửa sổ lạ là lỗi mong đợi của test. Ảnh và log thử nằm trong `client/out` đã được Git bỏ qua.
+
+`test:auth:electron` vẫn dùng mạng giả để kiểm safeStorage/IPC bản địa; `test:auth:ui:electron` mới nghiệm thu giao diện tới server C thật. Test T06 `test:ipc:electron` dùng dialog kết nối hiện tại thay cho hai nút HTML cũ và vẫn cần server TLS/.env đã cấu hình. Phòng thi/luyện tập/lịch sử chưa nối API trong đợt UI auth này. Chi tiết tại [bàn giao T08](implementation-plan.md#bàn-giao-t08--giao-diện-client-auth-và-tích-hợp).
 
 ## 10. Danh mục admin ngân hàng
 
@@ -470,7 +520,7 @@ make -C server test-bank-media
 make -C server sanitize-bank-media
 ```
 
-Bộ `bank_media_test.c` tạo DB schema/demo v6 trong RAM và thư mục `/tmp/nihonquiz-bank-media-XXXXXX` riêng cho từng ca. Có 13 nhóm test: upload ảnh/audio thật, hash/size và ghép preview, phiên bản bất biến, phân trang theo id/giới hạn frame, quyền và chủ phiên, giới hạn dung lượng/slot/chunk, offset/EOF/idle timeout, MIME/header/alias, ghi một phần/EINTR và lỗi file/DB, BUSY tại BEGIN/COMMIT, symlink, shutdown/restart và crash sau tạo file trước INSERT. File test được dọn; ca crash xác nhận registry mới không tự xóa file mồ côi không sở hữu rồi fixture dọn chúng. ASan/UBSan và kiểm tra leak qua target sanitize-bank-media; bộ mới cũng được thêm vào test/sanitize chung.
+Bộ `bank_media_test.c` tạo DB schema/demo v6 trong RAM và thư mục `/tmp/nihonquiz-bank-media-XXXXXX` riêng cho từng ca. Có 14 nhóm test: upload ảnh/audio thật, hash/size và ghép preview, phiên bản bất biến, phân trang theo id/giới hạn frame, quyền và chủ phiên, giới hạn dung lượng/slot/chunk, offset/EOF/idle timeout, MIME/header/alias, ghi một phần/EINTR và lỗi file/DB, BUSY tại BEGIN/COMMIT, symlink, shutdown/restart và crash sau tạo file trước INSERT. File test được dọn; ca crash xác nhận registry mới không tự xóa file mồ côi không sở hữu rồi fixture dọn chúng. ASan/UBSan và kiểm tra leak qua target sanitize-bank-media; bộ mới cũng được thêm vào test/sanitize chung.
 
 Module này mới có repository/service/registry C. Khi tích hợp, app của Quân tạo registry vào `ServiceContext.bank_uploads`, gọi expire với Unix giây trong loop, destroy khi dừng; handler và client ở T09.2.7. Chưa có route upload/preview admin hoặc UI để thử bằng TCP. Các API `GET_ASSET` phục vụ bài thi và helper đọc file của Quân giữ nguyên.
 
@@ -490,3 +540,137 @@ Mặc định upload 100 MiB/file, hai upload trên toàn registry, chunk tối 
 FINISH kiểm hash/kích thước thực, fsync file mới rồi INSERT/COMMIT metadata; lỗi dọn đúng file mới của thao tác. Đổi media là upload phiên bản mới rồi dùng service sửa nhóm T09.2.4 để thay asset_version_id, không sửa file/metadata cũ. Destroy/expire không xóa asset hoàn tất. Registry không tồn tại qua crash; file mồ côi có thể còn lại nếu process chết giữa file/DB hoặc cleanup I/O lỗi. Cần đối soát với bảng assets trước khi dọn thủ công, không xóa hàng loạt trong media_root. Bàn giao chi tiết tại [implementation-plan.md](implementation-plan.md#bàn-giao-t0926--mediaupload-phía-server).
 
 Regression FINISH kiểm tra riêng EIO/EOF bất ngờ ở header, lỗi đọc codec Ogg/MP3 và lượt băm: trả INTERNAL_ERROR, rollback và dọn file/slot, output rỗng. Định dạng/MIME sai vẫn INVALID_PAYLOAD; EINTR/đọc một phần vẫn hoàn tất được với hash đúng. Chạy lại bằng hai target media phía trên.
+
+Regression độ bền thư mục bơm EIO riêng cho fsync(media_root), nhận diện descriptor bằng dev/inode để không nhầm với fsync file hoặc thư mục bank-assets. BEGIN đồng bộ media_root sau khi mở thành công cả .bank-upload và bank-assets, trước khi đóng descriptor gốc hoặc tạo tệp tạm. Lỗi đồng bộ trả INTERNAL_ERROR, không cấp upload_id/slot, không có tệp mới hoặc metadata asset. Thử lại vẫn đồng bộ cả khi hai thư mục đã tồn tại từ lần lỗi trước; bỏ lỗi thì upload/FINISH thành công bình thường. Việc fsync file và bank-assets tại FINISH được giữ nguyên. Test dùng DB RAM và thư mục /tmp riêng; không mô phỏng cắt điện phần cứng.
+
+
+## Đọc lựa chọn cá nhân theo revision (T10)
+
+Phần answer-reader của Việt có repository/service/handler `GET_EXAM_ANSWERS`, chưa đăng ký route trong router của Quân. Có test JSON envelope đi qua `protocol_parse_request` → handler → encoder, kiểm tra cả response thành công và error builder cho ANSWERS_CHANGED. Các ca handler trực tiếp vẫn kiểm riêng validator/default/lỗi cấp phát; chưa đi qua router hoặc TCP để nghiệm thu action này. Client/UI phục hồi nằm ở T14.
+
+Chạy từ thư mục gốc trên Linux/WSL, không cần mở server hoặc sửa DB thật:
+
+```bash
+make -C server test-answer-reader
+make -C server sanitize-answer-reader
+```
+
+`answer_reader_test.c` có 15 nhóm test trên schema/demo v6 trong RAM: cursor/limit/revision, lựa chọn thưa và trang cuối, quyền sở hữu/phiên/role, room/practice trước và sau nộp, lựa chọn phần thi cũ, handler/default/kiểu dữ liệu/details/frame, JSON envelope qua parser/handler/encoder, rollback/timeout và sự kiện đã commit, lỗi cấp phát, WAL snapshot và DB BUSY. Có ca đọc khi kết nối khác giữ write lock để xác nhận luồng thông thường chỉ cần read transaction. File /tmp của ca cạnh tranh được fixture dọn, không dùng DB project.
+
+Ca dữ liệu lớn tạo 25 nhóm x 1000 câu, lưu snapshot và bắt đầu bằng helper thật của Quân; sau đó phục hồi 25.000 lựa chọn qua 250 response, mỗi response 100 mục và nhỏ hơn 1 MiB, không mất/trùng vị trí. Để seed nhanh lựa chọn lịch sử/phần thi đã qua, fixture RAM tạm bỏ trigger answers_insert_open rồi khôi phục; trigger tăng revision vẫn hoạt động. Đây không phải thay đổi schema hoặc đường ghi production. Bộ test/sanitize chung đã bao gồm target answer-reader; sanitizer kiểm tra cả cleanup khi cấp phát JSON thất bại ở từng điểm.
+
+Request cần revision lấy từ GET_EXAM; cursor mặc định 0, limit mặc định 100, miền 1..100. Trang trả tổng answer_count của cùng revision và chỉ các cặp position/selected_option_position. `ANSWERS_CHANGED` giữ revision mới trong error.details; handler không tự dựng trang thành công khi lỗi. Service kiểm quyền, hoàn tất quá hạn qua helper của Quân bằng transaction ghi riêng nếu cần, rồi đọc trang trong snapshot mới. Caller phải xử lý/free EventBatch ngay cả khi service/handler trả lỗi sau bước hoàn tất đã commit.
+
+Regression PR #31 có bốn envelope JSON dạng text: trang đầu limit=2, request omit cursor/limit kèm extension V1/Unicode, trang cuối và revision cũ. Mỗi envelope phải parse được thành GET_EXAM_ANSWERS với must_close=false rồi truyền kết quả parser vào handler; nhánh lỗi đi qua protocol_build_error giống cách tầng net dựng lỗi. Test hủy request trước khi encode để kiểm ownership, đọc lại JSON response và đối chiếu version/type/request_id/action/server_time, items/cursor hoặc error.details.answers_revision. Đây là kiểm thử pipeline codec/handler; bước router_dispatch, xếp response và phát event qua TLS được nghiệm thu riêng khi Quân nối route.
+
+Bàn giao ranh giới, cách nối route và checklist ba ca TLS của Quân tại [implementation-plan.md](implementation-plan.md#bàn-giao-t10--answer-reader-của-việt). Phần này không đổi router/net, helper lưu/xóa/nộp/chấm, timer, bộ ghép hoặc GET_ASSET; chưa triển khai START_PRACTICE/history hoặc UI phục hồi.
+
+## Client phòng thi T13
+
+Chạy server TLS như hướng dẫn hiện có, mở client, chọn địa chỉ/cổng trong Cài đặt và kết nối thủ công rồi đăng nhập. Vào **Phòng thi** để xem danh sách thật. **Tạo phòng** mở trang cấu hình riêng; ba lựa chọn là tùy chỉnh theo độ khó, theo phần thi JLPT, và tùy chỉnh theo dạng câu hỏi. Danh mục chủ đề/dạng và lượng kho lấy từ server. Mã phòng do server cấp. Nếu DB chưa có kho phù hợp, giảm số lượng hoặc đổi bộ lọc; thông báo thiếu câu hỏi là kết quả kiểm tra nghiệp vụ, không dùng dữ liệu giả để thay thế.
+
+Hai người có thể đăng nhập hai tài khoản trên hai máy cùng server: A mở danh sách, B tạo phòng; A thấy phòng mới mà không cần tải lại. A tham gia từ card hoặc nhập mã, B thấy thành viên cập nhật. A có thể rời khi phòng chờ; B bắt đầu/kết thúc phòng bằng nút xác nhận. Chủ phòng không rời/hủy phòng chờ bằng V1. Danh sách dùng `has_more`, không hiển thị tổng số trang suy đoán; thay đổi phòng tự đưa danh sách về trang đầu và giữ bộ lọc. Phòng đang chạy mới hiển thị trạng thái; màn hình câu hỏi/media thuộc T14, kết quả chi tiết thuộc task tiếp theo.
+
+Lệnh từ `client/`:
+
+```powershell
+npm run test:rooms
+npm run test:contracts
+npm run build
+npm run test:rooms:electron
+```
+
+`test:rooms` chạy regression độc lập server cho Main/IPC/Preload, ba cấu hình, phân trang danh mục, dirty/debounce, một request đang chờ, phản hồi cũ, đổi tài khoản, sự kiện và cảnh báo thao tác chưa rõ kết quả. `test:rooms:electron` cần binary `server/build/nihonquiz-server` đã build trên Linux/WSL cùng `openssl`, `sqlite3`; Windows mặc định dùng distro Ubuntu, có thể đổi bằng `NIHONQUIZ_TEST_WSL`. Test tự tạo chứng chỉ/DB schema+demo v6 và tài khoản riêng trong thư mục tạm, tự mở port ngẫu nhiên, dừng đúng tiến trình server và dọn fixture; không cần sửa `.env`, chạy server trước hoặc dùng DB thực. Fixture thêm 25 thành viên để kiểm tra trang thành viên tiếp theo. Screenshot kiểm tra nằm trong `client/out/rooms-*.png` (không commit).
+
+F5 tại phòng sẽ đọc lại auth/chi tiết/thành viên. Khi transport bị ngắt trong phiên đã đăng nhập, cơ chế T08 resume trên kết nối mới rồi T13 chỉ đọc lại dữ liệu. Không tự gửi lại CREATE/JOIN/START/CLOSE/LEAVE. Nếu kết quả thao tác chưa xác định, hãy kiểm tra phòng hoặc danh sách trước khi thử lại; cảnh báo không khẳng định thao tác đã thất bại. Giới hạn và phạm vi bàn giao tại [T13](implementation-plan.md#bàn-giao-t13--client-danh-sách-và-phòng-chờ).
+
+Nút trên card phân biệt chủ phòng, thành viên và người ngoài. Chủ phòng thấy `Mở phòng` khi đang chờ và `Vào phòng` khi đang thi; phòng đã kết thúc hiện `Xem phòng` cho cả chủ phòng và thành viên. Thành viên khác thấy `Vào phòng` khi phòng chưa kết thúc. Chỉ người ngoài ở phòng đang chờ thấy `Tham gia`; phòng đã bắt đầu/kết thúc khóa nút với người ngoài. `RoomSummary` không có trường thành viên hiện tại nên client dùng `GET_ROOM` vốn chỉ cho thành viên để kiểm tra các card đang hiển thị, tuần tự tối đa một request. Chỉ `FORBIDDEN` xác nhận chưa tham gia; lỗi mạng/IPC cho phép thử lại, không suy đoán thành viên. Không gọi JOIN_ROOM để dò trạng thái. Response của trang/phiên/tài khoản cũ bị bỏ; quay lại danh sách, F5 và resume đọc lại quyền từ server. Thành công join/leave không bị một lần đọc cũ ghi đè.
+
+Regression gồm bảng nút cho mọi trạng thái, một lượt kiểm tra đang chờ, đổi trang/tài khoản, lỗi vận chuyển và join/leave xen với response cũ. Test Electron/TLS hai tài khoản xác nhận: đã tham gia → về danh sách → F5 vẫn `Vào phòng`, mở lại không gửi JOIN_ROOM; rời phòng trở lại `Tham gia`; người ngoài không mở được phòng đang thi/kết thúc, thành viên vẫn mở được phòng của mình.
+
+Nếu lần đọc `getAuthState()` ban đầu của `RoomsStore` lỗi IPC, giao diện báo `Chưa thể kiểm tra phiên đăng nhập. Vui lòng thử lại.` thay vì giữ placeholder vô hạn. Nút `Thử lại` của thông báo, `Tải lại` danh sách hoặc phòng chờ đều có thể đọc lại phiên; mỗi lần chỉ một lượt đọc đang chờ, không polling hoặc đăng nhập lại tự động. Khi đọc thành công, màn hình đang mở được tải tiếp dù Main không phát thêm AuthState. Sự kiện phiên mới có ưu tiên hơn kết quả đọc cũ; kết quả từ lần mount cũ, trước logout hoặc từ tài khoản cũ không được áp lại. Chưa xác minh được phiên thì không gửi thao tác ghi phòng.
+
+Main giữ nguyên `ROOM_NOT_WAITING` và `ROOM_NOT_STARTED` với thông báo tiếng Việt theo trạng thái phòng, không đổi thành `INTERNAL_ERROR` hoặc đưa chi tiết lỗi server ra UI. Khi một thao tác ghi trả hai mã này, store tải lại danh sách/chi tiết đang mở và trả lỗi cho nơi gọi; không gửi lại JOIN/LEAVE/START/CLOSE. Regression đơn vị bao phủ lỗi đọc phiên ban đầu rồi retry không có event mới, retry đồng thời, phòng chờ, đổi tài khoản/logout và cleanup/remount; bộ client liên quan có 127 test. Ca Electron/TLS giữ JOIN trước khi gửi, cho chủ phòng START rồi mới thả JOIN, xác nhận thông báo đúng, card bị khóa theo trạng thái mới và server chỉ nhận một JOIN. Các ca này không sửa auth/server/router/net của Quân; không mở rộng sang T14.
+
+Khi đổi tab trạng thái, Renderer tạm giữ giao diện trang trước trong lúc chờ nhưng đặt nội dung `inert` và khóa phân trang; không coi đây là dữ liệu mới của bộ lọc. Loading dùng lớp phủ sau 150 ms và thông báo hỗ trợ đọc màn hình, không chèn/xóa dòng làm đổi vị trí khung. Vùng rỗng/loading giữ cùng chiều cao tối thiểu. Test Electron giữ response LIST_ROOMS lại để đo vị trí/chiều cao vùng kết quả và vị trí phân trang khi đổi tab từ danh sách rỗng; khung giữ nguyên trong lúc chờ, vị trí đầu khung/phân trang vẫn ổn định khi dữ liệu mới về. Có ca tải lại trang rỗng kiểm tra geometry trước/trong/sau và xác nhận dữ liệu cũ không thể tương tác khi đang tải. Cache/revision, một request đang chờ và kiểm tra phiên vẫn theo T13.
+
+Trang tạo phòng đặt chỉ báo tải danh mục trong ô cố định cạnh tiêu đề cấu hình; không thêm/xóa dòng loading ở đáy fieldset. Chế độ theo dạng chừa sẵn chỗ cho thông báo kho rỗng. Khi gửi lại form đã có lỗi, giữ thông báo hiện có trong lúc chờ kết quả thay vì xóa rồi chèn lại; chỉnh input vẫn xóa lỗi cũ. Test Electron bấm liên kết Tạo phòng từ danh sách, giữ response danh mục rồi thả ra để đối chiếu cạnh dưới/chiều cao form và vị trí khối nút thao tác. Có ca gửi cấu hình thiếu kho hai lần, giữ response lần gửi lại để xác nhận lỗi không biến mất làm form co rồi giãn.
+
+Chọn hình thức JLPT sẽ hiện ô Thời lượng chỉ đọc theo cấp đang chọn: N5 90, N4 115, N3 140, N2 155, N1 165 phút. Bảng xem trước nằm trong model/config.ts của tính năng rooms, khớp seed jlpt_test_sections schema v6; API danh mục hiện chưa trả thời lượng này. Khi tùy chỉnh dữ liệu thời lượng ngoài seed, cần đồng bộ bảng xem trước; response tạo/phòng chờ vẫn dùng thời lượng thật từ server. Request JLPT tiếp tục bỏ duration_seconds. Chuyển về tùy chỉnh cho phép sửa lại số phút đã nhập, không lấy thời lượng JLPT thay cho giá trị đó. Test UI đối chiếu cả năm cấp với DB fixture.
+
+Card bên phải trang tạo phòng theo prototype: **Xem lại trước khi tạo**, tóm tắt cấp độ/thời lượng, tổng số câu và phân bố độ khó; theo dạng tách câu độc lập khỏi nhóm bài. Thay đổi input cập nhật card ngay; dữ liệu không hợp lệ chưa tính được hiển thị “—”. Chế độ JLPT hiện thời lượng từng phần, không điền số câu từng phần giả trước khi server ghép đề. Lỗi gửi form và nút **Tạo phòng thi** nằm ở footer của card. Nút này và nút tham gia bằng mã dùng submit thật; kiểm thử click nút qua Preload/IPC/server, không gọi requestSubmit thay thao tác người dùng.
+
+Để có kho mock rộng trong DB hiện có, chạy `python3 -B server/sql/seed_mock_bank.py server/data/nihonquiz.sqlite --media-root server/data/media` từ gốc repo trong WSL. Mặc định có 12 chủ đề, 9.960 nhóm/13.140 câu, đủ các cấp/dạng/mức khó; chạy lại không thêm trùng cùng bộ mẫu. Server đọc file mẫu bằng `--media-root server/data/media`, client mở lại trang Tạo phòng để tải catalog. Dữ liệu cũ được giữ nguyên; không thêm tài khoản/phòng giả. Xem [hướng dẫn seed](../server/sql/README.md#seed-kho-mock-rộng-vào-db-đang-dùng). Biến test `NIHONQUIZ_TEST_WIDE_BANK=1` bật cùng bộ seed trên DB tạm của test Electron và kiểm tra cả ảnh/audio qua TLS.
+
+Client tải danh mục chủ đề một lần khi mở trang; chỉ đọc kho dạng khi chọn custom/by_type. Đổi cấp/chủ đề trong chế độ này giữ tối đa một LIST_QUESTION_TYPES đang chờ, bỏ bộ lọc trung gian và chỉ tải bộ lọc mới nhất sau đó. JLPT và custom/total không gọi truy vấn kho dạng để xem trước thời lượng.
+
+Kho lớn từng làm START_ROOM vượt timeout 15 giây do lấy media qua view toàn kho và lặp lại phép kiểm readiness sau khi đã đối chiếu snapshot. `schema.sql` giới hạn duyệt media/nút câu ★ trong nhóm đang đọc; trigger bắt đầu vẫn đối chiếu snapshot với kho hiện tại trước, sau đó kiểm quota theo dạng và số lựa chọn/cách trình bày/thứ tự dạng trực tiếp trên snapshot đã xác minh cùng catalog JLPT. Tập đơn vị chọn theo dạng chỉ dựng một lần cho bài đang bắt đầu. Không đổi quota, nội dung snapshot, quy tắc chấm hay timeout. Seeder đồng bộ hai view `bank_ready_groups`, `bank_group_payloads` và trigger `exams_validate_start` vào DB v6 hiện có trong cùng transaction; không đổi user_version hoặc dữ liệu bài cũ. Regression kiểm payload nguyên byte trước/sau, đủ bốn nguồn media, cập nhật DB v6 cũ, từ chối quota/số loại đơn vị sai, lựa chọn JLPT/thứ tự dạng sai và chấp nhận đề hợp lệ, kể cả nhóm chưa chấm độ khó trong quota bất kỳ. Không tự replay thao tác ghi khi chưa rõ kết quả.
+
+Nghiệm thu Electron/TLS với `NIHONQUIZ_TEST_WIDE_BANK=1` đã qua trên kho 9.960 nhóm/13.140 câu: JLPT N1–N5 mỗi đề 50 câu (START_ROOM khoảng 9–10,6 giây trong lượt đo cục bộ), custom 50 câu lọc chủ đề, by_type chọn hai nhóm thành ba câu và tải ảnh/audio đối chiếu kích thước/SHA-256. Đây là số đo từng thao tác trên máy thử, không phải cam kết độ trễ cho tải đồng thời. Bộ SQLite có 21 test, gồm seeder cộng thêm, chạy lại, rollback và cập nhật view/trigger của DB v6 cũ. Server phải dùng `--media-root server/data/media` để đọc đúng file đã seed khi chạy từ gốc repo.
+
+## API đọc lượt và lịch sử cá nhân (T15.1)
+
+`server/src/history/` có repository/service/handler thật cho LIST_MY_EXAMS và GET_HISTORY trên DB v6 hiện có; không có migration, seed lại hoặc sửa dữ liệu người dùng. `history.h` quy định ownership trang/response/EventBatch. Hai hàm free dùng lại implementation trong `models.c`.
+
+- LIST_MY_EXAMS lọc status toàn đề và xếp exam_id DESC. Lượt đã nộp sớm có submitted_at nhưng vẫn status=running nếu phòng chưa đóng.
+- GET_HISTORY đọc attempt_history của user có phiên, lọc room/practice và xếp submitted_at DESC, exam_id DESC. Số câu đúng dùng snapshot cũ qua view hiện có, không dùng đáp án ngân hàng mới.
+- Phân trang limit mặc định 20, tối đa 100; offset mặc định 0. Chỉ omit mới dùng mặc định. Kết quả có items/limit/offset/has_more, giữ null cho mã phòng practice và timestamp chưa có giá trị.
+- Service xác minh phiên/DB và chỉ đọc dữ liệu cá nhân, kể cả với admin. Luồng bình thường không lấy khóa ghi. Đề quá hạn thuộc các lượt của user được hoàn tất bằng helper public `exam_finalize_due_tx` của Quân trước khi đọc trang mới, không giới hạn theo trang/filter hiện tại. Timeout COMMIT riêng; event đã commit vẫn trả cho net khi bước đọc/encode sau đó lỗi. Không tự phát event hoặc điều khiển socket.
+
+Chạy tại gốc repo trong WSL/Linux:
+
+```bash
+make -C server
+make -C server test-history
+make -C server sanitize-history
+make -C server test
+```
+
+`test-history` có 14 nhóm, dùng DB schema+demo trong RAM hoặc file tạm: quyền giữa user/admin, phiên hết hạn/thu hồi, phân trang/filter/thứ tự/null, nộp sớm, snapshot sau sửa ngân hàng, hoàn tất quá hạn ngoài trang/filter, rollback và event đã commit khi đọc/encode lỗi. Kiểm tra thêm parser JSON envelope → handler → encoder thật, allocation sweep, DB busy/reader cùng writer, giới hạn toàn envelope 1 MiB. `sanitize-history` bật AddressSanitizer/UndefinedBehaviorSanitizer và phát hiện leak. Những test này không sửa DB runtime.
+
+Trong thư mục client, chạy PowerShell:
+
+```powershell
+npm run test:history
+npm run test:contracts
+npm run build
+npm run test:history:electron
+```
+
+Main/IPC/Preload đã có `listMyExams(input)` và `getHistory(input)`; dùng DTO chung, kiểm sender/payload/auth/generation, không đưa token hoặc lỗi SQL qua Renderer, không tự retry. Có 7 test history; bộ regression network/auth/IPC/connection-settings/rooms/history gồm 134 test. Smoke Electron dùng Preload/IPC/HistoryController thật và transport kiểm thử để kiểm sender lạ, payload lỗi, response cũ và cleanup. Dòng `Invalid IPC sender` trong ca âm là kết quả từ chối được mong đợi. Đây không phải test server qua TCP/TLS.
+
+**Tích hợp router đã hoàn tất theo yêu cầu:** `ACTION_LIST_MY_EXAMS` → `handle_list_my_exams`, `ACTION_GET_HISTORY` → `handle_get_history`. Giữ guard HELLO/phiên, validator T03 và cơ chế xếp response trước event hiện có. Không sửa net/app, timer, ghi/chấm bài, GET_ROOM_RESULTS hoặc schema. `make -C server test-history-network` chạy 4 ca TLS trên DB/cổng/chứng chỉ tạm: guard và payload, phân trang/quyền cá nhân kể cả admin, null practice, nộp sớm/phòng running, snapshot sau sửa kho, timeout/event đúng một lần và trang vượt frame không làm hỏng kết nối. Ca timeout có thể do timer hoặc request đọc hoàn tất; test C riêng xác minh nhánh service giữ EventBatch sau COMMIT khi đọc/encode lỗi, chưa có fault injection tương đương qua TLS.
+
+
+## Giao diện lịch sử và thống kê cá nhân (phần T15.2)
+
+`/app/history` dùng bố cục từ FE Prototype: bộ lọc chế độ/thời gian, bốn thẻ thống kê, biểu đồ Chart.js theo ngày, thống kê theo chế độ, bảng 8 bài/trang dùng pagination shadcn và dialog kết quả. Source prototype không bị sửa. Giao diện dùng `window.desktop.getHistory`, không dùng mock trong runtime, không đọc DB hoặc token từ Renderer.
+
+HistoryStore tải tuần tự GET_HISTORY với limit=100 đến hết has_more, hiển thị tiến độ tải toàn bộ và chỉ công bố thống kê khi đủ các trang. Nếu nhiều trang, đọc lại trang đầu để phát hiện dữ liệu thay đổi; trùng ID/trang sai hoặc trang đầu đổi thì yêu cầu tải lại, không âm thầm bỏ trùng và báo tổng thiếu. Lỗi ở trang sau không hiển thị thống kê một phần. Tỷ lệ đúng là tổng câu đúng / tổng số câu, chưa quy đổi điểm JLPT; thời gian là chênh lệch bắt đầu–nộp, không suy đoán thời gian tương tác thực tế.
+
+Lọc thời gian theo thời điểm nộp, ngày của biểu đồ theo múi giờ máy người xem. Đổi tài khoản/kết nối hoặc đóng trang hủy nhận kết quả cũ; reconnect và EXAM_CLOSED đọc lại lịch sử. F5 tải lại từ server. Nút Tải lại/Thử lại đọc mới; không phát lại thao tác ghi. Mất kết nối/lỗi/không có kết quả đều có thông báo riêng, không lộ lỗi SQL/đường dẫn. Không lưu kết quả cá nhân vào localStorage.
+
+Chạy app với DB hiện có: build lại server bằng `make -C server`, khởi động lại server bằng lệnh/cấu hình DB đang dùng, trong client chạy `npm install` rồi `npm run dev`, kết nối/đăng nhập và chọn **Lịch sử & thống kê**. Không chạy init_db hoặc seed lại DB đang dùng. Các bài đã nộp của tài khoản hiện tại sẽ xuất hiện; tài khoản chưa nộp bài có trạng thái rỗng.
+
+Kiểm thử thêm:
+
+```bash
+# Gốc repo, WSL/Linux; chỉ DB tạm
+make -C server test-history-network
+make -C server test-network
+```
+
+```powershell
+# Thư mục client
+npm run test:history:ui
+npm run build
+npm run test:history:ui:electron
+```
+
+Có 10 regression cho store/thống kê/miền timestamp: tải hơn 100 bài, lỗi trang sau, đổi tài khoản/máy chủ, response cũ, cleanup, retry, trang bị dịch chuyển và tỷ lệ có trọng số. Test Electron dùng Renderer/Chart.js/Preload/IPC/Main và C TLS thật, tạo 105 kết quả trên DB tạm, kiểm bộ lọc, bảng/phân trang, dialog, F5, viewport 820px, lỗi/thử lại và đổi sang tài khoản rỗng. Ảnh kiểm tra tại `client/out/history-ui-desktop.png`. Test mạng riêng bao phủ LIST_MY_EXAMS; UI lịch sử chỉ gọi GET_HISTORY.
+
+Hai regression timestamp mới dùng validator response hiện có để xác nhận các mốc 0, biên Date, biên+1 và MAX_SAFE_INTEGER vẫn đúng contract. Formatter trả “Không hiển thị được thời điểm” khi không tạo được ngày; không ném RangeError, không cắt/clamp timestamp hoặc bỏ bài khỏi tổng. Series chỉ nhận ngày biểu diễn được, biểu đồ ghi rõ số bài không vẽ; bảng/dialog và thống kê giữ các bài đó. Trường hợp toàn bộ ngày vượt miền vẫn có bảng và tổng đầy đủ.
+
+Regression Electron kiểm mở kết quả từ trang bảng thứ hai rồi đóng bằng Escape và nút X, xác nhận document.activeElement trở về chính button mở. Chỉ khôi phục focus khi button còn gắn trong DOM và đang dùng được, tránh focus phần tử cũ sau khi đổi dữ liệu/trang. Kiểm tra thêm bảng, dialog và Chart.js với một/toàn bộ timestamp cực trị được tiêm ở seam transport; đây là kiểm UI qua IPC/Main, không phải seed timestamp cực trị vào DB TLS. Baseline 105 kết quả vẫn chạy xuyên C TLS thật. Hai bản sửa không đổi server/router, schema hoặc protocol của Quân.
+
+Phần này hoàn tất màn lịch sử/thống kê cá nhân và dialog tóm tắt kết quả. Page kết quả phòng, getRoomResults client và chuyển từ player tới kết quả vẫn thuộc phần T15.2/T14 còn lại; không đánh dấu hoàn tất toàn bộ T15.2.

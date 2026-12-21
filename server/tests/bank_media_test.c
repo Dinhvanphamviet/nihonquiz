@@ -28,6 +28,7 @@ static char root[96];
 static int64_t now;
 static int fail_write, fail_sync, fail_link, fail_unlink, write_calls;
 static int read_calls, fail_read_call, fail_read_mode, short_reads;
+static int fail_root_sync, root_sync_calls;
 ssize_t __real_pwrite64(int, const void *, size_t, off_t);
 ssize_t __real_pread64(int, void *, size_t, off_t);
 int __real_fsync(int);
@@ -53,6 +54,15 @@ ssize_t __wrap_pwrite64(int fd, const void *bytes, size_t length, off_t offset)
 }
 int __wrap_fsync(int fd)
 {
+    struct stat descriptor, media_root;
+    if (!fstat(fd,&descriptor) && S_ISDIR(descriptor.st_mode) && !stat(root,&media_root)
+        && descriptor.st_dev==media_root.st_dev && descriptor.st_ino==media_root.st_ino) {
+        ++root_sync_calls;
+        struct stat temporary, assets;
+        assert(!fstatat(fd,".bank-upload",&temporary,AT_SYMLINK_NOFOLLOW) && S_ISDIR(temporary.st_mode));
+        assert(!fstatat(fd,"bank-assets",&assets,AT_SYMLINK_NOFOLLOW) && S_ISDIR(assets.st_mode));
+        if (fail_root_sync) { errno=EIO; return -1; }
+    }
     if (fail_sync && --fail_sync == 0) { errno=EIO; return -1; }
     return __real_fsync(fd);
 }
@@ -110,6 +120,7 @@ static void setup(void)
     OK(bank_upload_registry_create(&NQ_BANK_UPLOAD_DEFAULT_LIMITS,&registry,NULL)); services.bank_uploads=registry;
     fail_write=fail_sync=fail_link=fail_unlink=write_calls=0;
     read_calls=fail_read_call=fail_read_mode=short_reads=0;
+    fail_root_sync=root_sync_calls=0;
 }
 static void path_to(char *out,size_t capacity,const char *directory,const char *name)
 { int n=snprintf(out,capacity,"%s/%s%s%s",root,directory,*name?"/":"",name); assert(n>0 && (size_t)n<capacity); }
@@ -194,6 +205,29 @@ static void test_roundtrip_and_versions(void)
     bank_upload_registry_destroy(&registry); assert(file_count("bank-assets")==3);
     eof.offset=0; OK(bank_get_asset_chunk(&services,&admin,&eof,now,&chunk,NULL)); bank_asset_chunk_free(&chunk);
     asset_metadata_free(&png); asset_metadata_free(&png2); asset_metadata_free(&wav);
+}
+
+/** Lỗi đồng bộ media_root chặn BEGIN cả khi thư mục mới tạo lẫn đã còn lại từ lần lỗi trước. */
+static void test_media_root_sync_failure(void)
+{
+    BankUploadInput input={ASSET_IMAGE,SV("image/png"),12};
+    fail_root_sync=1;
+    for (int attempt=1; attempt<=3; ++attempt) {
+        BankUploadState out={0}; AppError error={0};
+        EXPECT(bank_upload_begin(&services,&admin,registry,&input,now,&out,&error),APP_INTERNAL_ERROR);
+        assert(error.code==APP_INTERNAL_ERROR && root_sync_calls==attempt);
+        assert(!out.upload_id.data && !out.next_offset && !out.byte_size && !out.expires_at);
+        assert(!file_count(".bank-upload") && !file_count("bank-assets"));
+        assert(scalar("SELECT count(*) FROM assets")==2);
+        assert(sqlite3_get_autocommit(services.db) && !sqlite3_next_stmt(services.db,NULL));
+        bank_upload_state_free(&out);
+    }
+    /* Thư mục đã tồn tại vẫn phải fsync lại; sau lỗi slot còn dùng được và FINISH tạo metadata đúng. */
+    fail_root_sync=0;
+    AssetMetadata asset=upload_file("../sql/demo-assets/library-hours-v1.png",ASSET_IMAGE,"image/png");
+    assert(root_sync_calls==4 && scalar("SELECT count(*) FROM assets")==3);
+    assert(!file_count(".bank-upload") && file_count("bank-assets")==1);
+    asset_metadata_free(&asset);
 }
 
 static void test_pagination_and_repository(void)
@@ -497,8 +531,8 @@ int main(void)
     void (*const tests[])(void)={test_roundtrip_and_versions,test_pagination_and_repository,test_permissions_and_owner,
         test_limits_offsets_and_expiry,test_invalid_mime_and_actual_size,test_file_db_failures,test_partial_write_and_abort_failure,
         test_supported_headers,test_multiple_chunks_and_registry_limits,test_finish_read_error_classification,
-        test_db_busy,test_paths_and_preview,test_restart_and_destroy};
+        test_db_busy,test_paths_and_preview,test_restart_and_destroy,test_media_root_sync_failure};
     for(size_t i=0;i<sizeof tests/sizeof *tests;++i) { setup(); tests[i](); teardown(); }
-    puts("T09.2.6: 13 groups, media versions, preview, paging/frame, upload ownership/limits/expiry, MIME/hash, read error classification, partial I/O, DB busy and crash cleanup OK");
+    puts("T09.2.6: 14 groups, media versions, preview, paging/frame, upload ownership/limits/expiry, MIME/hash, media_root fsync failure/retry, read error classification, partial I/O, DB busy and crash cleanup OK");
     return 0;
 }

@@ -49,6 +49,10 @@ async function authContract(api: DesktopAPI): Promise<void> {
     void displayName
   }
   await api.getAuthState()
+  await api.getConnectionSettings()
+  await api.saveAndConnect({ host: '192.168.1.10', port: 8443 })
+  // @ts-expect-error Renderer không được gửi thiết lập TLS hoặc đường dẫn tệp qua API endpoint.
+  await api.saveAndConnect({ host: '192.168.1.10', port: 8443, rejectUnauthorized: false })
   // @ts-expect-error Main tự gửi token, không expose RESUME_SESSION.
   api.resumeSession('token')
 }

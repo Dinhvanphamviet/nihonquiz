@@ -25,6 +25,8 @@ SOURCES := src/main.c src/app.c src/config.c src/router.c \
            src/question_bank/bank_media_repository.c src/question_bank/bank_media_service.c src/question_bank/bank_upload.c \
            src/exam/exam_repository.c src/exam/exam_groups.c src/exam/exam_service.c \
            src/exam/exam_timer.c src/exam/exam_handler.c \
+           src/exam/answer_reader_repository.c src/exam/answer_reader_service.c src/exam/answer_reader_handler.c \
+           src/history/history_repository.c src/history/history_service.c src/history/history_handler.c \
            src/assets/asset_repository.c src/assets/asset_service.c src/assets/asset_handler.c \
            src/rooms/room_repository.c src/rooms/room_service.c src/rooms/room_handler.c
 OBJECTS := $(patsubst src/%.c,$(BUILD_DIR)/%.o,$(SOURCES))
@@ -73,6 +75,20 @@ test-bank-media:
 sanitize-bank-media:
 	$(MAKE) -C tests sanitize-bank-media
 
+.PHONY: test-answer-reader sanitize-answer-reader
+test-answer-reader:
+	$(MAKE) -C tests test-answer-reader
+
+.PHONY: test-history sanitize-history
+test-history:
+	$(MAKE) -C tests test-history
+
+sanitize-history:
+	$(MAKE) -C tests sanitize-history
+
+sanitize-answer-reader:
+	$(MAKE) -C tests sanitize-answer-reader
+
 test-bank-status:
 	$(MAKE) -C tests test-bank-status
 
@@ -91,6 +107,10 @@ test-exam-runtime:
 
 test-network: $(TARGET)
 	python3 -B tests/network_test.py --server $(TARGET)
+
+.PHONY: test-history-network
+test-history-network: $(TARGET)
+	python3 -B tests/history_network_test.py --server $(TARGET)
 
 test-tls-load: $(TARGET)
 	python3 -B tests/tls_load_test.py --server $(TARGET)

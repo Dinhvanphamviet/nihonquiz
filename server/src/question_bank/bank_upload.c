@@ -129,8 +129,10 @@ static AppErrorCode open_upload(const ServerConfig *config, BankUpload *upload)
     if (root < 0) return APP_INTERNAL_ERROR;
     upload->temporary = media_directory(root, UPLOAD_TMP_DIR);
     upload->assets = media_directory(root, UPLOAD_ASSET_DIR);
+    /* Đồng bộ entry thư mục con trước khi nhận upload, kể cả thư mục còn lại từ BEGIN lỗi trước. */
+    const int synced = upload->temporary >= 0 && upload->assets >= 0 ? fsync(root) : -1;
     close(root);
-    if (upload->temporary < 0 || upload->assets < 0) return APP_INTERNAL_ERROR;
+    if (synced != 0) return APP_INTERNAL_ERROR;
     for (int attempt = 0; attempt < 8; ++attempt) {
         random_id(upload->id);
         upload->file = openat(upload->temporary, upload->id, O_CREAT | O_EXCL | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0600);

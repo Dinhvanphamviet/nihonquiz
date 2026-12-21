@@ -5,6 +5,7 @@ import type { BankAction, Action, EventName, EventPayloads, RequestPayloads, Res
 export type IpcResult<T> = { ok: true; data: T } | { ok: false; error: AppError }
 export type ConnectionState = 'disconnected' | 'connecting' | 'connected' | 'reconnecting'
 export interface ConnectionStatus { state: ConnectionState; message: string | null }
+export interface ConnectionSettings { host: string; port: number }
 export interface AuthState { status: 'unauthenticated' | 'restoring' | 'authenticated'; user: User | null }
 export type Unsubscribe = () => void
 /* IPC cung cấp từng phương thức cụ thể; không mở cầu nối sendRequest(action, payload) tùy ý. */
