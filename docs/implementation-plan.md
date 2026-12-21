@@ -875,6 +875,10 @@ PR #31 bàn giao handler và test codec. PR #33 nối route và bổ sung hai ca
 
 **Xong khi:** client Main/công cụ gửi request tạo lượt, tải câu, chọn/đổi/xóa đáp án, nộp và nhận điểm thật từ DB. Có thể thêm UI tối thiểu ngay lúc này; UI đầy đủ ở T14 không phải điều kiện chặn T11. Test rollback không để lại practice dở khi ghép đề thất bại.
 
+### Bàn giao server T11 — START_PRACTICE
+
+Đã triển khai repository/service/handler và router. Transaction gọi lại require_authenticated_tx → exam_config_validate_tx → exam_plan_build_tx → helper INSERT draft dùng chung (created_at=now của request) → exam_plan_store_tx → exam_start_tx → exam_get_state_tx → kiểm frame → exam_finish. Parser config/SQL draft+quota/phép kiểm frame được trích từ phòng vào exam_creation.c để CREATE_ROOM/START_ROOM và practice dùng cùng một bản. Không viết lại selector, snapshot, lưu đáp án, chấm bài, timeout hoặc media của Quân. DB tự enroll owner một lần; rollback không để đề/attempt/quota/snapshot dở. Xem [practice-server-handover.md](practice-server-handover.md) cho phạm vi, lệnh test và phần client còn thiếu. Không đánh dấu T14/UI end-to-end hoàn tất.
+
 ## T12 — Phòng thi server
 
 **Phụ trách:** Quân. **File:** `src/rooms/room_handler.c`, `room_service.c`, `room_repository.c`.
@@ -1142,4 +1146,4 @@ Nhánh `feat/practice-exam-results-ui` chuyển các màn từ prototype của V
 
 ### Ranh giới bàn giao nối nghiệp vụ sau UI
 
-Đã xác minh source: luồng tạo/vào/sảnh/bắt đầu/đóng phòng chạy thật; chưa nối từ sảnh sang player và các method làm bài/kết quả vẫn ở PlannedDesktopAPI. START_PRACTICE chưa có implementation/route C. Người nhận làm theo [checklist nối từng tầng](exam-ui-handover.md#checklist-người-nhận-phải-nối-theo-thứ-tự), gồm backend T11, 9 method/3 event Main–IPC–Preload, liveAdapter, điều hướng, recovery/media, submit và kết quả. Không coi UI có nút hoặc contract có type là đã tích hợp.
+Đã xác minh source: luồng tạo/vào/sảnh/bắt đầu/đóng phòng chạy thật; chưa nối từ sảnh sang player và các method làm bài/kết quả vẫn ở PlannedDesktopAPI. START_PRACTICE đã có implementation/route C trên nhánh feat/practice-server; Main/IPC/Preload và liveAdapter vẫn chưa nối. Người nhận làm theo [checklist nối từng tầng](exam-ui-handover.md#checklist-người-nhận-phải-nối-theo-thứ-tự), gồm backend T11, 9 method/3 event Main–IPC–Preload, liveAdapter, điều hướng, recovery/media, submit và kết quả. Không coi UI có nút hoặc contract có type là đã tích hợp.

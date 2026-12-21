@@ -4,7 +4,7 @@ Nhánh: `feat/practice-exam-results-ui`, tạo từ `main` sau PR #39 (`ca82717`
 
 ## Đọc trước: đã nối tới đâu?
 
-**Luồng phòng đã nối thật tới sảnh, gồm cả thao tác bắt đầu/đóng phòng. Luồng làm bài và kết quả mới có UI; chưa nối dữ liệu thật. Luyện tập còn thiếu cả triển khai START_PRACTICE phía server.** Không chỉ truyền liveAdapter vào Provider là hoàn tất.
+**Luồng phòng đã nối thật tới sảnh, gồm cả thao tác bắt đầu/đóng phòng. Luồng làm bài và kết quả mới có UI; chưa nối dữ liệu thật. START_PRACTICE phía server đã được triển khai trên nhánh feat/practice-server; phần client vẫn chưa nối.** Không chỉ truyền liveAdapter vào Provider là hoàn tất.
 
 | Chặng | UI hiện có | Nối thực tế tại bản bàn giao | Người nhận cần làm |
 | --- | --- | --- | --- |
@@ -12,7 +12,7 @@ Nhánh: `feat/practice-exam-results-ui`, tạo từ `main` sau PR #39 (`ca82717`
 | Tham gia → Sảnh phòng → Thành viên → Rời phòng | Có | Đã nối thật, gồm phân trang và cập nhật event | Giữ lại và chạy regression |
 | Chủ phòng bấm Bắt đầu/Kết thúc phòng | Có | START_ROOM/CLOSE_ROOM đã nối thật; server đã xử lý và phát event | Nối tiếp điều hướng/trạng thái sang player hoặc kết quả |
 | Bấm Vào làm bài ở phòng đang thi | Có nút và route | Chỉ điều hướng tới player; ID thật hiện báo đang chờ kết nối dữ liệu | Nối GET_EXAM, tải đề/đáp án/media và liveAdapter |
-| Cấu hình luyện tập → Bắt đầu luyện tập | Có | Đang chạy adapter minh họa; chưa tạo bài thật; START_PRACTICE phía C thiếu implementation/route | Hoàn thiện server T11 và toàn tuyến client |
+| Cấu hình luyện tập → Bắt đầu luyện tập | Có | Đang chạy adapter minh họa; server START_PRACTICE đã có implementation/route | Nối Main/IPC/Preload và adapter UI |
 | Đọc câu, chọn/đổi/bỏ đáp án, nộp bài | Có | Chỉ hoạt động với dữ liệu minh họa ở Renderer; các handler lõi tương ứng đã có route C | Nối Main/IPC/Preload, xác nhận lưu và khôi phục state thật |
 | Kết quả cá nhân sau nộp/hết giờ | Có | UI minh họa; chưa nhận Result thật từ SUBMIT_EXAM/GET_EXAM | Nối kết quả và chuyển trang theo attempt hiện hành |
 | Kết quả toàn phòng | Có | C đã có GET_ROOM_RESULTS; client mới có khai báo PlannedDesktopAPI | Nối controller/IPC/Preload/adapter và kiểm quyền/trạng thái đóng |
@@ -22,19 +22,19 @@ Nhánh: `feat/practice-exam-results-ui`, tạo từ `main` sau PR #39 (`ca82717`
 
 - `features/rooms/model/store.ts` đang gọi createRoom/joinRoom/getRoom/listRoomMembers/startRoom/closeRoom thật; các method có trong `DesktopAPI` và `src/preload/index.ts`.
 - `src/shared/desktop.ts` tách `PlannedDesktopAPI` khỏi `DesktopAPI`: các method làm bài/kết quả bên dưới vẫn nằm ở phần Planned, chưa được Preload phát hành cung cấp. Khai báo type/channel/validator không có nghĩa đã implement.
-- `server/src/router.c` đã nối GET_EXAM, GET_EXAM_ANSWERS, GET_EXAM_SECTION, GET_ASSET, UPDATE_ANSWER, CLEAR_ANSWER, SUBMIT_EXAM và GET_ROOM_RESULTS. Không có route START_PRACTICE.
-- `server/include/practice.h` đã khai báo practice_exam_insert_tx/practice_start; chưa có các tệp triển khai trong `server/src/practice` ở bản bàn giao.
+- `server/src/router.c` đã nối GET_EXAM, GET_EXAM_ANSWERS, GET_EXAM_SECTION, GET_ASSET, UPDATE_ANSWER, CLEAR_ANSWER, SUBMIT_EXAM và GET_ROOM_RESULTS. Nhánh feat/practice-server đã thêm route START_PRACTICE.
+- `server/src/practice` đã có repository/service/handler; gọi lại helper dùng chung của phòng và lõi Quân. Xem [bàn giao server practice](practice-server-handover.md).
 - `app/providers.tsx` chưa truyền liveAdapter cho ExamUiProvider. Các route ID thật bị chặn thay vì giả trả bài mẫu.
 
 ## Checklist người nhận phải nối, theo thứ tự
 
-### 1. Hoàn thiện START_PRACTICE phía C — còn thiếu
+### 1. START_PRACTICE phía C — đã triển khai trên feat/practice-server
 
-- [ ] Đọc T11 trong implementation-plan.md, triển khai `server/src/practice/practice_repository.c`, `practice_service.c`, `practice_handler.c` theo chữ ký public đã có.
-- [ ] Kiểm tra phiên/quyền/cấu hình; UI hiện chỉ tạo exam_format=custom, selection_mode=total hoặc by_type. Dùng bộ ghép và lõi bài thi hiện có của Quân; không viết lại selector/chấm điểm.
-- [ ] Trong transaction tạo bài practice, chọn/ghép/lưu snapshot, bắt đầu và đọc ExamState. DB đã có trigger thêm owner attempt; không insert attempt lần hai. Thiếu kho/lỗi phải rollback hết, không để lại lượt dở.
-- [ ] Đăng ký ACTION_START_PRACTICE vào router bằng handler thật và thêm nguồn vào Makefile. Response giữ contract `{ exam }`; dùng envelope/error/events hiện có.
-- [ ] Test C/TLS: total, by_type, thiếu kho, cấu hình sai, user chưa đăng nhập, rollback, started_at/deadline/attempt và snapshot. Không đánh dấu xong chỉ từ test protocol validator.
+- [x] Đọc T11 trong implementation-plan.md, triển khai `server/src/practice/practice_repository.c`, `practice_service.c`, `practice_handler.c` theo chữ ký public đã có.
+- [x] Kiểm tra phiên/quyền/cấu hình; UI hiện chỉ tạo exam_format=custom, selection_mode=total hoặc by_type. Dùng bộ ghép và lõi bài thi hiện có của Quân; không viết lại selector/chấm điểm.
+- [x] Trong transaction tạo bài practice, chọn/ghép/lưu snapshot, bắt đầu và đọc ExamState. DB đã có trigger thêm owner attempt; không insert attempt lần hai. Thiếu kho/lỗi phải rollback hết, không để lại lượt dở.
+- [x] Đăng ký ACTION_START_PRACTICE vào router bằng handler thật và thêm nguồn vào Makefile. Response giữ contract `{ exam }`; dùng envelope/error/events hiện có.
+- [x] Test C/TLS: total, by_type, thiếu kho, cấu hình sai, user chưa đăng nhập, rollback, started_at/deadline/attempt và snapshot. Không đánh dấu xong chỉ từ test protocol validator.
 
 ### 2. Hoàn thiện Main → IPC → Preload cho 9 method và 3 event
 
@@ -42,7 +42,7 @@ Các method sau **chưa có trong API window.desktop đang phát hành**:
 
 | Method cần triển khai | Action/nguồn | Tình trạng server |
 | --- | --- | --- |
-| startPractice | START_PRACTICE | Còn thiếu, làm bước 1 |
+| startPractice | START_PRACTICE | Đã có route C trên feat/practice-server |
 | getExam | GET_EXAM | Đã có route C |
 | getExamAnswers | GET_EXAM_ANSWERS | Đã có route C |
 | getExamSection | GET_EXAM_SECTION | Đã có route C |
@@ -125,7 +125,7 @@ Chỉ đánh dấu T11/T14/phần kết quả T15.2 hoàn tất sau các kiểm 
 
 Chuyển giao diện do Việt làm tại `C:/Users/ADMIN/Desktop/LTM/NihonQuiz-FE-Prototype/client` sang client hiện tại. Thư mục prototype được đọc, không chỉnh sửa. Giữ cấu hình luyện tập hai vùng, màn làm bài riêng không có sidebar, thẻ ngữ liệu/câu hỏi, bảng điều hướng, dialog nộp bài và bố cục kết quả của prototype. Import được đổi để dùng component UI, auth, router và design system của client hiện tại. Không mang theo mock transport, tài khoản, session hoặc DB của prototype.
 
-Phần này hoàn thành **UI và tương tác trên bản mẫu**, chưa nghiệm thu luyện tập/thi/kết quả qua Main → IPC → C TLS. Backend, schema, protocol, Main và Preload không thay đổi. Không đánh dấu T11/T14/T15.2 end-to-end hoàn tất theo bản bàn giao này. Phần chọn đề, vòng đời bài/phòng, chấm điểm và bảo toàn snapshot của Quân giữ nguyên.
+Đợt UI trong PR #40 hoàn thành **UI và tương tác trên bản mẫu**, chưa nghiệm thu luyện tập/thi/kết quả qua Main → IPC → C TLS; tại đợt đó backend, schema, protocol, Main và Preload không thay đổi. Trạng thái server mới nhất đã cập nhật ở mục đầu và [bàn giao server practice](practice-server-handover.md). Không đánh dấu T11/T14/T15.2 end-to-end hoàn tất theo bản bàn giao này. Phần chọn đề, vòng đời bài/phòng, chấm điểm và bảo toàn snapshot của Quân giữ nguyên.
 
 ## Màn hình và đường dẫn
 
@@ -215,4 +215,4 @@ npm run test:contracts
 - `npm run test:rooms:electron`: đạt qua C TLS fixture tạm; dropdown chỉ còn Theo độ khó/Theo dạng câu hỏi, tạo custom và các chức năng phòng hiện có vẫn hoạt động.
 - Đã xem lại ảnh cấu hình luyện tập, player, kết quả cá nhân/phòng ở `client/out`; không commit ảnh/log output.
 
-Chưa commit hoặc push nhánh. Không sửa dữ liệu runtime, backend, shared protocol, Main hay Preload phát hành.
+Phần UI nói trên đã vào PR #40. Đợt server practice kế tiếp có thay đổi server riêng, ghi ở practice-server-handover.md; dữ liệu runtime, schema/wire và Main/Preload phát hành vẫn giữ nguyên.

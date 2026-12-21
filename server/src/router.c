@@ -51,6 +51,7 @@ AppErrorCode router_dispatch(ServiceContext *services, const RequestContext *con
             [ACTION_LEAVE_ROOM] = handle_leave_room,
             [ACTION_START_ROOM] = handle_start_room,
             [ACTION_CLOSE_ROOM] = handle_close_room,
+            [ACTION_START_PRACTICE] = handle_start_practice,
             [ACTION_GET_ROOM_RESULTS] = handle_get_room_results,
             [ACTION_GET_EXAM] = handle_get_exam,
             [ACTION_GET_EXAM_ANSWERS] = handle_get_exam_answers,
