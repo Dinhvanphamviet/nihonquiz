@@ -1,14 +1,63 @@
-import { Headphones, RotateCcw, Save, LoaderCircle, CheckCircle2 } from "lucide-react";
+import { CheckCircle2, Headphones, RotateCcw, Save } from "lucide-react";
+import { useState } from "react";
 import { ContentDocumentView, contentText, getQuestionPresentation, type ExamGroup, type ExamQuestion } from "@/features/questions";
 import { MarkQuestionButton } from "@/features/exam/model/marks";
 import { AnswerOptions } from "@/features/exam/components/answerOptions";
 import { Button } from "@/components/ui/button";
 
-export function QuestionWorkspace({ group, question, answers, assets, disabled, onChoose, onClear, onSave, saving, saveError, marked, markDisabled, onToggleMark, onNavigate, embedded = false }: {
+type AnswerControlsProps = {
+  question: ExamQuestion;
+  initialChoice: number | null;
+  savedChoice: number | null;
+  assets: Record<string, string>;
+  tiles: boolean;
+  disabled: boolean;
+  saveError: string;
+  marked: boolean;
+  markDisabled: boolean;
+  onToggleMark: () => void;
+  onDraftChange: (choice: number | null) => void;
+  onSave: () => void;
+};
+
+function QuestionAnswerControls({ question, initialChoice, savedChoice, assets, tiles, disabled, saveError,
+  marked, markDisabled, onToggleMark, onDraftChange, onSave }: AnswerControlsProps) {
+  const [draft, setDraft] = useState({ source: initialChoice, selected: initialChoice });
+  if (draft.source !== initialChoice) setDraft({ source: initialChoice, selected: initialChoice });
+
+  function choose(selected: number | null) {
+    setDraft({ source: initialChoice, selected });
+    onDraftChange(selected);
+  }
+
+  return <>
+    <AnswerOptions question={question} selected={draft.selected ?? undefined} disabled={disabled} assets={assets}
+      tiles={tiles} onChoose={choose} />
+    <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+      {saveError ? <p role="alert" className="text-xs text-[#a53a3d]">{saveError}</p>
+        : <p role="status" className="flex items-center gap-2 text-xs text-[#627d56]">
+            {savedChoice !== null && <>
+              <CheckCircle2 aria-hidden="true" className="size-3.5 shrink-0" />Đã lưu đáp án
+            </>}
+          </p>}
+      <div className="ml-auto flex flex-wrap items-center gap-2">
+        <Button size="sm" variant="ghost" disabled={disabled || draft.selected === null} onClick={() => choose(null)}>
+          <RotateCcw className="size-3.5" />Bỏ lựa chọn
+        </Button>
+        <MarkQuestionButton marked={marked} disabled={markDisabled} onToggle={onToggleMark} />
+        <Button size="sm" variant="outline" disabled={disabled || draft.selected === savedChoice} onClick={onSave}>
+          <Save className="size-3.5" />Lưu đáp án
+        </Button>
+      </div>
+    </div>
+  </>;
+}
+
+export function QuestionWorkspace({ group, question, answers, draftChoice, assets, disabled, onDraftChange, onSave, saveError, marked, markDisabled, onToggleMark, onNavigate, embedded = false }: {
   embedded?: boolean; group: ExamGroup; question: ExamQuestion; answers: Record<number, number>; assets: Record<string, string>; disabled: boolean;
   marked: boolean; markDisabled: boolean; onToggleMark: () => void;
-  saving: boolean; saveError: string; onSave: () => void;
-  onChoose: (option: number) => void; onClear: () => void; onNavigate: (position: number) => void;
+  saveError: string; onSave: () => void;
+  draftChoice: number | null; onDraftChange: (option: number | null) => void; onNavigate: (position: number) => void;
 }) {
   const presentation = getQuestionPresentation(question.question_type);
   const passage = presentation.layout === "passage" && group.stimuli.length > 0;
@@ -46,23 +95,10 @@ export function QuestionWorkspace({ group, question, answers, assets, disabled, 
         <div className={`mt-3 font-semibold leading-relaxed text-[#292725] ${presentation.layout === "composition" ? "rounded-xl bg-[#fcfbf8] p-4 text-lg leading-[2.5]" : "text-xl"}`} lang="ja">
           <ContentDocumentView document={question.prompt} assets={assets} activeTarget={question.target_ref_id} fills={fills} />
         </div>
-        <AnswerOptions question={question} selected={answers[question.position]} disabled={disabled} assets={assets}
-          tiles={presentation.layout === "composition"} onChoose={onChoose} />
-        <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-          <p role="status" aria-live="polite" className={`flex min-w-0 items-center gap-2 text-xs ${saveError ? "text-[#a53a3d]" : "text-[#627d56]"}`}>
-            {saving ? <><LoaderCircle className="size-3.5 shrink-0 animate-spin" />Đang lưu đáp án…</>
-              : saveError ? saveError : answers[question.position] !== undefined ? <><CheckCircle2 className="size-3.5 shrink-0" />Đã lưu đáp án</> : ""}
-          </p>
-          <div className="ml-auto flex flex-wrap items-center gap-2">
-          <Button size="sm" variant="ghost" disabled={disabled || answers[question.position] === undefined} onClick={onClear}>
-            <RotateCcw className="size-3.5" />Bỏ lựa chọn
-          </Button>
-          <MarkQuestionButton marked={marked} disabled={markDisabled} onToggle={onToggleMark} />
-          <Button size="sm" variant="outline" disabled={disabled || answers[question.position] === undefined} onClick={onSave}>
-            {saving ? <LoaderCircle className="size-3.5 animate-spin" /> : <Save className="size-3.5" />}{saving ? "Đang lưu…" : "Lưu đáp án"}
-          </Button>
-          </div>
-        </div>
+        <QuestionAnswerControls question={question} initialChoice={draftChoice} savedChoice={answers[question.position] ?? null}
+          assets={assets} tiles={presentation.layout === "composition"} disabled={disabled} saveError={saveError}
+          marked={marked} markDisabled={markDisabled} onToggleMark={onToggleMark}
+          onDraftChange={onDraftChange} onSave={onSave} />
       </div>
     </div>
   </section>;
