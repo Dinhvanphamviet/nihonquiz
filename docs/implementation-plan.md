@@ -1100,16 +1100,17 @@ Toàn bộ API client/Preload ở cột cuối do **Việt** viết, kể cả k
 
 Các hàm test là tên ca đề xuất, chọn framework phù hợp từng phần. Không thay test TCP/TLS bằng test trực tiếp SQL rồi coi luồng mạng đã chạy.
 
-- [ ] Thực hiện đủ ca mục 12 protocol, gồm dữ liệu nhạy cảm không rò trong log/IPC/payload làm bài.
-- [x] Phần Quân: đối chiếu các nhóm server mục 12 bằng test C/schema/TLS, bổ sung kiểm log/rollback/payload công khai và fairness. Ma trận bằng chứng tại [server-v1-acceptance.md](server-v1-acceptance.md). Ô tổng còn mở cho IPC/Renderer/recovery/UI của Việt và kiểm hai máy thật.
+- [x] Đối chiếu các ca mục 12 protocol cho nghiệm thu cùng máy bằng test C/SQL, TLS, Main/IPC và hai Electron. Xem [kết quả, môi trường và giới hạn](t16-local-acceptance.md).
+- [x] Phần Quân: đối chiếu các nhóm server mục 12 bằng test C/schema/TLS, bổ sung kiểm log/rollback/payload công khai và fairness. Ma trận bằng chứng tại [server-v1-acceptance.md](server-v1-acceptance.md). Bằng chứng IPC/Renderer và khôi phục cùng máy đã bổ sung ở [nghiệm thu T16](t16-local-acceptance.md).
 - [x] Đo TCP/TLS, LOGIN và PING với 50 client cục bộ, gồm PING trong đợt LOGIN. Lệnh chạy ở [development.md](development.md#12-đo-tải-tcptls-với-50-client-t16).
 - [x] Đo tải một phòng thi với 50 client qua TLS, gồm vào phòng, đọc đề, lưu đáp án, nộp theo đợt và kiểm tra tự chốt. Lệnh chạy ở [development.md](development.md#13-đo-tải-phòng-thi-với-50-client-t16).
 - [x] Kiểm thử restart với phòng quá hạn. Đối chiếu SQLite trước khi client kết nối và đọc lại kết quả qua TLS. Xem [development.md](development.md#14-kiểm-thử-khởi-động-lại-với-phòng-quá-hạn-t16).
 - [x] Đo PING ở 1, 10, 25 và 49 lượt đăng nhập đồng thời, 5 đợt mỗi mức. Xem [development.md](development.md#16-đo-ping-theo-mức-đăng-nhập-đồng-thời-t16).
 - [x] Đo 50 kết nối TLS với 49 phòng bắt đầu/nộp đồng thời và đợt hỗn hợp 12 bắt đầu + 12 nộp + 25 LOGIN, có PING và phòng quá hạn độc lập. Công cụ business_load_test.py kiểm snapshot/điểm/revision/deadline, báo p50/p95/max, có FIFO nghiệp vụ và lượt I/O công bằng. Xem [nghiệm thu server](server-v1-acceptance.md).
 - [x] Kiểm thử TLS với client đọc chậm và 32 lượt mở/đóng socket; chạy bộ test mạng với server build bật cảnh báo compiler, ASan, UBSan và kiểm tra rò bộ nhớ. Xem [development.md](development.md#15-kiểm-thử-socket-và-tài-nguyên-server-t16).
-- [ ] Client typecheck/build thành công; timer/listener/ObjectURL được cleanup.
-- [ ] README có cách tạo DB, cấu hình TLS, chạy hai máy và chạy test; kiểm tra từ checkout mới.
+- [x] Client cài, typecheck và build từ checkout sạch. Các ca client và Electron kiểm việc dọn listener, đồng hồ và ObjectURL, ghi tại [nghiệm thu T16](t16-local-acceptance.md).
+- [x] README dẫn đến cách tạo DB, dựng TLS, cài client, chạy hai tiến trình và kiểm thử. Đã xác minh checkout mới trong phạm vi cùng máy.
+- [ ] Nghiệm thu trên hai máy LAN bằng địa chỉ IP thực, CA/SAN và firewall hoặc chuyển tiếp WSL.
 - [x] Phần server: có [hướng dẫn checkout mới và triển khai TLS/LAN](server-deployment.md), kiểm build/DB/TLS/test bằng checkout sạch. Hướng dẫn hai máy đã viết; chưa có máy LAN thứ hai để nghiệm thu thực tế, không đánh dấu phần đó hoàn tất.
 
 ## Các mốc để merge theo từng phần
@@ -1147,5 +1148,7 @@ Nhánh `feat/practice-exam-results-ui` chuyển các màn từ prototype của V
 
 
 ### Ranh giới bàn giao nối nghiệp vụ sau UI
+
+Phần dưới ghi lại trạng thái lúc bàn giao UI. Sau đó, PR #44 đã nối luồng thi và luyện tập với server qua Main/IPC/Preload. Kết quả kiểm tra thực tế của luồng đã nối nằm trong [nghiệm thu T16 cùng máy](t16-local-acceptance.md).
 
 Đã xác minh source: luồng tạo/vào/sảnh/bắt đầu/đóng phòng chạy thật; chưa nối từ sảnh sang player và các method làm bài/kết quả vẫn ở PlannedDesktopAPI. START_PRACTICE đã có implementation/route C trên nhánh feat/practice-server; Main/IPC/Preload và liveAdapter vẫn chưa nối. Người nhận làm theo [checklist nối từng tầng](exam-ui-handover.md#checklist-người-nhận-phải-nối-theo-thứ-tự), gồm backend T11, 9 method/3 event Main–IPC–Preload, liveAdapter, điều hướng, recovery/media, submit và kết quả. Không coi UI có nút hoặc contract có type là đã tích hợp.

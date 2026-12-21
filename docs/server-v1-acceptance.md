@@ -20,7 +20,7 @@ Phạm vi là server C và các công cụ kiểm thử server. Không đánh d�
 | Log không có credential/lỗi SQL thô, payload bài công khai | server_acceptance_test.py: canary password/token/hash/transcript/raw action/SQL error | IPC/Renderer do Việt kiểm |
 | Tải ghép/nộp/LOGIN; heartbeat và deadline | business_load_test.py: 50 client, ba vòng; FIFO, I/O fairness; công cụ T16 cũ | Đo thêm trên hai máy/mạng lớp |
 
-Các tên hàm đề xuất trong protocol/plan có thể khác tên test triển khai; cột bằng chứng trỏ suite thật. Một số ca cạnh tranh/lỗi SQL dùng fixture DB hoặc test C, không coi chúng là mất điện/mất mạng vật lý. Ô tổng nghiệm thu mục 12 vẫn mở cho phần client và LAN.
+Các tên hàm đề xuất trong protocol/plan có thể khác tên test triển khai; cột bằng chứng trỏ suite thật. Một số ca cạnh tranh/lỗi SQL dùng fixture DB hoặc test C, không coi chúng là mất điện/mất mạng vật lý. Bằng chứng client chạy cùng máy đã bổ sung ở [nghiệm thu T16](t16-local-acceptance.md). Phần triển khai LAN bằng hai máy vật lý vẫn mở.
 
 ## Thay đổi server
 
@@ -61,5 +61,5 @@ Lệnh tái hiện tại [hướng dẫn triển khai](server-deployment.md) và
 
 ## Bàn giao còn lại
 
-- Việt nghiệm thu client typecheck/build, IPC/Renderer, token storage, player/recovery, debounce/event UI và cleanup tài nguyên client.
+- Kết quả typecheck/build, kiểm thử IPC/Renderer, token, khôi phục bài và dọn tài nguyên client trên cùng máy nằm ở [nghiệm thu T16](t16-local-acceptance.md).
 - Hai người kiểm cùng mạng LAN với hai máy, đúng IP/SAN/CA và firewall/WSL forwarding. Đã có hướng dẫn; test local không thay cho bước này.
