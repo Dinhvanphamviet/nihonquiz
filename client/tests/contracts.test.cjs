@@ -38,13 +38,15 @@ const baseHeader = readRepo('server/include/protocol.h').split('#define NQ_ACTIO
 const bankHeader = readRepo('server/include/question_bank.h').split('#define NQ_BANK_ACTIONS(X)')[1].split('#define NQ_BANK_HANDLER_DECL')[0]
 const allActions = [...baseHeader.matchAll(/X\(([A-Z_]+)\)/g)].map(match => match[1]).sort()
 const bankActions = [...bankHeader.matchAll(/X\((BANK_[A-Z_]+),/g)].map(match => match[1]).sort()
-assert.equal(allActions.length, 44)
-assert.equal(new Set(allActions).size, 44)
+assert.equal(allActions.length, 42)
+assert.equal(new Set(allActions).size, 42)
 assert.equal(allActions.filter(name => !name.startsWith('BANK_')).length, 29)
-assert.equal(bankActions.length, 15)
+assert.equal(bankActions.length, 13)
 assert.deepEqual(namesOfInterface(protocol, 'RequestPayloads'), allActions)
 assert.deepEqual(namesOfInterface(protocol, 'ResponsePayloads'), allActions)
 assert.deepEqual(allActions.filter(name => name.startsWith('BANK_')), bankActions)
+assert.equal(allActions.includes('BANK_CREATE_TOPIC'), false)
+assert.equal(allActions.includes('BANK_UPDATE_TOPIC'), false)
 const defaults = readRepo('server/src/common/models.c').split('const BankUploadLimits NQ_BANK_UPLOAD_DEFAULT_LIMITS = {')[1].split('};')[0]
 const maximumFileBytes = Number(defaults.match(/maximum_file_bytes = INT64_C\((\d+)\)/)[1])
 assert.equal(maximumFileBytes, 100 * 1024 * 1024)
@@ -77,5 +79,5 @@ const visitChannels = node => {
 }
 visitChannels(channelSource)
 assert.equal(channelNames.length, new Set(channelNames).size)
-console.log('Contracts aligned: 44 planned actions, 30 errors, 8 events, unique IPC channels')
+console.log('Contracts aligned: 42 planned actions, 30 errors, 8 events, unique IPC channels')
 console.log('T01 client contracts: type checks and validation OK')

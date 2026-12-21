@@ -1,4 +1,6 @@
+import { useAuth } from '@/features/auth/hooks/useAuth';
 import {
+  LibraryBig,
   BarChart3,
   BookOpenCheck,
   Home,
@@ -24,6 +26,8 @@ export interface SidebarProps {
 
 export function Sidebar({ onOpenConnection }: SidebarProps) {
   const { pathname } = useLocation();
+  const { state } = useAuth();
+  const items = state.user?.role === "admin" ? [...navItems, { label: "Quản lý kho", path: "/app/bank", icon: LibraryBig }] : navItems;
   return (
     <aside data-slot="app-sidebar" className="flex h-full w-[232px] shrink-0 flex-col border-r border-[#e2ded7] bg-[#fcfbf8] px-4 py-6 max-[1199px]:w-[76px] max-[1199px]:px-3 max-[1199px]:py-4">
       <div aria-label="NihonQuiz" className="mb-9 flex h-10 shrink-0 items-center gap-3 px-2 max-[1199px]:mb-6 max-[1199px]:justify-center max-[1199px]:px-0">
@@ -35,7 +39,7 @@ export function Sidebar({ onOpenConnection }: SidebarProps) {
 
       <TooltipProvider delayDuration={250}>
         <nav aria-label="Điều hướng chính" className="min-h-0 space-y-1.5 overflow-y-auto">
-          {navItems.map((item) => {
+          {items.map((item) => {
             const NavIcon = item.icon;
             const isActive = pathname === item.path || (item.path !== "/app" && pathname.startsWith(`${item.path}/`));
             return (

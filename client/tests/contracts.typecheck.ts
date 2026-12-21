@@ -14,11 +14,11 @@ export type EveryPlannedMethodHasChannel = Assert<PlannedMethods extends keyof t
 
 const bankRequest: RequestMessage = { version: 1, type: 'request', request_id: 'bank_1', action: 'BANK_SET_GROUP_ACTIVE', payload: { group_id: 1, is_active: false } }
 // @ts-expect-error Payload admin phải khớp action.
-const wrongBankPayload: RequestMessage = { version: 1, type: 'request', request_id: 'bank_2', action: 'BANK_CREATE_TOPIC', payload: { group_id: 1 } }
-const bankResponse: ResponseMessage = { version: 1, type: 'response', request_id: 'bank_2', action: 'BANK_CREATE_TOPIC', ok: true, server_time: 0, payload: { topic: { id: 1, name: 'N5' } } }
-const bankResponseFor: ResponseFor<'BANK_CREATE_TOPIC'> = bankResponse
+const wrongBankPayload: RequestMessage = { version: 1, type: 'request', request_id: 'bank_2', action: 'BANK_LIST_TOPICS', payload: { group_id: 1 } }
+const bankResponse: ResponseMessage = { version: 1, type: 'response', request_id: 'bank_2', action: 'BANK_LIST_TOPICS', ok: true, server_time: 0, payload: { items: [{ id: 1, name: 'Từ vựng' }], limit: 20, offset: 0, has_more: false } }
+const bankResponseFor: ResponseFor<'BANK_LIST_TOPICS'> = bankResponse
 // @ts-expect-error Response admin giữ đúng payload theo action trong envelope chung.
-const wrongBankResponse: ResponseMessage = { version: 1, type: 'response', request_id: 'bank_2', action: 'BANK_CREATE_TOPIC', ok: true, server_time: 0, payload: { group_id: 1 } }
+const wrongBankResponse: ResponseMessage = { version: 1, type: 'response', request_id: 'bank_2', action: 'BANK_LIST_TOPICS', ok: true, server_time: 0, payload: { group_id: 1 } }
 // @ts-expect-error Main quản lý upload chunk, không expose lời gọi này trực tiếp cho Renderer.
 export type HiddenUploadCall = PublicCall<'BANK_UPLOAD_CHUNK'>
 // @ts-expect-error Cấp và dạng câu hỏi phải cùng null hoặc cùng có giá trị.
@@ -28,6 +28,12 @@ void bankResponseFor; void wrongBankResponse
 async function bankRendererContract(api: PlannedBankDesktopAPI): Promise<void> {
   await api.getBankTypeCatalog()
   await api.listBankGroups({ group_difficulty: null, jlpt_level: null })
+  await api.listBankGroups({ entry_kind: 'single' })
+  await api.listBankGroups({ entry_kind: 'group', limit: 12, offset: 12 })
+  // @ts-expect-error Omit means all; all is not a wire value.
+  await api.listBankGroups({ entry_kind: 'all' })
+  // @ts-expect-error entry_kind is optional but not nullable.
+  await api.listBankGroups({ entry_kind: null })
   // @ts-expect-error Preview admin không nhận exam_id hoặc đường dẫn server.
   await api.previewBankAsset({ exam_id: 1, storage_key: '/private/path' })
   // @ts-expect-error Renderer không điều khiển upload_id hoặc gửi action tùy ý.

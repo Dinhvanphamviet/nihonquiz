@@ -1,6 +1,6 @@
 import type { AssetMetadata, User } from './models'
 import type { RequestPayloads } from './protocol'
-import type { BankCall, AssetResource, AuthState, ConnectionSettings, ConnectionStatus, IpcResult, PublicCall, PublicEventListener, Unsubscribe } from './ipc'
+import type { BankCall, BankUploadProgress, AssetResource, AuthState, ConnectionSettings, ConnectionStatus, IpcResult, PublicCall, PublicEventListener, Unsubscribe } from './ipc'
 
 export interface AppInfo {
   name: string
@@ -8,7 +8,9 @@ export interface AppInfo {
 }
 
 /* API do Preload cung cấp; IPC thô và Node.js được giữ riêng. */
-export interface DesktopAPI {
+export interface DesktopAPI extends BankDesktopAPI {
+  cancelBankUpload(): Promise<IpcResult<Record<string, never>>>
+  onBankUploadProgress(listener: (progress: BankUploadProgress) => void): Unsubscribe
   getAppInfo: () => Promise<AppInfo>
   connect(): Promise<IpcResult<ConnectionStatus>>
   disconnect(): Promise<IpcResult<ConnectionStatus>>
@@ -62,11 +64,9 @@ export interface PlannedDesktopAPI extends DesktopAPI {
   /* Main xử lý SESSION_ENDED và phát AuthState/ConnectionStatus đã loại dữ liệu nhạy cảm. */
 }
 
-/* API admin T09.2; chưa được Preload cung cấp. */
-export interface PlannedBankDesktopAPI {
+/* API admin T09.2.7 đã nối Main/Preload, không expose upload ID/chunk/path. */
+export interface BankDesktopAPI {
   listBankTopics: BankCall<'BANK_LIST_TOPICS'>
-  createBankTopic: BankCall<'BANK_CREATE_TOPIC'>
-  updateBankTopic: BankCall<'BANK_UPDATE_TOPIC'>
   getBankTypeCatalog: BankCall<'BANK_GET_TYPE_CATALOG'>
   listBankGroups: BankCall<'BANK_LIST_GROUPS'>
   getBankGroup: BankCall<'BANK_GET_GROUP'>
@@ -77,3 +77,6 @@ export interface PlannedBankDesktopAPI {
   uploadBankAsset(input: { kind: 'image' | 'audio'; media_type: string; bytes: Uint8Array }): Promise<IpcResult<AssetMetadata>>
   previewBankAsset(input: { asset_id: string }): Promise<IpcResult<{ metadata: AssetMetadata; bytes: Uint8Array }>>
 }
+
+/** Alias giữ tương thích contract cũ; API ngân hàng đã có implementation. */
+export interface PlannedBankDesktopAPI extends BankDesktopAPI {}

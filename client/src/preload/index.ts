@@ -37,6 +37,23 @@ export function createDesktopApi(): DesktopAPI {
     closeRoom: input => ipcRenderer.invoke(IPC_CHANNELS.closeRoom, input),
     listMyExams: input => ipcRenderer.invoke(IPC_CHANNELS.listMyExams, input),
     getHistory: input => ipcRenderer.invoke(IPC_CHANNELS.getHistory, input),
+    listBankTopics: input => ipcRenderer.invoke(IPC_CHANNELS.listBankTopics, input),
+    getBankTypeCatalog: input => ipcRenderer.invoke(IPC_CHANNELS.getBankTypeCatalog, input ?? {}),
+    listBankGroups: input => ipcRenderer.invoke(IPC_CHANNELS.listBankGroups, input),
+    getBankGroup: input => ipcRenderer.invoke(IPC_CHANNELS.getBankGroup, input),
+    createBankGroup: input => ipcRenderer.invoke(IPC_CHANNELS.createBankGroup, input),
+    updateBankGroup: input => ipcRenderer.invoke(IPC_CHANNELS.updateBankGroup, input),
+    setBankGroupActive: input => ipcRenderer.invoke(IPC_CHANNELS.setBankGroupActive, input),
+    listBankAssets: input => ipcRenderer.invoke(IPC_CHANNELS.listBankAssets, input),
+    uploadBankAsset: input => ipcRenderer.invoke(IPC_CHANNELS.uploadBankAsset, input),
+    previewBankAsset: input => ipcRenderer.invoke(IPC_CHANNELS.previewBankAsset, input),
+    cancelBankUpload: () => ipcRenderer.invoke(IPC_CHANNELS.cancelBankUpload),
+    onBankUploadProgress: listener => {
+      if (typeof listener !== 'function') throw new TypeError('Expected an upload listener')
+      const receive = (_event: Electron.IpcRendererEvent, progress: import('@shared/ipc').BankUploadProgress) => listener(progress)
+      ipcRenderer.on(IPC_CHANNELS.bankUploadProgress, receive)
+      return () => { ipcRenderer.removeListener(IPC_CHANNELS.bankUploadProgress, receive) }
+    },
     onRoomListUpdated: listener => roomListener<'ROOM_LIST_UPDATED'>(IPC_CHANNELS.roomListUpdated, listener),
     onRoomUpdated: listener => roomListener<'ROOM_UPDATED'>(IPC_CHANNELS.roomUpdated, listener),
     onExamStarted: listener => roomListener<'EXAM_STARTED'>(IPC_CHANNELS.examStarted, listener),

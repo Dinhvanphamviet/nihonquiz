@@ -19,3 +19,5 @@ export type PublicEventListener<E extends EventName> = (payload: EventPayloads[E
 export interface AssetResource { metadata: AssetMetadata; bytes: Uint8Array }
 
 export type BankCall<A extends Extract<PublicAction, BankAction>> = PublicCall<A>
+
+export interface BankUploadProgress { sent: number; total: number; phase: 'uploading' | 'finishing' }

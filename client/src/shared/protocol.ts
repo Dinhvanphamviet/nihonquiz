@@ -56,8 +56,6 @@ export interface RequestPayloads {
   SUBMIT_EXAM: ExamIdInput
   GET_HISTORY: PageRequest & { mode?: Result['mode'] }
   BANK_LIST_TOPICS: PageRequest
-  BANK_CREATE_TOPIC: { name: string }
-  BANK_UPDATE_TOPIC: { topic_id: PositiveInt; name: string }
   BANK_GET_TYPE_CATALOG: Record<string, never>
   BANK_LIST_GROUPS: BankFilter
   BANK_GET_GROUP: { group_id: PositiveInt }
@@ -115,8 +113,6 @@ export interface ResponsePayloads {
   SUBMIT_EXAM: { result: Result }
   GET_HISTORY: Page<Result>
   BANK_LIST_TOPICS: Page<Topic>
-  BANK_CREATE_TOPIC: { topic: Topic }
-  BANK_UPDATE_TOPIC: { topic: Topic }
   BANK_GET_TYPE_CATALOG: { items: BankType[] }
   BANK_LIST_GROUPS: Page<BankGroupSummary>
   BANK_GET_GROUP: { group: BankGroupDetail }

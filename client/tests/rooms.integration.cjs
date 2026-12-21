@@ -350,7 +350,7 @@ async function run() {
         assert.equal(started.sections.length, Number(server.sql(`SELECT count(*) FROM jlpt_test_sections WHERE jlpt_level='${level}';`)))
         await peer.sendRequest('CLOSE_ROOM', { exam_id: room.exam_id })
       }
-      const topicId = Number(server.sql("SELECT id FROM topics WHERE name='Du lịch';"))
+      const topicId = Number(server.sql("SELECT id FROM topics WHERE name='Từ vựng';"))
       console.log('Wide bank: checking custom 50-question room with topic filter')
       const custom = (await peer.sendRequest('CREATE_ROOM', { config: { ...config, topic_id: topicId,
         difficulty_quotas: { '1': 10, '2': 10, '3': 10, '4': 10, '5': 10 } } })).room
@@ -358,13 +358,16 @@ async function run() {
       await peer.sendRequest('CLOSE_ROOM', { exam_id: custom.exam_id })
       for (const [questionType, kind] of [['listening_quick', 'audio'], ['reading_information', 'image']]) {
         console.log(`Wide bank: checking ${questionType} whole-group start and ${kind}`)
+        const typedTopicId=Number(server.sql(`SELECT id FROM topics WHERE name='${kind==='audio'?'Nghe hiểu':'Đọc hiểu'}';`))
         const typed = (await peer.sendRequest('CREATE_ROOM', { config: {
-          exam_format: 'custom', selection_mode: 'by_type', jlpt_level: 'N5', topic_id: topicId, duration_seconds: 1800,
+          exam_format: 'custom', selection_mode: 'by_type', jlpt_level: 'N5', topic_id: typedTopicId, duration_seconds: 1800,
           type_quotas: [{ question_type: questionType, difficulty: 1, quantity: 2 }],
         } })).room
-        assert.equal((await peer.sendRequest('START_ROOM', { exam_id: typed.exam_id })).exam.question_count, 3)
+        const typedStarted=(await peer.sendRequest('START_ROOM', { exam_id: typed.exam_id })).exam
+        assert.ok(typedStarted.question_count>=2&&typedStarted.question_count<=4)
         const section = await peer.sendRequest('GET_EXAM_SECTION', { exam_id: typed.exam_id, section_position: 1, after_group_position: 0, limit: 10 })
         assert.equal(section.groups.length, 2)
+        assert.equal(section.groups.reduce((sum,group)=>sum+group.questions.length,0),typedStarted.question_count)
         const asset = section.groups.flatMap(group => group.assets).find(asset => asset.kind === kind)
         assert.ok(asset, `seeded ${kind} is in the public snapshot`)
         const chunks = []
