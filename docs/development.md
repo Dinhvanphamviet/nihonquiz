@@ -1129,7 +1129,7 @@ make -C server test-business-load
 python3 -B server/tests/business_load_test.py --rounds 3 --questions 60 --output server/build/business-load.json
 ```
 
-`server_acceptance_test.py` kiểm log đăng nhập/resume/logout, sự kiện đã commit một lần, thông tin bí mật không vào log/payload công khai, rollback ở bước ghi và COMMIT, thứ tự request cùng socket và PING từ socket khác trước backlog LOGIN. Log chỉ ghi thông điệp cố định, action được chuẩn hóa từ enum; không dump payload hoặc lỗi thư viện/SQL.
+`server_acceptance_test.py` kiểm log đăng nhập/resume/logout, sự kiện đã commit một lần, thông tin bí mật không vào log/payload công khai, rollback ở bước ghi và COMMIT, thứ tự request cùng socket và PING từ socket khác trước backlog LOGIN; giữ timeout frame dở, đóng kết nối vượt queue và giải phóng FIFO khi disconnect. Log chỉ ghi thông điệp cố định, action được chuẩn hóa từ enum; không dump payload hoặc lỗi thư viện/SQL.
 
 `business_load_test.py` dùng đúng 50 kết nối TLS đã xác minh, mặc định ba vòng, mỗi phòng 60 câu. Mỗi vòng đo 49 START_ROOM, 49 UPDATE_ANSWER và 49 SUBMIT_EXAM đồng thời, rồi hỗn hợp 12 START_ROOM + 12 SUBMIT_EXAM + 25 LOGIN. Một kết nối độc lập gửi PING trong từng đợt và sở hữu phòng ngắn do fixture chuẩn bị; kiểm DB đóng/nộp đúng deadline, event riêng và không lặp. Công cụ dùng barrier/process select để gửi đủ request trước khi thả server, không giả lập response. Request latency gồm thời gian đồng bộ barrier; p95 với ba mẫu probe là mẫu lớn nhất. Giới hạn hồi quy của phòng sentinel là closed_at trễ không quá ba giây trên máy local, không phải SLA cho mạng LAN. Tất cả dữ liệu trong DB tạm.
 

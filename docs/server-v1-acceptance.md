@@ -30,7 +30,34 @@ Các tên hàm đề xuất trong protocol/plan có thể khác tên test triể
 
 ## Kết quả kiểm tra
 
-Kết quả chạy thực và số đo được cập nhật trước khi merge. Lệnh tái hiện trong [hướng dẫn triển khai](server-deployment.md) và [development.md](development.md#chốt-v1-phía-server-của-quân).
+Đã chạy trên Ubuntu/WSL, mã server ở commit `23c760c` (các commit sau chỉ bổ sung test/tài liệu):
+
+- Build với `-Wall -Wextra -Werror` đạt.
+- 13 bộ test C và 29 test Python SQL đạt.
+- TLS thường: 23 network + 10 server acceptance + 4 history + 5 practice + 6 admin = **48 ca đạt**.
+- ASan/UBSan/leak: 23 network + 10 acceptance = **33 ca đạt**, không có báo lỗi sanitizer.
+- Clone cục bộ bằng Git vào thư mục `/tmp` mới từ commit `23c760c`, không mang build/data/node_modules: build lại, tạo DB v6, kiểm startup, chạy 13 bộ C, 29 SQL và 8 ca acceptance tại commit đó đều đạt. Hai ca backlog/disconnect được bổ sung và chạy riêng trong suite cuối 10 ca thường/sanitizer; không đổi mã server sau lần clone.
+- Tải cuối chạy riêng sau các bài test khác, **588 thao tác nghiệp vụ + 12 probe PING**, không lỗi; 50 kết nối đồng thời, ba vòng, 60 câu/phòng. Trong mỗi đợt MIXED có 12 START_ROOM, 12 SUBMIT_EXAM và 25 LOGIN.
+
+| Nhóm | Số mẫu | p95 cao nhất trong một đợt (ms) | Max (ms) |
+| --- | ---: | ---: | ---: |
+| START_ROOM | 147 | 3027.84 | 3135.24 |
+| UPDATE_ANSWER | 147 | 291.68 | 302.07 |
+| SUBMIT_EXAM | 147 | 219.42 | 227.75 |
+| MIXED | 147 | 3231.97 | 3320.19 |
+| PING during START_ROOM | 3 | 241.03 | 241.03 |
+| PING during UPDATE_ANSWER | 3 | 24.64 | 24.64 |
+| PING during SUBMIT_EXAM | 3 | 28.48 | 28.48 |
+| PING during MIXED | 3 | 123.72 | 123.72 |
+
+Ba phòng sentinel có độ trễ `closed_at - deadline_at` lần lượt 0, 1, 0 giây. Observer đọc event đồng thời trong đợt tải, nhận EXAM_CLOSED sau khi thả process trong khoảng 309.48–963.28 ms. Sentinel được chuẩn bị đến hạn lúc bắt đầu đợt; đây là kiểm bảo trì khi có backlog, không phải mô phỏng mọi độ dài handler hay thời gian mất điện.
+
+Cột p95 là giá trị cao nhất của p95 từng đợt, không phải gộp lại từ các percentile. Mỗi probe chỉ có một mẫu/đợt nên p95 cao nhất bằng max. [JSON kết quả từng đợt và môi trường](test-results/server-business-load.json) giữ p50/p95/max gốc; không dùng số đo local này làm SLA trên mạng lớp. Không thay đổi độ mạnh mật khẩu/TLS để giảm thời gian.
+
+Các ca acceptance mới gồm cả frame dở sau request đã xếp FIFO vẫn hết hạn 15 giây, bão request bị đóng khi vượt queue, kết nối khác vẫn PING được và ngắt socket có FIFO chờ không rò tài nguyên. Client flood chạy trong worker riêng để hai client kiểm thử dùng luồng I/O độc lập.
+
+Lệnh tái hiện tại [hướng dẫn triển khai](server-deployment.md) và [development.md](development.md#chốt-v1-phía-server-của-quân).
+
 
 ## Bàn giao còn lại
 

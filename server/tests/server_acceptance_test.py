@@ -1,7 +1,9 @@
 """Server-only V1 acceptance: safe lifecycle logs, rollback and public exam payloads."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, closing
 import json
+import ssl
 from pathlib import Path
 import sqlite3
 import sys
@@ -203,6 +205,43 @@ class ServerAcceptanceTests(unittest.TestCase):
             elapsed = time.monotonic() - started
             self.assertGreaterEqual(elapsed, 14)
             self.assertLess(elapsed, 19)
+
+    def test_inbound_backlog_is_bounded_and_other_client_survives(self):
+        with self.server.connect() as peer, self.server.connect() as observer:
+            self.account(peer, 'acceptance-backlog')
+            self.request(observer, 'HELLO', HELLO)
+            peer.settimeout(20)
+            frames = b''.join(make_frame(f'backlog-{index}', 'GET_PROFILE') for index in range(70000))
+            def flood():
+                try:
+                    peer.sendall(frames)
+                    while peer.recv(65536):
+                        pass
+                except (BrokenPipeError, ConnectionResetError, ssl.SSLEOFError):
+                    pass
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                task = pool.submit(flood)
+                self.request(observer, 'PING')
+                task.result(timeout=20)
+            self.request(observer, 'PING')
+            self.assertIn('connection_queue_full', self.server.log.read_text())
+            with self.server.connect() as replacement:
+                self.request(replacement, 'HELLO', HELLO)
+                self.request(replacement, 'PING')
+
+    def test_disconnect_drops_pending_fifo_and_releases_slot(self):
+        with self.server.connect() as observer:
+            self.request(observer, 'HELLO', HELLO)
+            for index in range(8):
+                with self.server.connect() as peer:
+                    self.account(peer, f'acceptance-drop-{index}')
+                    peer.sendall(b''.join(make_frame(f'drop-{number}', 'GET_PROFILE') for number in range(50)))
+                # Two turns allow the complete batch and EOF to be observed.
+                self.request(observer, 'PING')
+                self.request(observer, 'PING')
+            with self.server.connect() as replacement:
+                self.request(replacement, 'HELLO', HELLO)
+                self.request(replacement, 'PING')
 
     def test_timeout_lifecycle_log_matches_database(self):
         _, group = seed_room_stock(self.server.database, 'Timeout logging')

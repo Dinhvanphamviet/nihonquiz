@@ -1,0 +1,218 @@
+{
+  "platform": "Linux-6.18.33.2-microsoft-standard-WSL2-x86_64-with-glibc2.43",
+  "clients": 50,
+  "rounds": 3,
+  "questions_per_room": 60,
+  "measurements": [
+    {
+      "operation": "START_ROOM",
+      "samples": 49,
+      "errors": 0,
+      "p50_ms": 1884.262999999919,
+      "p95_ms": 3027.839689000075,
+      "max_ms": 3135.2437319999353
+    },
+    {
+      "operation": "PING during START_ROOM",
+      "samples": 1,
+      "errors": 0,
+      "p50_ms": 215.45296499994038,
+      "p95_ms": 215.45296499994038,
+      "max_ms": 215.45296499994038
+    },
+    {
+      "operation": "UPDATE_ANSWER",
+      "samples": 49,
+      "errors": 0,
+      "p50_ms": 192.23928499991416,
+      "p95_ms": 246.80966400001125,
+      "max_ms": 252.8980929998852
+    },
+    {
+      "operation": "PING during UPDATE_ANSWER",
+      "samples": 1,
+      "errors": 0,
+      "p50_ms": 18.938359000003402,
+      "p95_ms": 18.938359000003402,
+      "max_ms": 18.938359000003402
+    },
+    {
+      "operation": "SUBMIT_EXAM",
+      "samples": 49,
+      "errors": 0,
+      "p50_ms": 119.69542400015598,
+      "p95_ms": 205.63876100004563,
+      "max_ms": 209.59330000005139
+    },
+    {
+      "operation": "PING during SUBMIT_EXAM",
+      "samples": 1,
+      "errors": 0,
+      "p50_ms": 17.433206000077917,
+      "p95_ms": 17.433206000077917,
+      "max_ms": 17.433206000077917
+    },
+    {
+      "operation": "MIXED",
+      "samples": 49,
+      "errors": 0,
+      "p50_ms": 2542.7553299998635,
+      "p95_ms": 3064.71217599983,
+      "max_ms": 3176.7212080001173
+    },
+    {
+      "operation": "PING during MIXED",
+      "samples": 1,
+      "errors": 0,
+      "p50_ms": 105.74750400019184,
+      "p95_ms": 105.74750400019184,
+      "max_ms": 105.74750400019184
+    },
+    {
+      "operation": "deadline during mixed load",
+      "late_seconds": 0,
+      "event_after_resume_ms": 309.4761350000681
+    },
+    {
+      "operation": "START_ROOM",
+      "samples": 49,
+      "errors": 0,
+      "p50_ms": 1375.05520600007,
+      "p95_ms": 2595.1527810000243,
+      "max_ms": 2708.053234999852
+    },
+    {
+      "operation": "PING during START_ROOM",
+      "samples": 1,
+      "errors": 0,
+      "p50_ms": 241.02659599998333,
+      "p95_ms": 241.02659599998333,
+      "max_ms": 241.02659599998333
+    },
+    {
+      "operation": "UPDATE_ANSWER",
+      "samples": 49,
+      "errors": 0,
+      "p50_ms": 217.02754800003277,
+      "p95_ms": 290.4439219998949,
+      "max_ms": 299.8587150000276
+    },
+    {
+      "operation": "PING during UPDATE_ANSWER",
+      "samples": 1,
+      "errors": 0,
+      "p50_ms": 20.386441000027844,
+      "p95_ms": 20.386441000027844,
+      "max_ms": 20.386441000027844
+    },
+    {
+      "operation": "SUBMIT_EXAM",
+      "samples": 49,
+      "errors": 0,
+      "p50_ms": 123.61208299989812,
+      "p95_ms": 219.42215900003248,
+      "max_ms": 227.74886999991395
+    },
+    {
+      "operation": "PING during SUBMIT_EXAM",
+      "samples": 1,
+      "errors": 0,
+      "p50_ms": 28.478429999950094,
+      "p95_ms": 28.478429999950094,
+      "max_ms": 28.478429999950094
+    },
+    {
+      "operation": "MIXED",
+      "samples": 49,
+      "errors": 0,
+      "p50_ms": 2695.5107479998333,
+      "p95_ms": 3231.9668119998823,
+      "max_ms": 3320.185605000006
+    },
+    {
+      "operation": "PING during MIXED",
+      "samples": 1,
+      "errors": 0,
+      "p50_ms": 123.71662700002162,
+      "p95_ms": 123.71662700002162,
+      "max_ms": 123.71662700002162
+    },
+    {
+      "operation": "deadline during mixed load",
+      "late_seconds": 1,
+      "event_after_resume_ms": 963.2813470000201
+    },
+    {
+      "operation": "START_ROOM",
+      "samples": 49,
+      "errors": 0,
+      "p50_ms": 1336.5818919999128,
+      "p95_ms": 2463.179837000098,
+      "max_ms": 2592.676558999983
+    },
+    {
+      "operation": "PING during START_ROOM",
+      "samples": 1,
+      "errors": 0,
+      "p50_ms": 231.49792200001684,
+      "p95_ms": 231.49792200001684,
+      "max_ms": 231.49792200001684
+    },
+    {
+      "operation": "UPDATE_ANSWER",
+      "samples": 49,
+      "errors": 0,
+      "p50_ms": 204.7680160001164,
+      "p95_ms": 291.6796179999892,
+      "max_ms": 302.0670609998888
+    },
+    {
+      "operation": "PING during UPDATE_ANSWER",
+      "samples": 1,
+      "errors": 0,
+      "p50_ms": 24.639254000021538,
+      "p95_ms": 24.639254000021538,
+      "max_ms": 24.639254000021538
+    },
+    {
+      "operation": "SUBMIT_EXAM",
+      "samples": 49,
+      "errors": 0,
+      "p50_ms": 109.07368300013331,
+      "p95_ms": 189.96594899999764,
+      "max_ms": 191.04111699994064
+    },
+    {
+      "operation": "PING during SUBMIT_EXAM",
+      "samples": 1,
+      "errors": 0,
+      "p50_ms": 23.943678000023283,
+      "p95_ms": 23.943678000023283,
+      "max_ms": 23.943678000023283
+    },
+    {
+      "operation": "MIXED",
+      "samples": 49,
+      "errors": 0,
+      "p50_ms": 2586.6931900000054,
+      "p95_ms": 3156.4326769998843,
+      "max_ms": 3237.6087289999305
+    },
+    {
+      "operation": "PING during MIXED",
+      "samples": 1,
+      "errors": 0,
+      "p50_ms": 122.6893939999627,
+      "p95_ms": 122.6893939999627,
+      "max_ms": 122.6893939999627
+    },
+    {
+      "operation": "deadline during mixed load",
+      "late_seconds": 0,
+      "event_after_resume_ms": 542.467667999972
+    }
+  ],
+  "server_revision": "23c760c3b5e1e93cb67d2c609936b195478d7884",
+  "recorded_at_utc": "2026-12-21T11:19:55.228648+00:00",
+  "command": "python3 -B server/tests/business_load_test.py --rounds 3 --output server/build/business-load-final.json"
+}

@@ -77,7 +77,15 @@ def burst(server, pool, jobs, observer, label, rows, round_index, seed=None):
         sentinel = seed() if seed else None
         futures = [pool.submit(run, client, action, payload, index)
                    for index, (client, action, payload) in enumerate(jobs)]
-        probe = pool.submit(run, observer, 'PING', {}, 'probe')
+        def observe():
+            sample = run(observer, 'PING', {}, 'probe')
+            # Keep consuming the observer socket during the jobs, rather than
+            # mistaking a late client-side drain for server event latency.
+            if not sample.error and sentinel:
+                while sentinel[0] not in observer.closed:
+                    observer.event(receive_frame(observer.peer))
+            return sample
+        probe = pool.submit(observe)
         sent.wait()
         resumed = perf_counter()
     results = [future.result() for future in futures]
