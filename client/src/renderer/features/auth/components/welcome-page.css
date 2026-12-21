@@ -1,0 +1,47 @@
+/* Desktop expansion is scoped to the welcome screen; small windows keep existing sizes.
+   Breakpoints use CSS pixels, including the effect of Windows display scaling. */
+@media (min-width: 1440px) and (min-height: 720px) {
+  .welcome-page .welcome-content { max-width: 1280px; }
+  .welcome-page .welcome-grid { gap: 64px; }
+  .welcome-page .welcome-intro { max-width: 620px; }
+  .welcome-page .welcome-intro > p:first-child { font-size: 13px; }
+  .welcome-page .welcome-intro h1 { font-size: 48px; line-height: 1.15; }
+  .welcome-page .welcome-intro h1 + p { font-size: 18px; line-height: 1.7; }
+  .welcome-page .welcome-actions { margin-top: 32px; gap: 16px; }
+  .welcome-page .welcome-actions button { height: 52px; padding-inline: 28px; font-size: 16px; }
+  .welcome-page .welcome-highlights { margin-top: 32px; padding-top: 24px; }
+  .welcome-page .welcome-highlights li { font-size: 16px; line-height: 1.6; gap: 12px; }
+  .welcome-page .welcome-highlights li + li { margin-top: 14px; }
+  .welcome-page .welcome-highlights li > span:first-child { width: 30px; height: 30px; }
+  .welcome-page .welcome-highlights svg { width: 18px; height: 18px; }
+  .welcome-page .welcome-question { max-width: 560px; padding: 32px; }
+  .welcome-page .question-caption { font-size: 14px; }
+  .welcome-page .question-eyebrow { font-size: 13px; }
+  .welcome-page .question-heading { font-size: 24px; line-height: 1.5; }
+  .welcome-page .answer-option { min-height: 56px; font-size: 17px; gap: 12px; padding: 12px 14px; }
+  .welcome-page .answer-marker { width: 30px; height: 30px; font-size: 14px; }
+  .welcome-page .question-actions { margin-top: 20px; }
+  .welcome-page .question-actions button { height: 44px; font-size: 16px; padding-inline: 18px; }
+  .welcome-page .welcome-question [role="status"] { font-size: 16px; line-height: 1.5; }
+  .welcome-page .question-explanation { font-size: 14px; }
+}
+
+@media (min-width: 1800px) and (min-height: 850px) {
+  .welcome-page .welcome-content { max-width: 1440px; }
+  .welcome-page .welcome-grid { gap: 80px; }
+  .welcome-page .welcome-intro { max-width: 680px; }
+  .welcome-page .welcome-intro h1 { font-size: 54px; }
+  .welcome-page .welcome-intro h1 + p { font-size: 20px; }
+  .welcome-page .welcome-highlights li { font-size: 18px; }
+  .welcome-page .welcome-actions button { height: 56px; font-size: 18px; }
+  .welcome-page .welcome-question { max-width: 620px; padding: 36px; }
+  .welcome-page .question-caption { font-size: 15px; }
+  .welcome-page .question-heading { font-size: 28px; }
+  .welcome-page .answer-option { min-height: 60px; font-size: 18px; }
+  .welcome-page .answer-marker { width: 32px; height: 32px; }
+  .welcome-page .question-actions button { height: 48px; font-size: 17px; }
+}
+/* Keep breathing room on short desktop windows; long content scrolls in PublicLayout. */
+@media (max-height: 720px) {
+  .welcome-page .welcome-content { padding-block: 24px; }
+}

@@ -2,6 +2,14 @@ import { contextBridge, ipcRenderer } from 'electron'
 import { IPC_CHANNELS } from '@shared/channels'
 import type { DesktopAPI } from '@shared/desktop'
 import type { AuthState, ConnectionStatus } from '@shared/ipc'
+import type { EventPayloads } from '@shared/protocol'
+
+function roomListener<E extends keyof EventPayloads>(channel: string, listener: (payload: EventPayloads[E]) => void): () => void {
+  if (typeof listener !== 'function') throw new TypeError('Expected an event listener')
+  const receive = (_event: Electron.IpcRendererEvent, payload: EventPayloads[E]): void => listener(payload)
+  ipcRenderer.on(channel, receive)
+  return () => { ipcRenderer.removeListener(channel, receive) }
+}
 
 export function createDesktopApi(): DesktopAPI {
   return {
@@ -9,12 +17,30 @@ export function createDesktopApi(): DesktopAPI {
     connect: () => ipcRenderer.invoke(IPC_CHANNELS.connect),
     disconnect: () => ipcRenderer.invoke(IPC_CHANNELS.disconnect),
     getConnectionStatus: () => ipcRenderer.invoke(IPC_CHANNELS.getConnectionStatus),
+    getConnectionSettings: () => ipcRenderer.invoke(IPC_CHANNELS.getConnectionSettings),
+    saveAndConnect: input => ipcRenderer.invoke(IPC_CHANNELS.saveAndConnect, input),
     getAuthState: () => ipcRenderer.invoke(IPC_CHANNELS.getAuthState),
     register: input => ipcRenderer.invoke(IPC_CHANNELS.register, input),
     login: input => ipcRenderer.invoke(IPC_CHANNELS.login, input),
     logout: input => input === undefined ? ipcRenderer.invoke(IPC_CHANNELS.logout) : ipcRenderer.invoke(IPC_CHANNELS.logout, input),
     getProfile: input => input === undefined ? ipcRenderer.invoke(IPC_CHANNELS.getProfile) : ipcRenderer.invoke(IPC_CHANNELS.getProfile, input),
     updateProfile: input => ipcRenderer.invoke(IPC_CHANNELS.updateProfile, input),
+    listTopics: input => ipcRenderer.invoke(IPC_CHANNELS.listTopics, input),
+    listQuestionTypes: input => ipcRenderer.invoke(IPC_CHANNELS.listQuestionTypes, input),
+    createRoom: input => ipcRenderer.invoke(IPC_CHANNELS.createRoom, input),
+    listRooms: input => ipcRenderer.invoke(IPC_CHANNELS.listRooms, input),
+    joinRoom: input => ipcRenderer.invoke(IPC_CHANNELS.joinRoom, input),
+    getRoom: input => ipcRenderer.invoke(IPC_CHANNELS.getRoom, input),
+    listRoomMembers: input => ipcRenderer.invoke(IPC_CHANNELS.listRoomMembers, input),
+    leaveRoom: input => ipcRenderer.invoke(IPC_CHANNELS.leaveRoom, input),
+    startRoom: input => ipcRenderer.invoke(IPC_CHANNELS.startRoom, input),
+    closeRoom: input => ipcRenderer.invoke(IPC_CHANNELS.closeRoom, input),
+    listMyExams: input => ipcRenderer.invoke(IPC_CHANNELS.listMyExams, input),
+    getHistory: input => ipcRenderer.invoke(IPC_CHANNELS.getHistory, input),
+    onRoomListUpdated: listener => roomListener<'ROOM_LIST_UPDATED'>(IPC_CHANNELS.roomListUpdated, listener),
+    onRoomUpdated: listener => roomListener<'ROOM_UPDATED'>(IPC_CHANNELS.roomUpdated, listener),
+    onExamStarted: listener => roomListener<'EXAM_STARTED'>(IPC_CHANNELS.examStarted, listener),
+    onExamClosed: listener => roomListener<'EXAM_CLOSED'>(IPC_CHANNELS.examClosed, listener),
     onAuthState: listener => {
       if (typeof listener !== 'function') throw new TypeError('Expected an auth state listener')
       const receive = (_event: Electron.IpcRendererEvent, state: AuthState): void => { listener(state) }

@@ -2,15 +2,19 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { app, BrowserWindow, Menu, safeStorage } from 'electron'
 import { registerIpcHandlers } from './ipc/handlers'
-import { loadConnectionConfig } from './config'
+import { ConnectionSettingsStore } from './connection-settings'
 import { TcpClient } from './network/tcp-client'
 import { ConnectionController } from './network/connection'
 import { AuthController } from './auth/controller'
 import { SessionStore } from './auth/session-store'
+import { RoomsController } from './rooms/controller'
+import { HistoryController } from './history/controller'
 
 let network: TcpClient | undefined
 let connection: ConnectionController | undefined
 let auth: AuthController | undefined
+let rooms: RoomsController | undefined
+let history: HistoryController | undefined
 let mainWindow: BrowserWindow | null = null
 let unregisterIpc: (() => void) | undefined
 let shuttingDown = false
@@ -38,16 +42,13 @@ app.whenReady().then(async () => {
     ? new URL(process.env.ELECTRON_RENDERER_URL).href
     : pathToFileURL(join(__dirname, '../renderer/index.html')).href
   network = new TcpClient({ client_name: 'NihonQuiz', client_version: app.getVersion() })
-  connection = new ConnectionController(network, () => loadConnectionConfig(process.env,
-    join(app.isPackaged ? app.getPath('userData') : app.getAppPath(), '.env')))
+  const settings = new ConnectionSettingsStore(join(app.getPath('userData'), 'connection-settings.json'),
+    join(app.isPackaged ? app.getPath('userData') : app.getAppPath(), '.env'))
+  connection = new ConnectionController(network, () => settings.loadConfig())
   auth = new AuthController(network, connection, new SessionStore(join(app.getPath('userData'), 'sessions'), safeStorage))
-  unregisterIpc = registerIpcHandlers(connection, () => mainWindow, rendererUrl, auth)
-  void auth.connect().then(result => {
-    if (!shuttingDown) {
-      if (result.ok) console.info('Client network: HELLO ready')
-      else console.error('Client network:', result.error.code)
-    }
-  })
+  rooms = new RoomsController(network, auth)
+  history = new HistoryController(network, auth)
+  unregisterIpc = registerIpcHandlers(connection, () => mainWindow, rendererUrl, auth, settings, rooms, history)
   await createWindow(rendererUrl)
   if (shuttingDown) return
   app.on('activate', () => {
@@ -67,6 +68,8 @@ app.on('window-all-closed', () => {
 app.on('before-quit', () => {
   shuttingDown = true
   unregisterIpc?.()
+  rooms?.dispose()
+  history?.dispose()
   auth?.dispose()
   connection?.dispose()
   network?.dispose()

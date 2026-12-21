@@ -1,0 +1,19 @@
+/* Fit both default account forms above the fold on short desktop windows.
+   Validation messages can grow the card; PublicLayout owns that vertical scroll. */
+@media (max-height: 900px) {
+  [data-slot="auth-card"] { padding: 20px; }
+  [data-slot="auth-eyebrow"] { display: none; }
+  [data-slot="auth-title"] { margin-top: 12px; font-size: 24px; line-height: 30px; }
+  [data-slot="auth-description"] { margin-top: 6px; line-height: 22px; }
+  [data-auth-tab="register"] [data-slot="auth-description"] { display: none; }
+  [data-slot="auth-tabs"] { margin-top: 12px; }
+  [data-slot="auth-tabs"] button { height: 36px; }
+  [data-slot="auth-form-body"] { margin-top: 12px; }
+  [data-slot="auth-form-body"] form { gap: 12px; }
+  [data-slot="auth-input-wrap"] { margin-top: 6px; }
+  [data-auth-input] { height: 40px; }
+  [data-slot="auth-form-body"] button[type="submit"] { height: 40px; }
+  [data-slot="auth-intro-title"] { font-size: 32px; line-height: 1.15; }
+  [data-slot="auth-intro-description"] { margin-top: 12px; line-height: 24px; }
+  [data-slot="auth-illustration"] { max-width: 320px; margin-top: 16px; }
+}
