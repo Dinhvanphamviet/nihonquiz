@@ -17,6 +17,8 @@ server/build/
 
 # Runtime data
 server/data/
+server/sql/.bank-upload/
+server/sql/bank-assets/
 *.db
 *.db-shm
 *.db-wal

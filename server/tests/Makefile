@@ -18,6 +18,7 @@ COMMON_SOURCES := ../src/common/errors.c ../src/common/models.c \
            ../src/question_bank/bank_repository.c ../src/question_bank/bank_service.c \
            ../src/question_bank/bank_validation.c ../src/question_bank/bank_handler.c \
            ../src/question_bank/bank_group_validation.c ../src/question_bank/bank_group_write.c \
+           ../src/question_bank/bank_media_repository.c ../src/question_bank/bank_media_service.c ../src/question_bank/bank_upload.c \
            ../src/exam/exam_repository.c ../src/exam/exam_groups.c ../src/exam/exam_service.c \
            ../src/exam/exam_timer.c ../src/exam/exam_handler.c \
            ../src/exam/answer_reader_repository.c ../src/exam/answer_reader_service.c ../src/exam/answer_reader_handler.c \
@@ -34,12 +35,14 @@ BANK_CATALOG_TARGET := ../build/bank-catalog-test
 BANK_GROUPS_TARGET := ../build/bank-groups-test
 BANK_WRITE_TARGET := ../build/bank-write-test
 BANK_STATUS_TARGET := ../build/bank-status-test
+BANK_MEDIA_TARGET := ../build/bank-media-test
+BANK_MEDIA_WRAPS := -Wl,--wrap=pwrite64 -Wl,--wrap=pread64 -Wl,--wrap=fsync -Wl,--wrap=linkat -Wl,--wrap=unlinkat
 EXAM_RUNTIME_TARGET := ../build/exam-runtime-test
 ANSWER_READER_TARGET := ../build/answer-reader-test
 HISTORY_TARGET := ../build/history-test
 
 .PHONY: test test-auth test-exam-plan test-bank-catalog test-bank-groups test-exam-runtime sanitize
-test: $(TARGET) $(PROTOCOL_TARGET) $(AUTH_TARGET) $(EXAM_PLAN_TARGET) $(BANK_CATALOG_TARGET) $(BANK_GROUPS_TARGET) $(EXAM_RUNTIME_TARGET) $(BANK_WRITE_TARGET) $(BANK_STATUS_TARGET) $(ANSWER_READER_TARGET) $(HISTORY_TARGET)
+test: $(TARGET) $(PROTOCOL_TARGET) $(AUTH_TARGET) $(EXAM_PLAN_TARGET) $(BANK_CATALOG_TARGET) $(BANK_GROUPS_TARGET) $(EXAM_RUNTIME_TARGET) $(BANK_WRITE_TARGET) $(BANK_STATUS_TARGET) $(BANK_MEDIA_TARGET) $(ANSWER_READER_TARGET) $(HISTORY_TARGET)
 	./$(TARGET)
 	./$(PROTOCOL_TARGET)
 	./$(AUTH_TARGET)
@@ -49,8 +52,22 @@ test: $(TARGET) $(PROTOCOL_TARGET) $(AUTH_TARGET) $(EXAM_PLAN_TARGET) $(BANK_CAT
 	./$(EXAM_RUNTIME_TARGET)
 	./$(BANK_WRITE_TARGET)
 	./$(BANK_STATUS_TARGET)
+	./$(BANK_MEDIA_TARGET)
 	./$(ANSWER_READER_TARGET)
 	./$(HISTORY_TARGET)
+
+.PHONY: test-bank-media sanitize-bank-media
+test-bank-media: $(BANK_MEDIA_TARGET)
+	./$(BANK_MEDIA_TARGET)
+
+$(BANK_MEDIA_TARGET): bank_media_test.c $(COMMON_SOURCES) $(HEADERS) ../sql/schema.sql ../sql/demo.sql
+	mkdir -p ../build
+	$(CC) $(CPPFLAGS) $(CFLAGS) bank_media_test.c $(COMMON_SOURCES) $(LDLIBS) $(BANK_MEDIA_WRAPS) -o $@
+
+sanitize-bank-media:
+	mkdir -p ../build
+	$(CC) $(CPPFLAGS) $(CFLAGS) -fsanitize=address,undefined -fno-omit-frame-pointer bank_media_test.c $(COMMON_SOURCES) $(LDLIBS) $(BANK_MEDIA_WRAPS) -o $(BANK_MEDIA_TARGET)-asan
+	ASAN_OPTIONS=detect_leaks=1 ./$(BANK_MEDIA_TARGET)-asan
 
 .PHONY: test-history sanitize-history
 test-history: $(HISTORY_TARGET)
@@ -148,6 +165,7 @@ $(PROTOCOL_TARGET): protocol_test.c $(COMMON_SOURCES) $(HEADERS)
 	$(CC) $(CPPFLAGS) $(CFLAGS) protocol_test.c $(COMMON_SOURCES) $(LDLIBS) -o $@
 
 sanitize:
+	$(MAKE) sanitize-bank-media
 	$(MAKE) sanitize-history
 	$(MAKE) sanitize-answer-reader
 	$(MAKE) sanitize-bank-status
