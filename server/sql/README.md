@@ -84,6 +84,46 @@ python3 server/sql/generate_exam.py server/data/demo.sqlite 12 --quota reading_s
 
 ## Cấu trúc ngân hàng câu hỏi và đề thi
 
+### Seed kho mock rộng vào DB đang dùng
+
+`seed_mock_bank.py` thêm dữ liệu thử nghiệm vào **DB v6 đã có**, không tạo lại schema, không sửa/xóa tài khoản, phiên, phòng, bài làm hoặc câu hỏi cũ. Chạy từ gốc repo trong WSL/Linux:
+
+```bash
+python3 -B server/sql/seed_mock_bank.py server/data/nihonquiz.sqlite --media-root server/data/media
+```
+
+Mặc định thêm 12 chủ đề, 9.960 nhóm và 13.140 câu hỏi: đủ 83 tổ hợp cấp–dạng được schema hỗ trợ, 5 mức khó, 2 nhóm cho mỗi tổ hợp chủ đề/cấp/dạng/độ khó. Có câu độc lập và nhóm 1/2/3 câu, câu sắp xếp ★, ô trống trong ngữ liệu, bài đọc A/B, bảng và câu nghe 3 hoặc 4 lựa chọn. Nhóm nhiều câu luôn được ghép nguyên nhóm. Nội dung được ghi nhãn `NihonQuiz mock v1` để phân biệt dữ liệu thử; mẫu câu/media có lặp để test chức năng, không phải bộ đề luyện thi chuẩn hóa.
+
+Chạy lại cùng tham số sẽ bỏ qua nhóm đã seed dựa trên nhãn cố định; không dùng REPLACE hoặc cập nhật bản cũ. Có thể tăng `--groups-per-cell 4` để bổ sung mẫu số 003–004, giữ nguyên các mẫu đã có. Khi không lọc chủ đề, mặc định mỗi cấp/dạng/độ khó có 24 nhóm; nếu lọc một chủ đề thì có 2 nhóm. Số lượng theo dạng là đơn vị câu/nhóm từ catalog, không coi mỗi nhóm là một câu.
+
+Ảnh PNG và audio WAV lấy từ `demo-assets/`, sao chép nguyên byte vào `server/data/media/mock-bank-v1/`; DB chỉ lưu metadata và tham chiếu phiên bản. Dùng chung 2 file media để kiểm tra tải ảnh/audio, không lưu file dưới dạng JSON/base64 trong DB. File và metadata được đối chiếu SHA-256/kích thước. Chạy server từ gốc repo với thư mục media tương ứng:
+
+```bash
+./server/build/nihonquiz-server --host 0.0.0.0 --port 8443 \
+  --db server/data/nihonquiz.sqlite --media-root server/data/media \
+  --tls-cert server/data/tls/server-cert.pem --tls-key server/data/tls/server-key.pem
+```
+
+Client cần mở lại trang Tạo phòng để đọc danh mục mới nếu trang đang mở trước lúc seed. Script ghi trong một transaction, xác minh tất cả nhóm mới có trong `bank_ready_groups` với lựa chọn JLPT hợp lệ, kiểm tra khóa ngoại và integrity rồi mới commit. Lỗi giữa chừng rollback dữ liệu; các file media dùng chung đã tạo có thể được giữ lại để chạy lại an toàn. DB và media runtime nằm trong `server/data/`, được Git bỏ qua; script và test có thể commit để thành viên khác tự seed.
+
+Script cũng đồng bộ hai view `bank_ready_groups`, `bank_group_payloads` và trigger `exams_validate_start` từ schema chuẩn vào DB v6 đã có. Các truy vấn được tối ưu để lấy media theo nhóm và không quét lại toàn kho cho điều kiện JLPT sau khi snapshot đã được xác minh. Giữ nguyên cột view, payload, dữ liệu lịch sử và `user_version=6`; không tăng hạn chờ request 15 giây. Chạy lại script cập nhật SQL ngay cả khi toàn bộ nhóm mẫu đã tồn tại; kết quả báo riêng `refreshed_views` và `refreshed_triggers`.
+
+Kiểm tra tự động trên DB tạm, không sửa DB thật:
+
+```bash
+python3 -B -m unittest discover -s server/sql -p 'test_seed_mock_bank.py' -v
+```
+
+Test kiểm tra chạy lại không trùng, giữ nguyên bảng dữ liệu cũ, đủ 83 tổ hợp ở 5 mức, readiness, nhóm 1/2/3 câu, media thật và rollback. Nghiệm thu thêm qua Electron/TLS thật từ `client/` sau khi build server và client:
+
+```powershell
+$env:NIHONQUIZ_TEST_WIDE_BANK = '1'
+npm run test:rooms:electron
+Remove-Item Env:NIHONQUIZ_TEST_WIDE_BANK
+```
+
+Chế độ này tự seed kho đầy đủ vào DB tạm, chạy luồng phòng/client, bắt đầu đề JLPT 50 câu ở N1–N5, đề custom theo chủ đề và đề theo nhóm; tải ảnh/audio qua GET_ASSET rồi kiểm tra byte/hash. Không tạo tài khoản hoặc bài thi thử trong DB người dùng.
+
 Schema hỗ trợ **21 dạng câu** và **83 tổ hợp cấp độ–dạng bài** ở năm cấp JLPT. `jlpt_level_question_types` xác định dạng nào có ở mỗi cấp. `jlpt_test_sections` quy định thứ tự và thời lượng của các phần thi. [Cấu trúc JLPT](https://www.jlpt.jp/e/guideline/testsections.html)
 
 | Nhóm | Dạng câu | Mã trong schema | Cấp độ |

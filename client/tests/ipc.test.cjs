@@ -89,12 +89,12 @@ test('transport errors use fixed public messages, never library details, tokens 
   assert.doesNotMatch(JSON.stringify([result, env.controller.getConnectionStatus()]), /secret|private|requestId|outcomeUnknown/)
   const retry = env.controller.connect(); await Promise.resolve(); env.succeed(); await retry
   env.emit('disconnected', new env.RequestError('FRAME_TIMEOUT', 'private-reason'))
-  assert.match(env.controller.getConnectionStatus().message, /thời gian/)
+  assert.match(env.controller.getConnectionStatus().message, /gián đoạn/)
 })
 
 test('connection and TLS failures keep distinct safe IPC messages and permit retry', async t => {
   const env = setup(t)
-  for (const [code, expectedText] of [['CONNECTION_ERROR', /mạng và server/], ['TLS_ERROR', /bảo mật TLS/],
+  for (const [code, expectedText] of [['CONNECTION_ERROR', /kiểm tra mạng/], ['TLS_ERROR', /xác minh máy chủ/],
     ['CONNECT_TIMEOUT', /thời gian chờ/]]) {
     const opening = env.controller.connect(); await Promise.resolve()
     const error = new env.RequestError(code, 'private host certificate details')
@@ -107,6 +107,18 @@ test('connection and TLS failures keep distinct safe IPC messages and permit ret
   }
   const retry = env.controller.connect(); await Promise.resolve(); env.succeed()
   assert.equal((await retry).ok, true); assert.equal(env.controller.getConnectionStatus().message, null)
+})
+
+test('reconnecting retains the latest connection failure until a new attempt starts', async t => {
+  const env = setup(t)
+  const opening = env.controller.connect(); await Promise.resolve()
+  const failure = new env.RequestError('CONNECTION_ERROR', 'private detail')
+  env.emit('disconnected', failure); env.opens[0].reject(failure); await opening
+  const message = env.controller.getConnectionStatus().message
+  env.controller.setReconnecting()
+  assert.deepEqual(env.controller.getConnectionStatus(), { state: 'reconnecting', message })
+  const retry = env.controller.connect(); await Promise.resolve(); env.succeed(); await retry
+  assert.deepEqual(env.controller.getConnectionStatus(), { state: 'connected', message: null })
 })
 
 test('disconnect during opening and a new connect cannot be overwritten by the old completion', async t => {
@@ -154,10 +166,29 @@ function ipcSetup(t) {
     event: { sender: webContents, senderFrame: frame } }
 }
 
+test('hash routes keep trusted IPC and event delivery; other documents, queries and frames remain forbidden', t => {
+  const env = ipcSetup(t), read = env.handlers.get('connection:get-status')
+  for (const route of ['#/login', '#/register', '#/app', '#/app/history']) {
+    env.frame.url = `file:///app/index.html${route}`
+    assert.deepEqual(read(env.event), env.controller.getConnectionStatus())
+    env.emit('connecting')
+    assert.equal(env.sends.at(-1)[0], 'connection:status-changed')
+  }
+  for (const url of ['file:///app/other.html#/app', 'file:///app/index.html?untrusted=1#/app',
+    'https://untrusted.invalid/index.html#/app', 'not a URL']) {
+    env.frame.url = url
+    assert.throws(() => read(env.event), /Invalid IPC sender/)
+    const count = env.sends.length; env.emit('disconnected'); assert.equal(env.sends.length, count)
+  }
+  env.frame.url = 'file:///app/index.html#/login'
+  assert.throws(() => read({ sender: {}, senderFrame: env.frame }), /Invalid IPC sender/)
+  assert.throws(() => read({ sender: env.webContents, senderFrame: { url: env.frame.url } }), /Invalid IPC sender/)
+})
+
 test('all IPC handlers reject foreign windows, subframes, missing/destroyed windows and unexpected documents', t => {
   const env = ipcSetup(t)
-  assert.equal(env.handlers.size, 4)
-  for (const handler of env.handlers.values()) {
+  assert.equal(env.handlers.size, 6)
+  for (const [channel, handler] of env.handlers) {
     assert.throws(() => handler({ sender: {}, senderFrame: env.frame }), /Invalid IPC sender/)
     assert.throws(() => handler({ sender: env.webContents, senderFrame: { url: env.frame.url } }), /Invalid IPC sender/)
     env.setWindow(null); assert.throws(() => handler(env.event), /Invalid IPC sender/)
@@ -168,7 +199,7 @@ test('all IPC handlers reject foreign windows, subframes, missing/destroyed wind
     env.window.isDestroyed = () => false; env.webContents.isDestroyed = () => true
     assert.throws(() => handler(env.event), /Invalid IPC sender/)
     env.webContents.isDestroyed = () => false
-    assert.throws(() => handler(env.event, { token: 'private', host: 'untrusted' }), /Invalid IPC arguments/)
+    if (channel !== 'connection:save-and-connect') assert.throws(() => handler(env.event, { token: 'private', host: 'untrusted' }), /Invalid IPC arguments/)
   }
   assert.equal(env.opens.length, 0)
 })
@@ -195,10 +226,14 @@ test('preload exposes implemented connection/auth APIs, strips IPC events and su
   load('preload/index.ts')
   assert.equal(exposed[0][0], 'desktop')
   const api = exposed[0][1]
-  assert.deepEqual(Object.keys(api).sort(), ['connect', 'disconnect', 'getAppInfo', 'getAuthState', 'getConnectionStatus',
-    'getProfile', 'login', 'logout', 'onAuthState', 'onConnectionStatus', 'register', 'updateProfile'])
+  assert.deepEqual(Object.keys(api).sort(), ['connect', 'disconnect', 'getAppInfo', 'getAuthState', 'getConnectionSettings', 'getConnectionStatus',
+    'getProfile', 'login', 'logout', 'onAuthState', 'onConnectionStatus', 'register', 'saveAndConnect', 'updateProfile',
+    ...Object.keys(load('shared/channels.ts').ROOM_METHODS), ...Object.keys(load('shared/channels.ts').HISTORY_METHODS),
+    'onRoomListUpdated', 'onRoomUpdated', 'onExamStarted', 'onExamClosed'].sort())
   await api.connect({ token: 'secret', host: 'untrusted' }); await api.disconnect(); await api.getAppInfo(); await api.getConnectionStatus()
   assert.deepEqual(calls, [['connection:connect'], ['connection:disconnect'], ['app:get-info'], ['connection:get-status']])
+  await api.getConnectionSettings(); await api.saveAndConnect({ host: '192.168.1.10', port: 8443 })
+  assert.deepEqual(calls.slice(-2), [['connection:get-settings'], ['connection:save-and-connect', { host: '192.168.1.10', port: 8443 }]])
   const received = [], other = []
   const off = api.onConnectionStatus((...args) => received.push(args))
   const offOther = api.onConnectionStatus(status => other.push(status))

@@ -240,9 +240,27 @@ AppErrorCode bank_group_replace_children_tx(sqlite3 *db, int64_t group_id, const
  * @return APP_OK, QUESTION_NOT_FOUND, INVALID_PAYLOAD, INVALID_STATE hoặc lỗi DB.
  */
 AppErrorCode bank_group_set_active_tx(sqlite3 *db, int64_t group_id, bool active, AppError *error);
-AppErrorCode bank_assets_page_tx(sqlite3 *, const Pagination *, BankAssetPage *out, AppError *);
-AppErrorCode bank_asset_find_tx(sqlite3 *, StringView asset_id, AssetAccess *out, AppError *);
-AppErrorCode bank_asset_insert_tx(sqlite3 *, const AssetAccess *version, AssetMetadata *out, AppError *);
+/**
+ * Đọc metadata theo id tăng dần, tự rút ngắn trang để vừa frame, không trả storage_key.
+ * @param db Transaction caller, không tự kiểm quyền/commit. @param page limit 1..100, offset >=0 trong miền V1.
+ * @param out Trang sở hữu, dọn bằng bank_asset_page_free. @param error Lỗi tĩnh, có thể NULL.
+ * @return APP_OK, INVALID_PAYLOAD/INVALID_STATE, PAYLOAD_TOO_LARGE nếu một mục không vừa frame, hoặc lỗi DB.
+ */
+AppErrorCode bank_assets_page_tx(sqlite3 *db, const Pagination *page, BankAssetPage *out, AppError *error);
+/**
+ * Đọc metadata và storage_key nội bộ; không xuất đường dẫn này lên wire.
+ * @param db Transaction caller. @param asset_id ID UTF-8 mượn, không phải đường dẫn.
+ * @param out Sở hữu, dọn bằng asset_access_free. @param error Lỗi tĩnh, có thể NULL.
+ * @return APP_OK, ASSET_NOT_FOUND hoặc lỗi nhập/trạng thái/DB.
+ */
+AppErrorCode bank_asset_find_tx(sqlite3 *db, StringView asset_id, AssetAccess *out, AppError *error);
+/**
+ * INSERT phiên bản mới, không UPDATE/UPSERT/DELETE; caller đã hoàn tất file và tự commit/rollback.
+ * @param db Transaction ghi caller. @param version Metadata/key nội bộ mượn, không nhận trực tiếp từ client.
+ * @param out Metadata sở hữu, dọn bằng asset_metadata_free. @param error Lỗi tĩnh, có thể NULL.
+ * @return APP_OK, INVALID_PAYLOAD nếu trùng ID/key hoặc metadata sai, PAYLOAD_TOO_LARGE hoặc lỗi DB.
+ */
+AppErrorCode bank_asset_insert_tx(sqlite3 *db, const AssetAccess *version, AssetMetadata *out, AppError *error);
 
 /**
  * Tự mở transaction đọc, xác minh admin và chặn payload trang vượt trần V1.
@@ -342,16 +360,75 @@ AppErrorCode bank_update_group(ServiceContext *services, const RequestContext *c
  */
 AppErrorCode bank_set_group_active(ServiceContext *services, const RequestContext *context, int64_t group_id,
                                  bool active, int64_t now, BankGroupSummary *out, AppError *error);
-AppErrorCode bank_list_assets(ServiceContext *, const RequestContext *, const Pagination *, int64_t now, BankAssetPage *out, AppError *);
-AppErrorCode bank_get_asset_chunk(ServiceContext *, const RequestContext *, const BankAssetChunkInput *, int64_t now, BankAssetChunk *out, AppError *);
+/**
+ * Xác minh admin và đọc trang trong một transaction riêng; không phát event.
+ * @param services DB/registry phiên mượn. @param context Kết nối hiện hành, role đọc lại từ DB.
+ * @param page limit/offset đã chuẩn hóa. @param now Unix giây. @param out Trang sở hữu sau COMMIT.
+ * @param error Lỗi tĩnh. @return APP_OK hoặc lỗi quyền/phân trang/frame/DB; lỗi không công bố output.
+ */
+AppErrorCode bank_list_assets(ServiceContext *services, const RequestContext *context, const Pagination *page,
+                             int64_t now, BankAssetPage *out, AppError *error);
+/**
+ * Preview admin, xác minh lại phiên/role mỗi chunk rồi gọi asset_read_chunk; không phụ thuộc exam_id.
+ * @param services Có config.media_root. @param context Phiên admin hiện hành.
+ * @param input ID mượn; offset 0..byte_size, length 1..49152 (handler áp mặc định nếu omit).
+ * @param now Unix giây. @param out Chunk sở hữu sau COMMIT, dọn bằng bank_asset_chunk_free.
+ * @param error Lỗi tĩnh. @return APP_OK, ASSET_NOT_FOUND, INVALID_PAYLOAD hoặc lỗi quyền/DB/frame.
+ */
+AppErrorCode bank_get_asset_chunk(ServiceContext *services, const RequestContext *context,
+    const BankAssetChunkInput *input, int64_t now, BankAssetChunk *out, AppError *error);
 
-AppErrorCode bank_upload_registry_create(const BankUploadLimits *, BankUploadRegistry **out, AppError *);
+/**
+ * Tạo registry một luồng; không mở file/DB hoặc tự gắn vào ServiceContext.
+ * @param limits Dùng NQ_BANK_UPLOAD_DEFAULT_LIMITS cho mặc định V1.
+ * @param out Con trỏ NULL đầu vào; caller sở hữu registry. @param error Lỗi tĩnh.
+ * @return APP_OK, INVALID_PAYLOAD hoặc INTERNAL_ERROR.
+ */
+AppErrorCode bank_upload_registry_create(const BankUploadLimits *limits, BankUploadRegistry **out, AppError *error);
+/** Hủy registry, đóng descriptor và dọn tệp tạm đang sở hữu; không xóa asset hoàn tất. @param value Địa chỉ con trỏ, gọi lặp an toàn. */
 void bank_upload_registry_destroy(BankUploadRegistry **value);
-void bank_upload_expire(BankUploadRegistry *, int64_t now);
-AppErrorCode bank_upload_begin(ServiceContext *, const RequestContext *, BankUploadRegistry *, const BankUploadInput *, int64_t now, BankUploadState *out, AppError *);
-AppErrorCode bank_upload_write_chunk(ServiceContext *, const RequestContext *, BankUploadRegistry *, StringView upload_id, int64_t offset, const unsigned char *bytes, size_t length, int64_t now, BankUploadState *out, AppError *);
-AppErrorCode bank_upload_finish(ServiceContext *, const RequestContext *, BankUploadRegistry *, StringView upload_id, int64_t now, AssetMetadata *out, AppError *);
-AppErrorCode bank_upload_abort(ServiceContext *, const RequestContext *, BankUploadRegistry *, StringView upload_id, int64_t now, AppError *);
+/** Dọn upload khi now>=expires_at, không gia hạn phiên và không quét file ngoài registry. @param registry Có thể NULL. @param now Unix giây. */
+void bank_upload_expire(BankUploadRegistry *registry, int64_t now);
+/**
+ * Bắt đầu upload admin dưới media_root có sẵn; sinh ID/key, không dùng filename/path client.
+ * @param services DB/config/phiên mượn. @param context Phiên admin. @param registry Registry caller.
+ * @param input kind/MIME/byte_size mượn; định dạng hỗ trợ ghi trong protocol mục media.
+ * @param now Unix giây. @param out Tiến độ sở hữu, dọn bằng bank_upload_state_free. @param error Lỗi tĩnh.
+ * @return APP_OK, PAYLOAD_TOO_LARGE, SERVER_BUSY khi hết slot hoặc lỗi quyền/input/file/DB.
+ */
+AppErrorCode bank_upload_begin(ServiceContext *services, const RequestContext *context, BankUploadRegistry *registry,
+    const BankUploadInput *input, int64_t now, BankUploadState *out, AppError *error);
+/**
+ * Ghi tuần tự 1..49152 byte đã được handler giải mã base64; xác minh admin và chủ phiên upload mỗi lần.
+ * @param services DB/phiên mượn. @param context Kết nối hiện hành. @param registry Registry caller.
+ * @param upload_id ID mượn. @param offset Phải bằng next_offset. @param bytes Byte mượn. @param length Số byte.
+ * @param now Unix giây. @param out Tiến độ sở hữu sau ghi đủ; gia hạn idle timeout. @param error Lỗi tĩnh.
+ * @return APP_OK, FORBIDDEN nếu khác phiên, INVALID_STATE nếu thiếu/hết hạn, INVALID_PAYLOAD hoặc lỗi quyền/I/O.
+ * Ghi lỗi I/O hủy upload vì file có thể đã ghi một phần; không tự gửi lại chunk mất response.
+ */
+AppErrorCode bank_upload_write_chunk(ServiceContext *services, const RequestContext *context, BankUploadRegistry *registry,
+    StringView upload_id, int64_t offset, const unsigned char *bytes, size_t length, int64_t now,
+    BankUploadState *out, AppError *error);
+/**
+ * Kiểm đủ byte, header MIME, hash/size thực; công bố file mới rồi INSERT/COMMIT metadata trong transaction riêng.
+ * @param services DB/config/phiên mượn. @param context Phiên admin sở hữu upload. @param registry Registry caller.
+ * @param upload_id ID mượn. @param now Unix giây. @param out Metadata sở hữu sau COMMIT, dọn asset_metadata_free.
+ * @param error Lỗi tĩnh. @return APP_OK hoặc lỗi quyền/trạng thái/input/frame/file/DB.
+ * FINISH sớm giữ upload; lỗi sau bước kiểm đủ byte hủy file mới/slot. BEGIN DB thất bại không thay upload.
+ * Lỗi đọc header/hash (kể cả EOF bất ngờ) trả INTERNAL_ERROR; sai định dạng/MIME trả INVALID_PAYLOAD.
+ * EINTR được thử lại và đọc một phần được ghép đủ, không bị coi là sai định dạng.
+ * Gọi lặp sau thành công trả INVALID_STATE. Crash giữa file/DB có thể để file mồ côi, không ghi đè phiên bản cũ.
+ */
+AppErrorCode bank_upload_finish(ServiceContext *services, const RequestContext *context, BankUploadRegistry *registry,
+    StringView upload_id, int64_t now, AssetMetadata *out, AppError *error);
+/**
+ * Hủy upload của đúng phiên admin, xóa tệp tạm và giải phóng slot; không xóa asset đã hoàn tất.
+ * @param services DB/phiên mượn. @param context Phiên admin hiện hành. @param registry Registry caller.
+ * @param upload_id ID mượn. @param now Unix giây. @param error Lỗi tĩnh.
+ * @return APP_OK, FORBIDDEN, INVALID_STATE nếu thiếu/hết hạn/đã hoàn tất, hoặc lỗi quyền/DB.
+ */
+AppErrorCode bank_upload_abort(ServiceContext *services, const RequestContext *context, BankUploadRegistry *registry,
+    StringView upload_id, int64_t now, AppError *error);
 
 #define NQ_BANK_ACTIONS(X) \
     X(BANK_LIST_TOPICS, bank_list_topics) X(BANK_CREATE_TOPIC, bank_create_topic) \

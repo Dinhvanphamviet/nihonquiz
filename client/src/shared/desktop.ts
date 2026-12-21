@@ -1,6 +1,6 @@
 import type { AssetMetadata, User } from './models'
 import type { RequestPayloads } from './protocol'
-import type { BankCall, AssetResource, AuthState, ConnectionStatus, IpcResult, PublicCall, PublicEventListener, Unsubscribe } from './ipc'
+import type { BankCall, AssetResource, AuthState, ConnectionSettings, ConnectionStatus, IpcResult, PublicCall, PublicEventListener, Unsubscribe } from './ipc'
 
 export interface AppInfo {
   name: string
@@ -13,6 +13,8 @@ export interface DesktopAPI {
   connect(): Promise<IpcResult<ConnectionStatus>>
   disconnect(): Promise<IpcResult<ConnectionStatus>>
   getConnectionStatus(): Promise<ConnectionStatus>
+  getConnectionSettings(): Promise<IpcResult<ConnectionSettings | null>>
+  saveAndConnect(input: ConnectionSettings): Promise<IpcResult<ConnectionStatus>>
   onConnectionStatus(listener: (status: ConnectionStatus) => void): Unsubscribe
   getAuthState(): Promise<AuthState>
   onAuthState(listener: (state: AuthState) => void): Unsubscribe
@@ -21,14 +23,6 @@ export interface DesktopAPI {
   logout: PublicCall<'LOGOUT'>
   getProfile: PublicCall<'GET_PROFILE'>
   updateProfile: PublicCall<'UPDATE_PROFILE'>
-}
-
-/*
- * API nghiệp vụ định nghĩa ở T01 để triển khai tại các task sau; chưa được Preload cung cấp.
- * DesktopAPI chỉ khai báo phương thức đã thực thi. Không cung cấp token, IPC thô,
- * HELLO, PING hoặc RESUME_SESSION cho Renderer.
- */
-export interface PlannedDesktopAPI extends DesktopAPI {
   listTopics: PublicCall<'LIST_TOPICS'>
   listQuestionTypes: PublicCall<'LIST_QUESTION_TYPES'>
   createRoom: PublicCall<'CREATE_ROOM'>
@@ -39,24 +33,32 @@ export interface PlannedDesktopAPI extends DesktopAPI {
   leaveRoom: PublicCall<'LEAVE_ROOM'>
   startRoom: PublicCall<'START_ROOM'>
   closeRoom: PublicCall<'CLOSE_ROOM'>
+  listMyExams: PublicCall<'LIST_MY_EXAMS'>
+  getHistory: PublicCall<'GET_HISTORY'>
+  onRoomListUpdated(listener: PublicEventListener<'ROOM_LIST_UPDATED'>): Unsubscribe
+  onRoomUpdated(listener: PublicEventListener<'ROOM_UPDATED'>): Unsubscribe
+  onExamStarted(listener: PublicEventListener<'EXAM_STARTED'>): Unsubscribe
+  onExamClosed(listener: PublicEventListener<'EXAM_CLOSED'>): Unsubscribe
+}
+
+/*
+ * API nghiệp vụ định nghĩa ở T01 để triển khai tại các task sau; chưa được Preload cung cấp.
+ * DesktopAPI chỉ khai báo phương thức đã thực thi. Không cung cấp token, IPC thô,
+ * HELLO, PING hoặc RESUME_SESSION cho Renderer.
+ */
+export interface PlannedDesktopAPI extends DesktopAPI {
   getRoomResults: PublicCall<'GET_ROOM_RESULTS'>
   startPractice: PublicCall<'START_PRACTICE'>
-  listMyExams: PublicCall<'LIST_MY_EXAMS'>
   getExam: PublicCall<'GET_EXAM'>
   getExamAnswers: PublicCall<'GET_EXAM_ANSWERS'>
   getExamSection: PublicCall<'GET_EXAM_SECTION'>
   updateAnswer: PublicCall<'UPDATE_ANSWER'>
   clearAnswer: PublicCall<'CLEAR_ANSWER'>
   submitExam: PublicCall<'SUBMIT_EXAM'>
-  getHistory: PublicCall<'GET_HISTORY'>
   downloadAsset(input: { exam_id: number; asset_id: string }): Promise<IpcResult<AssetResource>>
-  onRoomListUpdated(listener: PublicEventListener<'ROOM_LIST_UPDATED'>): Unsubscribe
-  onRoomUpdated(listener: PublicEventListener<'ROOM_UPDATED'>): Unsubscribe
-  onExamStarted(listener: PublicEventListener<'EXAM_STARTED'>): Unsubscribe
   onSectionChanged(listener: PublicEventListener<'SECTION_CHANGED'>): Unsubscribe
   onAttemptUpdated(listener: PublicEventListener<'ATTEMPT_UPDATED'>): Unsubscribe
   onAttemptSubmitted(listener: PublicEventListener<'ATTEMPT_SUBMITTED'>): Unsubscribe
-  onExamClosed(listener: PublicEventListener<'EXAM_CLOSED'>): Unsubscribe
   /* Main xử lý SESSION_ENDED và phát AuthState/ConnectionStatus đã loại dữ liệu nhạy cảm. */
 }
 

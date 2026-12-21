@@ -4,6 +4,7 @@ import { isIP } from 'node:net'
 import { dirname, resolve } from 'node:path'
 import { parseEnv } from 'node:util'
 import { RequestError } from './network/request'
+import type { ConnectionSettings } from '../shared/ipc'
 
 export interface ConnectionConfig {
   host: string
@@ -19,10 +20,7 @@ function validHost(value: string): boolean {
 
 const configKeys = ['NIHONQUIZ_HOST', 'NIHONQUIZ_PORT', 'NIHONQUIZ_CA_PATH', 'NIHONQUIZ_SERVER_NAME'] as const
 
-export function loadConnectionConfig(
-  env: NodeJS.ProcessEnv = process.env,
-  envFilePath = resolve(process.cwd(), '.env'),
-): ConnectionConfig | null {
+function readSettings(env: NodeJS.ProcessEnv, envFilePath: string): NodeJS.ProcessEnv {
   let fileSettings: NodeJS.ProcessEnv = {}
   try { fileSettings = parseEnv(readFileSync(envFilePath, 'utf8')) } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
@@ -31,9 +29,18 @@ export function loadConnectionConfig(
   }
   const settings: NodeJS.ProcessEnv = {}
   for (const key of configKeys) settings[key] = env[key] ?? fileSettings[key]
-  if (configKeys.every(key => settings[key] === undefined)) return null
-  const host = settings.NIHONQUIZ_HOST ?? 'localhost'
-  const portText = settings.NIHONQUIZ_PORT ?? '8443'
+  return settings
+}
+
+export function loadConnectionConfig(
+  env: NodeJS.ProcessEnv = process.env,
+  envFilePath = resolve(process.cwd(), '.env'),
+  endpoint?: ConnectionSettings,
+): ConnectionConfig | null {
+  const settings = readSettings(env, envFilePath)
+  if (!endpoint && configKeys.every(key => settings[key] === undefined)) return null
+  const host = endpoint?.host ?? settings.NIHONQUIZ_HOST ?? 'localhost'
+  const portText = endpoint ? String(endpoint.port) : settings.NIHONQUIZ_PORT ?? '8443'
   const serverName = settings.NIHONQUIZ_SERVER_NAME ?? host
   const caPath = settings.NIHONQUIZ_CA_PATH
   const port = Number(portText)

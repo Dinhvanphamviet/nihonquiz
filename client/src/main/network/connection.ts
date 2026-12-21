@@ -6,17 +6,17 @@ import { RequestError } from './request'
 import { serverIdentity } from '../auth/session-store'
 
 const messages: Record<string, string> = {
-  CONFIGURATION_ERROR: 'Chưa có cấu hình kết nối hợp lệ. Hãy kiểm tra file .env của ứng dụng.',
-  TLS_ERROR: 'Không thể thiết lập kết nối bảo mật TLS. Hãy kiểm tra chứng chỉ và cấu hình TLS của server.',
-  CONNECT_TIMEOUT: 'Kết nối quá thời gian chờ. Hãy kiểm tra server và mạng rồi thử lại.',
-  REQUEST_TIMEOUT: 'Server chưa phản hồi đúng hạn. Hãy thử kết nối lại.',
-  CONNECTION_ERROR: 'Không thể kết nối tới server. Hãy kiểm tra mạng và server.',
-  CONNECTION_CLOSED: 'Kết nối đã đóng.',
-  FRAME_TIMEOUT: 'Nhận dữ liệu quá thời gian chờ. Kết nối đã đóng.',
-  PROTOCOL_ERROR: 'Dữ liệu từ server không hợp lệ. Kết nối đã đóng.',
-  UNSUPPORTED_VERSION: 'Phiên bản giao thức không tương thích với server.',
-  QUEUE_OVERFLOW: 'Hàng đợi gửi đã đầy. Hãy thử kết nối lại.',
-  REQUEST_LIMIT: 'Đã đạt giới hạn yêu cầu đang theo dõi. Hãy thử kết nối lại.',
+  CONFIGURATION_ERROR: 'Chưa thể kết nối máy chủ. Vui lòng kiểm tra cài đặt kết nối.',
+  TLS_ERROR: 'Không thể xác minh máy chủ. Vui lòng kiểm tra cài đặt kết nối.',
+  CONNECT_TIMEOUT: 'Kết nối quá thời gian chờ. Vui lòng kiểm tra mạng và thử lại.',
+  REQUEST_TIMEOUT: 'Máy chủ phản hồi chậm. Vui lòng kết nối lại.',
+  CONNECTION_ERROR: 'Không thể kết nối máy chủ. Vui lòng kiểm tra mạng và thử lại.',
+  CONNECTION_CLOSED: 'Đã ngắt kết nối máy chủ.',
+  FRAME_TIMEOUT: 'Kết nối bị gián đoạn khi nhận dữ liệu. Vui lòng kết nối lại.',
+  PROTOCOL_ERROR: 'Không thể đọc phản hồi từ máy chủ. Vui lòng kết nối lại.',
+  UNSUPPORTED_VERSION: 'Ứng dụng và máy chủ không tương thích. Vui lòng liên hệ người quản lý máy chủ.',
+  QUEUE_OVERFLOW: 'Chưa thể gửi yêu cầu. Vui lòng chờ một chút rồi thử lại.',
+  REQUEST_LIMIT: 'Có quá nhiều yêu cầu cùng lúc. Vui lòng chờ một chút rồi thử lại.',
 }
 
 function publicError(error: unknown): AppError {
@@ -57,7 +57,7 @@ export class ConnectionController {
   }
 
   setReconnecting(): void {
-    if (!this.disposed && this.status.state === 'disconnected') this.publish({ state: 'reconnecting', message: null })
+    if (!this.disposed && this.status.state === 'disconnected') this.publish({ state: 'reconnecting', message: this.status.message })
   }
 
   onConnectionStatus(listener: (status: ConnectionStatus) => void): Unsubscribe {
