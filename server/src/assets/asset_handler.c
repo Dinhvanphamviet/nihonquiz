@@ -11,7 +11,8 @@ AppErrorCode handle_get_asset(ServiceContext *services, const RequestContext *co
         .exam_id = json_integer_value(json_object_get(request->payload, "exam_id")),
         .asset_id = {json_string_value(id), json_string_length(id)},
         .offset = json_integer_value(json_object_get(request->payload, "offset")),
-        .length = length ? json_integer_value(length) : NQ_MAX_ASSET_CHUNK_BYTES
+        .length = length ? json_integer_value(length) : NQ_MAX_ASSET_CHUNK_BYTES,
+        .review = json_is_true(json_object_get(request->payload, "review"))
     };
     AssetChunk chunk = {0};
     AppErrorCode code = exam_get_asset(services, context, &in, now, &chunk, events, error);

@@ -15,7 +15,7 @@ export interface ExamUiAdapter {
   getExamState(examId: string): Promise<ExamSession>
   getExamAnswers(examId: string, revision: number, after?: number): Promise<AnswerPage>
   getExamSection(examId: string, section: number, after?: number): Promise<SectionPage>
-  getExamAsset(examId: string, assetId: string): Promise<{ metadata: AssetMetadata; url: string }>
+  getExamAsset(examId: string, assetId: string, metadata?: AssetMetadata, review?: boolean): Promise<{ metadata: AssetMetadata; url: string }>
   saveExamAnswer(examId: string, position: number, selected: number | null): Promise<{ answers_revision: number }>
   submitExam(examId: string): Promise<Result>
   getRoomDetails(examId: string): Promise<RoomDetails>

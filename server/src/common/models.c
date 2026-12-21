@@ -75,7 +75,7 @@ void exam_question_free(ExamQuestion *v)
     if (v->options) {
         for (size_t i = 0; i < v->option_count; ++i) content_document_free(&v->options[i].content);
     }
-    free(v->options); *v = (ExamQuestion){0};
+    free(v->options); owned_string_free(&v->explanation); *v = (ExamQuestion){0};
 }
 void exam_group_free(ExamGroup *v)
 {

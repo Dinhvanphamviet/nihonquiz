@@ -26,6 +26,7 @@ const WelcomePage = lazy(() => import('@/features/auth/pages/welcomePage').then(
 
 const PracticePage = lazy(() => import('@/features/practice/pages/practicePage').then(module => ({ default: module.PracticePage })))
 const ExamPage = lazy(() => import('@/features/exam/pages/examPage').then(module => ({ default: module.ExamPage })))
+const PracticeReviewPage = lazy(() => import('@/features/history/pages/PracticeReviewPage').then(module => ({ default: module.PracticeReviewPage })))
 const ExamResultPage = lazy(() => import('@/features/results/pages/examResultPage').then(module => ({ default: module.ExamResultPage })))
 const RoomResultsPage = lazy(() => import('@/features/results/pages/roomResultsPage').then(module => ({ default: module.RoomResultsPage })))
 
@@ -43,6 +44,7 @@ export default function App() {
     <Route path="app" element={<AppLayout />}>
       <Route index element={<HomePage />} />
       <Route path="practice" element={<Suspense fallback={<p role="status">Đang tải luyện tập…</p>}><PracticePage /></Suspense>} />
+      <Route path="practice/:examId/review" element={<Suspense fallback={<p role="status">Đang tải bài làm…</p>}><PracticeReviewPage /></Suspense>} />
       <Route path="practice/:examId/result" element={<Suspense fallback={<p role="status">Đang tải kết quả…</p>}><ExamResultPage /></Suspense>} />
       <Route path="rooms/:examId/result" element={<Suspense fallback={<p role="status">Đang tải kết quả…</p>}><ExamResultPage /></Suspense>} />
       <Route path="rooms/:examId/results" element={<Suspense fallback={<p role="status">Đang tải kết quả…</p>}><RoomResultsPage /></Suspense>} />

@@ -200,7 +200,8 @@ async function run() {
     await button('Tham gia bằng mã'); await fill('join-code', ` ${peerRoom.room_code.toLowerCase()} `); await submit()
     await wait(`location.hash === '#/app/rooms/${peerRoom.exam_id}' && document.querySelector('[aria-label="Danh sách thành viên"]')?.textContent.includes('Việt UI')`)
     await peer.sendRequest('START_ROOM', { exam_id: peerRoom.exam_id })
-    await wait(`document.body.textContent.includes('Bài thi đang diễn ra.')`, 'EXAM_STARTED refreshes lobby')
+    await wait(`location.hash === '#/app/rooms/${peerRoom.exam_id}/exam' && !!document.querySelector('[data-slot="exam-question"]')`,
+      'EXAM_STARTED opens the live exam for a waiting member')
     const outsiderRoom = (await peer.sendRequest('CREATE_ROOM', { config })).room
     await peer.sendRequest('START_ROOM', { exam_id: outsiderRoom.exam_id })
     const outsiderCard = `Array.from(document.querySelectorAll('[data-slot="room-card"]')).find(node => node.textContent.includes('${outsiderRoom.room_code}'))`
@@ -275,7 +276,8 @@ async function run() {
     await button('Trước'); await wait(`document.querySelector('[aria-label="Phân trang thành viên"] [aria-current="page"]')?.textContent === '1'`)
     await capture('rooms-lobby')
     await button('Bắt đầu thi'); await button('Xác nhận')
-    await wait(`document.body.textContent.includes('Bài thi đang diễn ra.')`)
+    await wait(`location.hash === '#/app/rooms/${ownerRoomId}/exam' && !!document.querySelector('[data-slot="exam-question"]')`,
+      'confirmed START_ROOM opens the live exam for its owner')
     const ownerCode = server.sql(`SELECT room_code FROM exams WHERE id=${ownerRoomId};`)
     const ownerCard = `Array.from(document.querySelectorAll('[data-slot="room-card"]')).find(node => node.textContent.includes('${ownerCode}'))`
     await route('/app/rooms')

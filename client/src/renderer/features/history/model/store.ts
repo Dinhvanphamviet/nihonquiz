@@ -3,7 +3,7 @@ import type { AuthState, ConnectionStatus } from '@shared/ipc'
 import type { Result } from '@shared/models'
 
 type HistoryAPI = Pick<DesktopAPI, 'getHistory' | 'getAuthState' | 'onAuthState'
-  | 'getConnectionStatus' | 'onConnectionStatus' | 'onExamClosed'>
+  | 'getConnectionStatus' | 'onConnectionStatus' | 'onExamClosed' | 'onAttemptSubmitted'>
 export interface HistorySnapshot { results: Result[]; loading: boolean; error: string; loaded: number }
 const changed = 'Lịch sử vừa thay đổi trong lúc tải. Vui lòng tải lại để cập nhật đầy đủ.'
 
@@ -32,6 +32,9 @@ export class HistoryStore {
         ++this.connectionRevision; this.connection = connection; void this.reload()
       }),
       this.api.onExamClosed(() => { void this.reload() }),
+      this.api.onAttemptSubmitted(({ result }) => {
+        if (this.auth?.user?.id === result.user_id) void this.reload()
+      }),
     ]
     void this.reload()
     return () => { this.active = false; ++this.revision; off.forEach(unsubscribe => unsubscribe()) }

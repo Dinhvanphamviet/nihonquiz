@@ -170,17 +170,26 @@ AppErrorCode exam_plan_build_tx(ServiceContext *services, const ExamConfig *inpu
     return questions_result(error, code);
 }
 
-/* Các trường công khai của GET_EXAM_SECTION; không dùng trực tiếp snapshot nội bộ. */
+/* Tính giới hạn frame theo phản hồi xem lại, bao gồm các trường chỉ mở sau khi nộp. */
 static json_t *public_question(json_t *question)
 {
-    return json_pack("{s:I,s:O,s:O,s:O,s:O,s:O,s:O}",
+    json_t *prompt = json_object_get(question, "prompt");
+    json_t *explanation = json_object_get(prompt, "explanation");
+    json_t *visible_prompt = json_pack("{s:O}", "blocks", json_object_get(prompt, "blocks"));
+    json_t *visible = json_pack("{s:I,s:O,s:O,s:O,s:o,s:O,s:O,s:O}",
         "position", (json_int_t)NQ_MAX_SAFE_INTEGER,
         "position_in_group", json_object_get(question, "position"),
         "jlpt_level", json_object_get(question, "jlpt_level"),
         "question_type", json_object_get(question, "question_type"),
-        "prompt", json_object_get(question, "prompt"),
+        "prompt", visible_prompt,
         "target_ref_id", json_object_get(question, "target_ref_id"),
-        "options", json_object_get(question, "options"));
+        "options", json_object_get(question, "options"),
+        "correct_option_position", json_object_get(question, "correct_option_position"));
+    if (visible && json_string_length(explanation) && json_object_set(visible, "explanation", explanation)) {
+        json_decref(visible);
+        return NULL;
+    }
+    return visible;
 }
 
 static json_t *public_asset(json_t *asset)

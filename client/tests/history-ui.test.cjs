@@ -32,7 +32,7 @@ function fixture(t, overrides = {}) {
     getConnectionStatus: async () => ({ state: 'connected', message: null }),
     async getHistory(input) { requests.push(input); return page([]) },
   }
-  for (const name of ['AuthState', 'ConnectionStatus', 'ExamClosed'])
+  for (const name of ['AuthState', 'ConnectionStatus', 'ExamClosed', 'AttemptSubmitted'])
     api[`on${name}`] = listener => { events.on(name, listener); return () => events.off(name, listener) }
   Object.assign(api, overrides)
   const store = new HistoryStore(api), stop = store.start()
@@ -176,4 +176,23 @@ test('chart omits only unrepresentable dates; table data and weighted totals rem
   assert.deepEqual(buildHistorySeries(rows.slice(1)), [])
   assert.deepEqual(summarizeHistory(rows), { count: 3, correct: 3, questions: 6, percent: 50, best: 50, seconds: 181 })
   assert.equal(JSON.stringify(rows), before)
+})
+
+
+test('personal submission refreshes open history before any room-close event', async t => {
+  let history = []
+  let reads = 0
+  const { store, events, stop } = fixture(t, { async getHistory() { reads++; return page(history) } })
+  await flush()
+  assert.equal(store.snapshot().results.length, 0)
+  events.emit('AttemptSubmitted', { result: row(42, { user_id: 99 }) })
+  await flush()
+  assert.equal(reads, 1)
+  history = [row(42)]
+  events.emit('AttemptSubmitted', { result: history[0] })
+  await flush()
+  assert.equal(reads, 2)
+  assert.deepEqual(store.snapshot().results, history)
+  stop()
+  assert.equal(events.listenerCount('AttemptSubmitted'), 0)
 })

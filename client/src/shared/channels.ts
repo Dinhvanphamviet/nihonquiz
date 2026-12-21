@@ -62,6 +62,16 @@ export const ROOM_METHODS = {
   leaveRoom: 'LEAVE_ROOM', startRoom: 'START_ROOM', closeRoom: 'CLOSE_ROOM',
 } as const
 
+export const EXAM_METHODS = {
+  getExam: 'GET_EXAM', getExamAnswers: 'GET_EXAM_ANSWERS', getExamSection: 'GET_EXAM_SECTION',
+  startPractice: 'START_PRACTICE', updateAnswer: 'UPDATE_ANSWER', clearAnswer: 'CLEAR_ANSWER',
+  submitExam: 'SUBMIT_EXAM', getRoomResults: 'GET_ROOM_RESULTS',
+} as const
+
+export const EXAM_EVENTS = {
+  sectionChanged: 'SECTION_CHANGED', attemptUpdated: 'ATTEMPT_UPDATED', attemptSubmitted: 'ATTEMPT_SUBMITTED',
+} as const
+
 export const HISTORY_METHODS = { listMyExams: 'LIST_MY_EXAMS', getHistory: 'GET_HISTORY' } as const
 
 export const ROOM_EVENTS = {

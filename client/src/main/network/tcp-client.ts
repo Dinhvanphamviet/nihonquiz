@@ -28,6 +28,8 @@ const certificateErrors = new Set([
 
 function transportError(error: unknown, secure = false): RequestError {
   const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined
+  if (secure && code === 'ERR_SSL_UNEXPECTED_EOF_WHILE_READING')
+    return new RequestError('CONNECTION_CLOSED', 'Secure connection ended unexpectedly')
   if (typeof code === 'string' && (certificateErrors.has(code) || /^(ERR_TLS_|ERR_SSL_|ERR_OSSL_)/.test(code))) {
     return new RequestError('TLS_ERROR', 'Cannot establish or maintain a verified TLS connection')
   }
@@ -135,7 +137,7 @@ export class TcpClient {
       socket.once('end', () => {
         if (!this.isCurrent(connection)) return
         try { connection.decoder.finish() } catch {
-          this.handleTransportFailure(new RequestError('PROTOCOL_ERROR', 'Connection ended during a frame'))
+          this.handleTransportFailure(new RequestError('CONNECTION_CLOSED', 'Connection ended during a frame'))
           return
         }
         this.handleTransportFailure(new RequestError('CONNECTION_CLOSED', 'Server closed the connection'))

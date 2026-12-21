@@ -102,12 +102,12 @@ test('history IPC checks sender, argument count, filters and unregisters both ch
   cleanup(); assert.equal(handlers.size, 0)
 })
 
-test('Preload exposes fixed history methods without raw IPC, tokens or future UI APIs', async () => {
+test('Preload exposes fixed history methods without raw IPC, tokens or unsupported history methods', async () => {
   const calls = [], exposed = [], ipcRenderer = new EventEmitter()
   ipcRenderer.invoke = async (...args) => { calls.push(args); return { ok: true, data: page } }
   const load = loader({ electron: { ipcRenderer, contextBridge: { exposeInMainWorld: (_, api) => exposed.push(api) } } })
   load('preload/index.ts'); const api = exposed[0]
   await api.listMyExams({ status: 'waiting', offset: 0 }); await api.getHistory({ mode: 'practice', limit: 1 })
   assert.deepEqual(calls, [['history:list-my-exams', { status: 'waiting', offset: 0 }], ['history:get', { mode: 'practice', limit: 1 }]])
-  for (const name of ['sendRequest', 'invoke', 'getHistorySeries', 'getRoomResults', 'resumeSession', 'getToken']) assert.equal(api[name], undefined)
+  for (const name of ['sendRequest', 'invoke', 'getHistorySeries', 'resumeSession', 'getToken']) assert.equal(api[name], undefined)
 })

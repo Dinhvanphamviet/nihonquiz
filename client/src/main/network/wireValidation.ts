@@ -132,7 +132,7 @@ const availableType = shape({ question_type: questionType, category, selection_u
   level_1_count: nonnegative, level_2_count: nonnegative, level_3_count: nonnegative, level_4_count: nonnegative, level_5_count: nonnegative, unrated_count: nonnegative })
 const savedAnswer = shape({ position: positive, selected_option_position: positive })
 const examQuestion = shape({ position: positive, position_in_group: positive, jlpt_level: nullable(level), question_type: nullable(questionType),
-  prompt: document, target_ref_id: nullable(string), options: array(option) })
+  prompt: document, target_ref_id: nullable(string), options: array(option) }, { correct_option_position: positive, explanation: string })
 const group = shape({ group_position: positive, instructions: document, stimuli: array(stimulus), questions: array(examQuestion), assets: array(asset) })
 const base64: Check = v => {
   if (typeof v !== 'string' || v.length > 65536 || v.length % 4 !== 0
@@ -163,8 +163,8 @@ export const requestChecks: Record<Action, Check> = {
   LEAVE_ROOM: examId, START_ROOM: examId, CLOSE_ROOM: examId, GET_ROOM_RESULTS: all(examId, pageInput),
   START_PRACTICE: shape({ config: config(true) }), LIST_MY_EXAMS: all(pageInput, shape({}, { status })), GET_EXAM: examId,
   GET_EXAM_ANSWERS: all(examId, shape({ answers_revision: nonnegative }, { after_position: nonnegative, limit: integer(1, 100) })),
-  GET_EXAM_SECTION: all(examId, shape({ section_position: positive }, { after_group_position: nonnegative, limit: integer(1, 10) })),
-  GET_ASSET: all(examId, assetInput), UPDATE_ANSWER: all(examId, savedAnswer),
+  GET_EXAM_SECTION: all(examId, shape({ section_position: positive }, { after_group_position: nonnegative, limit: integer(1, 10), review: bool })),
+  GET_ASSET: all(examId, assetInput, shape({}, { review: bool })), UPDATE_ANSWER: all(examId, savedAnswer),
   CLEAR_ANSWER: all(examId, shape({ position: positive })), SUBMIT_EXAM: examId,
   GET_HISTORY: all(pageInput, shape({}, { mode })), BANK_LIST_TOPICS: pageInput,
   BANK_GET_TYPE_CATALOG: empty,

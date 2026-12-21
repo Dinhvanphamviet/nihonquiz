@@ -51,10 +51,16 @@ static json_t *storage_nodes(const json_t *nodes)
 }
 
 /** Chuẩn hóa document JSON trước ghi; statement sao chép byte và không giữ cây JSON. */
-static int bind_document(sqlite3_stmt *stmt, int index, StringView text)
+static int bind_document(sqlite3_stmt *stmt, int index, StringView text, bool keep_explanation)
 {
     json_t *root = text.data ? json_loadb(text.data, text.length, JSON_REJECT_DUPLICATES, NULL) : NULL;
     json_t *stored = root ? json_pack("{s:o}", "blocks", storage_nodes(json_object_get(root, "blocks"))) : NULL;
+    json_t *explanation = json_object_get(root, "explanation");
+    if (stored && keep_explanation && json_is_string(explanation) &&
+        json_object_set(stored, "explanation", explanation)) {
+        json_decref(stored);
+        stored = NULL;
+    }
     char *bytes = stored ? json_dumps(stored, JSON_COMPACT) : NULL;
     json_decref(stored); json_decref(root);
     if (!bytes) return SQLITE_MISMATCH;
@@ -69,7 +75,7 @@ static AppErrorCode metadata(sqlite3 *db, int64_t id, const BankGroupInput *inpu
     int rc = sqlite3_prepare_v2(db, new_id
         ? "INSERT INTO question_groups(instructions_json,transcript,difficulty,is_active) VALUES(?1,?2,?3,?4)"
         : "UPDATE question_groups SET instructions_json=?1,transcript=?2,difficulty=?3,is_active=?4 WHERE id=?5", -1, &stmt, NULL);
-    if (rc == SQLITE_OK) rc = bind_document(stmt, 1, input->instructions_json);
+    if (rc == SQLITE_OK) rc = bind_document(stmt, 1, input->instructions_json, false);
     if (rc == SQLITE_OK) rc = bind_view(stmt, 2, input->transcript);
     if (rc == SQLITE_OK) rc = input->difficulty.has_value ? sqlite3_bind_int64(stmt, 3, input->difficulty.value) : sqlite3_bind_null(stmt, 3);
     if (rc == SQLITE_OK) rc = sqlite3_bind_int(stmt, 4, input->is_active);
@@ -94,7 +100,7 @@ static AppErrorCode insert_stimuli(sqlite3 *db, int64_t id, const BankGroupInput
         rc = sqlite3_bind_int64(stmt, 1, id);
         if (rc == SQLITE_OK) rc = sqlite3_bind_int64(stmt, 2, s->position);
         if (rc == SQLITE_OK) rc = bind_view(stmt, 3, s->label);
-        if (rc == SQLITE_OK) rc = bind_document(stmt, 4, s->content_json);
+        if (rc == SQLITE_OK) rc = bind_document(stmt, 4, s->content_json, false);
         if (rc == SQLITE_OK) rc = sqlite3_step(stmt);
         if (rc == SQLITE_DONE) rc = sqlite3_reset(stmt);
     }
@@ -114,7 +120,7 @@ static AppErrorCode insert_question(sqlite3 *db, int64_t id, const BankQuestionI
     if (rc == SQLITE_OK) rc = sqlite3_bind_text(stmt, 4, bank_levels[q->jlpt_level], -1, SQLITE_STATIC);
     if (rc == SQLITE_OK) rc = sqlite3_bind_text(stmt, 5, question_type_string(q->question_type), -1, SQLITE_STATIC);
     if (rc == SQLITE_OK) rc = sqlite3_bind_int64(stmt, 6, q->difficulty);
-    if (rc == SQLITE_OK) rc = bind_document(stmt, 7, q->prompt_json);
+    if (rc == SQLITE_OK) rc = bind_document(stmt, 7, q->prompt_json, true);
     if (rc == SQLITE_OK) rc = bind_view(stmt, 8, q->target_ref_id);
     if (rc == SQLITE_OK) rc = sqlite3_bind_int64(stmt, 9, q->correct_option_position);
     if (rc == SQLITE_OK) rc = sqlite3_bind_int(stmt, 10, q->is_active);
@@ -130,7 +136,7 @@ static AppErrorCode insert_question(sqlite3 *db, int64_t id, const BankQuestionI
         rc = sqlite3_bind_int64(stmt, 1, question_id);
         if (rc == SQLITE_OK) rc = sqlite3_bind_int64(stmt, 2, o->position);
         if (rc == SQLITE_OK) rc = sqlite3_bind_text(stmt, 3, o->presentation == OPTION_CONTENT ? "content" : "number_only", -1, SQLITE_STATIC);
-        if (rc == SQLITE_OK) rc = o->presentation == OPTION_CONTENT ? bind_document(stmt, 4, o->content_json) : sqlite3_bind_null(stmt, 4);
+        if (rc == SQLITE_OK) rc = o->presentation == OPTION_CONTENT ? bind_document(stmt, 4, o->content_json, false) : sqlite3_bind_null(stmt, 4);
         if (rc == SQLITE_OK) rc = sqlite3_step(stmt);
         if (rc == SQLITE_DONE) rc = sqlite3_reset(stmt);
     }

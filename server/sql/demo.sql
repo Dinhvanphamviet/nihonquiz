@@ -58,6 +58,8 @@ SELECT id, group_id, position, topic_id, jlpt_level, question_type, difficulty,
        json_object('blocks', json_array(json_object('type', 'text', 'text', prompt))), target, correct
 FROM plain;
 
+UPDATE questions SET prompt_json=json_set(prompt_json, '$.explanation', 'Chữ 水 đứng riêng được đọc là みず, nghĩa là nước.') WHERE id=1;
+
 INSERT INTO questions
     (id, group_id, position, topic_id, jlpt_level, question_type, difficulty,
      prompt_json, target_ref_id, correct_option_position)

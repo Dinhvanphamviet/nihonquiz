@@ -3,7 +3,9 @@ import { useAuth } from "@/features/auth/hooks/useAuth";
 
 export function ExamLayout() {
   const { state, loading } = useAuth();
-  if (loading || state.status === "restoring") return <p role="status">Đang tải…</p>;
+  if (state.status === "restoring")
+    return <p role="status">Đang kết nối lại và khôi phục bài thi từ máy chủ…</p>;
+  if (loading) return <p role="status">Đang tải…</p>;
   if (state.status !== "authenticated") return <Navigate to="/login" replace />;
   return (
     <div data-slot="exam-layout" className="flex h-dvh min-w-0 flex-col overflow-hidden bg-[#f7f5f1] text-[#292725]">

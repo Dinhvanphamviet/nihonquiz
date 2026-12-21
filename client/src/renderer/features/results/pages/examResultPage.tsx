@@ -4,6 +4,7 @@ import { ArrowLeft, ArrowRight, CheckCircle2, Clock3, RefreshCw } from "lucide-r
 import { useExamGateway, type ExamSession } from "@/features/exam/model/gateway";
 import { PreviewNotice } from "@/features/exam/components/previewNotice";
 import { formatDuration, formatResultDate } from "@/features/results/model/resultFormat";
+import { resultReason } from "@/features/history/lib/format-result";
 import { PageHeader } from "@/components/layout/pageHeader";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -65,6 +66,7 @@ export function ExamResultPage(){
               ["Số câu",`${result.question_count} câu`],
               ["Thời gian làm bài",formatDuration(Math.max(0,result.submitted_at-result.started_at))],
               ["Hoàn thành lúc",formatResultDate(result.submitted_at)],
+              ["Lý do chốt bài",resultReason(result)],
             ].map(([label,value])=><div key={label} className="flex flex-wrap items-center justify-between gap-2 py-4"><dt className="text-[#817b75]">{label}</dt><dd className="font-medium tabular-nums text-[#45413e]">{value}</dd></div>)}</dl>
           </CardContent>
         </Card>

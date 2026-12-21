@@ -178,6 +178,8 @@ export interface ExamQuestion {
   prompt: ContentDocument
   target_ref_id: string | null
   options: QuestionOption[]
+  correct_option_position?: PositiveInt
+  explanation?: string
 }
 export interface Stimulus {
   position: PositiveInt

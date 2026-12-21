@@ -401,7 +401,7 @@ test('split/coalesced frames reset the next incomplete frame deadline, EOF never
   socket.emit('data', Buffer.concat([bytes.subarray(2), Buffer.from([0])]))
   await pending; await env.time.advance(10000)
   assert.equal(env.client.state, 'connected')
-  const next = env.client.sendRequest('PING', {}), rejected = assert.rejects(next, { code: 'PROTOCOL_ERROR' })
+  const next = env.client.sendRequest('PING', {}), rejected = assert.rejects(next, { code: 'CONNECTION_CLOSED', outcomeUnknown: true })
   socket.emit('end'); await rejected
   assert.equal(env.time.count(), 0)
 })

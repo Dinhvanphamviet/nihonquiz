@@ -229,6 +229,7 @@ test('preload exposes implemented connection/auth APIs, strips IPC events and su
   assert.deepEqual(Object.keys(api).sort(), ['connect', 'disconnect', 'getAppInfo', 'getAuthState', 'getConnectionSettings', 'getConnectionStatus',
     'getProfile', 'login', 'logout', 'onAuthState', 'onConnectionStatus', 'register', 'saveAndConnect', 'updateProfile',
     ...Object.keys(load('shared/channels.ts').ROOM_METHODS), ...Object.keys(load('shared/channels.ts').HISTORY_METHODS),
+    ...Object.keys(load('shared/channels.ts').EXAM_METHODS), 'onSectionChanged', 'onAttemptUpdated', 'onAttemptSubmitted', 'downloadAsset',
     'onRoomListUpdated', 'onRoomUpdated', 'onExamStarted', 'onExamClosed', 'listBankTopics', 'getBankTypeCatalog', 'listBankGroups', 'getBankGroup', 'createBankGroup', 'updateBankGroup', 'setBankGroupActive', 'listBankAssets', 'uploadBankAsset', 'previewBankAsset', 'cancelBankUpload', 'onBankUploadProgress'].sort())
   await api.connect({ token: 'secret', host: 'untrusted' }); await api.disconnect(); await api.getAppInfo(); await api.getConnectionStatus()
   assert.deepEqual(calls, [['connection:connect'], ['connection:disconnect'], ['app:get-info'], ['connection:get-status']])

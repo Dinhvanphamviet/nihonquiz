@@ -389,8 +389,10 @@ AppErrorCode protocol_validate_request_payload(ProtocolAction action, const json
     case ACTION_GET_EXAM_ANSWERS: valid = positive(FIELD("exam_id")) && nonnegative(FIELD("answers_revision"))
         && optional_integer(p, "after_position", 0, NQ_MAX_SAFE_INTEGER) && optional_integer(p, "limit", 1, 100); break;
     case ACTION_GET_EXAM_SECTION: valid = positive(FIELD("exam_id")) && positive(FIELD("section_position"))
-        && optional_integer(p, "after_group_position", 0, NQ_MAX_SAFE_INTEGER) && optional_integer(p, "limit", 1, 10); break;
-    case ACTION_GET_ASSET: case ACTION_BANK_GET_ASSET_CHUNK: valid = (action != ACTION_GET_ASSET || positive(FIELD("exam_id")))
+        && optional_integer(p, "after_group_position", 0, NQ_MAX_SAFE_INTEGER) && optional_integer(p, "limit", 1, 10)
+        && (FIELD("review") == NULL || json_is_boolean(FIELD("review"))); break;
+    case ACTION_GET_ASSET: case ACTION_BANK_GET_ASSET_CHUNK: valid = (action != ACTION_GET_ASSET ||
+        (positive(FIELD("exam_id")) && (FIELD("review") == NULL || json_is_boolean(FIELD("review")))))
         && text(FIELD("asset_id"), 1, NQ_MAX_FRAME_BYTES) && nonnegative(FIELD("offset")) && optional_integer(p, "length", 1, 49152); break;
     case ACTION_UPDATE_ANSWER: case ACTION_CLEAR_ANSWER: valid = positive(FIELD("exam_id")) && positive(FIELD("position"))
         && (action != ACTION_UPDATE_ANSWER || positive(FIELD("selected_option_position"))); break;
