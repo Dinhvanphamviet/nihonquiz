@@ -24,10 +24,11 @@ SOURCES := src/main.c src/app.c src/config.c src/router.c \
            src/question_bank/bank_group_validation.c src/question_bank/bank_group_write.c \
            src/question_bank/bank_media_repository.c src/question_bank/bank_media_service.c src/question_bank/bank_upload.c \
            src/exam/exam_repository.c src/exam/exam_groups.c src/exam/exam_service.c \
-           src/exam/exam_timer.c src/exam/exam_handler.c \
+           src/exam/exam_timer.c src/exam/exam_handler.c src/exam/exam_creation.c \
            src/exam/answer_reader_repository.c src/exam/answer_reader_service.c src/exam/answer_reader_handler.c \
            src/history/history_repository.c src/history/history_service.c src/history/history_handler.c \
            src/assets/asset_repository.c src/assets/asset_service.c src/assets/asset_handler.c \
+           src/practice/practice_repository.c src/practice/practice_service.c src/practice/practice_handler.c \
            src/rooms/room_repository.c src/rooms/room_service.c src/rooms/room_handler.c
 OBJECTS := $(patsubst src/%.c,$(BUILD_DIR)/%.o,$(SOURCES))
 DEPS := $(OBJECTS:.o=.d)
@@ -129,3 +130,13 @@ sanitize:
 .PHONY: test-bank-admin-network
 test-bank-admin-network: $(TARGET)
 	python3 -B tests/bank_admin_network_test.py --server $(TARGET)
+
+.PHONY: test-practice sanitize-practice test-practice-network
+test-practice:
+	$(MAKE) -C tests test-practice
+
+sanitize-practice:
+	$(MAKE) -C tests sanitize-practice
+
+test-practice-network: $(TARGET)
+	python3 -B tests/practice_network_test.py --server $(TARGET)

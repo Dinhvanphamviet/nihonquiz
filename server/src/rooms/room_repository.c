@@ -15,55 +15,10 @@ static AppErrorCode copy_column(sqlite3_stmt *stmt, int column, OwnedString *out
     return exam_copy(out, text, (size_t)sqlite3_column_bytes(stmt, column)) ? APP_OK : APP_INTERNAL_ERROR;
 }
 
-static int bind_optional(sqlite3_stmt *stmt, int index, NullableInt value)
-{ return value.has_value ? sqlite3_bind_int64(stmt, index, value.value) : sqlite3_bind_null(stmt, index); }
-
-static AppErrorCode insert_quotas(sqlite3 *db, int64_t id, const ExamConfig *config)
-{
-    if (!config->type_quota_count) return APP_OK;
-    sqlite3_stmt *stmt = NULL;
-    int rc = sqlite3_prepare_v2(db, "INSERT INTO exam_type_quotas(exam_id,question_type,difficulty,quantity) "
-                                   "VALUES(?1,?2,?3,?4)", -1, &stmt, NULL);
-    for (size_t i = 0; rc == SQLITE_OK && i < config->type_quota_count; ++i) {
-        const TypeQuota *quota = &config->type_quotas[i];
-        rc = sqlite3_bind_int64(stmt, 1, id);
-        if (rc == SQLITE_OK) rc = sqlite3_bind_text(stmt, 2, question_type_string(quota->question_type), -1, SQLITE_STATIC);
-        if (rc == SQLITE_OK) rc = bind_optional(stmt, 3, quota->difficulty);
-        if (rc == SQLITE_OK) rc = sqlite3_bind_int64(stmt, 4, quota->quantity);
-        if (rc == SQLITE_OK) rc = sqlite3_step(stmt);
-        if (rc == SQLITE_DONE) rc = sqlite3_reset(stmt);
-    }
-    sqlite3_finalize(stmt);
-    return exam_sql(rc);
-}
-
 AppErrorCode room_insert_tx(sqlite3 *db, int64_t owner, StringView code, const ExamConfig *config,
                             int64_t *out, AppError *error)
 {
-    if (!room_tx(db)) return exam_error(error, APP_INVALID_STATE);
-    if (!out || !config || !code.data || !code.length || (unsigned)config->jlpt_level > LEVEL_N5 ||
-        !config->duration_seconds.has_value || (config->type_quota_count && !config->type_quotas))
-        return exam_error(error, APP_INVALID_PAYLOAD);
-    sqlite3_stmt *stmt = NULL;
-    int rc = sqlite3_prepare_v2(db, "INSERT INTO exams(mode,owner_id,room_code,topic_id,exam_format,jlpt_level,"
-        "selection_mode,easy_count,level_2_count,medium_count,level_4_count,hard_count,duration_seconds) "
-        "VALUES('room',?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)", -1, &stmt, NULL);
-    if (rc == SQLITE_OK) rc = sqlite3_bind_int64(stmt, 1, owner);
-    if (rc == SQLITE_OK) rc = sqlite3_bind_text64(stmt, 2, code.data, code.length, SQLITE_TRANSIENT, SQLITE_UTF8);
-    if (rc == SQLITE_OK) rc = bind_optional(stmt, 3, config->topic_id);
-    if (rc == SQLITE_OK) rc = sqlite3_bind_text(stmt, 4, config->exam_format == FORMAT_JLPT ? "jlpt" : "custom", -1, SQLITE_STATIC);
-    if (rc == SQLITE_OK) rc = sqlite3_bind_text(stmt, 5, exam_levels[config->jlpt_level], -1, SQLITE_STATIC);
-    if (rc == SQLITE_OK) rc = sqlite3_bind_text(stmt, 6, config->selection_mode == SELECT_BY_TYPE ? "by_type" : "total", -1, SQLITE_STATIC);
-    for (int i = 0; rc == SQLITE_OK && i < 5; ++i) rc = sqlite3_bind_int64(stmt, 7 + i, config->difficulty_quotas[i]);
-    if (rc == SQLITE_OK) rc = sqlite3_bind_int64(stmt, 12, config->duration_seconds.value);
-    if (rc == SQLITE_OK) rc = sqlite3_step(stmt);
-    const bool collision = (rc & 0xff) == SQLITE_CONSTRAINT && sqlite3_extended_errcode(db) == SQLITE_CONSTRAINT_UNIQUE;
-    sqlite3_finalize(stmt);
-    if (rc != SQLITE_DONE) return exam_error(error, collision ? APP_INVALID_STATE : exam_sql(rc));
-    int64_t id = sqlite3_last_insert_rowid(db);
-    AppErrorCode result = insert_quotas(db, id, config);
-    if (result == APP_OK) *out = id;
-    return exam_error(error, result);
+    return exam_draft_insert_tx(db, MODE_ROOM, owner, code, config, (NullableInt){0}, out, error);
 }
 
 AppErrorCode room_find_by_code_tx(sqlite3 *db, StringView code, int64_t *out, AppError *error)

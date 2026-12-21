@@ -1,8 +1,13 @@
 # Môi trường phát triển T00
 
+## Server practice T11 dùng chung lõi phòng/thi
+
+START_PRACTICE đã có repository/service/handler và route trên nhánh `feat/practice-server`. Xem [bàn giao server, helper tái sử dụng và kiểm thử](practice-server-handover.md). Main/IPC/Preload/liveAdapter của player chưa nối. Không sửa schema/wire hoặc viết lại selector/chấm điểm của Quân.
+
+
 ## UI luyện tập, làm bài và kết quả — bàn giao frontend
 
-Nhánh `feat/practice-exam-results-ui` chuyển các màn còn thiếu từ `NihonQuiz-FE-Prototype`. **Đã nối thật: tạo/vào/sảnh/bắt đầu/đóng phòng. Chưa nối: player, lưu/nộp, kết quả cá nhân/phòng và luyện tập; START_PRACTICE phía C còn thiếu.** Checklist triển khai theo thứ tự ở đầu tài liệu bàn giao. Xem [bàn giao UI và đầu nối adapter](exam-ui-handover.md) để biết routes, bản mẫu, lệnh kiểm thử và phần Main/IPC/TLS cần người tích hợp nối tiếp. Bản mẫu có nhãn rõ, không gọi API bài thi thật, không ghi DB. Các mục T11/T14/T15.2 end-to-end chưa được đánh dấu hoàn tất theo thay đổi UI này.
+Nhánh `feat/practice-exam-results-ui` chuyển các màn còn thiếu từ `NihonQuiz-FE-Prototype`. **Đã nối thật: tạo/vào/sảnh/bắt đầu/đóng phòng. Chưa nối: player, lưu/nộp, kết quả cá nhân/phòng và luyện tập; START_PRACTICE phía C đã được triển khai trên feat/practice-server.** Checklist triển khai theo thứ tự ở đầu tài liệu bàn giao. Xem [bàn giao UI và đầu nối adapter](exam-ui-handover.md) để biết routes, bản mẫu, lệnh kiểm thử và phần Main/IPC/TLS cần người tích hợp nối tiếp. Bản mẫu có nhãn rõ, không gọi API bài thi thật, không ghi DB. Các mục T11/T14/T15.2 end-to-end chưa được đánh dấu hoàn tất theo thay đổi UI này.
 
 
 ## Kiểm tra toàn nhánh trước commit/push

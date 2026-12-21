@@ -26,25 +26,11 @@ static json_t *details_json(const RoomDetails *room)
 static json_t *started_json(const ExamState *state)
 { return json_pack("{s:o}", "exam", exam_state_json(state)); }
 
-/* Use the same payload as the handler and reserve space for the largest legal envelope. */
-static AppErrorCode response_fits(json_t *payload, const char *action)
-{
-    if (!payload) return APP_INTERNAL_ERROR;
-    ProtocolResponse response = {.ok=true, .server_time=NQ_MAX_SAFE_INTEGER, .payload=payload};
-    memset(response.request_id, 'x', NQ_MAX_REQUEST_ID_BYTES);
-    memcpy(response.action_name, action, strlen(action) + 1);
-    OwnedBytes wire = {0};
-    AppErrorCode code = protocol_response_encode(&response, &wire, NULL);
-    owned_bytes_free(&wire);
-    protocol_response_free(&response);
-    return code;
-}
-
 AppErrorCode room_created_response_fits(const RoomDetails *room)
-{ return response_fits(details_json(room), "CREATE_ROOM"); }
+{ return exam_response_fits(details_json(room), "CREATE_ROOM"); }
 
 AppErrorCode room_started_response_fits(const ExamState *state)
-{ return response_fits(started_json(state), "START_ROOM"); }
+{ return exam_started_response_fits(state, "START_ROOM"); }
 
 static int64_t exam_id(const ProtocolRequest *request)
 { return json_integer_value(json_object_get(request->payload, "exam_id")); }
@@ -62,53 +48,12 @@ static json_t *page_json(Pagination page, bool more, json_t *items)
                      "offset",WIRE_INT(page.offset),"has_more",(int)more);
 }
 
-static AppErrorCode config_input(const json_t *source, ExamConfig *out)
-{
-    const char *format = json_string_value(json_object_get(source, "exam_format"));
-    const char *mode = json_string_value(json_object_get(source, "selection_mode"));
-    if (!format || !mode) return APP_INVALID_PAYLOAD;
-    const json_t *topic = json_object_get(source, "topic_id"), *duration = json_object_get(source, "duration_seconds");
-    const int level = exam_enum(json_string_value(json_object_get(source, "jlpt_level")), exam_levels, 6);
-    *out = (ExamConfig){
-        .exam_format = strcmp(format, "jlpt") ? FORMAT_CUSTOM : FORMAT_JLPT,
-        .selection_mode = strcmp(mode, "by_type") ? SELECT_TOTAL : SELECT_BY_TYPE,
-        .topic_id = {json_is_integer(topic), json_integer_value(topic)},
-        .duration_seconds = {json_is_integer(duration), json_integer_value(duration)},
-        .jlpt_level = level < 0 ? LEVEL_NONE : (JlptLevel)level
-    };
-    if (out->selection_mode == SELECT_TOTAL) {
-        json_t *quotas = json_object_get(source, "difficulty_quotas");
-        for (int level_index = 0; level_index < 5; ++level_index) {
-            const char key[] = {(char)('1' + level_index), 0};
-            out->difficulty_quotas[level_index] = json_integer_value(json_object_get(quotas, key));
-        }
-        return APP_OK;
-    }
-
-    const json_t *quotas = json_object_get(source, "type_quotas");
-    size_t count = json_array_size(quotas);
-    if (!count || count > QUESTION_LISTENING_INTEGRATED * 6u) return APP_INVALID_PAYLOAD;
-    out->type_quotas = calloc(count, sizeof *out->type_quotas);
-    if (!out->type_quotas) return APP_INTERNAL_ERROR;
-    out->type_quota_count = count;
-    for (size_t i = 0; i < count; ++i) {
-        json_t *quota = json_array_get(quotas, i);
-        json_t *difficulty = json_object_get(quota, "difficulty");
-        out->type_quotas[i] = (TypeQuota){
-            .question_type=exam_type(json_string_value(json_object_get(quota, "question_type"))),
-            .difficulty={json_is_integer(difficulty), json_integer_value(difficulty)},
-            .quantity=json_integer_value(json_object_get(quota, "quantity"))
-        };
-    }
-    return APP_OK;
-}
-
 AppErrorCode handle_create_room(ServiceContext *services, const RequestContext *context, const ProtocolRequest *request,
                                int64_t now, ProtocolResponse *out, EventBatch *events, AppError *error)
 {
     ExamConfig config = {0};
     RoomDetails room = {0};
-    AppErrorCode code = config_input(json_object_get(request->payload, "config"), &config);
+    AppErrorCode code = exam_config_parse(json_object_get(request->payload, "config"), &config);
     if (code == APP_OK) code = room_create(services, context, &config, now, &room, events, error);
     if (code == APP_OK) code = exam_respond(request, details_json(&room), now, out, error);
     exam_config_free(&config);

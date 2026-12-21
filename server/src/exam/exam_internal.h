@@ -29,6 +29,42 @@ AppErrorCode exam_emit_practice_closed(const ExamRecord *, int64_t, EventBatch *
 AppErrorCode exam_close_with_events_tx(ServiceContext *, const ExamRecord *, int64_t, CloseReason, EventBatch *);
 AppErrorCode exam_finalize_overdue_tx(ServiceContext *, int64_t now, bool rooms_only, EventBatch *);
 void exam_coalesce_room_list_events(EventBatch *);
+/**
+ * @brief Đọc cấu hình JSON bằng parser dùng chung cho tạo phòng và luyện tập.
+ * @param source Cấu hình đã qua kiểm tra payload của giao thức.
+ * @param out Cấu hình đích khởi tạo bằng 0; giải phóng bằng exam_config_free sau khi dùng.
+ * @return APP_OK, APP_INVALID_PAYLOAD hoặc APP_INTERNAL_ERROR khi cấp phát thất bại.
+ */
+AppErrorCode exam_config_parse(const json_t *source, ExamConfig *out);
+/**
+ * @brief Ghi đề nháp và quota bằng cùng một đường SQL cho phòng thi và luyện tập.
+ * @param db Kết nối SQLite trong giao dịch của bên gọi.
+ * @param mode Chế độ phòng hoặc luyện tập.
+ * @param owner Mã chủ sở hữu đã được xác thực.
+ * @param room_code Mã phòng được mượn; phải rỗng với luyện tập.
+ * @param config Cấu hình đã chuẩn hóa, được mượn trong thời gian gọi.
+ * @param created_at Thời điểm tạo tùy chọn; nếu không có thì dùng đồng hồ của DB.
+ * @param out Nhận mã đề chỉ khi thành công.
+ * @param error Nhận mã lỗi, có thể NULL.
+ * @return APP_OK hoặc lỗi đầu vào, trạng thái giao dịch hay cơ sở dữ liệu.
+ * @note Trigger DB tự tạo lượt làm của chủ sở hữu đề. Bên gọi chịu trách nhiệm rollback nếu lỗi.
+ */
+AppErrorCode exam_draft_insert_tx(sqlite3 *db, ExamMode mode, int64_t owner, StringView room_code,
+                                    const ExamConfig *config, NullableInt created_at, int64_t *out, AppError *error);
+/**
+ * @brief Kiểm tra payload có vừa frame với envelope hợp lệ lớn nhất hay không.
+ * @param payload JSON được chuyển quyền sở hữu; hàm giải phóng cả khi thất bại.
+ * @param action Tên action cố định của bên gọi, nằm trong giới hạn giao thức.
+ * @return APP_OK nếu vừa frame; nếu không trả lỗi cấp phát hoặc mã lỗi của codec.
+ */
+AppErrorCode exam_response_fits(json_t *payload, const char *action);
+/**
+ * @brief Kiểm tra kích thước phản hồi bắt đầu đề trước khi COMMIT.
+ * @param state Trạng thái đề được mượn, tuần tự hóa bằng exam_state_json hiện có.
+ * @param action START_ROOM hoặc START_PRACTICE, dùng để tính đúng kích thước envelope.
+ * @return APP_OK nếu phản hồi vừa frame; nếu không trả lỗi cấp phát hoặc mã lỗi của codec.
+ */
+AppErrorCode exam_started_response_fits(const ExamState *state, const char *action);
 json_t *exam_config_json(const ExamConfig *);
 json_t *exam_state_json(const ExamState *);
 AppErrorCode asset_find_for_section_tx(ServiceContext *, int64_t exam_id, int64_t section,
