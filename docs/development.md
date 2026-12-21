@@ -786,6 +786,22 @@ Regression PR #31 có bốn envelope JSON dạng text: trang đầu limit=2, req
 
 Chạy `make -C server test-network` để kiểm tra xác thực, quyền đọc, phân trang, `ANSWERS_CHANGED` kèm revision hiện tại và đọc lại lựa chọn sau khi nộp qua TLS. Checklist nghiệm thu nằm trong [phần bàn giao T10](implementation-plan.md#bàn-giao-t10--answer-reader-của-việt).
 
+### TLS: request đọc chốt quá hạn rồi trả lỗi
+
+`test_get_exam_answers_timeout_error_keeps_committed_events` trong `server/tests/network_test.py` kiểm tra riêng đường timeout đã COMMIT rồi GET_EXAM_ANSWERS trả ANSWERS_CHANGED. Chạy trên Linux/WSL, có `/proc` và quyền đọc syscall của process con:
+
+```sh
+make -C server
+(cd server/tests && python3 -B -m unittest network_test.NetworkTests.test_get_exam_answers_timeout_error_keeps_committed_events -v)
+# Cũng nằm trong bộ mạng đầy đủ
+make -C server test-network
+```
+
+Fixture mở server riêng với bốn kết nối: chủ phòng, thành viên, người đăng nhập ngoài phòng và người chưa đăng nhập. `paused_in_select` dùng SIGSTOP và đối chiếu `/proc/<pid>/syscall` trước/sau khi dừng để xác nhận process đang ở đúng lời gọi select. Nếu chạy đua sang vị trí khác thì thử lại có giới hạn; lỗi không được bỏ qua. Trong lúc giữ process, test tạo phòng ngắn, snapshot và một đáp án đúng bằng schema/trigger thật, chờ hết hạn rồi gửi request TLS mang revision cũ trước SIGCONT. Vì input đã chờ sẵn, vòng mạng xử lý request trước timer, không dựa vào tốc độ gửi request để thắng timer.
+
+Test xác nhận ANSWERS_CHANGED kèm revision mới tới chủ phòng trước các event; mỗi người trong phòng chỉ nhận kết quả nộp của mình và EXAM_CLOSED, người ngoài chỉ nhận ROOM_LIST_UPDATED, người chưa đăng nhập không nhận event. Bảng/trigger audit chỉ trong DB tạm xác nhận một lần đóng phòng và một lần nộp mỗi bài, thời điểm nộp bằng deadline, điểm và revision đúng. Đọc lại với revision cũ/mới và chờ thêm timer không đổi dữ liệu hoặc phát lại event. Fixture luôn SIGCONT khi thoát, kể cả test lỗi. Không thêm hook vào server, đổi đồng hồ hoặc bỏ trigger nghiệp vụ; không dùng DB local.
+
+
 ## Client phòng thi T13
 
 Chạy server TLS như hướng dẫn hiện có, mở client, chọn địa chỉ/cổng trong Cài đặt và kết nối thủ công rồi đăng nhập. Vào **Phòng thi** để xem danh sách thật. **Tạo phòng** mở trang cấu hình riêng; ba lựa chọn là tùy chỉnh theo độ khó, theo phần thi JLPT, và tùy chỉnh theo dạng câu hỏi. Danh mục chủ đề/dạng và lượng kho lấy từ server. Mã phòng do server cấp. Nếu DB chưa có kho phù hợp, giảm số lượng hoặc đổi bộ lọc; thông báo thiếu câu hỏi là kết quả kiểm tra nghiệp vụ, không dùng dữ liệu giả để thay thế.
