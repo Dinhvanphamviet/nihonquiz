@@ -546,7 +546,7 @@ Regression độ bền thư mục bơm EIO riêng cho fsync(media_root), nhận 
 
 ## Đọc lựa chọn cá nhân theo revision (T10)
 
-Phần answer-reader của Việt có repository/service/handler `GET_EXAM_ANSWERS`, chưa đăng ký route trong router của Quân. Có test JSON envelope đi qua `protocol_parse_request` → handler → encoder, kiểm tra cả response thành công và error builder cho ANSWERS_CHANGED. Các ca handler trực tiếp vẫn kiểm riêng validator/default/lỗi cấp phát; chưa đi qua router hoặc TCP để nghiệm thu action này. Client/UI phục hồi nằm ở T14.
+Router đã đăng ký `GET_EXAM_ANSWERS` qua TLS. Bộ test answer-reader kiểm tra JSON envelope đi qua `protocol_parse_request` → handler → encoder, gồm response thành công và error builder cho `ANSWERS_CHANGED`. Các ca gọi trực tiếp handler kiểm riêng validator, giá trị mặc định và lỗi cấp phát. Client/UI phục hồi nằm ở T14.
 
 Chạy từ thư mục gốc trên Linux/WSL, không cần mở server hoặc sửa DB thật:
 
@@ -561,9 +561,9 @@ Ca dữ liệu lớn tạo 25 nhóm x 1000 câu, lưu snapshot và bắt đầu 
 
 Request cần revision lấy từ GET_EXAM; cursor mặc định 0, limit mặc định 100, miền 1..100. Trang trả tổng answer_count của cùng revision và chỉ các cặp position/selected_option_position. `ANSWERS_CHANGED` giữ revision mới trong error.details; handler không tự dựng trang thành công khi lỗi. Service kiểm quyền, hoàn tất quá hạn qua helper của Quân bằng transaction ghi riêng nếu cần, rồi đọc trang trong snapshot mới. Caller phải xử lý/free EventBatch ngay cả khi service/handler trả lỗi sau bước hoàn tất đã commit.
 
-Regression PR #31 có bốn envelope JSON dạng text: trang đầu limit=2, request omit cursor/limit kèm extension V1/Unicode, trang cuối và revision cũ. Mỗi envelope phải parse được thành GET_EXAM_ANSWERS với must_close=false rồi truyền kết quả parser vào handler; nhánh lỗi đi qua protocol_build_error giống cách tầng net dựng lỗi. Test hủy request trước khi encode để kiểm ownership, đọc lại JSON response và đối chiếu version/type/request_id/action/server_time, items/cursor hoặc error.details.answers_revision. Đây là kiểm thử pipeline codec/handler; bước router_dispatch, xếp response và phát event qua TLS được nghiệm thu riêng khi Quân nối route.
+Regression PR #31 có bốn envelope JSON dạng text: trang đầu limit=2, request omit cursor/limit kèm extension V1/Unicode, trang cuối và revision cũ. Mỗi envelope phải parse được thành GET_EXAM_ANSWERS với must_close=false rồi truyền kết quả parser vào handler; nhánh lỗi đi qua protocol_build_error giống cách tầng net dựng lỗi. Test hủy request trước khi encode để kiểm ownership, đọc lại JSON response và đối chiếu version/type/request_id/action/server_time, items/cursor hoặc error.details.answers_revision.
 
-Bàn giao ranh giới, cách nối route và checklist ba ca TLS của Quân tại [implementation-plan.md](implementation-plan.md#bàn-giao-t10--answer-reader-của-việt). Phần này không đổi router/net, helper lưu/xóa/nộp/chấm, timer, bộ ghép hoặc GET_ASSET; chưa triển khai START_PRACTICE/history hoặc UI phục hồi.
+Chạy `make -C server test-network` để kiểm tra xác thực, quyền đọc, phân trang, `ANSWERS_CHANGED` kèm revision hiện tại và đọc lại lựa chọn sau khi nộp qua TLS. Checklist nghiệm thu nằm trong [phần bàn giao T10](implementation-plan.md#bàn-giao-t10--answer-reader-của-việt).
 
 ## Client phòng thi T13
 

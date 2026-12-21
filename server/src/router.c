@@ -53,6 +53,7 @@ AppErrorCode router_dispatch(ServiceContext *services, const RequestContext *con
             [ACTION_CLOSE_ROOM] = handle_close_room,
             [ACTION_GET_ROOM_RESULTS] = handle_get_room_results,
             [ACTION_GET_EXAM] = handle_get_exam,
+            [ACTION_GET_EXAM_ANSWERS] = handle_get_exam_answers,
             [ACTION_GET_EXAM_SECTION] = handle_get_exam_section,
             [ACTION_GET_ASSET] = handle_get_asset,
             [ACTION_UPDATE_ANSWER] = handle_update_answer,

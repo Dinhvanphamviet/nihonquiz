@@ -433,6 +433,73 @@ class NetworkTests(unittest.TestCase):
             self.assertEqual(receive_frame(other)["event"], "ROOM_LIST_UPDATED")
             self.request(other, "after-close", "PING")
 
+    def test_get_exam_answers_paginates_and_reports_stale_revision(self):
+        _, first_group = seed_room_stock(self.database, "T10 answer reader first")
+        _, second_group = seed_room_stock(self.database, "T10 answer reader second")
+        action = "GET_EXAM_ANSWERS"
+        with self.ready_client() as owner, self.ready_client() as other:
+            self.request(other, "anonymous", action, failure="AUTH_REQUIRED")
+            account = self.register(owner, "tls_answer_owner")
+            self.login(owner, account["username"])
+            guest = self.register(other, "tls_answer_other")
+            self.login(other, guest["username"])
+            with closing(sqlite3.connect(self.database)) as db, db:
+                db.execute("PRAGMA foreign_keys=ON")
+                exam_id = db.execute(
+                    "INSERT INTO exams(mode,owner_id,easy_count,duration_seconds) VALUES('practice',?,2,120)",
+                    (account["id"],),
+                ).lastrowid
+                db.execute("INSERT INTO exam_sections VALUES(?,1,'custom',120)", (exam_id,))
+                db.executemany(
+                    "INSERT INTO exam_groups SELECT ?,1,?,group_id,payload_json FROM bank_group_payloads WHERE group_id=?",
+                    ((exam_id, 1, first_group), (exam_id, 2, second_group)),
+                )
+                db.execute("UPDATE exams SET started_at=unixepoch() WHERE id=?", (exam_id,))
+
+            exam = {"exam_id": exam_id}
+            request = {**exam, "answers_revision": 0}
+            self.request(other, "forbidden", action, request, failure="FORBIDDEN")
+            self.request(owner, "bad-limit", action, {**request, "limit": None}, failure="INVALID_PAYLOAD")
+            self.assertEqual(self.request(owner, "empty", action, request),
+                             {**request, "answer_count": 0, "items": [], "next_after_position": None})
+
+            def save(position, option, request_id):
+                self.request(owner, request_id, "UPDATE_ANSWER",
+                             {**exam, "position": position, "selected_option_position": option})
+                self.assert_room_event(owner, "ATTEMPT_UPDATED", exam_id)
+
+            save(1, 1, "answer-first")
+            save(2, 2, "answer-second")
+            attempt = self.request(owner, "state", "GET_EXAM", exam)["exam"]["attempt"]
+            self.assertEqual(attempt["answers_revision"], 2)
+            revision = {**exam, "answers_revision": attempt["answers_revision"]}
+            first = self.request(owner, "page-first", action, {**revision, "limit": 1})
+            self.assertEqual(first, {**revision, "answer_count": 2,
+                                     "items": [{"position": 1, "selected_option_position": 1}],
+                                     "next_after_position": 1})
+
+            save(2, 1, "change-second")
+            owner.sendall(make_frame("stale", action, {**revision, "after_position": first["next_after_position"]}))
+            stale = self.assert_reply(owner, "stale", action, "ANSWERS_CHANGED")
+            self.assertEqual(stale["error"]["details"], {"answers_revision": 3})
+            self.assertNotIn("payload", stale)
+
+            current = {**exam, "answers_revision": 3}
+            refreshed = self.request(owner, "restart-pagination", action, {**current, "limit": 1})
+            self.assertEqual(refreshed, {**first, "answers_revision": 3})
+            second = self.request(owner, "page-second", action,
+                                  {**current, "after_position": refreshed["next_after_position"], "limit": 1})
+            self.assertEqual(second, {**current, "answer_count": 2,
+                                      "items": [{"position": 2, "selected_option_position": 1}],
+                                      "next_after_position": None})
+            self.request(owner, "submit", "SUBMIT_EXAM", exam)
+            self.assertEqual(receive_frame(owner)["event"], "ATTEMPT_SUBMITTED")
+            self.assert_room_event(owner, "EXAM_CLOSED", exam_id)
+            after_submit = self.request(owner, "after-submit", action, current)
+            self.assertEqual(after_submit["items"], first["items"] + second["items"])
+            self.assertEqual(after_submit["answer_count"], 2)
+            self.assertIsNone(after_submit["next_after_position"])
+
     def assert_room_event(self, peer, event, exam_id=None):
         message = receive_frame(peer)
         self.assertEqual((message["type"], message["event"]), ("event", event))
