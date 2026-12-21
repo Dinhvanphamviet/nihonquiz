@@ -511,6 +511,18 @@ ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 \
   LDFLAGS='-fsanitize=address,undefined -no-pie' test-network
 ```
 
+## 16. Đo PING theo mức đăng nhập đồng thời (T16)
+
+Chạy trên Linux hoặc WSL từ thư mục gốc.
+
+```bash
+make -C server test-login-ping-levels
+```
+
+Công cụ dùng server C, DB và chứng chỉ TLS tạm trên loopback. Một client giữ phiên và đo 10 PING khi rảnh. Sau đó công cụ thử 4 mức tải gồm 1, 10, 25 và 49 client đăng nhập đồng thời, mỗi mức 5 đợt. Thứ tự các mức tải được luân phiên giữa các vòng. TCP/TLS và HELLO được chuẩn bị xong trước khi đo từng đợt.
+
+Mỗi đợt gửi đúng một PING từ client quan sát, sau khi các client tải đã gửi LOGIN. Công cụ kiểm tra PING bắt đầu trước khi toàn bộ phản hồi LOGIN được nhận. Báo cáo theo mức tải gồm số mẫu, số lỗi, p50, p95 và độ trễ lớn nhất của LOGIN và PING. Với 5 mẫu PING mỗi mức, p95 theo thứ hạng gần nhất chính là mẫu lớn nhất. Số đo dùng để so sánh trên cùng máy và không đặt ngưỡng độ trễ cố định.
+
 ## Media và upload ngân hàng admin (T09.2.6)
 
 Chạy tại thư mục gốc trên Linux/WSL, không cần mở server, tạo tài khoản hoặc sửa DB thật:
@@ -542,7 +554,6 @@ FINISH kiểm hash/kích thước thực, fsync file mới rồi INSERT/COMMIT m
 Regression FINISH kiểm tra riêng EIO/EOF bất ngờ ở header, lỗi đọc codec Ogg/MP3 và lượt băm: trả INTERNAL_ERROR, rollback và dọn file/slot, output rỗng. Định dạng/MIME sai vẫn INVALID_PAYLOAD; EINTR/đọc một phần vẫn hoàn tất được với hash đúng. Chạy lại bằng hai target media phía trên.
 
 Regression độ bền thư mục bơm EIO riêng cho fsync(media_root), nhận diện descriptor bằng dev/inode để không nhầm với fsync file hoặc thư mục bank-assets. BEGIN đồng bộ media_root sau khi mở thành công cả .bank-upload và bank-assets, trước khi đóng descriptor gốc hoặc tạo tệp tạm. Lỗi đồng bộ trả INTERNAL_ERROR, không cấp upload_id/slot, không có tệp mới hoặc metadata asset. Thử lại vẫn đồng bộ cả khi hai thư mục đã tồn tại từ lần lỗi trước; bỏ lỗi thì upload/FINISH thành công bình thường. Việc fsync file và bank-assets tại FINISH được giữ nguyên. Test dùng DB RAM và thư mục /tmp riêng; không mô phỏng cắt điện phần cứng.
-
 
 ## Đọc lựa chọn cá nhân theo revision (T10)
 

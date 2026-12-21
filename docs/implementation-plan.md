@@ -1039,6 +1039,7 @@ Các hàm test là tên ca đề xuất, chọn framework phù hợp từng ph�
 - [x] Đo TCP/TLS, LOGIN và PING với 50 client cục bộ, gồm PING trong đợt LOGIN. Lệnh chạy ở [development.md](development.md#12-đo-tải-tcptls-với-50-client-t16).
 - [x] Đo tải một phòng thi với 50 client qua TLS, gồm vào phòng, đọc đề, lưu đáp án, nộp theo đợt và kiểm tra tự chốt. Lệnh chạy ở [development.md](development.md#13-đo-tải-phòng-thi-với-50-client-t16).
 - [x] Kiểm thử restart với phòng quá hạn. Đối chiếu SQLite trước khi client kết nối và đọc lại kết quả qua TLS. Xem [development.md](development.md#14-kiểm-thử-khởi-động-lại-với-phòng-quá-hạn-t16).
+- [x] Đo PING ở 1, 10, 25 và 49 lượt đăng nhập đồng thời, 5 đợt mỗi mức. Xem [development.md](development.md#16-đo-ping-theo-mức-đăng-nhập-đồng-thời-t16).
 - [ ] Đo độ trễ khi nhiều client cùng bắt đầu/nộp, đặc biệt ghép đề và băm mật khẩu; xử lý công việc nặng để vòng I/O không bị chặn kéo dài.
 - [x] Kiểm thử TLS với client đọc chậm và 32 lượt mở/đóng socket; chạy bộ test mạng với server build bật cảnh báo compiler, ASan, UBSan và kiểm tra rò bộ nhớ. Xem [development.md](development.md#15-kiểm-thử-socket-và-tài-nguyên-server-t16).
 - [ ] Client typecheck/build thành công; timer/listener/ObjectURL được cleanup.
