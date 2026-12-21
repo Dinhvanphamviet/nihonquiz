@@ -50,7 +50,10 @@ AppErrorCode app_init(const ServerConfig *config, Application **out, AppError *e
     }
 
     code = bank_upload_registry_create(&NQ_BANK_UPLOAD_DEFAULT_LIMITS, &app->services.bank_uploads, error);
-    if (code != APP_OK) { app_shutdown(&app); return code; }
+    if (code != APP_OK) {
+        app_shutdown(&app);
+        return code;
+    }
 
     if (app->config.certificate_path.data != NULL || app->config.private_key_path.data != NULL) {
         code = tls_context_create(&app->config, &app->tls, error);

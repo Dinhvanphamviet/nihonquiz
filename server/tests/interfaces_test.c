@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "answer_reader.h"
+#include "../src/net/net_internal.h"
 #include "clock.h"
 #include "config.h"
 #include "database.h"
@@ -424,6 +425,60 @@ static void test_server_foundation(void)
     assert(monotonic >= 0 && clock_monotonic_ms() >= monotonic);
 }
 
+static BankUploadRegistry *application_uploads;
+static bool fail_upload_registry;
+static int upload_registry_creates, upload_registry_destroys, upload_registry_expires;
+
+AppErrorCode __real_bank_upload_registry_create(const BankUploadLimits *, BankUploadRegistry **, AppError *);
+void __real_bank_upload_registry_destroy(BankUploadRegistry **);
+void __real_bank_upload_expire(BankUploadRegistry *, int64_t);
+
+AppErrorCode __wrap_bank_upload_registry_create(const BankUploadLimits *limits, BankUploadRegistry **out, AppError *error)
+{
+    ++upload_registry_creates;
+    assert(limits == &NQ_BANK_UPLOAD_DEFAULT_LIMITS);
+    if (fail_upload_registry) {
+        app_error_set(error, APP_INTERNAL_ERROR);
+        return APP_INTERNAL_ERROR;
+    }
+    AppErrorCode code = __real_bank_upload_registry_create(limits, out, error);
+    if (code == APP_OK) application_uploads = *out;
+    return code;
+}
+
+void __wrap_bank_upload_registry_destroy(BankUploadRegistry **value)
+{
+    if (value && *value) {
+        assert(*value == application_uploads);
+        ++upload_registry_destroys;
+        application_uploads = NULL;
+    }
+    __real_bank_upload_registry_destroy(value);
+}
+
+void __wrap_bank_upload_expire(BankUploadRegistry *registry, int64_t now)
+{
+    assert(registry == application_uploads);
+    assert(now >= clock_unix_seconds() - 1 && now <= clock_unix_seconds());
+    ++upload_registry_expires;
+    __real_bank_upload_expire(registry, now);
+}
+
+static void test_upload_timer(void)
+{
+    int descriptors[2];
+    assert(pipe(descriptors) == 0);
+    ServiceContext services = {.bank_uploads = application_uploads};
+    /* An idle descriptor lets the real network tick run without accepting a connection. */
+    NetServer server = {.listener = descriptors[0], .services = &services};
+    assert(net_server_run_once(&server, 0, NULL) == APP_OK);
+    assert(upload_registry_expires == 1);
+    server.next_tick_ms = clock_monotonic_ms() + 10000;
+    assert(net_server_run_once(&server, 0, NULL) == APP_OK);
+    assert(upload_registry_expires == 1);
+    assert(close(descriptors[0]) == 0 && close(descriptors[1]) == 0);
+}
+
 static void test_application_lifecycle(void)
 {
     char db_path[] = "/tmp/nihonquiz-app-db-XXXXXX";
@@ -444,12 +499,31 @@ static void test_application_lifecycle(void)
     ServerConfig config = {0};
     assert(config_load(5, args, &config, &error) == APP_OK);
     assert(app_init(&config, &app, &error) == APP_OK);
+    assert(application_uploads && upload_registry_creates == 1);
+    test_upload_timer();
     config_free(&config);
     assert(app_run(app, &error) == APP_OK);
     assert(app_run(app, &error) == APP_INVALID_STATE);
     app_shutdown(&app);
     app_shutdown(&app);
-    assert(app == NULL);
+    assert(app == NULL && !application_uploads && upload_registry_destroys == 1);
+
+    assert(config_load(5, args, &config, &error) == APP_OK);
+    fail_upload_registry = true;
+    assert(app_init(&config, &app, &error) == APP_INTERNAL_ERROR && app == NULL);
+    assert(error.code == APP_INTERNAL_ERROR && upload_registry_creates == 2);
+    fail_upload_registry = false;
+    config_free(&config);
+    assert(upload_registry_destroys == 1);
+
+    /* A later TLS startup failure must release the already-created registry. */
+    char *tls_args[] = { "server", "--db", db_path, "--log", log_path,
+                         "--tls-cert", "/nonexistent/nihonquiz-cert.pem",
+                         "--tls-key", "/nonexistent/nihonquiz-key.pem" };
+    assert(config_load(9, tls_args, &config, &error) == APP_OK);
+    assert(app_init(&config, &app, &error) == APP_INTERNAL_ERROR && app == NULL);
+    assert(!application_uploads && upload_registry_creates == 3 && upload_registry_destroys == 2);
+    config_free(&config);
 
     assert(unlink(db_path) == 0);
     assert(config_load(5, args, &config, &error) == APP_OK);

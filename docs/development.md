@@ -708,6 +708,18 @@ ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 \
   LDFLAGS='-fsanitize=address,undefined -no-pie' test-network
 ```
 
+## 16. Đo PING theo mức đăng nhập đồng thời (T16)
+
+Chạy trên Linux hoặc WSL từ thư mục gốc.
+
+```bash
+make -C server test-login-ping-levels
+```
+
+Công cụ dùng server C, DB và chứng chỉ TLS tạm trên loopback. Một client giữ phiên và đo 10 PING khi rảnh. Sau đó công cụ thử 4 mức tải gồm 1, 10, 25 và 49 client đăng nhập đồng thời, mỗi mức 5 đợt. Thứ tự các mức tải được luân phiên giữa các vòng. TCP/TLS và HELLO được chuẩn bị xong trước khi đo từng đợt.
+
+Mỗi đợt gửi đúng một PING từ client quan sát, sau khi các client tải đã gửi LOGIN. Công cụ kiểm tra PING bắt đầu trước khi toàn bộ phản hồi LOGIN được nhận. Báo cáo theo mức tải gồm số mẫu, số lỗi, p50, p95 và độ trễ lớn nhất của LOGIN và PING. Với 5 mẫu PING mỗi mức, p95 theo thứ hạng gần nhất chính là mẫu lớn nhất. Số đo dùng để so sánh trên cùng máy và không đặt ngưỡng độ trễ cố định.
+
 ## Media và upload ngân hàng admin (T09.2.6)
 
 Chạy tại thư mục gốc trên Linux/WSL, không cần mở server, tạo tài khoản hoặc sửa DB thật:
@@ -719,7 +731,7 @@ make -C server sanitize-bank-media
 
 Bộ `bank_media_test.c` tạo DB schema/demo v6 trong RAM và thư mục `/tmp/nihonquiz-bank-media-XXXXXX` riêng cho từng ca. Có 14 nhóm test: upload ảnh/audio thật, hash/size và ghép preview, phiên bản bất biến, phân trang theo id/giới hạn frame, quyền và chủ phiên, giới hạn dung lượng/slot/chunk, offset/EOF/idle timeout, MIME/header/alias, ghi một phần/EINTR và lỗi file/DB, BUSY tại BEGIN/COMMIT, symlink, shutdown/restart và crash sau tạo file trước INSERT. File test được dọn; ca crash xác nhận registry mới không tự xóa file mồ côi không sở hữu rồi fixture dọn chúng. ASan/UBSan và kiểm tra leak qua target sanitize-bank-media; bộ mới cũng được thêm vào test/sanitize chung.
 
-Module này mới có repository/service/registry C. Khi tích hợp, app của Quân tạo registry vào `ServiceContext.bank_uploads`, gọi expire với Unix giây trong loop, destroy khi dừng; handler và client ở T09.2.7. Chưa có route upload/preview admin hoặc UI để thử bằng TCP. Các API `GET_ASSET` phục vụ bài thi và helper đọc file của Quân giữ nguyên.
+Module có repository/service/registry C và đã nối vòng đời server. App tạo registry vào `ServiceContext.bank_uploads` bằng giới hạn mặc định, timer của vòng net gọi expire mỗi giây với Unix giây, shutdown giải phóng registry trước session/DB/config. Cleanup cũng chạy khi khởi tạo thất bại. Handler và client ở T09.2.7. Chưa có route upload/preview admin hoặc UI để thử bằng TCP. Các API `GET_ASSET` phục vụ bài thi và helper đọc file của Quân giữ nguyên.
 
 Nơi lưu file dùng `ServerConfig.media_root` hiện có. Thư mục gốc phải tồn tại và có quyền ghi; module tự tạo hai thư mục con. Ví dụ chạy từ thư mục `server` với mặc định `media_root=sql`:
 
@@ -740,10 +752,22 @@ Regression FINISH kiểm tra riêng EIO/EOF bất ngờ ở header, lỗi đọc
 
 Regression độ bền thư mục bơm EIO riêng cho fsync(media_root), nhận diện descriptor bằng dev/inode để không nhầm với fsync file hoặc thư mục bank-assets. BEGIN đồng bộ media_root sau khi mở thành công cả .bank-upload và bank-assets, trước khi đóng descriptor gốc hoặc tạo tệp tạm. Lỗi đồng bộ trả INTERNAL_ERROR, không cấp upload_id/slot, không có tệp mới hoặc metadata asset. Thử lại vẫn đồng bộ cả khi hai thư mục đã tồn tại từ lần lỗi trước; bỏ lỗi thì upload/FINISH thành công bình thường. Việc fsync file và bank-assets tại FINISH được giữ nguyên. Test dùng DB RAM và thư mục /tmp riêng; không mô phỏng cắt điện phần cứng.
 
+### Kiểm thử vòng đời upload trong app/loop
+
+Chạy trong WSL tại gốc repo:
+
+```sh
+make -C server/tests ../build/interfaces-test
+server/build/interfaces-test
+make -C server/tests test-bank-media
+make -C server test-network
+```
+
+`interfaces_test.c` dùng linker wrapper để quan sát lời gọi thật, kiểm tra tạo registry bằng giới hạn mặc định, timer chạy expire đúng nhịp với Unix giây, shutdown lặp an toàn, lỗi tạo registry và lỗi TLS sau khi registry đã tạo. `bank_media_test.c` kiểm tra nghiệp vụ dọn file tạm và giải phóng slot bằng registry thật. Các test dùng DB/thư mục tạm, không sửa dữ liệu local.
 
 ## Đọc lựa chọn cá nhân theo revision (T10)
 
-Phần answer-reader của Việt có repository/service/handler `GET_EXAM_ANSWERS`, chưa đăng ký route trong router của Quân. Có test JSON envelope đi qua `protocol_parse_request` → handler → encoder, kiểm tra cả response thành công và error builder cho ANSWERS_CHANGED. Các ca handler trực tiếp vẫn kiểm riêng validator/default/lỗi cấp phát; chưa đi qua router hoặc TCP để nghiệm thu action này. Client/UI phục hồi nằm ở T14.
+Router đã đăng ký `GET_EXAM_ANSWERS` qua TLS. Bộ test answer-reader kiểm tra JSON envelope đi qua `protocol_parse_request` → handler → encoder, gồm response thành công và error builder cho `ANSWERS_CHANGED`. Các ca gọi trực tiếp handler kiểm riêng validator, giá trị mặc định và lỗi cấp phát. Client/UI phục hồi nằm ở T14.
 
 Chạy từ thư mục gốc trên Linux/WSL, không cần mở server hoặc sửa DB thật:
 
@@ -758,9 +782,9 @@ Ca dữ liệu lớn tạo 25 nhóm x 1000 câu, lưu snapshot và bắt đầu 
 
 Request cần revision lấy từ GET_EXAM; cursor mặc định 0, limit mặc định 100, miền 1..100. Trang trả tổng answer_count của cùng revision và chỉ các cặp position/selected_option_position. `ANSWERS_CHANGED` giữ revision mới trong error.details; handler không tự dựng trang thành công khi lỗi. Service kiểm quyền, hoàn tất quá hạn qua helper của Quân bằng transaction ghi riêng nếu cần, rồi đọc trang trong snapshot mới. Caller phải xử lý/free EventBatch ngay cả khi service/handler trả lỗi sau bước hoàn tất đã commit.
 
-Regression PR #31 có bốn envelope JSON dạng text: trang đầu limit=2, request omit cursor/limit kèm extension V1/Unicode, trang cuối và revision cũ. Mỗi envelope phải parse được thành GET_EXAM_ANSWERS với must_close=false rồi truyền kết quả parser vào handler; nhánh lỗi đi qua protocol_build_error giống cách tầng net dựng lỗi. Test hủy request trước khi encode để kiểm ownership, đọc lại JSON response và đối chiếu version/type/request_id/action/server_time, items/cursor hoặc error.details.answers_revision. Đây là kiểm thử pipeline codec/handler; bước router_dispatch, xếp response và phát event qua TLS được nghiệm thu riêng khi Quân nối route.
+Regression PR #31 có bốn envelope JSON dạng text: trang đầu limit=2, request omit cursor/limit kèm extension V1/Unicode, trang cuối và revision cũ. Mỗi envelope phải parse được thành GET_EXAM_ANSWERS với must_close=false rồi truyền kết quả parser vào handler; nhánh lỗi đi qua protocol_build_error giống cách tầng net dựng lỗi. Test hủy request trước khi encode để kiểm ownership, đọc lại JSON response và đối chiếu version/type/request_id/action/server_time, items/cursor hoặc error.details.answers_revision.
 
-Bàn giao ranh giới, cách nối route và checklist ba ca TLS của Quân tại [implementation-plan.md](implementation-plan.md#bàn-giao-t10--answer-reader-của-việt). Phần này không đổi router/net, helper lưu/xóa/nộp/chấm, timer, bộ ghép hoặc GET_ASSET; chưa triển khai START_PRACTICE/history hoặc UI phục hồi.
+Chạy `make -C server test-network` để kiểm tra xác thực, quyền đọc, phân trang, `ANSWERS_CHANGED` kèm revision hiện tại và đọc lại lựa chọn sau khi nộp qua TLS. Checklist nghiệm thu nằm trong [phần bàn giao T10](implementation-plan.md#bàn-giao-t10--answer-reader-của-việt).
 
 ## Client phòng thi T13
 

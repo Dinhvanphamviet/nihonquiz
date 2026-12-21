@@ -26,6 +26,7 @@ COMMON_SOURCES := ../src/common/errors.c ../src/common/models.c \
            ../src/assets/asset_repository.c ../src/assets/asset_service.c ../src/assets/asset_handler.c \
            ../src/rooms/room_repository.c ../src/rooms/room_service.c ../src/rooms/room_handler.c
 HEADERS := $(wildcard ../include/*.h ../src/protocol/*.h ../src/net/*.h ../src/auth/*.h ../src/questions/*.h ../src/question_bank/*.h ../src/exam/*.h ../src/rooms/*.h ../src/history/*.h)
+UPLOAD_LIFECYCLE_WRAPS := -Wl,--wrap=bank_upload_registry_create -Wl,--wrap=bank_upload_registry_destroy -Wl,--wrap=bank_upload_expire
 TARGET := ../build/interfaces-test
 PROTOCOL_TARGET := ../build/protocol-test
 AUTH_TARGET := ../build/auth-test
@@ -158,7 +159,7 @@ $(AUTH_TARGET): auth_test.c $(COMMON_SOURCES) $(HEADERS) ../sql/schema.sql ../sq
 
 $(TARGET): interfaces_test.c $(COMMON_SOURCES) $(HEADERS)
 	mkdir -p ../build
-	$(CC) $(CPPFLAGS) $(CFLAGS) interfaces_test.c $(COMMON_SOURCES) $(LDLIBS) -o $@
+	$(CC) $(CPPFLAGS) $(CFLAGS) interfaces_test.c $(COMMON_SOURCES) $(LDLIBS) $(UPLOAD_LIFECYCLE_WRAPS) -o $@
 
 $(PROTOCOL_TARGET): protocol_test.c $(COMMON_SOURCES) $(HEADERS)
 	mkdir -p ../build
@@ -171,7 +172,7 @@ sanitize:
 	$(MAKE) sanitize-bank-status
 	$(MAKE) sanitize-bank-write
 	mkdir -p ../build
-	$(CC) $(CPPFLAGS) $(CFLAGS) -fsanitize=address,undefined -fno-omit-frame-pointer interfaces_test.c $(COMMON_SOURCES) $(LDLIBS) -o $(TARGET)-asan
+	$(CC) $(CPPFLAGS) $(CFLAGS) -fsanitize=address,undefined -fno-omit-frame-pointer interfaces_test.c $(COMMON_SOURCES) $(LDLIBS) $(UPLOAD_LIFECYCLE_WRAPS) -o $(TARGET)-asan
 	ASAN_OPTIONS=detect_leaks=1 ./$(TARGET)-asan
 	$(CC) $(CPPFLAGS) $(CFLAGS) -fsanitize=address,undefined -fno-omit-frame-pointer protocol_test.c $(COMMON_SOURCES) $(LDLIBS) -o $(PROTOCOL_TARGET)-asan
 	ASAN_OPTIONS=detect_leaks=1 ./$(PROTOCOL_TARGET)-asan
