@@ -1,0 +1,17 @@
+import { Navigate, Outlet } from "react-router";
+import { useAuth } from "@/features/auth/hooks/useAuth";
+
+export function ExamLayout() {
+  const { state, loading } = useAuth();
+  if (loading || state.status === "restoring") return <p role="status">Đang tải…</p>;
+  if (state.status !== "authenticated") return <Navigate to="/login" replace />;
+  return (
+    <div data-slot="exam-layout" className="flex h-dvh min-w-0 flex-col overflow-hidden bg-[#f7f5f1] text-[#292725]">
+      <main aria-label="Màn làm bài" className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable] px-8 py-6 max-[1100px]:px-4 [@media(max-height:800px)]:py-4">
+        <div data-slot="app-content" className="flex h-full min-h-0 w-full min-w-0 flex-col">
+          <Outlet />
+        </div>
+      </main>
+    </div>
+  );
+}

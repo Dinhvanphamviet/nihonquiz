@@ -65,7 +65,7 @@ export function RoomLobbyPage() {
         </section>
         <section className="flex min-w-0 flex-col rounded-2xl border border-[#dfdbd4] bg-white">
           <div className="p-6"><h3 className="text-lg font-bold">Cấu hình bài thi</h3><dl className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3">{[
-            ['Hình thức', room.exam_format === 'jlpt' ? 'Đề JLPT' : 'Tùy chỉnh'], ['Trình độ', room.jlpt_level ?? 'Tất cả trình độ'],
+            ['Trình độ', room.jlpt_level ?? 'Tất cả trình độ'],
             ['Thời lượng', `${room.duration_seconds / 60} phút`], ['Số câu', room.question_count === null ? 'Xác định khi bắt đầu' : `${room.question_count} câu`],
             ['Cách chọn', room.selection_mode === 'by_type' ? 'Theo dạng câu hỏi' : 'Theo độ khó'], ['Chủ đề', config.topic_id === null ? 'Tất cả chủ đề' : topicName ?? `Chủ đề số ${config.topic_id}`],
           ].map(([label, value]) => <div key={label} className="min-w-0 rounded-lg bg-[#f8f6f2] p-3"><dt className="text-xs text-muted-foreground">{label}</dt><dd className="mt-1 break-words text-sm font-semibold">{value}</dd></div>)}</dl>
@@ -79,12 +79,13 @@ export function RoomLobbyPage() {
             <div className="flex gap-3">
               {room.status === 'waiting' && owner && <Button disabled={disabled} onClick={() => setConfirm('start')}>Bắt đầu thi</Button>}
               {room.status === 'waiting' && !owner && <Button variant="outline" disabled={disabled} onClick={() => setConfirm('leave')}>Rời phòng</Button>}
+              {room.status === 'running' && <Button asChild><Link to={`/app/rooms/${id}/exam`}>Vào làm bài</Link></Button>}
+              {room.status === 'finished' && <Button asChild><Link to={`/app/rooms/${id}/results`}>Kết quả phòng</Link></Button>}
               {room.status === 'running' && owner && <Button variant="outline" disabled={disabled} onClick={() => setConfirm('close')}>Kết thúc phòng</Button>}
             </div>
           </div>
         </section>
       </div>
-      {room.status === 'running' && <p className="mt-4 text-sm text-muted-foreground">Màn hình làm bài chưa được cung cấp trong phiên bản này.</p>}
       <RoomError message={error} />
     </>}
     <Dialog open={confirm !== null} onOpenChange={open => { if (!open && !busy) setConfirm(null) }}><DialogContent>

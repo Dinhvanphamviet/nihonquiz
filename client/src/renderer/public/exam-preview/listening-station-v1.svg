@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="300" viewBox="0 0 640 300">
+<rect width="640" height="300" rx="20" fill="#f8f6f2"/>
+<rect x="345" y="70" width="235" height="180" rx="14" fill="#fff" stroke="#d7d1c9" stroke-width="3"/>
+<rect x="370" y="92" width="185" height="38" rx="6" fill="#a53a3d"/>
+<text x="462" y="117" text-anchor="middle" fill="white" font-family="sans-serif" font-size="21">TICKET</text>
+<rect x="390" y="153" width="140" height="60" rx="7" fill="#eee8e0"/>
+<rect x="435" y="224" width="55" height="9" rx="4" fill="#a1988f"/>
+<circle cx="180" cy="120" r="25" fill="#d8c7ba"/>
+<path d="M180 149V218M180 170L225 145M180 170L145 192M180 218L152 260M180 218L206 260" fill="none" stroke="#71635c" stroke-width="13" stroke-linecap="round"/>
+<path d="M218 43H315Q328 43 328 57V92Q328 104 315 104H258L230 124L237 104H218Q205 104 205 92V57Q205 43 218 43" fill="white" stroke="#d7d1c9" stroke-width="2"/>
+<text x="267" y="85" text-anchor="middle" font-family="sans-serif" font-size="32" fill="#a53a3d">?</text>
+<text x="30" y="37" font-family="sans-serif" font-size="20" fill="#746f69">STATION</text>
+</svg>

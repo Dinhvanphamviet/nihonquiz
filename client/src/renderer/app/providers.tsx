@@ -2,6 +2,7 @@ import { createContext, useContext, useState, type ReactNode } from 'react'
 import { AuthProvider } from '@/features/auth/hooks/useAuth'
 import { useConnectionStatus } from '@/hooks/useConnectionStatus'
 import { ConnectionDialog } from '@/components/layout/connectionDialog'
+import { ExamUiProvider } from '@/features/exam/model/gateway'
 import { Toaster } from '@/components/ui/sonner'
 import { RoomsProvider } from '@/features/rooms/hooks/useRooms'
 
@@ -21,6 +22,6 @@ export function useConnection() {
 export function AppProviders({ children }: { children: ReactNode }) {
   const connection = useConnectionController()
   return <ConnectionContext.Provider value={connection}>
-    <AuthProvider><RoomsProvider>{children}</RoomsProvider><ConnectionDialog /><Toaster theme="light" position="bottom-right" richColors closeButton /></AuthProvider>
+    <AuthProvider><ExamUiProvider><RoomsProvider>{children}</RoomsProvider><ConnectionDialog /><Toaster theme="light" position="bottom-right" richColors closeButton /></ExamUiProvider></AuthProvider>
   </ConnectionContext.Provider>
 }

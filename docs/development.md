@@ -1,5 +1,10 @@
 # Môi trường phát triển T00
 
+## UI luyện tập, làm bài và kết quả — bàn giao frontend
+
+Nhánh `feat/practice-exam-results-ui` chuyển các màn còn thiếu từ `NihonQuiz-FE-Prototype`. **Đã nối thật: tạo/vào/sảnh/bắt đầu/đóng phòng. Chưa nối: player, lưu/nộp, kết quả cá nhân/phòng và luyện tập; START_PRACTICE phía C còn thiếu.** Checklist triển khai theo thứ tự ở đầu tài liệu bàn giao. Xem [bàn giao UI và đầu nối adapter](exam-ui-handover.md) để biết routes, bản mẫu, lệnh kiểm thử và phần Main/IPC/TLS cần người tích hợp nối tiếp. Bản mẫu có nhãn rõ, không gọi API bài thi thật, không ghi DB. Các mục T11/T14/T15.2 end-to-end chưa được đánh dấu hoàn tất theo thay đổi UI này.
+
+
 ## Kiểm tra toàn nhánh trước commit/push
 
 Đã sửa hai lỗi test phát hiện khi chạy lại toàn nhánh: `interfaces_test.c` cập nhật 42 action/13 bank handler sau khi bỏ hai API ghi chủ đề, giữ nguyên 29 core handler và 19 handler Quân; test khởi tạo DB dùng `contextlib.closing` để đóng SQLite trước khi dọn thư mục tạm trên Windows. Không đổi hành vi runtime trong hai sửa này.

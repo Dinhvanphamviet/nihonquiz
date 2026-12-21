@@ -165,7 +165,7 @@ test('all three room configurations match protocol; integers, sums and duplicate
   const { initialConfig, buildRoomConfig } = loader()('renderer/features/rooms/model/config.ts')
   const custom = buildRoomConfig({ ...initialConfig, level: 'all' })
   assert.equal(custom.jlpt_level, null); assert.equal(custom.duration_seconds, 1800); assert.equal(custom.selection_mode, 'total')
-  const jlpt = buildRoomConfig({ ...initialConfig, kind: 'jlpt_total' }); assert.equal(Object.hasOwn(jlpt, 'duration_seconds'), false)
+  assert.throws(() => buildRoomConfig({ ...initialConfig, kind: 'jlpt_total' }), /Chỉ hỗ trợ đề tùy chỉnh/)
   const types = [{ question_type: 'reading_short', difficulty: 'any', quantity: '2' }]
   const typed = buildRoomConfig({ ...initialConfig, kind: 'custom_by_type', types }); assert.equal(typed.type_quotas[0].difficulty, null); assert.equal(Object.hasOwn(typed, 'difficulty_quotas'), false)
   for (const quotas of [['0', '0', '0', '0', '0'], ['1.5', '0', '0', '0', '0'], ['9007199254740991', '1', '0', '0', '0']]) assert.throws(() => buildRoomConfig({ ...initialConfig, quotas }))
