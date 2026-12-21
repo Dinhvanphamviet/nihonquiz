@@ -52,7 +52,9 @@
     "test:bank:groups": "npm run typecheck && node --test tests/group-authoring.test.cjs",
     "test:bank:groups:electron": "electron tests/bank.integration.cjs --group-editors",
     "test:bank:new-type": "npm run typecheck && node --test tests/new-question-type.test.cjs",
-    "test:bank:new-type:electron": "electron tests/bank.integration.cjs --new-type"
+    "test:bank:new-type:electron": "electron tests/bank.integration.cjs --new-type",
+    "test:exam:ui": "node --test tests/exam-ui.test.cjs",
+    "test:exam:ui:electron": "electron tests/exam-ui.integration.cjs"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",

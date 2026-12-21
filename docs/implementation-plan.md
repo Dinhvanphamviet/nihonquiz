@@ -1133,3 +1133,13 @@ Regression nhanh `npm --prefix client run test:bank:choice-confirm` kiểm dropd
 Bộ chọn phân loại trong editor theo thứ tự Trình độ → Chủ đề → Dạng câu → Độ khó. Danh sách dạng lấy category/levels từ BANK_GET_TYPE_CATALOG, đối chiếu bốn tên chủ đề, không hardcode ID hoặc tự chọn dạng đầu tiên. 21 tên dạng hiển thị đúng bảng server/sql/README.md. Đổi cấp/chủ đề chỉ giữ dạng cũ nếu còn hợp lệ; nội dung, media, target, lựa chọn và đáp án vẫn giữ. Trình độ chưa chọn dạng được giữ riêng trong state UI và đi theo câu khi chọn/thêm/sắp xếp/xóa; không gửi cặp level/type chưa hoàn chỉnh lên wire. Save chặn lựa chọn còn thiếu hoặc dữ liệu cũ sai chủ đề. DB/protocol và phần net không đổi.
 
 Regression: test:bank có 29 test; test:bank:classification kiểm UI/phím/chuột, lưu/F5, chặn lưu dở/sai chủ đề và giữ draft khi chuyển/sắp xếp/xóa câu. test_catalog_readme.py so đủ 21 tên, bốn nhóm và 83 cặp cấp/dạng giữa README, schema và UI. Đã seed riêng 22 media (11 ảnh, 11 audio tiếng Nhật) vào DB người dùng, tổng 24; không sửa nhóm/câu/tài khoản/đề cũ.
+
+
+## Bàn giao UI còn lại — luyện tập/player/kết quả
+
+Nhánh `feat/practice-exam-results-ui` chuyển các màn từ prototype của Việt sang client chính, gồm cấu hình luyện tập, player 21 dạng, kết quả cá nhân và phòng; phòng đang thi có nút vào làm bài. UI và tương tác được nghiệm thu với preview Renderer cách ly, có label và chặn ID thi thật khi chưa có liveAdapter. DB/protocol/Main/Preload và nghiệp vụ của Quân giữ nguyên. Nối adapter theo [exam-ui-handover.md](exam-ui-handover.md); chưa đánh dấu T11/T14/T15.2 end-to-end hoàn tất.
+
+
+### Ranh giới bàn giao nối nghiệp vụ sau UI
+
+Đã xác minh source: luồng tạo/vào/sảnh/bắt đầu/đóng phòng chạy thật; chưa nối từ sảnh sang player và các method làm bài/kết quả vẫn ở PlannedDesktopAPI. START_PRACTICE chưa có implementation/route C. Người nhận làm theo [checklist nối từng tầng](exam-ui-handover.md#checklist-người-nhận-phải-nối-theo-thứ-tự), gồm backend T11, 9 method/3 event Main–IPC–Preload, liveAdapter, điều hướng, recovery/media, submit và kết quả. Không coi UI có nút hoặc contract có type là đã tích hợp.

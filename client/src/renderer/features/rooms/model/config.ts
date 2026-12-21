@@ -1,11 +1,5 @@
 import type { JlptLevel, QuestionTypeCode } from '@shared/models'
 import type { ExamConfigInput } from '@shared/protocol'
-// Thời lượng xem trước theo jlpt_test_sections của schema v6; server chốt cấu hình khi tạo phòng.
-export const jlptSectionMinutes: Record<JlptLevel, readonly number[]> = {
-  N5: [20, 40, 30], N4: [25, 55, 35], N3: [30, 70, 40], N2: [105, 50], N1: [110, 55],
-}
-export const jlptDurationMinutes = Object.fromEntries(Object.entries(jlptSectionMinutes)
-  .map(([level, minutes]) => [level, minutes.reduce((total, value) => total + value, 0)])) as Record<JlptLevel, number>
 export const typeNames: Record<QuestionTypeCode, string> = {
   kanji_reading: 'Cách đọc Kanji', orthography: 'Cách viết', word_formation: 'Cấu tạo từ',
   contextual_expression: 'Từ trong ngữ cảnh', paraphrase: 'Diễn đạt tương đương', usage: 'Cách dùng từ',
@@ -16,7 +10,7 @@ export const typeNames: Record<QuestionTypeCode, string> = {
   listening_utterance: 'Chọn lời thoại', listening_quick: 'Phản hồi nhanh', listening_integrated: 'Nghe tổng hợp',
 }
 export type ConfigDraft = {
-  kind: 'custom_total' | 'jlpt_total' | 'custom_by_type'; level: JlptLevel | 'all';
+  kind: 'custom_total' | 'custom_by_type'; level: JlptLevel | 'all';
   topic: string; minutes: string; quotas: string[];
   types: { question_type: QuestionTypeCode; difficulty: string; quantity: string }[]
 }
@@ -28,10 +22,11 @@ function integer(value: string, minimum = 0): number {
   return number
 }
 export function buildRoomConfig(draft: ConfigDraft): ExamConfigInput {
+  if (draft.kind !== 'custom_total' && draft.kind !== 'custom_by_type') throw new Error('Chỉ hỗ trợ đề tùy chỉnh.')
   const jlpt_level = draft.level === 'all' ? null : draft.level
   const topic_id = draft.topic === 'all' ? null : integer(draft.topic, 1)
   if (draft.kind !== 'custom_total' && !jlpt_level) throw new Error('Vui lòng chọn trình độ cho cấu hình này.')
-  const duration_seconds = draft.kind === 'jlpt_total' ? 0 : integer(draft.minutes, 1) * 60
+  const duration_seconds = integer(draft.minutes, 1) * 60
   if (!Number.isSafeInteger(duration_seconds)) throw new Error('Thời lượng quá lớn. Vui lòng chọn lại.')
   if (draft.kind === 'custom_by_type') {
     const pairs = new Set<string>()
@@ -51,7 +46,5 @@ export function buildRoomConfig(draft: ConfigDraft): ExamConfigInput {
   const total = values.reduce((sum, value) => sum + value, 0)
   if (values.length !== 5 || !Number.isSafeInteger(total) || total <= 0) throw new Error('Tổng số câu phải lớn hơn 0 và là số hợp lệ.')
   const difficulty_quotas = { '1': values[0], '2': values[1], '3': values[2], '4': values[3], '5': values[4] }
-  return draft.kind === 'jlpt_total'
-    ? { exam_format: 'jlpt', selection_mode: 'total', jlpt_level: jlpt_level!, topic_id, difficulty_quotas }
-    : { exam_format: 'custom', selection_mode: 'total', jlpt_level, topic_id, duration_seconds, difficulty_quotas }
+  return { exam_format: 'custom', selection_mode: 'total', jlpt_level, topic_id, duration_seconds, difficulty_quotas }
 }

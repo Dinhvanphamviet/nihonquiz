@@ -23,9 +23,6 @@ export function RoomCard({ room, action }: RoomCardProps) {
         <RoomStatusBadge status={room.status} />
       </div>
       <div className="mt-2 flex flex-wrap items-center gap-2">
-          <span className="rounded-md bg-[#f3f0eb] px-2 py-1 text-[10px] font-bold text-[#68635e]">
-            {room.exam_format === "jlpt" ? "Đề JLPT" : "Tùy chỉnh"}
-          </span>
           {room.jlpt_level && (
             <span className="rounded-md bg-[#f0e4e2] px-2 py-1 text-[10px] font-bold text-[#96383b]">
               {room.jlpt_level}

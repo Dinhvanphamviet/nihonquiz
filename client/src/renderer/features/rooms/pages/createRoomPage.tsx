@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { useRooms, useRoomsState, useRoomPageMounted } from '../hooks/useRooms'
-import { buildRoomConfig, initialConfig, jlptDurationMinutes, typeNames, type ConfigDraft } from '../model/config'
+import { buildRoomConfig, initialConfig, typeNames, type ConfigDraft } from '../model/config'
 import { ConfigSelect } from '../components/configSelect'
 import { RoomError, RoomFeedback } from '../components/roomFeedback'
 import { ExamConfigurationSummary } from '../components/examConfigurationSummary'
@@ -17,7 +17,7 @@ export function CreateRoomPage() {
   const mounted = useRoomPageMounted()
   const [draft, setDraft] = useState<ConfigDraft>(initialConfig)
   const [error, setError] = useState<string | null>(null)
-  const byType = draft.kind === 'custom_by_type', jlpt = draft.kind === 'jlpt_total'
+  const byType = draft.kind === 'custom_by_type'
   const { topics, types, loading, error: catalogError, retry } = useExamCatalog(store.api, byType, draft.level, draft.topic)
   const update = (patch: Partial<ConfigDraft>) => { setDraft(previous => ({ ...previous, ...patch })); setError(null) }
   return <>
@@ -42,16 +42,15 @@ export function CreateRoomPage() {
           </span>
         </div>
         <div className="mt-5"><ConfigSelect id="room-kind" label="Cách tạo đề" value={draft.kind} onChange={kind => update({ kind: kind as ConfigDraft['kind'], level: draft.level === 'all' && kind !== 'custom_total' ? 'N5' : draft.level })} options={[
-          { value: 'custom_total', label: 'Tùy chỉnh · Theo độ khó' }, { value: 'jlpt_total', label: 'Theo phần thi JLPT' }, { value: 'custom_by_type', label: 'Tùy chỉnh · Theo dạng câu hỏi' },
+          { value: 'custom_total', label: 'Theo độ khó' }, { value: 'custom_by_type', label: 'Theo dạng câu hỏi' },
         ]} /></div>
         <div className="mt-5 grid gap-5 sm:grid-cols-2">
           <ConfigSelect id="room-level" label="Trình độ" value={draft.level} onChange={level => update({ level: level as ConfigDraft['level'], types: [] })} options={[
-            ...(!byType && !jlpt ? [{ value: 'all', label: 'Tất cả trình độ' }] : []), ...['N5', 'N4', 'N3', 'N2', 'N1'].map(value => ({ value, label: value })),
+            ...(!byType ? [{ value: 'all', label: 'Tất cả trình độ' }] : []), ...['N5', 'N4', 'N3', 'N2', 'N1'].map(value => ({ value, label: value })),
           ]} />
           <ConfigSelect id="room-topic" label="Chủ đề" value={draft.topic} onChange={topic => update({ topic, types: [] })} disabled={loading} options={[{ value: 'all', label: 'Tất cả chủ đề' }, ...topics.map(topic => ({ value: String(topic.id), label: topic.name }))]} />
-          <div><Label htmlFor="room-duration">{jlpt ? 'Thời lượng' : 'Thời lượng (phút)'}</Label>
-            {jlpt ? <Input className="mt-2 bg-[#f8f6f2]" id="room-duration" readOnly value={draft.level === 'all' ? '' : `${jlptDurationMinutes[draft.level]} phút`} />
-              : <Input className="mt-2" id="room-duration" type="number" min="1" step="1" value={draft.minutes} onChange={event => update({ minutes: event.target.value })} />}
+          <div><Label htmlFor="room-duration">Thời lượng (phút)</Label>
+            <Input className="mt-2" id="room-duration" type="number" min="1" step="1" value={draft.minutes} onChange={event => update({ minutes: event.target.value })} />
           </div>
         </div>
         <div className="mt-6 border-t pt-5"><h3 className="font-bold">Phân bổ câu hỏi</h3>
