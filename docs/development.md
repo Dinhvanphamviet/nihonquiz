@@ -1117,3 +1117,20 @@ Preview tự tải trì hoãn việc gọi IPC qua một microtask và kiểm hi
 Bộ chọn phân loại trong editor theo thứ tự Trình độ → Chủ đề → Dạng câu → Độ khó. Danh sách dạng lấy category/levels từ BANK_GET_TYPE_CATALOG, đối chiếu bốn tên chủ đề, không hardcode ID hoặc tự chọn dạng đầu tiên. 21 tên dạng hiển thị đúng bảng server/sql/README.md. Đổi cấp/chủ đề chỉ giữ dạng cũ nếu còn hợp lệ; nội dung, media, target, lựa chọn và đáp án vẫn giữ. Trình độ chưa chọn dạng được giữ riêng trong state UI và đi theo câu khi chọn/thêm/sắp xếp/xóa; không gửi cặp level/type chưa hoàn chỉnh lên wire. Save chặn lựa chọn còn thiếu hoặc dữ liệu cũ sai chủ đề. DB/protocol và phần net không đổi.
 
 Regression: test:bank có 29 test; test:bank:classification kiểm UI/phím/chuột, lưu/F5, chặn lưu dở/sai chủ đề và giữ draft khi chuyển/sắp xếp/xóa câu. test_catalog_readme.py so đủ 21 tên, bốn nhóm và 83 cặp cấp/dạng giữa README, schema và UI. Đã seed riêng 22 media (11 ảnh, 11 audio tiếng Nhật) vào DB người dùng, tổng 24; không sửa nhóm/câu/tài khoản/đề cũ.
+
+## Chốt V1 phía server của Quân
+
+Bằng chứng và phạm vi nghiệm thu ở [server-v1-acceptance.md](server-v1-acceptance.md); cách dựng server từ checkout mới, TLS và hai máy ở [server-deployment.md](server-deployment.md).
+
+```sh
+make -C server test-server-acceptance
+make -C server test-business-load
+# Đo riêng, tránh chạy đồng thời compiler/công cụ tải khác khi so sánh kết quả.
+python3 -B server/tests/business_load_test.py --rounds 3 --questions 60 --output server/build/business-load.json
+```
+
+`server_acceptance_test.py` kiểm log đăng nhập/resume/logout, sự kiện đã commit một lần, thông tin bí mật không vào log/payload công khai, rollback ở bước ghi và COMMIT, thứ tự request cùng socket và PING từ socket khác trước backlog LOGIN. Log chỉ ghi thông điệp cố định, action được chuẩn hóa từ enum; không dump payload hoặc lỗi thư viện/SQL.
+
+`business_load_test.py` dùng đúng 50 kết nối TLS đã xác minh, mặc định ba vòng, mỗi phòng 60 câu. Mỗi vòng đo 49 START_ROOM, 49 UPDATE_ANSWER và 49 SUBMIT_EXAM đồng thời, rồi hỗn hợp 12 START_ROOM + 12 SUBMIT_EXAM + 25 LOGIN. Một kết nối độc lập gửi PING trong từng đợt và sở hữu phòng ngắn do fixture chuẩn bị; kiểm DB đóng/nộp đúng deadline, event riêng và không lặp. Công cụ dùng barrier/process select để gửi đủ request trước khi thả server, không giả lập response. Request latency gồm thời gian đồng bộ barrier; p95 với ba mẫu probe là mẫu lớn nhất. Giới hạn hồi quy của phòng sentinel là closed_at trễ không quá ba giây trên máy local, không phải SLA cho mạng LAN. Tất cả dữ liệu trong DB tạm.
+
+Server giữ một luồng cho DB/session và socket. FIFO nghiệp vụ có giới hạn 4 MiB payload mỗi kết nối; dọn khi disconnect/shutdown. Mỗi vòng đọc socket trước, chạy một request nghiệp vụ luân phiên, ưu tiên queue gửi và kiểm timer sau request. Không sleep chờ xử lý và không dùng worker truy cập SQLite đồng thời. Một handler, băm mật khẩu hoặc lượt codec vẫn chạy đồng bộ; ngân sách 25 ms là mềm, không ngắt transaction hoặc hứa thời gian thực cứng. Credential đã nhận chỉ nằm trong queue RAM có giới hạn đến lúc dispatch/dọn, không ghi queue vào log/đĩa.

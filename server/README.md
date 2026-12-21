@@ -115,6 +115,12 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
 
 Dừng server bằng Ctrl+C. Để thử đầy đủ mà không phải chuẩn bị DB/chứng chỉ thủ công, chạy `make -C server test-network`. Bộ test khởi động server bằng DB tạm và xác minh TLS rồi gửi HELLO/PING theo đúng định dạng frame. Các client thử nghiệm chỉ kết nối qua loopback.
 
-T04 nhận nhiều kết nối đồng thời, giữ riêng decoder và hàng đợi gửi của mỗi client. Một frame dở có tối đa 15 giây kể từ byte đầu tiên. Kết nối không có frame hoàn chỉnh trong 60 giây sẽ bị đóng. Hàng đợi cho mỗi client giữ tối đa 4 MiB dữ liệu chưa gửi. HELLO mở phiên giao thức trên socket, chưa đăng nhập tài khoản. Đăng nhập, phục hồi phiên và lọc người nhận event nghiệp vụ sẽ nối vào các task tiếp theo.
+T04 nhận nhiều kết nối đồng thời, giữ riêng decoder và hàng đợi gửi của mỗi client. Một frame dở có tối đa 15 giây kể từ byte đầu tiên. Kết nối không có frame hoàn chỉnh trong 60 giây sẽ bị đóng. Hàng đợi cho mỗi client giữ tối đa 4 MiB dữ liệu chưa gửi. HELLO mở phiên giao thức trên socket, chưa đăng nhập tài khoản. Đăng nhập, phục hồi phiên và lọc người nhận event nghiệp vụ đã tích hợp. Timer chạy xen giữa request; lượt xử lý socket luân phiên với ngân sách mềm 25 ms và ưu tiên gửi phản hồi đang chờ. Request nghiệp vụ được đưa vào FIFO riêng từng kết nối, tối đa 4 MiB byte payload chờ trên mỗi kết nối, và xử lý luân phiên một request mỗi vòng select. HELLO/PING không vượt request cũ cùng socket; kết nối khác vẫn được phục vụ trong đợt ghép đề/đăng nhập. Một handler/lượt feed codec vẫn chạy đồng bộ, không bị ngắt giữa transaction hoặc lúc băm mật khẩu; đây không phải bảo đảm thời gian thực cứng.
 
 Server khởi tạo kết nối qua `database_open()` trong `src/database/database.c`. API này mở database ở chế độ đọc/ghi và bật khóa ngoại trên kết nối. [Cài đặt database và chạy dữ liệu mẫu](sql/README.md)
+
+## Triển khai và nghiệm thu V1 phía server
+
+[Cài đặt từ checkout mới, TLS và hai máy](../docs/server-deployment.md). [Ma trận nghiệm thu và phần bàn giao còn lại](../docs/server-v1-acceptance.md).
+
+Log bổ sung session_login/session_resume/session_logout/session_replaced, exam_started/section_changed, attempt_submitted/attempt_timeout và exam_closed/exam_deadline. Event chỉ log metadata sau commit, một lần cho mỗi event dù không có người nhận. Không ghi payload, điểm chi tiết, mật khẩu, token, password hash hoặc lỗi SQL thô. Action lạ được log bằng UNKNOWN_ACTION cố định. database_commit_failed/exam_transaction_failed cho biết lỗi lưu/rollback; kết quả request riêng giữ request_id để đối chiếu.
