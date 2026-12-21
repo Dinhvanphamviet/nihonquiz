@@ -534,7 +534,7 @@ make -C server sanitize-bank-media
 
 Bộ `bank_media_test.c` tạo DB schema/demo v6 trong RAM và thư mục `/tmp/nihonquiz-bank-media-XXXXXX` riêng cho từng ca. Có 14 nhóm test: upload ảnh/audio thật, hash/size và ghép preview, phiên bản bất biến, phân trang theo id/giới hạn frame, quyền và chủ phiên, giới hạn dung lượng/slot/chunk, offset/EOF/idle timeout, MIME/header/alias, ghi một phần/EINTR và lỗi file/DB, BUSY tại BEGIN/COMMIT, symlink, shutdown/restart và crash sau tạo file trước INSERT. File test được dọn; ca crash xác nhận registry mới không tự xóa file mồ côi không sở hữu rồi fixture dọn chúng. ASan/UBSan và kiểm tra leak qua target sanitize-bank-media; bộ mới cũng được thêm vào test/sanitize chung.
 
-Module này mới có repository/service/registry C. Khi tích hợp, app của Quân tạo registry vào `ServiceContext.bank_uploads`, gọi expire với Unix giây trong loop, destroy khi dừng; handler và client ở T09.2.7. Chưa có route upload/preview admin hoặc UI để thử bằng TCP. Các API `GET_ASSET` phục vụ bài thi và helper đọc file của Quân giữ nguyên.
+Module có repository/service/registry C và đã nối vòng đời server. App tạo registry vào `ServiceContext.bank_uploads` bằng giới hạn mặc định, timer của vòng net gọi expire mỗi giây với Unix giây, shutdown giải phóng registry trước session/DB/config. Cleanup cũng chạy khi khởi tạo thất bại. Handler và client ở T09.2.7. Chưa có route upload/preview admin hoặc UI để thử bằng TCP. Các API `GET_ASSET` phục vụ bài thi và helper đọc file của Quân giữ nguyên.
 
 Nơi lưu file dùng `ServerConfig.media_root` hiện có. Thư mục gốc phải tồn tại và có quyền ghi; module tự tạo hai thư mục con. Ví dụ chạy từ thư mục `server` với mặc định `media_root=sql`:
 
@@ -554,6 +554,19 @@ FINISH kiểm hash/kích thước thực, fsync file mới rồi INSERT/COMMIT m
 Regression FINISH kiểm tra riêng EIO/EOF bất ngờ ở header, lỗi đọc codec Ogg/MP3 và lượt băm: trả INTERNAL_ERROR, rollback và dọn file/slot, output rỗng. Định dạng/MIME sai vẫn INVALID_PAYLOAD; EINTR/đọc một phần vẫn hoàn tất được với hash đúng. Chạy lại bằng hai target media phía trên.
 
 Regression độ bền thư mục bơm EIO riêng cho fsync(media_root), nhận diện descriptor bằng dev/inode để không nhầm với fsync file hoặc thư mục bank-assets. BEGIN đồng bộ media_root sau khi mở thành công cả .bank-upload và bank-assets, trước khi đóng descriptor gốc hoặc tạo tệp tạm. Lỗi đồng bộ trả INTERNAL_ERROR, không cấp upload_id/slot, không có tệp mới hoặc metadata asset. Thử lại vẫn đồng bộ cả khi hai thư mục đã tồn tại từ lần lỗi trước; bỏ lỗi thì upload/FINISH thành công bình thường. Việc fsync file và bank-assets tại FINISH được giữ nguyên. Test dùng DB RAM và thư mục /tmp riêng; không mô phỏng cắt điện phần cứng.
+
+### Kiểm thử vòng đời upload trong app/loop
+
+Chạy trong WSL tại gốc repo:
+
+```sh
+make -C server/tests ../build/interfaces-test
+server/build/interfaces-test
+make -C server/tests test-bank-media
+make -C server test-network
+```
+
+`interfaces_test.c` dùng linker wrapper để quan sát lời gọi thật, kiểm tra tạo registry bằng giới hạn mặc định, timer chạy expire đúng nhịp với Unix giây, shutdown lặp an toàn, lỗi tạo registry và lỗi TLS sau khi registry đã tạo. `bank_media_test.c` kiểm tra nghiệp vụ dọn file tạm và giải phóng slot bằng registry thật. Các test dùng DB/thư mục tạm, không sửa dữ liệu local.
 
 ## Đọc lựa chọn cá nhân theo revision (T10)
 
