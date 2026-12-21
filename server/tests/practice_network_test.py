@@ -60,6 +60,8 @@ class PracticeNetworkTests(unittest.TestCase):
         return value
 
     def test_total_answers_submit_history_and_private_events(self):
+        self.sql("UPDATE questions SET prompt_json=json_set(prompt_json, '$.explanation', ?) WHERE group_id=?",
+                 ('This explanation belongs to the snapshot', self.group))
         with closing(self.server.connect()) as peer, closing(self.server.connect()) as outsider:
             user = self.account(peer, 'practice_owner')
             self.account(outsider, 'practice_other')
@@ -73,9 +75,13 @@ class PracticeNetworkTests(unittest.TestCase):
             self.assertEqual(self.request(outsider, 'LIST_ROOMS', {})['items'], [])
             self.request(outsider, 'GET_EXAM', {'exam_id': exam_id}, 'FORBIDDEN')
             self.request(outsider, 'SUBMIT_EXAM', {'exam_id': exam_id}, 'FORBIDDEN')
-            section = self.request(peer, 'GET_EXAM_SECTION', {'exam_id':exam_id,'section_position':1,'limit':1})
+            section_input = {'exam_id': exam_id, 'section_position': 1, 'limit': 1}
+            review = {**section_input, 'review': True}
+            self.request(peer, 'GET_EXAM_SECTION', {**section_input, 'review': 'true'}, 'INVALID_PAYLOAD')
+            self.request(peer, 'GET_EXAM_SECTION', review, 'FORBIDDEN')
+            section = self.request(peer, 'GET_EXAM_SECTION', section_input)
             public = json.dumps(section)
-            for private in ('correct_option_position','storage_key','transcript'):
+            for private in ('correct_option_position','explanation','storage_key','transcript'):
                 self.assertNotIn(private, public)
             self.request(peer, 'UPDATE_ANSWER', {'exam_id':exam_id,'position':1,'selected_option_position':9}, 'INVALID_OPTION')
             saved = self.request(peer, 'UPDATE_ANSWER', {'exam_id':exam_id,'position':1,'selected_option_position':1})
@@ -103,6 +109,19 @@ class PracticeNetworkTests(unittest.TestCase):
             self.assertEqual(history['items'],[result])
             self.assertEqual(self.request(outsider,'GET_HISTORY',{})['items'],[])
             self.request(peer,'GET_ROOM_RESULTS',{'exam_id':exam_id},'ROOM_NOT_FOUND')
+            self.sql("UPDATE questions SET prompt_json=json_remove(prompt_json, '$.explanation') WHERE group_id=?",
+                     (self.group,))
+            self.request(peer, 'GET_EXAM_SECTION', section_input, 'EXAM_CLOSED')
+            self.request(outsider, 'GET_EXAM_SECTION', review, 'FORBIDDEN')
+            review_question = self.request(peer, 'GET_EXAM_SECTION', review)['groups'][0]['questions'][0]
+            self.assertEqual(review_question['correct_option_position'], 1)
+            self.assertEqual(review_question['explanation'], 'This explanation belongs to the snapshot')
+            self.assertNotIn('explanation', review_question['prompt'])
+
+            room_id = self.request(peer, 'CREATE_ROOM', {'config': self.config()})['room']['exam_id']
+            self.request(peer, 'START_ROOM', {'exam_id': room_id})
+            self.request(peer, 'CLOSE_ROOM', {'exam_id': room_id})
+            self.request(peer, 'GET_EXAM_SECTION', {**review, 'exam_id': room_id}, 'FORBIDDEN')
 
     def test_by_type_whole_groups_and_immutable_snapshot(self):
         self.sql("UPDATE question_groups SET difficulty=2 WHERE id=?", (self.group,))
@@ -168,7 +187,14 @@ class PracticeNetworkTests(unittest.TestCase):
                 chunks.extend(base64.b64decode(chunk['data_base64']))
                 if chunk['eof']:break
             self.assertEqual(bytes(chunks),data)
-            self.request(other,'GET_ASSET',{'exam_id':exam_id,'asset_id':'practice-img','offset':0},'FORBIDDEN')
+            asset_input = {'exam_id': exam_id, 'asset_id': 'practice-img', 'offset': 0, 'length': 4096}
+            self.request(other, 'GET_ASSET', asset_input, 'FORBIDDEN')
+            self.request(peer, 'GET_ASSET', {**asset_input, 'review': True}, 'FORBIDDEN')
+            self.request(peer, 'SUBMIT_EXAM', {'exam_id': exam_id})
+            self.request(peer, 'GET_ASSET', asset_input, 'EXAM_CLOSED')
+            review_asset = {**asset_input, 'review': True}
+            self.assertEqual(base64.b64decode(self.request(peer, 'GET_ASSET', review_asset)['data_base64']), data[:4096])
+            self.request(other, 'GET_ASSET', review_asset, 'FORBIDDEN')
 
     def test_timeout_and_reconnect_restore_real_attempt(self):
         with closing(self.server.connect()) as peer:

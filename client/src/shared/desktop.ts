@@ -1,6 +1,6 @@
 import type { AssetMetadata, User } from './models'
-import type { RequestPayloads } from './protocol'
-import type { BankCall, BankUploadProgress, AssetResource, AuthState, ConnectionSettings, ConnectionStatus, IpcResult, PublicCall, PublicEventListener, Unsubscribe } from './ipc'
+import type { RequestPayloads, ResponsePayloads } from './protocol'
+import type { BankCall, BankUploadProgress, AuthState, ConnectionSettings, ConnectionStatus, IpcResult, PublicCall, PublicEventListener, Unsubscribe } from './ipc'
 
 export interface AppInfo {
   name: string
@@ -11,6 +11,18 @@ export interface AppInfo {
 export interface DesktopAPI extends BankDesktopAPI {
   cancelBankUpload(): Promise<IpcResult<Record<string, never>>>
   onBankUploadProgress(listener: (progress: BankUploadProgress) => void): Unsubscribe
+  getRoomResults: PublicCall<'GET_ROOM_RESULTS'>
+  startPractice(input: RequestPayloads['START_PRACTICE']): Promise<IpcResult<ResponsePayloads['START_PRACTICE'] & { server_time: number }>>
+  getExam(input: RequestPayloads['GET_EXAM']): Promise<IpcResult<ResponsePayloads['GET_EXAM'] & { server_time: number }>>
+  getExamAnswers: PublicCall<'GET_EXAM_ANSWERS'>
+  getExamSection: PublicCall<'GET_EXAM_SECTION'>
+  updateAnswer: PublicCall<'UPDATE_ANSWER'>
+  clearAnswer: PublicCall<'CLEAR_ANSWER'>
+  submitExam: PublicCall<'SUBMIT_EXAM'>
+  onSectionChanged(listener: PublicEventListener<'SECTION_CHANGED'>): Unsubscribe
+  onAttemptUpdated(listener: PublicEventListener<'ATTEMPT_UPDATED'>): Unsubscribe
+  onAttemptSubmitted(listener: PublicEventListener<'ATTEMPT_SUBMITTED'>): Unsubscribe
+  downloadAsset(input: { exam_id: number; asset_id: string; byte_size: number; sha256: string; review?: boolean }): Promise<IpcResult<Uint8Array>>
   getAppInfo: () => Promise<AppInfo>
   connect(): Promise<IpcResult<ConnectionStatus>>
   disconnect(): Promise<IpcResult<ConnectionStatus>>
@@ -49,18 +61,6 @@ export interface DesktopAPI extends BankDesktopAPI {
  * HELLO, PING hoặc RESUME_SESSION cho Renderer.
  */
 export interface PlannedDesktopAPI extends DesktopAPI {
-  getRoomResults: PublicCall<'GET_ROOM_RESULTS'>
-  startPractice: PublicCall<'START_PRACTICE'>
-  getExam: PublicCall<'GET_EXAM'>
-  getExamAnswers: PublicCall<'GET_EXAM_ANSWERS'>
-  getExamSection: PublicCall<'GET_EXAM_SECTION'>
-  updateAnswer: PublicCall<'UPDATE_ANSWER'>
-  clearAnswer: PublicCall<'CLEAR_ANSWER'>
-  submitExam: PublicCall<'SUBMIT_EXAM'>
-  downloadAsset(input: { exam_id: number; asset_id: string }): Promise<IpcResult<AssetResource>>
-  onSectionChanged(listener: PublicEventListener<'SECTION_CHANGED'>): Unsubscribe
-  onAttemptUpdated(listener: PublicEventListener<'ATTEMPT_UPDATED'>): Unsubscribe
-  onAttemptSubmitted(listener: PublicEventListener<'ATTEMPT_SUBMITTED'>): Unsubscribe
   /* Main xử lý SESSION_ENDED và phát AuthState/ConnectionStatus đã loại dữ liệu nhạy cảm. */
 }
 

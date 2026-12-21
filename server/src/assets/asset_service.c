@@ -89,7 +89,8 @@ AppErrorCode exam_get_asset(ServiceContext *services, const RequestContext *cont
     if (code != APP_OK) return exam_error(error, code);
     AssetAccess asset = {0};
     SectionWindow part = {0};
-    code = exam_require_active_section_tx(services, user, in->exam_id, now, &part, NULL);
+    code = in->review ? exam_require_practice_review_tx(services, user, in->exam_id)
+        : exam_require_active_section_tx(services, user, in->exam_id, now, &part, NULL);
     if (code == APP_OK)
         code = asset_find_for_section_tx(services, in->exam_id, part.section.position, in->asset_id, &asset);
     code = exam_finish_request(services, in->exam_id, now, code, &pending, events, error);

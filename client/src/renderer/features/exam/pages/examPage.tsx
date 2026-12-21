@@ -15,6 +15,7 @@ import { SubmitExamButton } from "@/features/exam/components/submitExamButton";
 import { PageHeader } from "@/components/layout/pageHeader";
 import { Button } from "@/components/ui/button";
 import { ExitExamButton } from "../components/exitExamButton";
+import { useExamMedia } from "../model/useExamMedia";
 import { useExam } from "../model/useExam";
 import { PreviewNotice } from "../components/previewNotice";
 
@@ -55,6 +56,7 @@ export function ExamPage() {
     entries.findIndex((entry) => entry.question.position === activePosition),
   );
   const entry = entries[index];
+  const media = useExamMedia(examId, entry?.group, !closed);
   const answered = data ? Object.keys(data.answers).length : 0;
   const total = exam?.question_count ?? 0;
   const result = exam?.result;
@@ -69,6 +71,8 @@ export function ExamPage() {
       ?.scrollIntoView({ block: "nearest", behavior: "smooth" });
   }
 
+  if (!loading && exam?.mode === "room" && exam.status === "waiting" && !examId.startsWith("preview-"))
+    return <Navigate to={`/app/rooms/${examId}`} replace />;
   if (result) return <Navigate to={`/app/${exam?.mode==="practice"?"practice":"rooms"}/${examId}/result`} replace />;
 
   return (
@@ -144,14 +148,19 @@ export function ExamPage() {
           )}
           <div data-slot="exam-desktop-grid" className="mt-5 grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_220px] grid-rows-[minmax(0,1fr)] items-stretch gap-4 min-[1200px]:grid-cols-[minmax(0,1fr)_240px] min-[1600px]:grid-cols-[minmax(0,1fr)_280px] max-[900px]:grid-cols-[minmax(0,1fr)_200px]">
             <div data-slot="exam-workspace-card" className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-2xl border border-[#dfdbd4] bg-white">
-              {entry ? (
+              {entry ? (<>
+                {media.pending && <p role="status">Đang tải ảnh và âm thanh…</p>}
+                {media.failed && <div role="status">
+                  Một số tệp ảnh hoặc âm thanh chưa tải được.{" "}
+                  <Button variant="outline" size="sm" onClick={media.reload}>Tải lại tệp</Button>
+                </div>}
                 <QuestionWorkspace
                   embedded
                   key={`${exam.current_section_position}:${entry.question.position}`}
                   group={entry.group}
                   question={entry.question}
                   answers={data.answers}
-                  assets={data.assets}
+                  assets={examId.startsWith("preview-") ? data.assets : media.assets}
                   disabled={disabled}
                   marked={marked.includes(entry.question.position)}
                   markDisabled={closed || loading || submitting}
@@ -168,7 +177,7 @@ export function ExamPage() {
                   onClear={() => void choose(entry.question.position, null)}
                   onNavigate={goTo}
                 />
-              ) : (
+              </>) : (
                 <div
                   role="status"
                   className="rounded-xl border border-[#dfdbd4] bg-white p-8 text-sm text-[#746f69]"

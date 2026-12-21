@@ -82,7 +82,11 @@ async function main(){
   await wait(`document.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')==='1'`)
   await js(`window.__examUiTest.switchUser(8)`)
   await wait(`document.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')==='0'`)
-  window.setContentSize(1024,768)
+  // Use CSS pixels for the viewport check, independent of Windows display scaling.
+  window.webContents.debugger.attach('1.3')
+  await window.webContents.debugger.sendCommand('Emulation.setDeviceMetricsOverride',{
+    width:1024,height:768,deviceScaleFactor:1,mobile:false,
+  })
   await wait(`innerWidth===1024`)
   assert.ok(await js(`(()=>{const grid=document.querySelector('[data-slot="exam-desktop-grid"]'),r=grid.getBoundingClientRect();return r.right<=innerWidth && document.documentElement.scrollWidth<=innerWidth})()`),'no horizontal overflow at minimum desktop viewport')
   await shot('exam-1024-ui-preview.png')

@@ -14,6 +14,7 @@ int exam_enum(const char *, const char *const *, size_t);
 QuestionType exam_type(const char *);
 bool exam_copy(OwnedString *, const char *, size_t);
 NullableInt exam_nullable(sqlite3_stmt *, int);
+AppErrorCode exam_require_practice_review_tx(ServiceContext *, int64_t user, int64_t exam_id);
 AppErrorCode exam_answer_target_tx(ServiceContext *, int64_t exam_id, int64_t section,
                                    int64_t position, NullableInt option);
 AppErrorCode exam_begin_owned(ServiceContext *, const RequestContext *, int64_t exam_id,

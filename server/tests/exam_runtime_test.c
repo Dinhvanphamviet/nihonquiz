@@ -135,7 +135,7 @@ static void test_practice(void)
 
     AssetChunk asset = {0};
     const char id[] = "demo-quick-v1";
-    AssetChunkInput download = {21,{id,sizeof id - 1},0,4};
+    AssetChunkInput download = {21,{id,sizeof id - 1},0,4,false};
     CHECK(exam_get_asset(&services,&other,&download,now,&asset,&events,NULL), APP_FORBIDDEN);
     OK(exam_get_asset(&services,&learner,&download,now,&asset,&events,NULL));
     assert(asset.byte_size == 415886 && !asset.eof && !strcmp(asset.data_base64.data,"UklGRg=="));
@@ -305,7 +305,7 @@ static void test_section_change(void)
     assert(!events.count);
 
     const char id[] = "demo-quick-v1";
-    AssetChunkInput download = {52,{id,sizeof id - 1},0,4};
+    AssetChunkInput download = {52,{id,sizeof id - 1},0,4,false};
     AssetChunk asset = {0};
     CHECK(exam_get_asset(&services,&learner,&download,now-1,&asset,&events,NULL), APP_ASSET_NOT_FOUND);
     OK(exam_get_asset(&services,&learner,&download,now,&asset,&events,NULL));

@@ -42,7 +42,7 @@ static bool read_options(json_t *values, ExamQuestion *question)
     return true;
 }
 
-static bool read_questions(json_t *values, int64_t before, ExamGroup *group)
+static bool read_questions(json_t *values, int64_t before, bool review, ExamGroup *group)
 {
     size_t count = json_array_size(values);
     if (!count || before < 0 || count > (uint64_t)(NQ_MAX_SAFE_INTEGER - before)) return false;
@@ -55,8 +55,14 @@ static bool read_questions(json_t *values, int64_t before, ExamGroup *group)
         const int level = exam_enum(json_string_value(json_object_get(value, "jlpt_level")), exam_levels, 6);
         question->jlpt_level = level < 0 ? LEVEL_NONE : (JlptLevel)level;
         question->question_type = exam_type(json_string_value(json_object_get(value, "question_type")));
+        json_t *prompt = json_object_get(value, "prompt");
+        if (!json_is_object(prompt)) return false;
+        json_t *explanation = json_object_get(prompt, "explanation");
+        if (review && (!positive(value, "correct_option_position", &question->correct_option_position) ||
+            (json_is_string(explanation) && !string(explanation, &question->explanation, false)))) return false;
+        json_object_del(prompt, "explanation");
         if (!positive(value, "position", &question->position_in_group) ||
-            !document(json_object_get(value, "prompt"), &question->prompt) ||
+            !document(prompt, &question->prompt) ||
             !string(json_object_get(value, "target_ref_id"), &question->target_ref_id, true) ||
             !read_options(json_object_get(value, "options"), question)) return false;
     }
@@ -103,14 +109,14 @@ static bool read_stimuli(json_t *values, ExamGroup *group)
     return true;
 }
 
-static bool read_group(sqlite3_stmt *stmt, ExamGroup *out)
+static bool read_group(sqlite3_stmt *stmt, bool review, ExamGroup *out)
 {
     out->group_position = sqlite3_column_int64(stmt, 0);
     const char *text = (const char *)sqlite3_column_text(stmt, 1);
     json_t *value = text ? json_loadb(text, (size_t)sqlite3_column_bytes(stmt, 1), JSON_REJECT_DUPLICATES, NULL) : NULL;
     bool ok = value && document(json_object_get(value, "instructions"), &out->instructions) &&
         read_stimuli(json_object_get(value, "stimuli"), out) &&
-        read_questions(json_object_get(value, "questions"), sqlite3_column_int64(stmt, 2), out) &&
+        read_questions(json_object_get(value, "questions"), sqlite3_column_int64(stmt, 2), review, out) &&
         read_assets(json_object_get(value, "assets"), out);
     json_decref(value);
     return ok;
@@ -149,7 +155,7 @@ AppErrorCode exam_groups_page_tx(ServiceContext *services, const GroupPageInput 
                 rc = SQLITE_DONE;
                 break;
             }
-            if (!read_group(stmt, &result.groups[result.count++])) { rc = SQLITE_ERROR; break; }
+            if (!read_group(stmt, in->review, &result.groups[result.count++])) { rc = SQLITE_ERROR; break; }
         }
     sqlite3_finalize(stmt);
     code = exam_sql(rc);

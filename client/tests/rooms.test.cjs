@@ -375,5 +375,20 @@ test('room IPC validates trusted sender and payload, exposes fixed methods/event
   unsubscribe(); unsubscribe(); assert.equal(ipcRenderer.listenerCount('events:room-updated'), 0)
   assert.throws(() => api.onExamStarted(null), TypeError)
   for (const [method] of Object.entries(preloadLoad('shared/channels.ts').ROOM_METHODS)) { assert.equal(typeof api[method], 'function'); await api[method]({}) }
-  assert.equal(api.sendRequest, undefined); assert.equal(api.getExam, undefined); assert.equal(api.startPractice, undefined)
+  const { EXAM_METHODS, IPC_CHANNELS } = preloadLoad('shared/channels.ts')
+  for (const method of Object.keys(EXAM_METHODS)) {
+    const input = { exam_id: 2 }
+    await api[method](input)
+    assert.deepEqual(calls.at(-1), [IPC_CHANNELS[method], input])
+  }
+  const attemptEvents = []
+  const stop = api.onAttemptUpdated((...args) => attemptEvents.push(args))
+  const payload = { exam_id: 2, answers_revision: 1 }
+  ipcRenderer.emit(IPC_CHANNELS.attemptUpdated, { secret: true }, payload)
+  stop()
+  ipcRenderer.emit(IPC_CHANNELS.attemptUpdated, {}, payload)
+  assert.deepEqual(attemptEvents, [[payload]])
+  assert.equal(api.sendRequest, undefined)
+  await api.downloadAsset({ exam_id: 2, asset_id: 'test' })
+  assert.deepEqual(calls.at(-1), [IPC_CHANNELS.downloadAsset, { exam_id: 2, asset_id: 'test' }])
 })

@@ -105,8 +105,8 @@ test('loader follows pagination, rejects non-advancing cursors and keeps text us
   const noMedia = await loadExam('preview-all',{...api,getExamAsset: async () => { throw new Error('missing media') }})
   assert.equal(noMedia.groups.length,all.groups.length)
   assert.deepEqual(noMedia.assets,{})
-  await assert.rejects(loadExam('preview-all',{...api,getExamAnswers: async () => ({items:[],next_after_position:0})}), /đọc tiếp đáp án/)
-  await assert.rejects(loadExam('preview-all',{...api,getExamSection: async () => ({groups:[],next_after_group_position:0})}), /đọc tiếp đề/)
+  await assert.rejects(loadExam('preview-all',{...api,getExamAnswers: async (...args) => ({...await api.getExamAnswers(...args),items:[],next_after_position:0})}), /đọc tiếp đáp án/)
+  await assert.rejects(loadExam('preview-all',{...api,getExamSection: async (...args) => ({...await api.getExamSection(...args),groups:[],next_after_group_position:0})}), /đọc tiếp đề/)
   const many = await api.startPractice({...config,difficulty_quotas:{1:120,2:0,3:0,4:0,5:0}})
   assert.equal((await loadExam(many.id,api)).groups.flatMap(g=>g.questions).length,120)
 })
@@ -118,4 +118,34 @@ test('configuration rejects duplicate rows, out-of-range difficulties and fracti
   assert.throws(()=>buildExamConfig({...draft,rows:[row,{...row,id:2}]}),/bị trùng/)
   assert.throws(()=>buildExamConfig({...draft,mode:'total',counts:{1:'2.5'}}),/số nguyên/)
   assert.throws(()=>buildExamConfig({...draft,mode:'total',counts:{1:'0'}}),/lớn hơn 0/)
+})
+
+
+test('live recovery restarts the read if an answer changes after the answer page', async () => {
+  const source = createPreviewAdapter(7)
+  const { id } = await source.startPractice(config)
+  let reads = 0
+  const api = { ...source, async getExamSection(...args) {
+    const section = await source.getExamSection(...args)
+    if (++reads === 1) await source.saveExamAnswer(id, 1, 1)
+    return section
+  } }
+  const restored = await loadExam(id, api, false)
+  assert.equal(reads, 2)
+  assert.deepEqual(restored.answers, { 1: 1 })
+  assert.equal(restored.session.exam.attempt.answers_revision, 1)
+})
+
+test('live recovery discards a running snapshot if submission completes during the read', async () => {
+  const source = createPreviewAdapter(7)
+  const { id } = await source.startPractice(config)
+  const api = { ...source, async getExamSection(...args) {
+    const section = await source.getExamSection(...args)
+    await source.submitExam(id)
+    return section
+  } }
+  const restored = await loadExam(id, api, false)
+  assert.equal(restored.session.exam.result.submit_reason, 'manual')
+  assert.deepEqual(restored.groups, [])
+  assert.deepEqual(restored.answers, {})
 })

@@ -33,10 +33,17 @@ static json_t *question_json(const ExamQuestion *question)
             "content",doc(&option->content));
         if (json_array_append_new(options, value) != 0) { json_decref(options); return NULL; }
     }
-    return json_pack("{s:I,s:I,s:o,s:o,s:o,s:o,s:o}", "position",WIRE_INT(question->position),
+    json_t *value = json_pack("{s:I,s:I,s:o,s:o,s:o,s:o,s:o}", "position",WIRE_INT(question->position),
         "position_in_group",WIRE_INT(question->position_in_group),"jlpt_level",text(exam_levels[question->jlpt_level]),
         "question_type",text(question_type_string(question->question_type)),"prompt",doc(&question->prompt),
         "target_ref_id",owned(&question->target_ref_id),"options",options);
+    if (value && question->correct_option_position &&
+        (json_object_set_new(value, "correct_option_position", json_integer(WIRE_INT(question->correct_option_position))) ||
+        (question->explanation.length && json_object_set_new(value, "explanation", owned(&question->explanation))))) {
+        json_decref(value);
+        return NULL;
+    }
+    return value;
 }
 
 static json_t *group_json(const ExamGroup *group)
@@ -166,7 +173,8 @@ AppErrorCode handle_get_exam_section(ServiceContext *services, const RequestCont
     const ProtocolRequest *request, int64_t now, ProtocolResponse *out, EventBatch *events, AppError *error)
 {
     GroupPageInput in = {integer(request,"exam_id",0),integer(request,"section_position",0),
-        integer(request,"after_group_position",0),integer(request,"limit",5)};
+        integer(request,"after_group_position",0),integer(request,"limit",5),
+        json_is_true(json_object_get(request->payload, "review"))};
     GroupPage page = {0};
     AppErrorCode code = exam_get_section(services, context, &in, now, &page, events, error);
     if (code == APP_OK) code = page_response(request, &page, now, out, error);

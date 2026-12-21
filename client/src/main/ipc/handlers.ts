@@ -1,6 +1,6 @@
 import { app, BrowserWindow, ipcMain } from 'electron'
 import type { IpcMainInvokeEvent } from 'electron'
-import { IPC_CHANNELS, ROOM_METHODS, ROOM_EVENTS, HISTORY_METHODS, BANK_METHODS } from '@shared/channels'
+import { IPC_CHANNELS, ROOM_METHODS, ROOM_EVENTS, EXAM_METHODS, EXAM_EVENTS, HISTORY_METHODS, BANK_METHODS } from '@shared/channels'
 import type { AppInfo } from '@shared/desktop'
 
 import type { ConnectionController } from '../network/connection'
@@ -12,7 +12,7 @@ import type { AppError } from '../../shared/errors'
 import { normalizeConnectionSettings } from '../../shared/validation'
 import { serverIdentity } from '../auth/session-store'
 import type { BankController, BankMethodAction } from '../bank/controller'
-import type { RoomsController, RoomAction } from '../rooms/controller'
+import type { RoomsController, RoomAction, ExamAction } from '../rooms/controller'
 import type { HistoryController, HistoryAction } from '../history/controller'
 
 function sameRendererDocument(actual: string, expected: string): boolean {
@@ -84,12 +84,15 @@ export function registerIpcHandlers(connection: ConnectionController, getWindow:
     inputs.set(IPC_CHANNELS.logout, 'LOGOUT')
     inputs.set(IPC_CHANNELS.getProfile, 'GET_PROFILE')
   }
-  const roomInputs = new Map<string, RoomAction>()
-  if (rooms) for (const [method, action] of Object.entries(ROOM_METHODS)) {
-    const channel = IPC_CHANNELS[method as keyof typeof ROOM_METHODS]
+  const roomInputs = new Map<string, RoomAction | ExamAction>()
+  if (rooms) for (const [method, action] of Object.entries({ ...ROOM_METHODS, ...EXAM_METHODS })) {
+    const channel = IPC_CHANNELS[method as keyof typeof ROOM_METHODS | keyof typeof EXAM_METHODS]
     roomInputs.set(channel, action)
-    handlers[channel] = input => rooms.call(action, input as RequestPayloads[typeof action])
+    handlers[channel] = input => action === 'GET_EXAM' || action === 'START_PRACTICE'
+      ? rooms.callTimed(action, input as RequestPayloads[typeof action])
+      : rooms.call(action, input as RequestPayloads[typeof action])
   }
+  if (rooms) handlers[IPC_CHANNELS.downloadAsset] = input => rooms.downloadAsset(input)
   const historyInputs = new Map<string, HistoryAction>()
   if (history) for (const [method, action] of Object.entries(HISTORY_METHODS)) {
     const channel = IPC_CHANNELS[method as keyof typeof HISTORY_METHODS]
@@ -115,7 +118,7 @@ export function registerIpcHandlers(connection: ConnectionController, getWindow:
         if (args.length !== 1 || !requestChecks[roomAction](args[0])) return failure('INVALID_PAYLOAD', 'Vui lòng kiểm tra lại thông tin đã nhập.')
         return handler(args[0])
       }
-      if (channel === IPC_CHANNELS.uploadBankAsset || channel === IPC_CHANNELS.previewBankAsset) {
+      if (channel === IPC_CHANNELS.downloadAsset || channel === IPC_CHANNELS.uploadBankAsset || channel === IPC_CHANNELS.previewBankAsset) {
         if (args.length !== 1) return failure('INVALID_PAYLOAD', 'Vui lòng kiểm tra dữ liệu media.')
         return handler(args[0])
       }
@@ -156,10 +159,10 @@ export function registerIpcHandlers(connection: ConnectionController, getWindow:
     if (trustedWindow(window, rendererUrl)) { try { window.webContents.send(IPC_CHANNELS.bankUploadProgress, progress) } catch {} }
   })
   let registered = true
-  const roomUnsubscribes = rooms ? Object.entries(ROOM_EVENTS).map(([channel, name]) => rooms.onEvent(name, payload => {
+  const roomUnsubscribes = rooms ? Object.entries({ ...ROOM_EVENTS, ...EXAM_EVENTS }).map(([channel, name]) => rooms.onEvent(name, payload => {
     const window = getWindow()
     if (trustedWindow(window, rendererUrl)) {
-      try { window.webContents.send(IPC_CHANNELS[channel as keyof typeof ROOM_EVENTS], payload) } catch {}
+      try { window.webContents.send(IPC_CHANNELS[channel as keyof typeof ROOM_EVENTS | keyof typeof EXAM_EVENTS], payload) } catch {}
     }
   })) : []
   return () => {

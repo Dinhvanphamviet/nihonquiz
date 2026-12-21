@@ -12,7 +12,7 @@ AppErrorCode asset_find_for_section_tx(ServiceContext *services, int64_t exam, i
         "SELECT json_extract(a.value,'$.kind'),json_extract(a.value,'$.storage_key'),"
         "json_extract(a.value,'$.media_type'),json_extract(a.value,'$.sha256'),json_extract(a.value,'$.byte_size') "
         "FROM exam_group_payload g CROSS JOIN json_each(g.assets_json) a WHERE g.exam_id=?1 "
-        "AND g.section_position=?2 AND json_extract(a.value,'$.id')=?3 LIMIT 1", -1, &stmt, NULL);
+        "AND (?2=0 OR g.section_position=?2) AND json_extract(a.value,'$.id')=?3 LIMIT 1", -1, &stmt, NULL);
     if (rc == SQLITE_OK) rc = sqlite3_bind_int64(stmt, 1, exam);
     if (rc == SQLITE_OK) rc = sqlite3_bind_int64(stmt, 2, section);
     if (rc == SQLITE_OK) rc = sqlite3_bind_text64(stmt, 3, id.data, id.length, SQLITE_TRANSIENT, SQLITE_UTF8);

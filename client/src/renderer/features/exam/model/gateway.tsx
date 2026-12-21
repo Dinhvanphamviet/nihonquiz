@@ -17,7 +17,7 @@ export function createExamUiGateway(preview: ExamUiAdapter, live?: ExamUiAdapter
     getExamState: id => Promise.resolve().then(() => adapter(id).getExamState(id)),
     getExamAnswers: (id, revision, after) => adapter(id).getExamAnswers(id, revision, after),
     getExamSection: (id, section, after) => adapter(id).getExamSection(id, section, after),
-    getExamAsset: (id, asset) => adapter(id).getExamAsset(id, asset),
+    getExamAsset: (id, asset, metadata, review) => adapter(id).getExamAsset(id, asset, metadata, review),
     saveExamAnswer: (id, position, selected) => adapter(id).saveExamAnswer(id, position, selected),
     submitExam: id => adapter(id).submitExam(id),
     getRoomDetails: id => Promise.resolve().then(() => adapter(id).getRoomDetails(id)),

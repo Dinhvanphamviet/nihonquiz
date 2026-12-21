@@ -4,7 +4,7 @@
  * Phối hợp/review: Nguyễn Minh Quân
  *
  * Tổng quan: Các kiểu dữ liệu nội dung công khai: nhóm câu hỏi, lựa chọn, tư liệu và metadata media.
- * DTO dùng chung cho protocol và module exam/assets của Quân; không chứa đáp án đúng.
+ * DTO dùng chung cho protocol và module exam/assets của Quân; chỉ chứa đáp án đúng khi đọc lại bài luyện tập đã nộp.
  */
 
 #ifndef NIHONQUIZ_CONTENT_H
@@ -22,6 +22,7 @@ typedef struct {
     JlptLevel jlpt_level; QuestionType question_type;
     ContentDocument prompt; OwnedString target_ref_id;
     QuestionOption *options; size_t option_count;
+    int64_t correct_option_position; OwnedString explanation;
 } ExamQuestion;
 typedef struct { int64_t position; OwnedString label; ContentDocument content; } Stimulus;
 typedef enum { ASSET_IMAGE, ASSET_AUDIO } AssetKind;
@@ -39,7 +40,10 @@ typedef struct {
     int64_t exam_id; Section section;
     ExamGroup *groups; size_t count; NullableInt next_after_group_position;
 } GroupPage;
-typedef struct { int64_t exam_id, section_position, after_group_position, limit; } GroupPageInput;
+typedef struct {
+    int64_t exam_id, section_position, after_group_position, limit;
+    bool review;
+} GroupPageInput;
 void content_document_free(ContentDocument *value);
 void asset_metadata_free(AssetMetadata *value);
 void exam_question_free(ExamQuestion *value);

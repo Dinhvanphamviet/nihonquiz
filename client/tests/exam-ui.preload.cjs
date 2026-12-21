@@ -11,7 +11,7 @@ const api = {
 for (const name of ['AuthState','ConnectionStatus','RoomListUpdated','RoomUpdated','ExamStarted','ExamClosed','SectionChanged','AttemptUpdated','AttemptSubmitted']) {
   api['on'+name] = fn => { const set=listeners.get(name) ?? new Set();listeners.set(name,set);set.add(fn);return()=>set.delete(fn) }
 }
-for (const name of ['startPractice','getExam','getExamAnswers','getExamSection','downloadAsset','updateAnswer','clearAnswer','submitExam','getRoomResults']) {
+for (const name of ['startPractice','getExamAnswers','getExamSection','downloadAsset','updateAnswer','clearAnswer','submitExam','getRoomResults']) {
   api[name] = async () => { calls.push(name);throw new Error('UI preview must not call a real exam API') }
 }
 contextBridge.exposeInMainWorld('desktop',api)

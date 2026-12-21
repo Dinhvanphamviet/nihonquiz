@@ -11,7 +11,7 @@
 #include "content.h"
 #include "events.h"
 #define NQ_MAX_ASSET_CHUNK_BYTES 49152u
-typedef struct { int64_t exam_id; StringView asset_id; int64_t offset, length; } AssetChunkInput;
+typedef struct { int64_t exam_id; StringView asset_id; int64_t offset, length; bool review; } AssetChunkInput;
 typedef struct { AssetMetadata metadata; OwnedString storage_key; } AssetAccess;
 
 typedef struct {

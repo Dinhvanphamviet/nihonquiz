@@ -122,6 +122,18 @@ AppErrorCode exam_require_active_section_tx(ServiceContext *services, int64_t us
     return exam_error(error, code);
 }
 
+AppErrorCode exam_require_practice_review_tx(ServiceContext *services, int64_t user, int64_t id)
+{
+    ExamRecord exam = {0};
+    AttemptRecord attempt = {0};
+    AppErrorCode code = exam_find_tx(services, id, &exam, NULL);
+    if (code == APP_OK) code = attempt_find_tx(services, id, user, &attempt, NULL);
+    if (code == APP_OK && (exam.mode != MODE_PRACTICE || exam.owner_id != user || !exam.closed_at.has_value ||
+        !attempt.state.submitted_at.has_value)) code = APP_FORBIDDEN;
+    exam_record_free(&exam);
+    return code;
+}
+
 bool exam_events_ready(const EventBatch *events)
 { return events && !events->items && !events->count; }
 
@@ -151,8 +163,11 @@ AppErrorCode exam_get_section(ServiceContext *services, const RequestContext *co
     if (code != APP_OK) return exam_error(error, code);
     SectionWindow section = {0};
     GroupPage result = {0};
-    code = exam_require_active_section_tx(services, user, in->exam_id, now, &section, NULL);
-    if (code == APP_OK && section.section.position != in->section_position) code = APP_SECTION_NOT_ACTIVE;
+    if (in->review) code = exam_require_practice_review_tx(services, user, in->exam_id);
+    else {
+        code = exam_require_active_section_tx(services, user, in->exam_id, now, &section, NULL);
+        if (code == APP_OK && section.section.position != in->section_position) code = APP_SECTION_NOT_ACTIVE;
+    }
     if (code == APP_OK) code = exam_groups_page_tx(services, in, &result, NULL);
     code = exam_finish_request(services, in->exam_id, now, code, &pending, events, error);
     if (code == APP_OK) *out = result;

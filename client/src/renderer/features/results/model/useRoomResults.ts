@@ -16,16 +16,26 @@ export function useRoomResults(examId:string) {
       if(request!==generation.current)return;
       setDetails(next);
       if(next.room.status!=="finished")return;
-      const all:RoomResultDto[]=[];
-      for(let offset=0;;offset+=100){
-        const page=await api.getRoomResults(examId,offset);
-        if(request!==generation.current)return;
-        all.push(...page.items);
-        if(!page.has_more)break;
-        if(!page.items.length)throw new Error("Không thể đọc tiếp kết quả. Vui lòng tải lại.");
+      const all: RoomResultDto[] = [];
+      const seen = new Set<number>();
+      const incomplete = "Kết quả phòng chưa đầy đủ. Vui lòng tải lại.";
+      for (let offset = 0; ;) {
+        const page = await api.getRoomResults(examId, offset);
+        if (request !== generation.current) return;
+        if (page.offset !== offset || page.items.length > page.limit ||
+          (page.has_more && page.items.length === 0)) throw new Error(incomplete);
+        for (const result of page.items) {
+          if (result.exam_id !== next.room.exam_id || seen.has(result.user_id)) throw new Error(incomplete);
+          seen.add(result.user_id);
+          all.push(result);
+        }
+        if (all.length > next.room.member_count ||
+          (page.has_more && all.length === next.room.member_count)) throw new Error(incomplete);
+        if (!page.has_more) break;
+        offset += page.items.length;
       }
-      setResults([...new Map(all.map(result=>[result.user_id,result])).values()]
-        .sort((a,b)=>b.correct_count-a.correct_count || a.user_id-b.user_id));
+      if (all.length !== next.room.member_count) throw new Error(incomplete);
+      setResults(all.sort((a, b) => b.correct_count - a.correct_count || a.user_id - b.user_id));
     } catch(e){if(request===generation.current)setError(e instanceof Error?e.message:"Không thể tải kết quả phòng.");}
     finally{if(request===generation.current)setLoading(false);}
   },[examId,api]);

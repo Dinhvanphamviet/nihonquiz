@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { ArrowLeft, Copy, Crown, RefreshCw, UsersRound } from 'lucide-react'
 import { toast } from 'sonner'
@@ -23,7 +23,43 @@ export function RoomLobbyPage() {
   const [confirm, setConfirm] = useState<'start' | 'close' | 'leave' | null>(null)
   const [error, setError] = useState<string | null>(null), [joinOpen, setJoinOpen] = useState(false)
   const id = Number(examId), validId = /^\d+$/.test(examId ?? '') && Number.isSafeInteger(id) && id > 0
-  useEffect(() => { setError(null); setConfirm(null); store.showRoom(validId ? id : null); return () => store.showRoom(null) }, [store, validId, id])
+  const [entryRequest, setEntryRequest] = useState<{ examId: number; userId: number } | null>(null)
+  const userId = auth.user?.id
+  useEffect(() => {
+    setEntryRequest(null); setError(null); setConfirm(null)
+    store.showRoom(validId ? id : null)
+    return () => store.showRoom(null)
+  }, [store, validId, id, userId])
+
+  const requestEntry = useCallback(() => {
+    if (!validId || auth.status !== 'authenticated' || userId === undefined || !store.isCurrentRoom(id)) return
+    setEntryRequest(previous => previous?.examId === id && previous.userId === userId
+      ? previous : { examId: id, userId })
+  }, [store, validId, id, auth.status, userId])
+
+  useEffect(() => {
+    if (!validId || auth.status !== 'authenticated') return
+    return store.api.onExamStarted(event => {
+      if (event.exam_id === id) requestEntry()
+    })
+  }, [store, validId, id, auth.status, requestEntry])
+
+  useEffect(() => {
+    if (!validId || auth.status !== 'authenticated' || !entryRequest
+      || entryRequest.examId !== id || entryRequest.userId !== userId) return
+    let active = true
+    void unwrap(store.api.getExam({ exam_id: id })).then(({ exam }) => {
+      if (!active || !store.isCurrentRoom(id) || exam.exam_id !== id || exam.mode !== 'room') return
+      if (exam.result || exam.attempt.submitted_at !== null)
+        navigate(`/app/rooms/${id}/result`, { replace: true })
+      else if (exam.status === 'running')
+        navigate(`/app/rooms/${id}/exam`, { replace: true })
+    }).catch(error => {
+      if (active && store.isCurrentRoom(id))
+        setError(error instanceof Error ? error.message : 'Không thể vào bài thi. Vui lòng thử lại.')
+    })
+    return () => { active = false }
+  }, [store, validId, id, auth.status, userId, entryRequest, navigate])
   const data = state.data, room = data?.details.room, config = data?.details.config, members = data?.members
   const [topicName, setTopicName] = useState<string | null>(null)
   const [units, setUnits] = useState<Partial<Record<QuestionTypeCode, string>>>({})
@@ -94,7 +130,11 @@ export function RoomLobbyPage() {
         const action = confirm; setError(null)
         try {
           const result = action === 'start' ? await store.write('startRoom', { exam_id: id }) : action === 'close' ? await store.write('closeRoom', { exam_id: id }) : await store.write('leaveRoom', { exam_id: id })
-          if (result && mounted.current && store.isCurrentRoom(id)) { setConfirm(null); if (action === 'leave') navigate('/app/rooms', { replace: true }) }
+          if (result && mounted.current && store.isCurrentRoom(id)) {
+            setConfirm(null)
+            if (action === 'leave') navigate('/app/rooms', { replace: true })
+            if (action === 'start') requestEntry()
+          }
         } catch (error) { if (mounted.current && store.isCurrentRoom(id)) { setConfirm(null); setError(error instanceof Error ? error.message : 'Không thể hoàn tất thao tác.') } }
       }}>{busy ? 'Đang xử lý…' : 'Xác nhận'}</Button></DialogFooter>
     </DialogContent></Dialog>

@@ -49,8 +49,8 @@ export interface RequestPayloads {
   LIST_MY_EXAMS: PageRequest & { status?: ExamState['status'] }
   GET_EXAM: ExamIdInput
   GET_EXAM_ANSWERS: ExamIdInput & { answers_revision: NonNegativeInt; after_position?: NonNegativeInt; limit?: PositiveInt }
-  GET_EXAM_SECTION: ExamIdInput & { section_position: PositiveInt; after_group_position?: NonNegativeInt; limit?: PositiveInt }
-  GET_ASSET: ExamIdInput & { asset_id: string; offset: NonNegativeInt; length?: PositiveInt }
+  GET_EXAM_SECTION: ExamIdInput & { section_position: PositiveInt; after_group_position?: NonNegativeInt; limit?: PositiveInt; review?: boolean }
+  GET_ASSET: ExamIdInput & { asset_id: string; offset: NonNegativeInt; length?: PositiveInt; review?: boolean }
   UPDATE_ANSWER: ExamIdInput & SavedAnswer
   CLEAR_ANSWER: ExamIdInput & { position: PositiveInt }
   SUBMIT_EXAM: ExamIdInput

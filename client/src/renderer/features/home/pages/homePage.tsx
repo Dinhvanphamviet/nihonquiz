@@ -3,6 +3,7 @@ import { useNavigate } from "react-router";
 
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/layout/pageHeader";
+import { ResumeExams } from "../components/resumeExams";
 import { useAuth } from "@/features/auth/hooks/useAuth";
 
 export function HomePage() {
@@ -19,6 +20,9 @@ export function HomePage() {
         title={`Xin chào, ${displayName}`}
         description="Chọn chế độ phù hợp để bắt đầu ôn luyện tiếng Nhật."
       />
+
+      {state.user && typeof window.desktop.getExam === "function" &&
+        <ResumeExams key={state.user.id} userId={state.user.id} />}
 
       <section aria-label="Bắt đầu học" className="mt-6 grid grid-cols-1 items-stretch gap-4 @min-[620px]:grid-cols-2 @min-[1100px]:gap-6">
         <Button
