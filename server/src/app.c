@@ -4,6 +4,7 @@
 
 #include "database.h"
 #include "net.h"
+#include "question_bank.h"
 
 #include <signal.h>
 #include <stdlib.h>
@@ -47,6 +48,9 @@ AppErrorCode app_init(const ServerConfig *config, Application **out, AppError *e
         app_shutdown(&app);
         return code;
     }
+
+    code = bank_upload_registry_create(&NQ_BANK_UPLOAD_DEFAULT_LIMITS, &app->services.bank_uploads, error);
+    if (code != APP_OK) { app_shutdown(&app); return code; }
 
     if (app->config.certificate_path.data != NULL || app->config.private_key_path.data != NULL) {
         code = tls_context_create(&app->config, &app->tls, error);
@@ -135,6 +139,7 @@ void app_shutdown(Application **value)
     Application *app = *value;
     net_server_destroy(&app->network);
     tls_context_destroy(&app->tls);
+    bank_upload_registry_destroy(&app->services.bank_uploads);
     session_registry_destroy(&app->services.sessions);
     if (app->services.db != NULL) {
         sqlite3_close_v2(app->services.db);

@@ -24,6 +24,12 @@ def initialize(destination, demo):
             connection.executescript((SQL_DIR / "schema.sql").read_text(encoding="utf-8"))
             if demo:
                 connection.executescript((SQL_DIR / "demo.sql").read_text(encoding="utf-8"))
+            else:
+                connection.executemany(
+                    'INSERT INTO topics(name) VALUES(?)',
+                    [(name,) for name in ('Từ vựng', 'Ngữ pháp', 'Đọc hiểu', 'Nghe hiểu')],
+                )
+                connection.commit()
             integrity = connection.execute("PRAGMA integrity_check").fetchall()
             foreign_key_error = connection.execute("PRAGMA foreign_key_check").fetchone()
             if integrity != [("ok",)] or foreign_key_error is not None:

@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 /* T09.2.3 - Đinh Văn Phạm Việt: đọc ngân hàng admin trên schema v6 thật. */
 #include "question_bank.h"
+#include "../src/question_bank/bank_internal.h"
 #include "database.h"
 #include "service_context.h"
 #include <assert.h>
@@ -163,6 +164,40 @@ static void test_pagination(void)
     assert(!page.count && !page.has_more && page.page.offset==NQ_MAX_SAFE_INTEGER); bank_group_page_free(&page);
 }
 
+static void test_summary_question_difficulty(void)
+{
+    sql("UPDATE question_groups SET difficulty=5 WHERE id=60;"
+        "UPDATE question_groups SET difficulty=4 WHERE id=90;");
+    BankFilter f=filter();BankGroupPage page={0};
+    OK(bank_list_groups(&services,&admin,&f,now,&page,NULL));
+    for(size_t i=0;i<page.count;++i){
+        const BankGroupSummary *item=&page.items[i];
+        assert(item->question_difficulty.has_value==(item->question_count==1));
+        if(item->id==60)assert(item->difficulty.value==5&&item->question_difficulty.value==1);
+        if(item->id==90)assert(item->difficulty.value==4&&item->question_difficulty.value==1);
+        if(item->id==30)assert(item->question_count==2&&!item->question_difficulty.has_value);
+    }
+    bank_group_page_free(&page);
+    f.question_difficulty=(NullableInt){true,5};
+    OK(bank_list_groups(&services,&admin,&f,now,&page,NULL));
+    assert(contains(&page,30));
+    for(size_t i=0;i<page.count;++i)if(page.items[i].id==30)
+        assert(page.items[i].question_count==2&&!page.items[i].question_difficulty.has_value);
+    bank_group_page_free(&page);
+    OK(database_begin_read(services.db));
+    BankGroupSummary summary={0};OK(bank_group_summary_tx(services.db,60,&summary,NULL));
+    assert(summary.difficulty.value==5&&summary.question_difficulty.has_value&&summary.question_difficulty.value==1);
+    OK(database_commit(services.db));
+    ProtocolRequest req=request(ACTION_BANK_LIST_GROUPS,"{\"entry_kind\":\"single\",\"question_type\":\"kanji_reading\"}");
+    ProtocolResponse response={0};EventBatch events={0};
+    OK(handle_bank_list_groups(&services,&admin,&req,now,&response,&events,NULL));encoded(&response);
+    json_t *item=json_array_get(json_object_get(response.payload,"items"),0);
+    assert(json_integer_value(json_object_get(item,"id"))==60);
+    assert(json_integer_value(json_object_get(item,"difficulty"))==5);
+    assert(json_integer_value(json_object_get(item,"question_difficulty"))==1);
+    protocol_response_free(&response);protocol_request_free(&req);
+}
+
 static void test_filters(void)
 {
     BankFilter f=filter(); BankGroupPage page={0};
@@ -191,6 +226,56 @@ static void test_filters(void)
     EXPECT(bank_list_groups(&services,&admin,&f,now,&page,NULL),APP_INVALID_PAYLOAD);
     f=filter(); f.has_jlpt_level=true; f.jlpt_level=(JlptLevel)-1;
     EXPECT(bank_list_groups(&services,&admin,&f,now,&page,NULL),APP_INVALID_PAYLOAD);
+}
+
+/** Classify the complete aggregate before page boundaries, regardless of question filters/readiness. */
+static void test_entry_kind_filters(void)
+{
+    sql("BEGIN;INSERT INTO question_groups(id,is_active,difficulty) VALUES(1000,0,2);"
+        "INSERT INTO stimuli(group_id,position,content_json) VALUES(1000,1,'{\"blocks\":[{\"type\":\"blank\",\"id\":\"gap1\"}]}');"
+        "INSERT INTO questions(id,group_id,position,topic_id,jlpt_level,question_type,difficulty,prompt_json,target_ref_id,correct_option_position) "
+        "VALUES(10000,1000,1,1,'N5','text_grammar',2,'{\"blocks\":[{\"type\":\"text\",\"text\":\"Choose\"}]}','gap1',1);"
+        "INSERT INTO question_options(question_id,position,content_json) SELECT 10000,n,'{\"blocks\":[{\"type\":\"text\",\"text\":\"A\"}]}' "
+        "FROM (SELECT 1 n UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4);COMMIT;");
+    const int64_t singles[]={70,60,40,10}, groups[]={1000,90,80,50,30,20};
+    for(int kind=BANK_ENTRY_SINGLE;kind<=BANK_ENTRY_GROUP;++kind) {
+        BankFilter f=filter();f.entry_kind=(BankEntryKind)kind;f.page.limit=2;
+        const int64_t *ids=kind==BANK_ENTRY_SINGLE?singles:groups;
+        size_t count=kind==BANK_ENTRY_SINGLE?4:6;
+        for(size_t offset=0;offset<=count;offset+=2) {
+            BankGroupPage page={0};f.page.offset=(int64_t)offset;
+            OK(bank_list_groups(&services,&admin,&f,now,&page,NULL));
+            assert(page.count==(offset<count?2:0) && page.has_more==(offset+2<count));
+            for(size_t i=0;i<page.count;++i)assert(page.items[i].id==ids[offset+i]);
+            bank_group_page_free(&page);
+        }
+    }
+    BankFilter f=filter();BankGroupPage page={0};
+    OK(bank_list_groups(&services,&admin,&f,now,&page,NULL));assert(page.count==10);bank_group_page_free(&page);
+    f.entry_kind=BANK_ENTRY_SINGLE;f.topic_id=(NullableInt){true,2};f.question_difficulty=(NullableInt){true,5};
+    OK(bank_list_groups(&services,&admin,&f,now,&page,NULL));assert(!page.count);bank_group_page_free(&page);
+    f.entry_kind=BANK_ENTRY_GROUP;
+    OK(bank_list_groups(&services,&admin,&f,now,&page,NULL));assert(page.count==2&&contains(&page,30)&&contains(&page,50));bank_group_page_free(&page);
+    f=filter();f.entry_kind=BANK_ENTRY_SINGLE;f.is_active=(NullableBool){true,false};
+    OK(bank_list_groups(&services,&admin,&f,now,&page,NULL));assert(!page.count);bank_group_page_free(&page);
+    f=filter();f.entry_kind=BANK_ENTRY_GROUP;f.has_question_type=true;f.question_type=QUESTION_TEXT_GRAMMAR;f.has_jlpt_level=true;f.jlpt_level=LEVEL_N5;
+    OK(bank_list_groups(&services,&admin,&f,now,&page,NULL));assert(page.count==1&&page.items[0].id==1000);bank_group_page_free(&page);
+    f.entry_kind=BANK_ENTRY_SINGLE;
+    OK(bank_list_groups(&services,&admin,&f,now,&page,NULL));assert(!page.count);bank_group_page_free(&page);
+    sql("INSERT INTO stimuli(group_id,position,content_json) VALUES(10,1,'{\"blocks\":[{\"type\":\"text\",\"text\":\"Shared\"}]}'),(60,1,'{\"blocks\":[{\"type\":\"text\",\"text\":\"Shared\"}]}');");
+    f=filter();f.entry_kind=BANK_ENTRY_SINGLE;
+    OK(bank_list_groups(&services,&admin,&f,now,&page,NULL));assert(!contains(&page,10)&&contains(&page,60));bank_group_page_free(&page);
+    f.entry_kind=BANK_ENTRY_GROUP;
+    OK(bank_list_groups(&services,&admin,&f,now,&page,NULL));assert(contains(&page,10)&&!contains(&page,60));bank_group_page_free(&page);
+    f=filter();f.entry_kind=(BankEntryKind)3;
+    EXPECT(bank_list_groups(&services,&admin,&f,now,&page,NULL),APP_INVALID_PAYLOAD);
+    f.entry_kind=(BankEntryKind)-1;EXPECT(bank_list_groups(&services,&admin,&f,now,&page,NULL),APP_INVALID_PAYLOAD);
+    ProtocolRequest req=request(ACTION_BANK_LIST_GROUPS,"{\"entry_kind\":\"single\",\"limit\":1,\"offset\":1}");
+    parse_wire_request(&req);ProtocolResponse response={0};EventBatch events={0};
+    OK(handle_bank_list_groups(&services,&admin,&req,now,&response,&events,NULL));encoded(&response);
+    assert(json_integer_value(json_object_get(json_array_get(json_object_get(response.payload,"items"),0),"id"))==60);
+    assert(json_is_true(json_object_get(response.payload,"has_more")));
+    protocol_response_free(&response);protocol_request_free(&req);
 }
 
 static void test_missing_topic_filter(void)
@@ -354,10 +439,12 @@ static void test_bad_payloads(void)
 {
     const char *payloads[]={"{\"limit\":null}","{\"offset\":-1}","{\"limit\":101}","{\"is_active\":1}",
         "{\"topic_id\":null}","{\"question_difficulty\":2.0}","{\"group_difficulty\":0}","{\"group_difficulty\":\"1\"}",
-        "{\"jlpt_level\":\"N9\"}","{\"question_type\":\"unknown\"}","{\"question_type\":false}","{\"jlpt_level\":5}"};
+        "{\"jlpt_level\":\"N9\"}","{\"question_type\":\"unknown\"}","{\"question_type\":false}","{\"jlpt_level\":5}","{\"entry_kind\":null}","{\"entry_kind\":1}","{\"entry_kind\":true}",
+        "{\"entry_kind\":\"all\"}","{\"entry_kind\":\"\"}","{\"entry_kind\":[]}","{\"entry_kind\":\"Group\"}"};
     EventBatch events={0}; ProtocolResponse response={0};
     for(size_t i=0;i<sizeof payloads/sizeof *payloads;++i) {
         ProtocolRequest req=request(ACTION_BANK_LIST_GROUPS,payloads[i]);
+        EXPECT(protocol_validate_request_payload(ACTION_BANK_LIST_GROUPS,req.payload),APP_INVALID_PAYLOAD);
         EXPECT(handle_bank_list_groups(&services,&admin,&req,now,&response,&events,NULL),APP_INVALID_PAYLOAD);
         assert(!response.payload && !events.count); protocol_request_free(&req);
     }
@@ -463,13 +550,92 @@ static void test_busy_and_snapshot(void)
     assert(sqlite3_close(other)==SQLITE_OK && sqlite3_close(file)==SQLITE_OK); assert(!unlink(path));
 }
 
+/** VM budget catches whole-bank readiness scans without depending on machine timing. */
+static int count_vm_work(void *value)
+{
+    int *ticks=value;
+    return ++*ticks > 5000;
+}
+
+static int record_vm_work(void *value) { ++*(int *)value; return 0; }
+
+static void test_page_readiness_is_bounded_to_page(void)
+{
+    sql("BEGIN IMMEDIATE;"
+        "WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<1000) "
+        "INSERT INTO question_groups(id,is_active) SELECT 10000+x,1 FROM n;"
+        "INSERT INTO questions(id,group_id,position,topic_id,difficulty,prompt_json,correct_option_position,is_active) "
+        "SELECT id+10000,id,1,1,1,'{\"blocks\":[{\"type\":\"text\",\"text\":\"Question\"}]}',1,1 "
+        "FROM question_groups WHERE id>10000;"
+        "INSERT INTO question_options(question_id,position,content_json) "
+        "SELECT id,1,'{\"blocks\":[{\"type\":\"text\",\"text\":\"A\"}]}' FROM questions WHERE id>20000;"
+        "INSERT INTO question_options(question_id,position,content_json) "
+        "SELECT id,2,'{\"blocks\":[{\"type\":\"text\",\"text\":\"B\"}]}' FROM questions WHERE id>20000;COMMIT;");
+    int ticks=0;
+    sqlite3_progress_handler(services.db,100,count_vm_work,&ticks);
+    BankFilter f=filter(); f.page.limit=12;
+    BankGroupPage page={0};
+    AppErrorCode code=bank_list_groups(&services,&admin,&f,now,&page,NULL);
+    if(code!=APP_OK) fprintf(stderr,"Page readiness VM ticks: %d\n",ticks);
+    OK(code);
+    assert(page.count==12 && page.has_more && page.items[0].id==11000);
+    for(size_t i=0;i<page.count;++i) {
+        assert(page.items[i].question_count==1 && page.items[i].readiness.eligible_now);
+        assert(page.items[i].readiness.jlpt_options_valid.has_value && !page.items[i].readiness.jlpt_options_valid.value);
+    }
+    bank_group_page_free(&page);
+    ticks=0;f.entry_kind=BANK_ENTRY_SINGLE;
+    OK(bank_list_groups(&services,&admin,&f,now,&page,NULL));
+    assert(page.count==12&&page.has_more&&page.items[0].id==11000);bank_group_page_free(&page);
+    ticks=0;f.entry_kind=BANK_ENTRY_GROUP;
+    OK(bank_list_groups(&services,&admin,&f,now,&page,NULL));
+    assert(page.count==5&&!page.has_more&&contains(&page,90)&&contains(&page,80));bank_group_page_free(&page);
+    ticks=0;
+    OK(database_begin_read(services.db));
+    BankGroupSummary summary={0}; BankReadiness readiness={0};
+    OK(bank_group_summary_tx(services.db,11000,&summary,NULL));
+    OK(bank_group_readiness_tx(services.db,11000,&readiness,NULL));
+    assert(summary.readiness.eligible_now && readiness.eligible_now);
+    OK(database_commit(services.db));
+    sqlite3_progress_handler(services.db,0,NULL,NULL);
+
+    /* A star prompt exercises the expensive reference/JSON checks, unlike the
+     * plain custom questions above. Keep the same large unrelated bank. */
+    sql("BEGIN IMMEDIATE;INSERT INTO question_groups(id,is_active) VALUES(11001,1);"
+        "INSERT INTO questions(id,group_id,position,topic_id,difficulty,jlpt_level,question_type,target_ref_id,prompt_json,correct_option_position,is_active) "
+        "VALUES(21001,11001,1,1,1,'N5','sentence_composition','star',"
+        "json_object('blocks',json_array(json_object('type','blank','id','a'),json_object('type','star','id','star'),"
+        "json_object('type','blank','id','b'),json_object('type','blank','id','c'))),1,1);"
+        "INSERT INTO question_options(question_id,position,content_json) VALUES"
+        "(21001,1,'{\"blocks\":[{\"type\":\"text\",\"text\":\"A\"}]}'),"
+        "(21001,2,'{\"blocks\":[{\"type\":\"text\",\"text\":\"B\"}]}'),"
+        "(21001,3,'{\"blocks\":[{\"type\":\"text\",\"text\":\"C\"}]}'),"
+        "(21001,4,'{\"blocks\":[{\"type\":\"text\",\"text\":\"D\"}]}');COMMIT;");
+    OK(database_begin_read(services.db));
+    sqlite3_stmt *reference=NULL;
+    assert(sqlite3_prepare_v2(services.db,"SELECT jlpt_options_valid FROM bank_ready_groups WHERE group_id=11001",-1,&reference,NULL)==SQLITE_OK);
+    assert(sqlite3_step(reference)==SQLITE_ROW&&sqlite3_column_int(reference,0)==1);
+    const int reference_work=sqlite3_stmt_status(reference,SQLITE_STMTSTATUS_VM_STEP,0);
+    sqlite3_finalize(reference);
+    /* Allow orchestration overhead, but reject evaluating the canonical view twice. */
+    for(int summary_read=0;summary_read<2;++summary_read){
+        ticks=0;sqlite3_progress_handler(services.db,100,record_vm_work,&ticks);
+        if(summary_read){OK(bank_group_summary_tx(services.db,11001,&summary,NULL));readiness=summary.readiness;}
+        else OK(bank_group_readiness_tx(services.db,11001,&readiness,NULL));
+        sqlite3_progress_handler(services.db,0,NULL,NULL);
+        assert(readiness.eligible_now&&readiness.jlpt_options_valid.has_value&&readiness.jlpt_options_valid.value);
+        assert(ticks*100<=reference_work+reference_work/3+5000);
+    }
+    OK(database_commit(services.db));
+}
+
 int main(void)
 {
     assert(sodium_init()>=0);
-    void (*const tests[])(void)={test_repository_contract,test_pagination,test_filters,test_missing_topic_filter,test_readiness,test_detail_and_ownership,test_array_growth,
+    void (*const tests[])(void)={test_repository_contract,test_pagination,test_summary_question_difficulty,test_filters,test_missing_topic_filter,test_entry_kind_filters,test_readiness,test_detail_and_ownership,test_array_growth,
         test_referenced_waiting_snapshot,test_permissions,test_handler_wire,test_bad_payloads,test_transaction_errors,
-        test_actual_frame_boundary,test_large_or_invalid_storage,test_busy_and_snapshot};
+        test_actual_frame_boundary,test_large_or_invalid_storage,test_busy_and_snapshot,test_page_readiness_is_bounded_to_page};
     for(size_t i=0;i<sizeof tests/sizeof *tests;++i) { setup(); tests[i](); teardown(); }
-    puts("T09.2.3: 15 groups, full bank reads, filters, admin permissions, frame boundaries, ownership, rollback and snapshots OK");
+    puts("T09.2.3: 18 groups, separate question/group difficulty, entry-kind paging/catalog, bounded page readiness, full bank reads, filters, admin permissions, frame boundaries, ownership, rollback and snapshots OK");
     return 0;
 }

@@ -113,6 +113,7 @@ AppErrorCode bank_topics_payload_fits(const TopicPage *page)
 AppErrorCode bank_filter_validate(const BankFilter *filter)
 {
     if (!filter || !bank_page_valid(&filter->page)
+        || filter->entry_kind < BANK_ENTRY_ANY || filter->entry_kind > BANK_ENTRY_GROUP
         || (filter->topic_id.has_value && !bank_id(filter->topic_id.value))
         || (filter->question_difficulty.has_value && (filter->question_difficulty.value < 1 || filter->question_difficulty.value > 5))
         || (filter->has_group_difficulty && filter->group_difficulty.has_value

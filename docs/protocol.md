@@ -20,9 +20,9 @@ Tài liệu quy định cách client Electron và server C trao đổi dữ li�
 
 V1 gốc bao gồm 29 lệnh tại mục 7.1–7.3: tài khoản, danh mục để chọn đề, phòng thi, luyện tập, lưu/nộp bài, media, kết quả/lịch sử và khôi phục phiên. Server công bố hỗ trợ V1 phải triển khai các lệnh gốc này theo cùng hành vi; không trả `UNKNOWN_ACTION` cho một lệnh gốc còn thiếu trong triển khai.
 
-Phần thi/luyện tập có 29 action tại mục 7.1–7.3. Mục 7.4 định nghĩa 15 action mở rộng BANK_* cho admin quản lý ngân hàng: nhóm/câu hỏi, lựa chọn/đáp án đúng, chủ đề, danh mục và media. Tổng đặc tả là 44 action; server triển khai module admin phải hỗ trợ đủ 15 action đó. Client V1 cũ vẫn dùng được 29 action gốc.
+Phần thi/luyện tập có 29 action tại mục 7.1–7.3. Mục 7.4 định nghĩa 13 action mở rộng BANK_* cho admin quản lý ngân hàng: nhóm/câu hỏi, lựa chọn/đáp án đúng, chủ đề, danh mục và media. Tổng đặc tả là 42 action; server triển khai module admin phải hỗ trợ đủ 13 action đó. Client V1 cũ vẫn dùng được 29 action gốc.
 
-Thay đổi role qua mạng, đổi mật khẩu và xem lại đáp án đúng/transcript dành cho người thi vẫn ngoài phạm vi này. Role admin được cấp tại server, không do client tự chọn. T01 thống nhất đủ 44 action trong ProtocolAction/NQ_ACTIONS của C và Action/RequestPayloads/ResponsePayloads của TypeScript; helper đổi tên/nhận diện action cũng bao gồm BANK_*. T03 cung cấp codec và kiểm tra kiểu dữ liệu trên dây lúc chạy, không thay thế kiểm tra nghiệp vụ/quyền/DB. Socket/router nối ở T04; handler và IPC admin triển khai ở T09.2. Có codec/contract không đồng nghĩa API đã được nối và chạy.
+Thay đổi role qua mạng, đổi mật khẩu và xem lại đáp án đúng/transcript dành cho người thi vẫn ngoài phạm vi này. Role admin được cấp tại server, không do client tự chọn. T01 thống nhất đủ 42 action trong ProtocolAction/NQ_ACTIONS của C và Action/RequestPayloads/ResponsePayloads của TypeScript; helper đổi tên/nhận diện action cũng bao gồm BANK_*. T03 cung cấp codec và kiểm tra kiểu dữ liệu trên dây lúc chạy, không thay thế kiểm tra nghiệp vụ/quyền/DB. Socket/router nối ở T04; handler và IPC admin triển khai ở T09.2. Có codec/contract không đồng nghĩa API đã được nối và chạy.
 
 ### 1.2. Tương thích và thay đổi phiên bản
 
@@ -578,8 +578,6 @@ interface ResponsePayloads {
   SUBMIT_EXAM: { result: Result }
   GET_HISTORY: Page<Result>
   BANK_LIST_TOPICS: Page<Topic>
-  BANK_CREATE_TOPIC: { topic: Topic }
-  BANK_UPDATE_TOPIC: { topic: Topic }
   BANK_GET_TYPE_CATALOG: { items: BankType[] }
   BANK_LIST_GROUPS: Page<BankGroupSummary>
   BANK_GET_GROUP: { group: BankGroupDetail }
@@ -924,15 +922,15 @@ Dùng envelope version 1, request_id, response success/error và server_time the
 
 Giới hạn frame 1 MiB, số nguyên an toàn JavaScript. Trường không có khác null; không ép kiểu. Danh sách dùng limit mặc định 20, 1..100, offset mặc định 0; thứ tự nhóm/chủ đề theo id giảm dần, asset theo id tăng dần. Mọi trang trả items/limit/offset/has_more. Danh mục dạng trả toàn bộ 21 dạng, xếp position tăng dần, gồm cả dạng chưa có kho.
 
+Hai action cũ `BANK_CREATE_TOPIC` và `BANK_UPDATE_TOPIC` đã bị gỡ; request gửi các tên này trả `UNKNOWN_ACTION`, không ghi DB. Giữ `BANK_LIST_TOPICS` (admin) và `LIST_TOPICS` (người dùng) để đọc ID hiện có, không hardcode ID ở client.
+
 ### 7.4.2. API và hàm xử lý
 
-Mỗi dòng có handler `handle_<tên hàm dịch vụ>`; riêng BANK_UPLOAD_CHUNK là `handle_bank_upload_chunk`, gọi `bank_upload_write_chunk`. Các handler đều do Việt viết; Quân tích hợp route ở T09.2.7 khi có handler thực tế. Tên action thuộc danh sách chung trong protocol.h; chữ ký handler vẫn đặt trong question_bank.h. Request/response admin dùng chung RequestMessage/ResponseMessage, không có envelope admin riêng. Mỗi API Main/Preload nằm trong `PlannedBankDesktopAPI`; chỉ đưa phương thức vào DesktopAPI khi Main/Preload đã nối đầy đủ, chưa expose phương thức mới từ Preload hiện tại.
+Mỗi dòng có handler `handle_<tên hàm dịch vụ>`; riêng BANK_UPLOAD_CHUNK là `handle_bank_upload_chunk`, gọi `bank_upload_write_chunk`. Các handler đều do Việt viết; Quân tích hợp route ở T09.2.7 khi có handler thực tế. Tên action thuộc danh sách chung trong protocol.h; chữ ký handler vẫn đặt trong question_bank.h. Request/response admin dùng chung RequestMessage/ResponseMessage, không có envelope admin riêng. T09.2.7 đã nối các API cố định trong `BankDesktopAPI` vào `DesktopAPI`/Main/Preload; `PlannedBankDesktopAPI` chỉ giữ alias tương thích kiểu cũ. Upload/preview được Main điều phối; `cancelBankUpload` và `onBankUploadProgress` là IPC cục bộ, không thêm action/event trên giao thức TCP. Renderer không nhận token, upload_id hoặc đường dẫn lưu tệp.
 
 | Action | Request payload | Response payload | Hàm dịch vụ C / API client |
 | --- | --- | --- | --- |
 | BANK_LIST_TOPICS | `{limit?, offset?}` | `Page<Topic>` | `bank_list_topics` / `listBankTopics` |
-| BANK_CREATE_TOPIC | `{name}` | `{topic: Topic}` | `bank_create_topic` / `createBankTopic` |
-| BANK_UPDATE_TOPIC | `{topic_id, name}` | `{topic: Topic}` | `bank_update_topic` / `updateBankTopic` |
 | BANK_GET_TYPE_CATALOG | `{}` | `{items: BankType[]}` | `bank_get_type_catalog` / `getBankTypeCatalog` |
 | BANK_LIST_GROUPS | `BankFilter` | `Page<BankGroupSummary>` | `bank_list_groups` / `listBankGroups` |
 | BANK_GET_GROUP | `{group_id}` | `{group: BankGroupDetail}` | `bank_get_group` / `getBankGroup` |
@@ -951,7 +949,7 @@ Mỗi dòng có handler `handle_<tên hàm dịch vụ>`; riêng BANK_UPLOAD_CHU
 - `BankGroupInput`: instructions là ContentDocument; transcript là string hoặc null; difficulty nhóm là 1..5 hoặc null; is_active là boolean; stimuli là mảng Stimulus; questions là mảng BankQuestionInput. Không nhận ID nhóm/câu mới hoặc storage_key từ client.
 - `BankQuestionInput`: position, topic_id, difficulty 1..5, prompt, target_ref_id nullable, correct_option_position, is_active và options. jlpt_level/question_type cùng null hoặc cùng có giá trị thuộc danh mục DB. Options theo QuestionOption trong protocol: content có document, number_only có content=null. Mỗi câu gắn chủ đề riêng, nhóm có thể chứa nhiều chủ đề.
 - `BankGroupDetail` thêm id, is_referenced, eligible_now, jlpt_options_valid nullable, assets metadata; mỗi câu thêm id. Ngữ liệu/câu/lựa chọn xếp position tăng dần. Được trả đáp án đúng/transcript vì API kiểm tra admin; không tái sử dụng DTO này cho API bài thi công khai.
-- `BankGroupSummary`: id, question_count, difficulty nhóm nullable, is_active, is_referenced, eligible_now, jlpt_options_valid nullable. question_count được đếm, không có cột tương ứng ở bảng nhóm. eligible_now là có dòng bank_ready_groups; không có dòng thì jlpt_options_valid=null. Có dòng với jlpt_options_valid=false vẫn có thể dùng cho custom.
+- `BankGroupSummary`: id, question_count, difficulty nhóm nullable, question_difficulty, is_active, is_referenced, eligible_now, jlpt_options_valid nullable. question_difficulty là độ khó 1..5 của câu duy nhất khi question_count=1, null khi nhóm rỗng hoặc nhiều câu (kể cả khi bộ lọc cấp câu chỉ khớp một câu). Trường này độc lập với difficulty nhóm; nhóm JLPT một câu vẫn là nhóm theo catalog. Server mới luôn trả question_difficulty trong BANK_LIST_GROUPS/BANK_SET_GROUP_ACTIVE; client chấp nhận omit để tương thích server cũ nhưng không lấy difficulty nhóm thay thế. question_count được đếm, không có cột tương ứng ở bảng nhóm. eligible_now là có dòng bank_ready_groups; không có dòng thì jlpt_options_valid=null. Có dòng với jlpt_options_valid=false vẫn có thể dùng cho custom.
 - `BankFilter`: limit/offset; tùy chọn is_active, topic_id, jlpt_level, question_type, question_difficulty, group_difficulty. Omit bộ lọc nghĩa là không lọc; null ở cấp/dạng là lọc câu custom; null ở group_difficulty là lọc nhóm chưa gắn mức. Các điều kiện ở cấp câu dùng cùng một EXISTS để cùng một câu thỏa mọi điều kiện. Không có bộ lọc topic_id=null vì questions.topic_id bắt buộc có giá trị.
 - `BankWriteResult`: group_id, previous_group_id nullable, created_version. Tạo mới hoặc sửa tại chỗ: previous_group_id=null, created_version=false. Nếu nhóm cũ đã có trong exam_groups, tạo nhóm mới, tắt nhóm cũ và trả previous_group_id cũ, created_version=true. Client tải lại chi tiết bằng group_id trả về.
 - Tạo/sửa nhóm là một transaction: kiểm tra phiên/admin, nội dung và liên kết, ghi đầy đủ rồi COMMIT. ID nhóm/câu do DB cấp; cập nhật thay toàn bộ thành phần con nên client phải tải lại ID câu hiện tại. Position ở mỗi mảng stimuli/questions/options là hoán vị 1..count; server không phụ thuộc thứ tự gửi của mảng. ID node tham chiếu duy nhất toàn nhóm; target nếu có phải trỏ đúng stimulus hoặc prompt của chính câu đó theo dạng bài.
@@ -959,13 +957,14 @@ Mỗi dòng có handler `handle_<tên hàm dịch vụ>`; riêng BANK_UPLOAD_CHU
 - Nhóm `is_active=false` được lưu tạm dù chưa đủ điều kiện bank_ready_groups, nhưng mọi dữ liệu vẫn phải hợp lệ về cấu trúc/CHECK/FK, gồm lựa chọn được correct_option_position trỏ tới. Khi tạo/sửa nhóm bật, phải đủ bank_ready_groups trước COMMIT; jlpt_options_valid=false không cấm dùng cho custom. Nhóm lưu thành công phải đọc lại nguyên nhóm trong frame 1 MiB, gồm metadata và envelope. Trường document mở rộng chưa biết được bỏ qua theo V1; giữ các thuộc tính trình bày V1 và thứ tự node.
 - BANK_SET_GROUP_ACTIVE chỉ thay cờ nhóm trong một transaction có quyền admin. Khi bật, server đặt is_active=true rồi kiểm tra bank_ready_groups trước COMMIT; chưa sẵn sàng trả INVALID_PAYLOAD và rollback. Nhóm bật còn phải vừa một frame GET_EXAM_SECTION: dùng snapshot từ bank_group_payloads và cùng phép chiếu công khai/quy tắc đo của exam_plan_group_fits, dự phòng group_position và các số metadata phần thi bằng MaxSafeInt cùng section_code dài nhất. Payload công khai quá lớn trả PAYLOAD_TOO_LARGE và rollback; không đo theo kích thước raw snapshot hoặc response chi tiết admin vì transcript/đáp án đúng/storage_key không gửi cho thí sinh. Tắt không kiểm tra kích thước nội dung, không thay nội dung hoặc is_active từng câu và không tạo phiên bản nhóm mới; snapshot/bài làm/kết quả cũ giữ nguyên. Gọi lặp trên nhóm hợp lệ trả summary hiện tại. Nhóm tắt có eligible_now=false, jlpt_options_valid=null; nhóm bật có jlpt_options_valid=false vẫn có thể dùng cho custom. Không áp quy tắc vị trí input biên tập lên thao tác chỉ đổi cờ.
 - V1 chưa có optimistic locking/revision ngân hàng. Không gửi expected_revision; client tải lại sau lưu và không tự gửi lại thao tác ghi khi mất response. Việc sửa nhóm đã tham chiếu không cập nhật snapshot, bài làm hoặc tính lại kết quả cũ.
-- `BankType`: code, category, position, option_count, selection_unit và levels; đọc từ hai bảng danh mục JLPT. Topic chỉ có id/name; không có thao tác tắt chủ đề hoặc sửa quy tắc JLPT.
+- `BankType`: code, category, position, option_count, selection_unit và levels; đọc từ hai bảng danh mục JLPT. Topic chỉ có id/name, chỉ đọc bốn chủ đề Từ vựng, Ngữ pháp, Đọc hiểu và Nghe hiểu; không có API thêm, đổi tên, tắt chủ đề hoặc sửa quy tắc JLPT.
 
 Các kiểu wire admin được định nghĩa cụ thể như sau; dùng lại ContentDocument, QuestionOption, Stimulus, AssetMetadata và các kiểu cơ sở ở mục 5.
 
 ```ts
 interface PageRequest { limit?: PositiveInt; offset?: NonNegativeInt }
 interface BankFilter extends PageRequest {
+  entry_kind?: 'single' | 'group'
   is_active?: boolean
   topic_id?: PositiveInt
   jlpt_level?: JlptLevel | null
@@ -997,6 +996,7 @@ interface BankGroupSummary extends BankReadiness {
   id: PositiveInt
   question_count: NonNegativeInt
   difficulty: Difficulty | null
+  question_difficulty?: Difficulty | null
   is_active: boolean
   is_referenced: boolean
 }
@@ -1060,7 +1060,14 @@ Repository `_tx` nhận sqlite3* và dùng transaction caller; dịch vụ mở 
 
 ### 7.4.5. Lỗi và kiểm tra
 
-Dùng AUTH_REQUIRED/INVALID_SESSION/FORBIDDEN cho quyền; INVALID_PAYLOAD cho kiểu/giá trị/nội dung/khóa ngoại hoặc tên chủ đề trùng; QUESTION_NOT_FOUND cho group_id không tồn tại; ASSET_NOT_FOUND cho asset thiếu; INVALID_STATE cho trạng thái upload sai; PAYLOAD_TOO_LARGE cho frame/tệp vượt giới hạn; SERVER_BUSY cho DB bị khóa hoặc giới hạn tài nguyên; INTERNAL_ERROR cho lỗi không do dữ liệu đầu vào. topic_id không tồn tại trả INVALID_PAYLOAD. Không gửi lỗi SQL, đường dẫn, hash mật khẩu hoặc token.
+`BANK_LIST_GROUPS.entry_kind` là bộ lọc tuỳ chọn: bỏ trường nghĩa là tất cả; chỉ nhận `single` hoặc `group`, không nhận null, `all`, chuỗi rỗng hay kiểu khác (INVALID_PAYLOAD). Server áp dụng trên toàn bộ aggregate **trước ORDER BY/LIMIT/OFFSET**, kết hợp AND với các bộ lọc hiện có. Các bộ lọc cấp câu vẫn phải khớp cùng một câu, nhưng không làm thay đổi số câu dùng để phân loại aggregate. Offset, has_more và số item áp dụng trên tập sau lọc; response summary giữ nguyên.
+
+- `single`: aggregate có đúng một câu, dạng/cấp hợp lệ theo catalog và selection_unit=question; hoặc câu custom (cấp/dạng cùng null) có đúng một câu và không có stimuli chung.
+- `group`: aggregate rỗng/nhiều câu; hoặc một câu thuộc dạng/cấp hợp lệ có selection_unit=group; hoặc một câu custom có stimuli chung. Trạng thái active/readiness không quyết định loại; nhóm một câu đọc/nghe/text_grammar vẫn là group. Dữ liệu có dạng/cấp không khớp catalog không được đoán thành single/group trong bộ lọc này.
+
+Đây là mở rộng request tương thích cho client cũ bỏ entry_kind; không thêm action, bảng/cột hoặc thay response. Cần nâng server trước khi dùng bộ lọc ở client mới: server cũ có thể bỏ qua trường chưa biết theo quy tắc V1. UI hiển thị Tất cả/Câu đơn/Nhóm câu hỏi; Tất cả phải bỏ trường, không gửi entry_kind=all. Khi đổi loại hoặc bộ lọc khác, UI về trang đầu; không lọc bớt item trong trang đã nhận.
+
+Dùng AUTH_REQUIRED/INVALID_SESSION/FORBIDDEN cho quyền; INVALID_PAYLOAD cho kiểu/giá trị/nội dung/khóa ngoại ; QUESTION_NOT_FOUND cho group_id không tồn tại; ASSET_NOT_FOUND cho asset thiếu; INVALID_STATE cho trạng thái upload sai; PAYLOAD_TOO_LARGE cho frame/tệp vượt giới hạn; SERVER_BUSY cho DB bị khóa hoặc giới hạn tài nguyên; INTERNAL_ERROR cho lỗi không do dữ liệu đầu vào. topic_id không tồn tại trả INVALID_PAYLOAD. Không gửi lỗi SQL, đường dẫn, hash mật khẩu hoặc token.
 
 T09.2.2–T09.2.8 triển khai quyền, nghiệp vụ, kiểm tra runtime, upload và UI. T01 đã thống nhất 44 tên action, nhận diện tên và kiểu request/response chung; T03 triển khai codec kiểm tra dữ liệu runtime theo contract, T09.2 hoàn thiện kiểm tra nghiệp vụ admin. Thứ tự tích hợp: dịch vụ admin → handler/validator → đăng ký router → Main/Preload → UI → kiểm thử tích hợp. Chỉ đăng ký route khi có handler thực tế; không tạo handler giả trả thành công. Kiểm tra include/typecheck/helper và hàm free chưa chứng minh API admin đã chạy thật.
 

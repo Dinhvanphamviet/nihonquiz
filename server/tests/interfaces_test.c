@@ -48,10 +48,10 @@ NQ_BANK_ACTIONS(CHECK_BANK_HANDLER)
 _Static_assert(0 NQ_VIET_HANDLERS(COUNT_HANDLER) == 10, "10 Viet handlers");
 _Static_assert(0 NQ_QUAN_HANDLERS(COUNT_HANDLER) == 19, "19 Quan handlers");
 _Static_assert(0 NQ_VIET_HANDLERS(COUNT_HANDLER) NQ_QUAN_HANDLERS(COUNT_HANDLER) == 29, "29 core action handlers");
-_Static_assert(0 NQ_ACTIONS(COUNT_HANDLER) == 44, "44 shared protocol actions");
+_Static_assert(0 NQ_ACTIONS(COUNT_HANDLER) == 42, "42 shared protocol actions");
 #undef COUNT_HANDLER
 #define COUNT_BANK_HANDLER(action, name) + 1
-_Static_assert(0 NQ_BANK_ACTIONS(COUNT_BANK_HANDLER) == 15, "15 planned bank handlers");
+_Static_assert(0 NQ_BANK_ACTIONS(COUNT_BANK_HANDLER) == 13, "13 bank handlers");
 #undef COUNT_BANK_HANDLER
 
 static OwnedString copy_string(const char *s)

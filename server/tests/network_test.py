@@ -288,17 +288,14 @@ class NetworkTests(unittest.TestCase):
     def test_admin_catalog_routes_read_current_role(self):
         with self.ready_client() as peer:
             user = self.register(peer, "tls_bank")
-            self.request(peer, "anonymous", "BANK_CREATE_TOPIC", failure="AUTH_REQUIRED")
+            self.request(peer, "anonymous", "BANK_LIST_TOPICS", failure="AUTH_REQUIRED")
             self.login(peer, user["username"])
             self.request(peer, "user-forbidden", "BANK_LIST_TOPICS", {"role": "admin"}, failure="FORBIDDEN")
             self.update_db("UPDATE users SET role='admin' WHERE id=?", (user["id"],))
-            created = self.request(peer, "create", "BANK_CREATE_TOPIC", {"name": "Chủ đề thử"})["topic"]
-            updated = self.request(peer, "update", "BANK_UPDATE_TOPIC",
-                                   {"topic_id": created["id"], "name": "Tên đã cập nhật"})["topic"]
-            self.assertEqual(updated, {"id": created["id"], "name": "Tên đã cập nhật"})
-            self.assertIn(updated, self.request(peer, "list", "BANK_LIST_TOPICS")["items"])
+            self.request(peer, "removed-create", "BANK_CREATE_TOPIC", {"name": "X"}, failure="UNKNOWN_ACTION")
+            self.request(peer, "removed-update", "BANK_UPDATE_TOPIC", {"topic_id": 1, "name": "X"}, failure="UNKNOWN_ACTION")
+            self.assertIsInstance(self.request(peer, "list", "BANK_LIST_TOPICS")["items"], list)
             self.assertEqual(len(self.request(peer, "catalog", "BANK_GET_TYPE_CATALOG")["items"]), 21)
-            self.assertIn(updated, self.request(peer, "regular-list", "LIST_TOPICS")["items"])
             self.update_db("UPDATE users SET role='user' WHERE id=?", (user["id"],))
             self.request(peer, "no-longer-admin", "BANK_GET_TYPE_CATALOG", failure="FORBIDDEN")
 

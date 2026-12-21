@@ -395,9 +395,8 @@ AppErrorCode protocol_validate_request_payload(ProtocolAction action, const json
     case ACTION_UPDATE_ANSWER: case ACTION_CLEAR_ANSWER: valid = positive(FIELD("exam_id")) && positive(FIELD("position"))
         && (action != ACTION_UPDATE_ANSWER || positive(FIELD("selected_option_position"))); break;
     /* Nhóm admin ngân hàng: kiểm tra DTO nhóm/câu hỏi, bộ lọc và các bước upload. */
-    case ACTION_BANK_CREATE_TOPIC: case ACTION_BANK_UPDATE_TOPIC: valid = text(FIELD("name"), 1, NQ_MAX_FRAME_BYTES)
-        && (action != ACTION_BANK_UPDATE_TOPIC || positive(FIELD("topic_id"))); break;
     case ACTION_BANK_LIST_GROUPS: valid = paging(p)
+        && (FIELD("entry_kind") == NULL || equals(FIELD("entry_kind"), "single") || equals(FIELD("entry_kind"), "group"))
         && (FIELD("is_active") == NULL || json_is_boolean(FIELD("is_active")))
         && (FIELD("topic_id") == NULL || positive(FIELD("topic_id")))
         && (FIELD("jlpt_level") == NULL || json_is_null(FIELD("jlpt_level")) || level(FIELD("jlpt_level")))

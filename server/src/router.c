@@ -61,11 +61,18 @@ AppErrorCode router_dispatch(ServiceContext *services, const RequestContext *con
             [ACTION_LIST_MY_EXAMS] = handle_list_my_exams,
             [ACTION_GET_HISTORY] = handle_get_history,
             [ACTION_BANK_LIST_TOPICS] = handle_bank_list_topics,
-            [ACTION_BANK_CREATE_TOPIC] = handle_bank_create_topic,
-            [ACTION_BANK_UPDATE_TOPIC] = handle_bank_update_topic,
             [ACTION_BANK_GET_TYPE_CATALOG] = handle_bank_get_type_catalog,
             [ACTION_BANK_LIST_GROUPS] = handle_bank_list_groups,
-            [ACTION_BANK_GET_GROUP] = handle_bank_get_group
+            [ACTION_BANK_GET_GROUP] = handle_bank_get_group,
+            [ACTION_BANK_CREATE_GROUP] = handle_bank_create_group,
+            [ACTION_BANK_UPDATE_GROUP] = handle_bank_update_group,
+            [ACTION_BANK_SET_GROUP_ACTIVE] = handle_bank_set_group_active,
+            [ACTION_BANK_LIST_ASSETS] = handle_bank_list_assets,
+            [ACTION_BANK_GET_ASSET_CHUNK] = handle_bank_get_asset_chunk,
+            [ACTION_BANK_UPLOAD_BEGIN] = handle_bank_upload_begin,
+            [ACTION_BANK_UPLOAD_CHUNK] = handle_bank_upload_chunk,
+            [ACTION_BANK_UPLOAD_FINISH] = handle_bank_upload_finish,
+            [ACTION_BANK_UPLOAD_ABORT] = handle_bank_upload_abort
         };
         const unsigned action = (unsigned)request->action;
         if (action < sizeof handlers / sizeof handlers[0] && handlers[action])

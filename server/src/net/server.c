@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "net_internal.h"
+#include "question_bank.h"
 #include "clock.h"
 #include "exam.h"
 
@@ -184,6 +185,7 @@ static void run_timers(NetServer *server, int64_t monotonic_ms)
     server->next_tick_ms = monotonic_ms + 1000;
 
     const int64_t now = clock_unix_seconds();
+    if (now >= 0) bank_upload_expire(server->services->bank_uploads, now);
     EventBatch events = {0};
     AppErrorCode code = now < 0 ? APP_INTERNAL_ERROR : session_sweep_expired(server->services, now, &events, NULL);
     if (code == APP_OK && events.count) code = event_bus_publish(server, &events, now, NULL);

@@ -2,6 +2,7 @@
 
 import argparse
 from contextlib import closing
+from datetime import datetime, timezone
 import hashlib
 import json
 from pathlib import Path
@@ -13,11 +14,17 @@ SQL_DIR = Path(__file__).resolve().parent
 DEFAULT_DATABASE = SQL_DIR.parent / "data" / "nihonquiz.sqlite"
 DEFAULT_MEDIA_ROOT = SQL_DIR.parent / "data" / "media"
 PREFIX = "NihonQuiz mock v1"
-TOPICS = (
+LEGACY_TOPICS = (
     "Đời sống hằng ngày", "Gia đình và bạn bè", "Trường học", "Công việc",
     "Mua sắm", "Ăn uống", "Du lịch", "Giao thông", "Sức khỏe",
     "Văn hóa Nhật Bản", "Thiên nhiên và môi trường", "Công nghệ",
 )
+TOPIC_CATEGORIES = {
+    "Từ vựng": "vocabulary", "Ngữ pháp": "grammar",
+    "Đọc hiểu": "reading", "Nghe hiểu": "listening",
+}
+TOPICS = tuple(TOPIC_CATEGORIES)
+DEFAULT_GROUPS_PER_CELL = 24
 TYPE_NAMES = {
     "kanji_reading": "Cách đọc Kanji", "orthography": "Cách viết",
     "word_formation": "Cấu tạo từ", "contextual_expression": "Từ trong ngữ cảnh",
@@ -194,20 +201,100 @@ def insert_group(connection, topic_id, topic_name, level, code, category, option
     return group_id, size, marker
 
 
-def seed(database, media_root, groups_per_cell=2, progress=print):
+def normalize_mock_topics(connection):
+    """Reclassify owned mock rows only; retain topic IDs referenced by old exams.
+
+    Snapshot payloads, exam settings, answers and media are never rewritten. A
+    referenced topic's displayed name may change, just as with an admin rename.
+    Ambiguous ownership or too many historical topic IDs aborts the transaction.
+    """
+    placeholders = ",".join("?" for _ in LEGACY_TOPICS)
+    legacy = dict(connection.execute(f"SELECT id,name FROM topics WHERE name IN ({placeholders})", LEGACY_TOPICS))
+    if not legacy:
+        return {"normalized_groups": 0, "normalized_questions": 0, "removed_legacy_topics": 0}
+    groups = connection.execute("""SELECT id,instructions_json FROM question_groups
+        WHERE json_extract(instructions_json,'$.blocks[0].text') LIKE ? ORDER BY id""", (PREFIX + " · %",)).fetchall()
+    connection.execute("CREATE TEMP TABLE nq_mock_topic_groups(group_id INTEGER PRIMARY KEY)")
+    connection.executemany("INSERT INTO nq_mock_topic_groups VALUES (?)", ((row[0],) for row in groups))
+    ids = tuple(legacy)
+    placeholders = ",".join("?" for _ in ids)
+    if connection.execute(f"""SELECT 1 FROM questions WHERE topic_id IN ({placeholders})
+        AND group_id NOT IN (SELECT group_id FROM nq_mock_topic_groups) LIMIT 1""", ids).fetchone():
+        raise ValueError("Legacy topics contain non-mock questions; refusing to reclassify user content.")
+    if connection.execute(f"SELECT 1 FROM exams WHERE topic_id IN ({placeholders}) AND started_at IS NULL LIMIT 1", ids).fetchone():
+        raise ValueError("A waiting exam uses a legacy topic; finish or resolve it before normalizing mock topics.")
+    readiness_before = dict(connection.execute("""SELECT group_id,jlpt_options_valid FROM bank_ready_groups
+        WHERE group_id IN (SELECT group_id FROM nq_mock_topic_groups)"""))
+    fixed = dict(connection.execute("SELECT name,id FROM topics WHERE name IN (?,?,?,?)", TOPICS))
+    required = [row[0] for row in connection.execute(
+        f"SELECT DISTINCT topic_id FROM exams WHERE topic_id IN ({placeholders}) ORDER BY topic_id", ids)]
+    missing = [name for name in TOPICS if name not in fixed]
+    if len(required) > len(missing):
+        raise ValueError("Historical topic references cannot fit four canonical topics without changing exams.")
+    candidates = required + [key for key in legacy if key not in required]
+    for name in missing:
+        if candidates:
+            topic_id = candidates.pop(0)
+            connection.execute("UPDATE topics SET name=? WHERE id=?", (name, topic_id))
+        else:
+            topic_id = connection.execute("INSERT INTO topics(name) VALUES (?)", (name,)).lastrowid
+        fixed[name] = topic_id
+    category_names = {category: name for name, category in TOPIC_CATEGORIES.items()}
+    counters = {}
+    question_count = 0
+    for group_id, instructions in groups:
+        cells = connection.execute("""SELECT DISTINCT q.jlpt_level,q.question_type,t.category,q.difficulty
+            FROM questions q LEFT JOIN jlpt_question_types t ON t.code=q.question_type WHERE q.group_id=?""", (group_id,)).fetchall()
+        if len(cells) != 1 or cells[0][2] not in category_names:
+            raise ValueError(f"Mock group {group_id} was edited or has mixed types; refusing to guess its category.")
+        level, code, category, difficulty = cells[0]
+        if code not in TYPE_NAMES or level not in ("N1", "N2", "N3", "N4", "N5"):
+            raise ValueError(f"Invalid mock catalog for group {group_id}.")
+        name = category_names[category]
+        key = (level, code, difficulty)
+        counters[key] = counters.get(key, 0) + 1
+        doc = json.loads(instructions)
+        doc["blocks"][0]["text"] = f"{PREFIX} · {name} · {level} · {TYPE_NAMES[code]} · Mức {difficulty} · Mẫu {counters[key]:03d}"
+        connection.execute("UPDATE question_groups SET instructions_json=? WHERE id=?",
+                           (json.dumps(doc, ensure_ascii=False, separators=(",", ":")), group_id))
+        question_count += connection.execute("UPDATE questions SET topic_id=? WHERE group_id=?", (fixed[name], group_id)).rowcount
+    removed = 0
+    for topic_id in legacy:
+        if topic_id not in fixed.values():
+            removed += connection.execute("DELETE FROM topics WHERE id=?", (topic_id,)).rowcount
+    readiness_after = dict(connection.execute("""SELECT group_id,jlpt_options_valid FROM bank_ready_groups
+        WHERE group_id IN (SELECT group_id FROM nq_mock_topic_groups)"""))
+    if readiness_after != readiness_before:
+        raise ValueError("Normalization changed readiness; seed rolled back.")
+    return {"normalized_groups": len(groups), "normalized_questions": question_count, "removed_legacy_topics": removed}
+
+
+def seed(database, media_root, groups_per_cell=DEFAULT_GROUPS_PER_CELL, progress=print, normalize_legacy_topics=False):
     database = Path(database).resolve()
     media_root = Path(media_root).resolve()
     if not database.is_file():
         raise ValueError(f"Existing database required: {database}")
-    if not 1 <= groups_per_cell <= 20:
-        raise ValueError("groups-per-cell must be between 1 and 20")
+    if not 1 <= groups_per_cell <= 100:
+        raise ValueError("groups-per-cell must be between 1 and 100")
     with closing(sqlite3.connect(f"{database.as_uri()}?mode=rw", uri=True, timeout=10)) as connection:
         connection.execute("PRAGMA foreign_keys=ON")
         if connection.execute("PRAGMA user_version").fetchone()[0] != 6:
             raise ValueError("Schema version 6 is required; this script does not migrate databases.")
+        backup = None
+        if normalize_legacy_topics:
+            folder = database.parent / "backups"
+            folder.mkdir(exist_ok=True)
+            stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+            backup = folder / f"{database.stem}-before-topics-{stamp}.sqlite"
+            backup.touch(exist_ok=False)
+            with closing(sqlite3.connect(backup)) as target:
+                connection.backup(target)
+                if target.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
+                    raise ValueError("Backup integrity check failed; seed was not started.")
         connection.execute("BEGIN IMMEDIATE")
         try:
             refreshed_views = refresh_bank_views(connection)
+            normalized = normalize_mock_topics(connection) if normalize_legacy_topics else {}
             kinds = connection.execute("""SELECT l.jlpt_level,t.code,t.category,t.option_count,t.selection_unit
                 FROM jlpt_level_question_types l JOIN jlpt_question_types t ON t.code=l.question_type
                 ORDER BY l.jlpt_level,t.position""").fetchall()
@@ -225,6 +312,8 @@ def seed(database, media_root, groups_per_cell=2, progress=print):
                 connection.execute("INSERT INTO topics(name) VALUES (?) ON CONFLICT(name) DO NOTHING", (topic_name,))
                 topic_id = connection.execute("SELECT id FROM topics WHERE name=?", (topic_name,)).fetchone()[0]
                 for level, code, category, option_count, unit in kinds:
+                    if category != TOPIC_CATEGORIES[topic_name]:
+                        continue
                     for difficulty in range(1, 6):
                         for serial in range(1, groups_per_cell + 1):
                             marker = f"{PREFIX} · {topic_name} · {level} · {TYPE_NAMES[code]} · Mức {difficulty} · Mẫu {serial:03d}"
@@ -251,6 +340,7 @@ def seed(database, media_root, groups_per_cell=2, progress=print):
             connection.commit()
             return {"created_groups": created, "created_questions": questions, "skipped_groups": skipped,
                     "seed_topics": len(TOPICS), "level_type_pairs": len(kinds), "media_root": str(media_root),
+                    "backup": str(backup) if backup else None, **normalized,
                     "refreshed_views": [name for name in refreshed_views if name != "exams_validate_start"],
                     "refreshed_triggers": [name for name in refreshed_views if name == "exams_validate_start"]}
         except BaseException:
@@ -262,10 +352,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("database", nargs="?", type=Path, default=DEFAULT_DATABASE)
     parser.add_argument("--media-root", type=Path, default=DEFAULT_MEDIA_ROOT)
-    parser.add_argument("--groups-per-cell", type=int, default=2, help="Groups per topic/level/type/difficulty (default: 2).")
+    parser.add_argument("--groups-per-cell", type=int, default=DEFAULT_GROUPS_PER_CELL, help="Groups per level/type/difficulty within its category topic (default: 24).")
+    parser.add_argument("--normalize-legacy-topics", action="store_true", help="Back up, then reclassify old owned mock topics into the four JLPT categories; keep exam rows/snapshots.")
     args = parser.parse_args()
     try:
-        result = seed(args.database, args.media_root, args.groups_per_cell)
+        result = seed(args.database, args.media_root, args.groups_per_cell, normalize_legacy_topics=args.normalize_legacy_topics)
     except (OSError, sqlite3.Error, ValueError) as error:
         parser.exit(1, f"Seed failed: {error}\n")
     print(json.dumps(result, ensure_ascii=False, indent=2))
