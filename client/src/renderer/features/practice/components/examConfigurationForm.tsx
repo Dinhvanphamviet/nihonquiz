@@ -16,8 +16,8 @@ const levels = ["N5", "N4", "N3", "N2", "N1"] as const;
 const levelKeys = ["1", "2", "3", "4", "5"] as const;
 const choiceClass = "h-9 w-full min-w-0 rounded-md border border-transparent px-3 text-sm font-semibold text-[#77716c] hover:bg-transparent data-[state=on]:border-[#e1d1cc] data-[state=on]:bg-white data-[state=on]:text-[#91363a] data-[state=on]:shadow-sm";
 
-export function ExamConfigurationForm({onSubmit,purpose="room"}:{onSubmit?:(config:ExamConfigInput)=>Promise<void>;purpose?:"room"|"practice"}) {
-  const m=useExamConfiguration(onSubmit), {draft}=m;
+export function ExamConfigurationForm({onSubmit,purpose="room",blocked=false}:{onSubmit?:(config:ExamConfigInput)=>Promise<void>;purpose?:"room"|"practice";blocked?:boolean}) {
+  const m=useExamConfiguration(onSubmit,blocked), {draft}=m;
   return <form onSubmit={event=>void m.handleSubmit(event)} data-slot="exam-configuration" className="@container/config mt-6 min-w-0">
     <div data-slot="exam-configuration-grid" className="grid min-w-0 items-start gap-5 @min-[880px]/config:grid-cols-[minmax(0,1fr)_280px] @min-[1200px]/config:grid-cols-[minmax(0,1fr)_300px]">
       <fieldset disabled={m.busy} data-slot="room-creation-config" className="@container/fields min-w-0 overflow-hidden rounded-2xl border bg-card">

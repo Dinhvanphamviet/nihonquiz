@@ -227,12 +227,17 @@ AppErrorCode question_candidates_load_tx(ServiceContext *services, const ExamCon
         " ON s.section_code=m.section_code AND s.jlpt_level=?1 "
         "WHERE (?1 IS NULL OR g.jlpt_level=?1) AND (?2 IS NULL OR g.topic_id=?2) "
         "AND (?3=0 OR (jlpt_options_valid AND s.position IS NOT NULL)) "
-        "AND (?4=0 OR g.selection_unit='group' OR g.question_count=1) ORDER BY group_id",
+        "AND (?4=0 OR g.selection_unit='group' OR g.question_count=1) "
+        "AND (?4=1 OR (g.easy_count<=?5 AND g.level_2_count<=?6 AND g.medium_count<=?7 "
+        "AND g.level_4_count<=?8 AND g.hard_count<=?9)) ORDER BY group_id",
         -1, &stmt, NULL);
     if (rc == SQLITE_OK) rc = sqlite3_bind_text(stmt, 1, jlpt_level_name(config->jlpt_level), -1, SQLITE_STATIC);
     if (rc == SQLITE_OK) rc = bind_topic(stmt, 2, config->topic_id);
     if (rc == SQLITE_OK) rc = sqlite3_bind_int(stmt, 3, config->exam_format == FORMAT_JLPT);
     if (rc == SQLITE_OK) rc = sqlite3_bind_int(stmt, 4, config->selection_mode == SELECT_BY_TYPE);
+    /* A group exceeding any quota can never belong to an exact-quota selection. */
+    for (int i = 0; rc == SQLITE_OK && i < 5; ++i)
+        rc = sqlite3_bind_int64(stmt, 5 + i, config->difficulty_quotas[i]);
     CandidateList result = {0};
     size_t capacity = 0;
     if (rc == SQLITE_OK) {

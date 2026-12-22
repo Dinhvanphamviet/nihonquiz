@@ -12,7 +12,7 @@ export type RoomAction = typeof ROOM_METHODS[keyof typeof ROOM_METHODS]
 export type ExamAction = typeof EXAM_METHODS[keyof typeof EXAM_METHODS]
 type RoomEvent = typeof ROOM_EVENTS[keyof typeof ROOM_EVENTS] | typeof EXAM_EVENTS[keyof typeof EXAM_EVENTS]
 type RoomRequest = RoomAction | ExamAction | 'GET_ASSET'
-const examWrites = new Set<RoomRequest>(['UPDATE_ANSWER', 'CLEAR_ANSWER', 'SUBMIT_EXAM'])
+const examWrites = new Set<RoomRequest>(['START_PRACTICE', 'UPDATE_ANSWER', 'CLEAR_ANSWER', 'SUBMIT_EXAM'])
 const writes = new Set<RoomRequest>(['CREATE_ROOM', 'JOIN_ROOM', 'LEAVE_ROOM', 'START_ROOM', 'CLOSE_ROOM', 'START_PRACTICE', 'UPDATE_ANSWER', 'CLEAR_ANSWER', 'SUBMIT_EXAM'])
 const messages: Record<string, string> = {
   ASSET_NOT_FOUND: 'Không tìm thấy tệp của đề thi.',

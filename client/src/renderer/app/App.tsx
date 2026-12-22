@@ -45,6 +45,7 @@ export default function App() {
       <Route index element={<HomePage />} />
       <Route path="practice" element={<Suspense fallback={<p role="status">Đang tải luyện tập…</p>}><PracticePage /></Suspense>} />
       <Route path="practice/:examId/review" element={<Suspense fallback={<p role="status">Đang tải bài làm…</p>}><PracticeReviewPage /></Suspense>} />
+      <Route path="rooms/:examId/review" element={<Suspense fallback={<p role="status">Đang tải bài làm…</p>}><PracticeReviewPage /></Suspense>} />
       <Route path="practice/:examId/result" element={<Suspense fallback={<p role="status">Đang tải kết quả…</p>}><ExamResultPage /></Suspense>} />
       <Route path="rooms/:examId/result" element={<Suspense fallback={<p role="status">Đang tải kết quả…</p>}><ExamResultPage /></Suspense>} />
       <Route path="rooms/:examId/results" element={<Suspense fallback={<p role="status">Đang tải kết quả…</p>}><RoomResultsPage /></Suspense>} />

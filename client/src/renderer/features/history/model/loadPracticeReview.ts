@@ -18,8 +18,8 @@ export async function loadPracticeReview(
   }
 
   const { exam } = await unwrap(api.getExam({ exam_id }));
-  if (exam.exam_id !== exam_id || exam.mode !== "practice" || exam.status !== "finished" || !exam.result) {
-    throw new Error("Chỉ có thể xem lại bài luyện tập đã nộp.");
+  if (exam.exam_id !== exam_id || exam.status !== "finished" || !exam.result || exam.attempt.submitted_at === null) {
+    throw new Error("Chỉ có thể xem lại bài đã nộp. Với thi phòng, cần chờ phòng thi kết thúc.");
   }
 
   const answers_revision = exam.attempt.answers_revision;

@@ -1,5 +1,4 @@
-import { Link } from "react-router";
-import { Button } from "@/components/ui/button";
+import { ReviewExamButton } from './reviewExamButton';
 import type { Result } from "@shared/models";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { formatDuration, formatResultDate, resultName, resultPercent, resultSeconds, resultReason } from "../lib/format-result";
@@ -19,10 +18,7 @@ export function ResultDetailsDialog({ result, onClose, returnFocus }: { result: 
           ["Thời gian làm bài", formatDuration(resultSeconds(result))],
           ["Hình thức nộp", resultReason(result)],
         ].map(([label,value]) => <div key={label} className="flex justify-between gap-4 py-3"><dt className="text-[#817b75]">{label}</dt><dd className="text-right font-medium">{value}</dd></div>)}</dl>
-        {result.mode === "practice" && <Button asChild className="mt-4">
-          <Link to={"/app/practice/" + result.exam_id + "/review"}>Xem lại từng câu</Link>
-        </Button>}
-        <p className="mt-3 text-xs leading-5 text-[#817b75]">Câu chưa trả lời được tính là sai. Kết quả là số câu đúng, chưa quy đổi sang thang điểm JLPT.</p>
+        <div className="mt-5 flex justify-end border-t border-[#eeeae4] pt-4"><ReviewExamButton result={result} /></div>
       </>}
     </DialogContent>
   </Dialog>;

@@ -101,6 +101,20 @@ async function main(){
   await wait(`document.body.innerText.includes('9–16 / 19 thành viên')`)
   await js(`(()=>{const i=document.querySelector('input[aria-label="Tìm thành viên"]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(i,'zzzz');i.dispatchEvent(new Event('input',{bubbles:true}))})()`)
   await wait(`document.body.innerText.includes('Không tìm thấy thành viên phù hợp.')`)
+  for (const [width,height] of [[1920,1080],[1024,768],[900,650]]) {
+    window.setContentSize(width,height)
+    await js('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))')
+    const layout=await js(`(()=>{
+      const card=document.querySelector('section[aria-label="Kết quả từng thành viên"]'),main=card.closest('main');
+      const box=card.getBoundingClientRect(),area=main.getBoundingClientRect(),footer=card.lastElementChild.getBoundingClientRect();
+      return {bottom:box.bottom,minimum:area.bottom-parseFloat(getComputedStyle(main).paddingBottom),
+        footerBottom:footer.bottom, fits:document.documentElement.scrollWidth<=innerWidth};
+    })()`)
+    assert.ok(layout.bottom>=layout.minimum-2,'member results card fills remaining height at '+width+'x'+height)
+    assert.ok(Math.abs(layout.footerBottom-layout.bottom)<=2,'pagination stays at the bottom of the white card')
+    assert.equal(layout.fits,true,'room results never overflow the viewport horizontally')
+  }
+  window.setContentSize(1440,1000)
   await shot('room-results-ui-preview.png')
   await go('/app/rooms/preview-waiting-room/results',`document.body.innerText.includes('Kết quả chưa được công bố')`)
   await go('/app/practice/preview-error/exam',`!!document.querySelector('[role="alert"]')`)

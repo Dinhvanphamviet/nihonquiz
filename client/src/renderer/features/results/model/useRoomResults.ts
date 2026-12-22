@@ -12,8 +12,9 @@ export function useRoomResults(examId:string) {
   const generation=useRef(0);
   const preview = isPreviewExam(examId);
   const ready = useRef(preview);
+  const [statusRetry, setStatusRetry] = useState(0);
   const reload=useCallback(async()=>{
-    if (!ready.current) return;
+    if (!ready.current) { setStatusRetry(value => value + 1); return; }
     const request=++generation.current;setLoading(true);setError("");setResults([]);setDetails(null);
     try {
       const next=await api.getRoomDetails(examId);
@@ -84,6 +85,6 @@ export function useRoomResults(examId:string) {
       alive = false; ready.current = false; ++generation.current;
       unsubscribe(); offConnection?.(); offAuth?.();
     };
-  }, [examId, reload, api, preview]);
+  }, [examId, reload, api, preview, statusRetry]);
   return {details,results,loading,error,reload};
 }

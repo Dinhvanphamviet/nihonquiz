@@ -4,7 +4,7 @@ import type { ExamConfigInput } from "@shared/protocol";
 import { useExamGateway } from "@/features/exam/model/gateway";
 import { buildExamConfig, type ExamConfigDraft } from "./validation";
 
-export function useExamConfiguration(onSubmit?: (config:ExamConfigInput)=>Promise<void>) {
+export function useExamConfiguration(onSubmit?: (config:ExamConfigInput)=>Promise<void>, blocked = false) {
   const api = useExamGateway();
   const [draft,setDraft]=useState<ExamConfigDraft>({mode:"total",level:"N5",topic:"",minutes:"30",
     counts:{"1":"10","2":"0","3":"0","4":"0","5":"0"},rows:[]});
@@ -15,6 +15,7 @@ export function useExamConfiguration(onSubmit?: (config:ExamConfigInput)=>Promis
   const [retryVersion,setRetryVersion]=useState(0);
   const nextId=useRef(1),inFlight=useRef(false);
   const loadCatalog=useCallback(()=>setRetryVersion(v=>v+1),[]);
+  useEffect(()=>{if(!blocked)setError("");},[blocked]);
   useEffect(()=>{
     let active=true;setCatalogError("");
     void api.getRoomCreationCatalog().then(value=>{if(active)setCatalog(value);})
@@ -50,7 +51,7 @@ export function useExamConfiguration(onSubmit?: (config:ExamConfigInput)=>Promis
   const units=draft.rows.reduce((n,row)=>n+(Number(row.quantity)||0),0);
   const invalidTypes=draft.mode==="by_type" && (typesLoading || !!typesError || draft.rows.some(row=>!types.some(t=>t.question_type===row.type)));
   async function handleSubmit(event:FormEvent){
-    event.preventDefault();if(inFlight.current || !onSubmit)return;setError("");
+    event.preventDefault();if(inFlight.current || blocked || !onSubmit)return;setError("");
     try {
       const input=buildExamConfig(draft);
       if(!catalog || catalogError || invalidTypes) throw new Error("Vui lòng kiểm tra lại danh mục và các dạng bài đã chọn.");
@@ -60,6 +61,6 @@ export function useExamConfiguration(onSubmit?: (config:ExamConfigInput)=>Promis
     finally{inFlight.current=false;setBusy(false);}
   }
   return {previewOnly:api.previewOnly,draft,catalog,catalogError,types,typesError,typesLoading,error,busy,minutes,total,units,validationError,
-    canSubmit:!!config && !!catalog && !catalogError && !invalidTypes && !busy,
+    canSubmit:!!config && !!catalog && !catalogError && !invalidTypes && !busy && !blocked,
     update,addRow,patchRow,handleSubmit,retry:loadCatalog};
 }
