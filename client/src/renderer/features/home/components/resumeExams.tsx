@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { Button } from '@/components/ui/button'
+import { Skeleton } from '@/components/ui/skeleton'
 import { useConnection } from '@/app/providers'
 import { allPages } from '@/features/rooms/model/catalog'
 import { unwrap } from '@/features/rooms/model/store'
@@ -67,7 +68,7 @@ export function ResumeExams({ userId }: { userId: number }) {
   return (
     <section aria-labelledby="resume-exams" className="mt-6 rounded-2xl border border-[#d9d5ce] bg-white p-5">
       <h2 id="resume-exams" className="text-lg font-semibold">Tiếp tục bài đang làm</h2>
-      {loading && <p role="status" className="mt-2 text-sm text-muted-foreground">Đang tải bài thi từ máy chủ…</p>}
+      {loading && <div role="status" aria-label="Đang tải bài thi từ máy chủ" className="mt-3 space-y-3">{[0,1].map(index=><Skeleton key={index} className="h-12 w-full" />)}</div>}
       {error && <div role="alert" className="mt-2 flex flex-wrap items-center gap-2 text-sm">
         <p>{error}</p>
         <Button variant="outline" size="sm" onClick={() => setRetry(value => value + 1)}>Tải lại danh sách</Button>

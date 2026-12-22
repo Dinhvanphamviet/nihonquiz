@@ -1,5 +1,6 @@
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { PageSkeleton } from '@/components/layout/pageSkeleton'
 import { Pagination, PaginationContent, PaginationItem } from '@/components/ui/pagination'
 export const field = 'w-full rounded-lg border border-[#d9d5ce] bg-white px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-[#a53a3d]/25'
 export const panel = 'rounded-2xl border border-[#dfdbd4] bg-white p-5'
@@ -12,5 +13,5 @@ export function BankPager({ index, previous, next, loading, count }: { index: nu
 }
 export function ReadStatus({ loading, error, retry }: { loading: boolean; error: string; retry:()=>void }) {
   return error ? <div role="alert" className="my-4 rounded-xl border p-4"><p>{error}</p><Button variant="outline" size="sm" className="mt-3" onClick={retry}>Thử lại</Button></div>
-    : loading ? <p role="status" className="my-4 text-sm text-muted-foreground">Đang tải dữ liệu…</p> : null
+    : loading ? <div className="my-4"><PageSkeleton layout="form" header={false} label="Đang tải dữ liệu" /></div> : null
 }

@@ -59,6 +59,24 @@ test('results reload after reconnect when room closed offline, waiting for sessi
   assert.equal(env.listeners.connection.size + env.listeners.auth.size, 0);
 });
 
+test('refresh keeps verified room results visible until the replacement snapshot is complete', async () => {
+  const env = fixture({ snapshots: true });
+  env.pending.push(env.room('finished'));
+  env.status.resolve({ state: 'connected' }); env.auth.resolve({ status: 'authenticated', user: { id: 4 } });
+  await flush();
+  const before = env.render();
+  assert.equal(before.results.length, 1);
+  const refresh = deferred(); env.pending.push(refresh.promise); env.event(); await flush();
+  const updating = env.render();
+  assert.equal(updating.loading, true);
+  assert.equal(updating.details, before.details);
+  assert.equal(updating.results, before.results);
+  refresh.resolve(env.room('finished')); await flush();
+  assert.equal(env.render().loading, false);
+  assert.equal(env.render().results.length, 1);
+  env.dispose();
+});
+
 test('late reads from disconnected socket and initial snapshots cannot replace recovered results', async () => {
   const env = fixture({ snapshots: true }), old = deferred();
   env.pending.push(old.promise);

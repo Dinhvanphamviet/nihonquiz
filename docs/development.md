@@ -1,5 +1,17 @@
 # Môi trường phát triển T00
 
+## Skeleton khi tải giao diện và dữ liệu
+
+`PageSkeleton` dùng chung cho các bố cục danh sách, form, làm bài, xem lại, kết quả, lịch sử và sảnh phòng. Khởi động/khôi phục đăng nhập dùng `AppShellSkeleton`; lazy route và dữ liệu lần đầu dùng skeleton tương ứng. Không có thời gian chờ tối thiểu hoặc timer trì hoãn hiển thị: nguồn tải xong thì hiển thị ngay. Skeleton tắt animation khi người dùng chọn giảm chuyển động.
+
+Danh sách phòng và kết quả đã tải được giữ khi cập nhật; lỗi tải lại không che kết quả đã xác thực. Khi đổi tài khoản hoặc ngữ cảnh kết quả, dữ liệu cũ vẫn được xóa theo guard hiện có. Chuyển câu đã có dữ liệu không hiện loading toàn trang; ảnh/audio đang tải có skeleton riêng trong vùng media. Bỏ timer 150 ms và lớp phủ loading của danh sách phòng. Không đổi DB/protocol hoặc nghiệp vụ server.
+
+Kiểm tra: `npm run build`, `npm run test:contracts`; Node suites `exam-ui`, `exam-recovery`, `room-results`, `rooms`, `history-ui`; Electron `test:skeleton:electron`, `test:exam:ui:electron`, `test:exam:recovery:electron`, `test:rooms:electron`, `test:history:ui:electron`. Test skeleton giữ module chưa sẵn sàng để kiểm tra fallback, sau đó giải phóng và xác nhận dữ liệu hiện ngay, chuyển câu đã tải không hiện skeleton, bố cục vừa màn 1024/1440 px. Test dùng userData/DB tạm, không đổi DB runtime.
+
+## Seed kho gọn: mặc định 50 câu mỗi dạng
+
+`python3 -B server/sql/seed_mock_bank.py server/data/nihonquiz.sqlite --media-root server/data/media` chỉ bù phần thiếu để mỗi dạng có 50 câu, tính cả câu cũ/tự nhập/đang tắt. DB rỗng có 1.050 câu thuộc 21 dạng; DB đã đủ 50 không tăng khi chạy lại dù nhãn seed bị khuyết sau khi giảm kho. Không xóa dạng đã vượt giới hạn, không sửa tài khoản/lịch sử/snapshot. `--groups-per-cell 24` vẫn có cho test tải chủ động; các số 9.960 nhóm/13.140 câu ở những mục nghiệm thu cũ bên dưới là quy mô test lớn, không còn là mặc định seed. Xem [hướng dẫn SQL](../server/sql/README.md#seed-kho-mock-rộng-vào-db-đang-dùng) và test `python3 -B -m unittest discover -s server/sql -p 'test_seed_mock_bank.py' -v`.
+
 ## Sửa lỗi khôi phục luyện tập/làm bài sau PR #47
 
 Xem [bàn giao đối chiếu lượt tạo, hàng đợi media và thử lại snapshot IPC](exam-flow-recovery.md) cho nhánh `fix/practice-exam-recovery`, các test hồi quy và giới hạn khôi phục khi đóng ứng dụng. Luồng thật đã nối Main/IPC/Preload/liveAdapter; các mục bàn giao UI cũ bên dưới mô tả thời điểm trước khi tích hợp.

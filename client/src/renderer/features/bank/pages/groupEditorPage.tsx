@@ -156,7 +156,7 @@ export function GroupEditorPage({ initialMode = 'group' }: { initialMode?: 'sing
         <Button variant="ghost" onClick={back}>Danh sách câu hỏi</Button><Button variant="outline" onClick={event => { dialogOpener.current = event.currentTarget; setPreview(true) }} disabled={!group}>Xem trước nội dung</Button>
       </div>} />
     </div>
-    <ReadStatus loading={data.loading} error={data.error} retry={data.reload} />
+    <ReadStatus loading={data.loading&&!data.data} error={data.error} retry={data.reload} />
     {issues.length > 0 && <div role="alert" className="mb-4 space-y-2 rounded-xl border border-destructive/30 bg-destructive/5 p-4 text-sm"><p className="font-medium">Kiểm tra trước khi lưu</p>{issues.map((issue, i) => <button type="button" key={i} className="block text-left text-destructive underline underline-offset-4" onClick={() => focusIssue(issue)}>{issue.message}</button>)}</div>}
     {group && data.data && <>
       <div className="min-w-0">

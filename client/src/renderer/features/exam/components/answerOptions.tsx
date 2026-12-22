@@ -3,7 +3,8 @@ import { ContentDocumentView } from "@/features/questions";
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 
-export function AnswerOptions({ question, selected, disabled, assets, onChoose, tiles = false }: {
+export function AnswerOptions({ question, selected, disabled, assets, mediaPending, onChoose, tiles = false }: {
+  mediaPending?: boolean;
   question: ExamQuestion; selected: number | undefined; disabled: boolean;
   assets: Record<string, string>; onChoose: (option: number) => void; tiles?: boolean;
 }) {
@@ -24,7 +25,7 @@ export function AnswerOptions({ question, selected, disabled, assets, onChoose, 
         {numeric ? <span className="text-2xl font-bold text-[#91363a]">{option.position}</span> : <>
           <span className="mt-0.5 text-sm font-semibold text-[#8a7d73]">{String.fromCharCode(65 + index)}.</span>
           <div className="min-w-0 text-base font-medium text-[#35322f]">
-            {option.presentation === "content" && <ContentDocumentView document={option.content} assets={assets} />}
+            {option.presentation === "content" && <ContentDocumentView document={option.content} assets={assets} mediaPending={mediaPending} />}
           </div>
         </>}
       </Label>)}

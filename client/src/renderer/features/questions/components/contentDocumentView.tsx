@@ -1,4 +1,5 @@
 import type { ContentDocument, ContentNode } from "@shared/models";
+import { Skeleton } from "@/components/ui/skeleton";
 
 export function ContentDocumentView({ document, assets = {}, activeTarget = null, fills = {}, mediaPending = false }: { document: ContentDocument; assets?: Record<string, string>; activeTarget?: string | null; fills?: Record<string, string>; mediaPending?: boolean }) {
   function node(value: ContentNode, key: number): React.ReactNode {
@@ -21,10 +22,12 @@ export function ContentDocumentView({ document, assets = {}, activeTarget = null
       case "table_cell": return <td key={key} className="border border-[#dfdbd4] px-3 py-2">{value.children.map(node)}</td>;
       case "image": return assets[value.asset_version_id]
         ? <img key={key} src={assets[value.asset_version_id]} alt={value.alt ?? "Hình minh họa câu hỏi"} className="my-4 max-h-80 max-w-full rounded-lg object-contain" />
-        : <span key={key} role="status" className="text-sm text-[#a53a3d]">{mediaPending ? 'Đang tải hình minh họa…' : 'Không thể tải hình minh họa.'}</span>;
+        : mediaPending ? <div key={key} role="status" aria-label="Đang tải hình minh họa" className="my-4"><Skeleton className="h-40 w-full max-w-lg rounded-lg" /></div>
+        : <span key={key} role="status" className="text-sm text-[#a53a3d]">Không thể tải hình minh họa.</span>;
       case "audio": return assets[value.asset_version_id]
         ? <audio key={key} controls preload="metadata" src={assets[value.asset_version_id]} className="my-4 max-w-full" aria-label="Nghe ngữ liệu câu hỏi" />
-        : <span key={key} role="status" className="text-sm text-[#a53a3d]">{mediaPending ? 'Đang tải âm thanh…' : 'Không thể tải âm thanh.'}</span>;
+        : mediaPending ? <div key={key} role="status" aria-label="Đang tải âm thanh" className="my-4"><Skeleton className="h-12 w-80 max-w-full rounded-full" /></div>
+        : <span key={key} role="status" className="text-sm text-[#a53a3d]">Không thể tải âm thanh.</span>;
     }
   }
   return <div className="whitespace-pre-wrap break-words leading-relaxed [text-wrap:pretty]">{document.blocks.map(node)}</div>;
