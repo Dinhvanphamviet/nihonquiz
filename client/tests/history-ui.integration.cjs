@@ -76,18 +76,20 @@ async function run() {
   const { AuthController } = load('main/auth/controller.ts')
   const { SessionStore } = load('main/auth/session-store.ts')
   const { HistoryController } = load('main/history/controller.ts')
+  const { RoomsController } = load('main/rooms/controller.ts')
   const { registerIpcHandlers } = load('main/ipc/handlers.ts')
   const network = new TcpClient({ client_name: 'History UI integration', client_version: '1' })
   const connection = new ConnectionController(network, () => server.config)
   const sessions = new SessionStore(path.join(directory, 'sessions'), safeStorage)
   const auth = new AuthController(network, connection, sessions)
   const history = new HistoryController(network, auth)
+  const rooms = new RoomsController(network, auth)
   const rendererUrl = pathToFileURL(path.join(__dirname, '../out/renderer/index.html')).href
   const window = new BrowserWindow({ show: false, width: 1440, height: 1050, webPreferences: {
     backgroundThrottling: false, preload: path.join(__dirname, '../out/preload/index.js'),
     contextIsolation: true, nodeIntegration: false, sandbox: true,
   } })
-  const cleanup = registerIpcHandlers(connection, () => window, rendererUrl, auth, undefined, undefined, history)
+  const cleanup = registerIpcHandlers(connection, () => window, rendererUrl, auth, undefined, rooms, history)
   const js = expression => window.webContents.executeJavaScript(expression)
   const wait = expression => waitFor(() => js(expression), expression)
   const button = label => js(`(() => { const node = [...document.querySelectorAll('button')].find(node => node.textContent.trim() === ${JSON.stringify(label)}); if (!node) throw new Error('Missing button'); node.click(); })()`)
@@ -199,7 +201,7 @@ async function run() {
     fs.writeFileSync(path.join(__dirname, '../out/history-ui-failure.txt'), await js('document.body.textContent'))
     throw error
   } finally {
-    window.destroy(); cleanup(); history.dispose(); auth.dispose(); await sessions.dispose()
+    window.destroy(); cleanup(); rooms.dispose(); history.dispose(); auth.dispose(); await sessions.dispose()
     connection.dispose(); network.dispose(); await server.stop()
   }
 }

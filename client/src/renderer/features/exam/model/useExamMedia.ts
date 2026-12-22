@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { ExamGroup } from '@shared/models'
 import { useExamGateway } from './gateway'
 import { isPreviewExam } from './previewAdapter'
@@ -6,12 +6,14 @@ import { isPreviewExam } from './previewAdapter'
 export function useExamMedia(examId: string, group: ExamGroup | undefined, enabled: boolean, review = false) {
   const api = useExamGateway()
   const [retry, setRetry] = useState(0)
+  const cache = useRef(new Map<string, { url: string; bytes: number }>())
   const [state, setState] = useState<{
     examId: string; group: ExamGroup; assets: Record<string, string>; pending: boolean; failed: boolean
   }>()
   useEffect(() => {
     if (!enabled || isPreviewExam(examId) || !group?.assets.length) return
     let active = true
+    const abort = new AbortController()
     const assets: Record<string, string> = {}
     const publish = (pending: boolean, failed: boolean) => {
       if (active) setState({ examId, group, assets: { ...assets }, pending, failed })
@@ -21,10 +23,27 @@ export function useExamMedia(examId: string, group: ExamGroup | undefined, enabl
       let failed = false
       for (const asset of group.assets) {
         if (!active) return
+        const key = `${asset.id}:${asset.sha256}:${asset.byte_size}`
+        const cached = review ? cache.current.get(key) : undefined
+        if (cached) {
+          assets[asset.id] = cached.url
+          publish(true, failed)
+          continue
+        }
         try {
-          const { url } = await api.getExamAsset(examId, asset.id, asset, review)
+          const { url } = await api.getExamAsset(examId, asset.id, asset, review, abort.signal)
           if (!active) { URL.revokeObjectURL(url); return }
           assets[asset.id] = url
+          if (review && asset.byte_size <= 32 * 1024 * 1024) {
+            cache.current.set(key, { url, bytes: asset.byte_size })
+            const currentUrls = new Set(Object.values(assets))
+            let bytes = [...cache.current.values()].reduce((sum, value) => sum + value.bytes, 0)
+            for (const [oldKey, old] of cache.current) {
+              if (bytes <= 32 * 1024 * 1024) break
+              if (currentUrls.has(old.url)) continue
+              URL.revokeObjectURL(old.url); cache.current.delete(oldKey); bytes -= old.bytes
+            }
+          }
           publish(true, failed)
         } catch { failed = true }
       }
@@ -32,11 +51,18 @@ export function useExamMedia(examId: string, group: ExamGroup | undefined, enabl
     })()
     return () => {
       active = false
-      Object.values(assets).forEach(url => URL.revokeObjectURL(url))
+      abort.abort()
+      const retained = new Set([...cache.current.values()].map(asset => asset.url))
+      Object.values(assets).forEach(url => { if (!retained.has(url)) URL.revokeObjectURL(url) })
     }
   }, [api, enabled, examId, group, retry, review])
 
+  useEffect(() => () => {
+    cache.current.forEach(asset => URL.revokeObjectURL(asset.url))
+    cache.current.clear()
+  }, [api, examId, review])
+
   const current = enabled && state?.examId === examId && state.group === group ? state : undefined
-  return { assets: current?.assets ?? {}, pending: current?.pending, failed: current?.failed,
+  return { assets: current?.assets ?? {}, pending: current?.pending ?? (enabled && !isPreviewExam(examId) && !!group?.assets.length), failed: current?.failed,
     reload: () => setRetry(value => value + 1) }
 }

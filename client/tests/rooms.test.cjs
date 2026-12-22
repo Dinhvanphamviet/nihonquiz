@@ -312,6 +312,20 @@ test('Main reports uncertain writes, forwards session failures and never leaks r
   const read = e.rooms.call('GET_ROOM', { exam_id: 1 }); e.requests[1].reject(new e.RequestError('INVALID_SESSION', 'token/private'))
   assert.equal((await read).error.code, 'INVALID_SESSION'); assert.equal(e.failures[1][1], 1); e.rooms.dispose()
 })
+
+test('uncertain practice creation closes the old socket before recovery reads', async () => {
+  const e = mainFixture(), closed = []
+  e.network.handleTransportFailure = error => { closed.push(error.code); e.network.connectionGeneration++ }
+  const pending = e.rooms.callTimed('START_PRACTICE', { config: {
+    exam_format: 'custom', selection_mode: 'total', jlpt_level: 'N5', topic_id: null,
+    duration_seconds: 60, difficulty_quotas: { 1: 1, 2: 0, 3: 0, 4: 0, 5: 0 },
+  } })
+  e.requests[0].reject(new e.RequestError('REQUEST_TIMEOUT', 'private', true))
+  assert.equal((await pending).error.code, 'OUTCOME_UNKNOWN')
+  assert.deepEqual(closed, ['REQUEST_TIMEOUT'])
+  assert.equal(e.requests.length, 1)
+  e.rooms.dispose()
+})
 test('room state errors preserve protocol codes and safe messages instead of becoming internal errors', async () => {
   const e = mainFixture()
   for (const [action, input, code, message] of [

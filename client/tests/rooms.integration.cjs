@@ -289,6 +289,16 @@ async function run() {
     await peer.sendRequest('SUBMIT_EXAM', { exam_id: ownerRoomId })
     await wait(`Array.from(document.querySelectorAll('[aria-label="Danh sách thành viên"] li')).some(node => node.textContent.includes('Quân peer') && node.textContent.includes('Đã nộp'))`,
       'owner sees submission status through ROOM_UPDATED without manual refresh')
+    await roomCall('SUBMIT_EXAM', { exam_id: ownerRoomId })
+    await route('/app/rooms')
+    await route(`/app/rooms/${ownerRoomId}`)
+    await wait(`!!Array.from(document.querySelectorAll('a')).find(node => node.textContent.trim() === 'Xem kết quả' && node.getAttribute('href') === '#/app/rooms/${ownerRoomId}/result')`,
+      'submitted owner returns to lobby with personal result action while room is running')
+    assert.equal(await js(`Array.from(document.querySelectorAll('a')).some(node => node.textContent.trim() === 'Vào làm bài')`), false)
+    await button('Tiếp')
+    await wait(`document.querySelector('[aria-label="Phân trang thành viên"] [aria-current="page"]')?.textContent === '2'`)
+    await wait(`Array.from(document.querySelectorAll('a')).some(node => node.textContent.trim() === 'Xem kết quả')`,
+      'personal result action survives pagination when the current user is not visible')
     await button('Kết thúc phòng'); await button('Xác nhận')
     await wait(`document.body.textContent.includes('Phòng thi đã kết thúc.')`)
     assert.equal(server.sql(`SELECT status FROM (SELECT CASE WHEN closed_at IS NOT NULL THEN 'finished' ELSE 'running' END AS status FROM exams WHERE id=${ownerRoomId});`), 'finished')

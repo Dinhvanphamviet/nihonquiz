@@ -21,6 +21,7 @@ export function useExam(examId: string) {
   const preview = isPreviewExam(examId);
   const ready = useRef(preview);
   const [online, setOnline] = useState(preview);
+  const [statusRetry, setStatusRetry] = useState(0);
   const checkedBoundary = useRef("");
   const requiredRevision = useRef(0);
   const [notifiedRevision, setNotifiedRevision] = useState(0);
@@ -30,7 +31,7 @@ export function useExam(examId: string) {
     setData(value);
   }, []);
   const reload = useCallback(async () => {
-    if (!ready.current) return;
+    if (!ready.current) { setStatusRetry(value => value + 1); return; }
     const request = ++generation.current;
     setLoading(true); setError("");
     try {
@@ -112,7 +113,7 @@ export function useExam(examId: string) {
     const recover = () => { if (document.visibilityState === "visible" && !savingRef.current) void reload(); };
     document.addEventListener("visibilitychange", recover);
     return () => { alive = false; ready.current = false; generation.current++; unsubscribe(); offAttempt?.(); offConnection?.(); offAuth?.(); document.removeEventListener("visibilitychange", recover); };
-  }, [examId, reload, api, preview]);
+  }, [examId, reload, api, preview, statusRetry]);
   useEffect(() => {
     const timer = setInterval(() => {
       if (anchor.current.server) setNow(anchor.current.server + Math.floor((performance.now() - anchor.current.local) / 1000));

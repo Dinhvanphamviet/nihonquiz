@@ -1,5 +1,9 @@
 # Môi trường phát triển T00
 
+## Sửa lỗi khôi phục luyện tập/làm bài sau PR #47
+
+Xem [bàn giao đối chiếu lượt tạo, hàng đợi media và thử lại snapshot IPC](exam-flow-recovery.md) cho nhánh `fix/practice-exam-recovery`, các test hồi quy và giới hạn khôi phục khi đóng ứng dụng. Luồng thật đã nối Main/IPC/Preload/liveAdapter; các mục bàn giao UI cũ bên dưới mô tả thời điểm trước khi tích hợp.
+
 ## Server practice T11 dùng chung lõi phòng/thi
 
 START_PRACTICE đã có repository/service/handler và route trên nhánh `feat/practice-server`. Xem [bàn giao server, helper tái sử dụng và kiểm thử](practice-server-handover.md). Main/IPC/Preload/liveAdapter của player chưa nối. Không sửa schema/wire hoặc viết lại selector/chấm điểm của Quân.

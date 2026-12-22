@@ -61,6 +61,22 @@ export function RoomLobbyPage() {
     return () => { active = false }
   }, [store, validId, id, auth.status, userId, entryRequest, navigate])
   const data = state.data, room = data?.details.room, config = data?.details.config, members = data?.members
+  const self = members?.items.find(member => member.user_id === userId)
+  const [personalAttempt, setPersonalAttempt] = useState<{ examId: number; userId: number; submitted: boolean } | null>(null)
+  const submitted = self?.submitted_at != null || (personalAttempt?.examId === id && personalAttempt.userId === userId && personalAttempt.submitted)
+  useEffect(() => {
+    if (room?.status !== 'running' || userId === undefined || auth.status !== 'authenticated') return
+    let active = true
+    // The current user can be outside the visible member page.
+    if (!self) void unwrap(store.api.getExam({ exam_id: id })).then(({ exam }) => {
+      if (active && store.isCurrentRoom(id)) setPersonalAttempt({ examId: id, userId, submitted: exam.attempt.submitted_at !== null })
+    }).catch(() => {})
+    const off = store.api.onAttemptSubmitted(({ result }) => {
+      if (active && result.exam_id === id && result.user_id === userId)
+        setPersonalAttempt({ examId: id, userId, submitted: true })
+    })
+    return () => { active = false; off() }
+  }, [store, room, self, id, userId, auth.status])
   const [topicName, setTopicName] = useState<string | null>(null)
   const [units, setUnits] = useState<Partial<Record<QuestionTypeCode, string>>>({})
   useEffect(() => {
@@ -118,7 +134,7 @@ export function RoomLobbyPage() {
             <div className="flex gap-3">
               {room.status === 'waiting' && owner && <Button disabled={disabled} onClick={() => setConfirm('start')}>Bắt đầu thi</Button>}
               {room.status === 'waiting' && !owner && <Button variant="outline" disabled={disabled} onClick={() => setConfirm('leave')}>Rời phòng</Button>}
-              {room.status === 'running' && <Button asChild><Link to={`/app/rooms/${id}/exam`}>Vào làm bài</Link></Button>}
+              {room.status === 'running' && <Button asChild><Link to={`/app/rooms/${id}/${submitted ? 'result' : 'exam'}`}>{submitted ? 'Xem kết quả' : 'Vào làm bài'}</Link></Button>}
               {room.status === 'finished' && <Button asChild><Link to={`/app/rooms/${id}/results`}>Kết quả phòng</Link></Button>}
               {room.status === 'running' && owner && <Button variant="outline" disabled={disabled} onClick={() => setConfirm('close')}>Kết thúc phòng</Button>}
             </div>

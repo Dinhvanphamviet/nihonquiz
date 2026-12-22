@@ -1,5 +1,6 @@
 import { CheckCircle2, Headphones, RotateCcw, Save } from "lucide-react";
 import { useState } from "react";
+import { learnerInstructions } from "@/features/questions/model/learnerInstructions";
 import { ContentDocumentView, contentText, getQuestionPresentation, type ExamGroup, type ExamQuestion } from "@/features/questions";
 import { MarkQuestionButton } from "@/features/exam/model/marks";
 import { AnswerOptions } from "@/features/exam/components/answerOptions";
@@ -60,6 +61,7 @@ export function QuestionWorkspace({ group, question, answers, draftChoice, asset
   draftChoice: number | null; onDraftChange: (option: number | null) => void; onNavigate: (position: number) => void;
 }) {
   const presentation = getQuestionPresentation(question.question_type);
+  const instructions = learnerInstructions(group.instructions);
   const passage = presentation.layout === "passage" && group.stimuli.length > 0;
   const listening = presentation.layout === "listening";
   const fills: Record<string, string> = {};
@@ -90,7 +92,7 @@ export function QuestionWorkspace({ group, question, answers, draftChoice, asset
         </div>
       </section>}
       <div className="min-w-0 p-6 max-[1100px]:p-4">
-        <div className="text-base leading-7 text-[#57524e]" lang="ja"><ContentDocumentView document={group.instructions} assets={assets} /></div>
+        {instructions.blocks.length > 0 && <div className="text-base leading-7 text-[#57524e]" lang="ja"><ContentDocumentView document={instructions} assets={assets} /></div>}
         <h4 className="mt-4 text-sm font-bold text-[#a53a3d]">Câu {question.position}</h4>
         <div className={`mt-3 font-semibold leading-relaxed text-[#292725] ${presentation.layout === "composition" ? "rounded-xl bg-[#fcfbf8] p-4 text-lg leading-[2.5]" : "text-xl"}`} lang="ja">
           <ContentDocumentView document={question.prompt} assets={assets} activeTarget={question.target_ref_id} fills={fills} />

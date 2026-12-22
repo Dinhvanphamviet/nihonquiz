@@ -18,6 +18,14 @@ export function ConnectionDialog() {
   const [settingsError, setSettingsError] = useState<string | null>(null)
   const [hostError, setHostError] = useState<string | null>(null), [portError, setPortError] = useState<string | null>(null)
   const submitting = useRef(false)
+  const closeOnConnect = useRef(false)
+  useEffect(() => {
+    if (!connection.settingsOpen) { closeOnConnect.current = false; return }
+    if (closeOnConnect.current && !loading && !pending && !error && status.state === 'connected') {
+      closeOnConnect.current = false
+      connection.setSettingsOpen(false)
+    }
+  }, [connection.settingsOpen, connection.setSettingsOpen, status.state, loading, pending, error])
   useEffect(() => {
     if (!connection.settingsOpen) return
     let active = true
@@ -42,6 +50,7 @@ export function ConnectionDialog() {
     const result = normalizeConnectionSettings({ host, port: Number(port) })
     if (nextHostError || nextPortError || !result.ok) return
     submitting.current = true
+    closeOnConnect.current = true
     setSettingsError(null)
     try { await connection.saveAndConnect(result.value) } finally { submitting.current = false }
   }

@@ -120,8 +120,12 @@ class PracticeNetworkTests(unittest.TestCase):
 
             room_id = self.request(peer, 'CREATE_ROOM', {'config': self.config()})['room']['exam_id']
             self.request(peer, 'START_ROOM', {'exam_id': room_id})
-            self.request(peer, 'CLOSE_ROOM', {'exam_id': room_id})
+            self.request(peer, 'SUBMIT_EXAM', {'exam_id': room_id})
             self.request(peer, 'GET_EXAM_SECTION', {**review, 'exam_id': room_id}, 'FORBIDDEN')
+            self.request(peer, 'CLOSE_ROOM', {'exam_id': room_id})
+            room_review = self.request(peer, 'GET_EXAM_SECTION', {**review, 'exam_id': room_id})
+            self.assertIn('correct_option_position', room_review['groups'][0]['questions'][0])
+            self.request(outsider, 'GET_EXAM_SECTION', {**review, 'exam_id': room_id}, 'FORBIDDEN')
 
     def test_by_type_whole_groups_and_immutable_snapshot(self):
         self.sql("UPDATE question_groups SET difficulty=2 WHERE id=?", (self.group,))

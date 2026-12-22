@@ -4,6 +4,7 @@ import { ArrowLeft } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/layout/pageHeader";
 import { ContentDocumentView, contentText } from "@/features/questions";
+import { learnerInstructions } from "@/features/questions/model/learnerInstructions";
 import { useExamMedia } from "@/features/exam/model/useExamMedia";
 import { loadPracticeReview } from "../model/loadPracticeReview";
 
@@ -35,7 +36,7 @@ function PracticeReview({ examId }: { examId: string }) {
     : undefined;
 
   return <>
-    <PageHeader title={"Xem lại bài luyện tập #" + examId} compact actions={<Button asChild variant="outline">
+    <PageHeader title={(data?.result.mode === 'room' ? "Xem lại bài thi #" : "Xem lại bài luyện tập #") + examId} compact actions={<Button asChild variant="outline">
       <Link to="/app/history"><ArrowLeft className="size-4" />Về lịch sử</Link>
     </Button>} />
     {error ? <div role="alert" className="mt-6 rounded-xl border bg-card p-5">
@@ -49,16 +50,16 @@ function PracticeReview({ examId }: { examId: string }) {
           onClick={() => setIndex(position)}>Câu {question.position}</Button>)}
       </nav>
 
-      <section aria-label={"Xem lại câu " + entry.question.position} data-slot="practice-review-question" className="space-y-4 rounded-2xl border bg-card p-5 sm:p-6">
+      <section aria-label={"Xem lại câu " + entry.question.position} data-slot="practice-review-question" className="min-w-0 flex-1 space-y-4 rounded-2xl border bg-card p-5 sm:p-6">
         <h2 className="text-lg font-bold">Câu {entry.question.position}</h2>
         {media.pending && <p role="status">Đang tải ảnh và âm thanh…</p>}
         {media.failed && <p role="status">Chưa tải được một số tệp. <Button variant="outline" size="sm" onClick={media.reload}>Tải lại tệp</Button></p>}
-        <ContentDocumentView document={entry.group.instructions} assets={media.assets} />
+        <ContentDocumentView document={learnerInstructions(entry.group.instructions)} assets={media.assets} mediaPending={media.pending} />
         {entry.group.stimuli.map(stimulus => <div key={stimulus.position} className="rounded-lg bg-muted p-4">
           {stimulus.label && <p className="font-semibold">{stimulus.label}</p>}
-          <ContentDocumentView document={stimulus.content} assets={media.assets} fills={fills} />
+          <ContentDocumentView document={stimulus.content} assets={media.assets} mediaPending={media.pending} fills={fills} />
         </div>)}
-        <ContentDocumentView document={entry.question.prompt} assets={media.assets} fills={fills} />
+        <ContentDocumentView document={entry.question.prompt} assets={media.assets} mediaPending={media.pending} fills={fills} />
         {entry.selected === undefined && <p className="text-sm text-muted-foreground">Bạn chưa chọn đáp án.</p>}
         <ul aria-label="Các phương án" className="space-y-2">
           {entry.question.options.map(option => {
@@ -67,7 +68,7 @@ function PracticeReview({ examId }: { examId: string }) {
             return <li key={option.position} className={"flex flex-wrap items-start gap-3 rounded-lg border p-3 " +
               (correct ? "border-emerald-700/40 bg-emerald-50" : chosen ? "border-primary/40 bg-primary/5" : "")}>
               <span className="font-semibold">{option.position}.</span>
-              {option.content && <ContentDocumentView document={option.content} assets={media.assets} />}
+              {option.content && <ContentDocumentView document={option.content} assets={media.assets} mediaPending={media.pending} />}
               {chosen && <span className="text-sm font-semibold">Bạn đã chọn</span>}
               {correct && <span className="text-sm font-semibold text-emerald-800">Đáp án đúng</span>}
             </li>;

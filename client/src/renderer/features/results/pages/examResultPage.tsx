@@ -5,6 +5,7 @@ import { useExamGateway, type ExamSession } from "@/features/exam/model/gateway"
 import { PreviewNotice } from "@/features/exam/components/previewNotice";
 import { formatDuration, formatResultDate } from "@/features/results/model/resultFormat";
 import { resultReason } from "@/features/history/lib/format-result";
+import { ReviewExamButton } from '@/features/history/components/reviewExamButton';
 import { PageHeader } from "@/components/layout/pageHeader";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -77,6 +78,7 @@ export function ExamResultPage(){
             {room&&exam?.status==="running"?<><Clock3 className="mt-1 size-4 shrink-0" /><span>Phòng vẫn đang thi. Kết quả toàn phòng hiển thị khi kết thúc.</span></>:<><CheckCircle2 className="mt-1 size-4 shrink-0 text-[#627d56]" /><span>Bài làm đã hoàn thành.</span></>}
           </p>
           <div className="flex flex-wrap items-center gap-3"><Button variant="outline" asChild><Link to="/app/history">Lịch sử làm bài</Link></Button>
+            {!examId.startsWith('preview-') && <ReviewExamButton result={result} />}
             {room&&exam?.status==="finished"?<Button asChild><Link to={`/app/rooms/${examId}/results`}>Kết quả phòng</Link></Button>:<Button asChild><Link to={backUrl}>{room?"Về phòng thi":"Về luyện tập"}<ArrowRight className="size-4" /></Link></Button>}
           </div>
         </CardContent>
