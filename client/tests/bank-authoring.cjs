@@ -19,7 +19,7 @@ module.exports=async function({js,wait,button,route,fill,chooseEditor,mouseClick
     await wait(`document.querySelector('h1,h2')?.textContent.includes('#${result.data.group_id}') && !!document.querySelector('[data-slot="question-author"]')`)
     assert.equal(await js('document.querySelector(`[aria-label="Độ khó nhóm"]`)!==null'),['text_grammar','reading_medium','reading_long','reading_information','listening_integrated'].includes(type.code))
     assert.equal(await js('document.querySelectorAll(`[data-slot="question-author"] input[type="radio"]`).length'),type.option_count)
-    assert.equal(await js('document.querySelector(`[aria-label="Lời thoại"]`)!==null'),type.category==='listening')
+    assert.equal(await js('document.querySelector(`[aria-label="Lời thoại"]`)!==null'),false)
     assert.equal(await js('document.querySelectorAll("aside#bank-preview").length'),0)
     assert.equal(await js('getComputedStyle(document.querySelector(`[data-slot="bank-editor-header"]`)).position'),'static')
     assert.equal(await js('document.querySelectorAll("[data-slot=bank-preview]").length'),0)
@@ -117,7 +117,7 @@ module.exports=async function({js,wait,button,route,fill,chooseEditor,mouseClick
     assets[kind]=uploaded.data.id
   }
   await route(`/app/bank/groups/${ids.listening_utterance}`)
-  await wait('!!document.querySelector(`[aria-label="Lời thoại"]`)')
+  await wait('!![...document.querySelectorAll("button")].find(node=>node.textContent.trim()==="Thêm âm thanh cho câu")')
   await button('Thêm âm thanh cho câu')
   await wait('!!document.querySelector("[role=dialog]") && !![...document.querySelectorAll("button")].find(n=>n.textContent.trim()==="Chọn tệp"&&!n.disabled)')
   await button('Chọn tệp');await wait('!document.querySelector("[role=dialog]")')
