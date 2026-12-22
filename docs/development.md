@@ -1,5 +1,13 @@
 # Môi trường phát triển T00
 
+## Upload media trong bộ soạn tự gắn vào nội dung
+
+Trong hộp chọn media của bộ soạn, upload thành công gọi ngay callback chọn với metadata vừa nhận, gắn tệp vào đúng vị trí đang thêm (ảnh/audio của câu, lựa chọn hoặc ngữ liệu) và đóng hộp chọn theo luồng sẵn có. Không cần tải lại danh sách rồi chọn tệp thêm lần nữa. Tệp chỉ được gắn sau khi upload hoàn tất; lỗi/hủy/không đọc được tệp không gắn nội dung và không báo thành công. Tại trang Kho media độc lập, upload vẫn cập nhật danh sách như trước. Không đổi DB, protocol, Main/IPC hoặc server.
+
+Regression `client/tests/bank-upload.test.cjs` chạy handler file-change thật của `AssetsPanel` với hooks/IPC fixture: ảnh/audio tự chọn đúng metadata, chờ hoàn tất và chỉ gọi một lần, lỗi/hủy, sai loại/tệp trống/lỗi đọc, giữ hành vi kho độc lập và chọn tệp đã có. Chạy bằng `npm run test:bank`; kiểm tra build bằng `npm run build`. Đây là regression component/Node, không thay thế nghiệm thu Electron/TLS trên máy thật.
+
+Kết quả: `npm run test:bank` PASS 37 test (gồm 8 regression mới); `npm run build` và TypeScript PASS. Ba ca tự gắn/chờ upload thất bại trên code trước sửa và đạt sau sửa.
+
 ## Chính sách mật khẩu đăng ký
 
 Đăng ký yêu cầu ít nhất 9 ký tự Unicode, có số `0–9` và ký hiệu ASCII như `!`, `@`, `#`, `_`; tối đa 128 byte UTF-8, không trim. Form hiển thị hướng dẫn cạnh ô mật khẩu và lỗi theo điều kiện còn thiếu. `shared/passwordPolicy.ts` dùng chung cho Renderer và Main/IPC; server kiểm tra tại protocol và trực tiếp tại `auth_register` trước khi băm hoặc mở transaction. API băm/xác minh và kiểm tra `LOGIN` giữ quy tắc cũ 8–128 byte để tài khoản đã có tiếp tục đăng nhập; không sửa DB runtime, schema hoặc cấu trúc wire.

@@ -31,7 +31,7 @@
     "start": "electron-vite preview",
     "test:history:ui": "npm run typecheck && node --test tests/history-ui.test.cjs",
     "test:history:ui:electron": "electron tests/history-ui.integration.cjs",
-    "test:bank": "npm run typecheck && node --test tests/bank.test.cjs",
+    "test:bank": "npm run typecheck && node --test tests/bank.test.cjs tests/bank-upload.test.cjs",
     "test:bank:electron": "electron tests/bank.integration.cjs",
     "test:bank:authoring": "electron tests/bank.integration.cjs --authoring",
     "test:bank:topics-ui": "electron tests/bank.integration.cjs --topics-confirm",
