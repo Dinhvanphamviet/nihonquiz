@@ -95,7 +95,10 @@ export function RoomLobbyPage() {
           <div className="flex items-center gap-3 border-b px-6 py-5"><UsersRound className="size-5 text-primary" /><h3 className="text-lg font-bold">Thành viên ({room.member_count})</h3></div>
           <ul className="max-h-[55vh] flex-1 divide-y overflow-y-auto px-6" aria-label="Danh sách thành viên">{members.items.map(member => <li className="flex min-h-14 items-center justify-between gap-3 py-3 text-sm" key={member.user_id}>
             <span className="min-w-0 break-words font-semibold">{member.display_name}{member.user_id === auth.user?.id && <span className="ml-2 text-xs font-normal text-muted-foreground">(Bạn)</span>}</span>
-            {member.is_owner && <span className="flex shrink-0 items-center gap-1 text-xs text-primary"><Crown className="size-4" />Chủ phòng</span>}
+            <span className="flex shrink-0 items-center gap-2">
+              {member.submitted_at !== null && <span className="text-xs font-semibold text-primary">Đã nộp</span>}
+              {member.is_owner && <span className="flex items-center gap-1 text-xs text-primary"><Crown className="size-4" />Chủ phòng</span>}
+            </span>
           </li>)}</ul>
           <div className="border-t px-3 pb-4"><RoomPagination label="Phân trang thành viên" offset={members.offset} limit={members.limit} hasMore={members.has_more} disabled={disabled} onPage={offset => store.memberPage(offset)} /></div>
         </section>

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useExamGateway } from "@/features/exam/model/gateway";
+import { isPreviewExam } from "@/features/exam/model/previewAdapter";
 import type { RoomDetails } from "@/features/exam/model/types";
 import type { RoomResult as RoomResultDto } from "@shared/models";
 export function useRoomResults(examId:string) {
@@ -9,7 +10,10 @@ export function useRoomResults(examId:string) {
   const [loading,setLoading]=useState(true);
   const [error,setError]=useState("");
   const generation=useRef(0);
+  const preview = isPreviewExam(examId);
+  const ready = useRef(preview);
   const reload=useCallback(async()=>{
+    if (!ready.current) return;
     const request=++generation.current;setLoading(true);setError("");setResults([]);setDetails(null);
     try {
       const next=await api.getRoomDetails(examId);
@@ -39,6 +43,47 @@ export function useRoomResults(examId:string) {
     } catch(e){if(request===generation.current)setError(e instanceof Error?e.message:"Không thể tải kết quả phòng.");}
     finally{if(request===generation.current)setLoading(false);}
   },[examId,api]);
-  useEffect(()=>{const unsubscribe=api.subscribeRoomChanges(id=>{if(id===examId)void reload();});void reload();return()=>{generation.current++;unsubscribe();};},[examId,reload,api]);
+  useEffect(() => {
+    let alive = true, connectionRevision = 0, authRevision = 0;
+    let connected = preview, authenticated = preview, userId: number | null = null;
+    ready.current = preview;
+    function syncReady() {
+      if (!alive) return;
+      const next = connected && authenticated;
+      const wasReady = ready.current;
+      ready.current = next;
+      if (!next) {
+        ++generation.current;
+        setDetails(null); setResults([]); setLoading(false);
+        setError("Đang chờ kết nối và phiên đăng nhập. Kết quả sẽ tự tải lại khi kết nối được khôi phục.");
+      } else if (!wasReady) void reload();
+    }
+    const unsubscribe = api.subscribeRoomChanges(id => { if (id === examId) void reload(); });
+    const offConnection = preview ? undefined : window.desktop.onConnectionStatus(status => {
+      ++connectionRevision;
+      connected = status.state === "connected";
+      syncReady();
+    });
+    const offAuth = preview ? undefined : window.desktop.onAuthState(state => {
+      ++authRevision;
+      const nextUser = state.user?.id ?? null;
+      if (userId !== nextUser) { authenticated = false; syncReady(); }
+      userId = nextUser;
+      authenticated = state.status === "authenticated";
+      syncReady();
+    });
+    if (preview) void reload();
+    else void Promise.all([window.desktop.getConnectionStatus(), window.desktop.getAuthState()])
+      .then(([status, auth]) => {
+        if (!alive) return;
+        if (connectionRevision === 0) connected = status.state === "connected";
+        if (authRevision === 0) { authenticated = auth.status === "authenticated"; userId = auth.user?.id ?? null; }
+        syncReady();
+      }).catch(() => { if (alive && !ready.current) syncReady(); });
+    return () => {
+      alive = false; ready.current = false; ++generation.current;
+      unsubscribe(); offConnection?.(); offAuth?.();
+    };
+  }, [examId, reload, api, preview]);
   return {details,results,loading,error,reload};
 }

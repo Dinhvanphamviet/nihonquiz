@@ -256,6 +256,11 @@ AppErrorCode exam_submit(ServiceContext *services, const RequestContext *context
                 code = exam_finalize_due_tx(services, id, current, &pending, NULL);
         }
         if (submitted) code = exam_emit_result_tx(services, id, user, &pending);
+        if (code == APP_OK && submitted && exam.mode == MODE_ROOM)
+            code = exam_add_event(&pending, (DomainEvent){
+                .audience = AUDIENCE_USER, .target_id = exam.owner_id,
+                .payload = {.type = EVENT_ROOM_UPDATED, .data.room_updated = {id}}
+            });
         if (code == APP_OK && submitted && exam.mode == MODE_PRACTICE) {
             code = exam_close_tx(services, id, now, NULL);
             if (code == APP_OK) code = exam_emit_practice_closed(&exam, now, &pending);
