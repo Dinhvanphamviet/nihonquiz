@@ -208,6 +208,8 @@ SELECT group_id, source, question_id, node, parent_path, parent_type,
        json_extract(node, '$.asset_version_id') AS asset_id
 FROM nodes;
 
+-- Mục tạo đề chỉ lấy nhóm đủ điều kiện sử dụng. View lọc kho trước khi C áp dụng cấu hình của
+-- từng phòng.
 CREATE VIEW bank_ready_groups AS
 WITH classified AS (
     SELECT group_id, min(jlpt_level) AS jlpt_level, min(question_type) AS question_type,
@@ -308,6 +310,8 @@ WHERE g.is_active = 1
   ) >= CASE c.question_type WHEN 'reading_integrated' THEN 2 ELSE 1 END);
 
 -- Canonical server-side snapshot. Public views below select fields explicitly.
+-- Gom nội dung nhóm, câu, phương án và media thành JSON. C chép JSON này vào snapshot để bài đã
+-- phát không phụ thuộc chỉnh sửa về sau trong kho.
 CREATE VIEW bank_group_payloads AS
 SELECT g.group_id, json_object(
     'instructions', json(b.instructions_json),
@@ -351,6 +355,8 @@ SELECT g.group_id, json_object(
 ) AS payload_json
 FROM bank_ready_groups AS g JOIN question_groups AS b ON b.id = g.group_id;
 
+-- Một dòng lưu cấu hình chung của phòng hoặc bài luyện tập. started_at và closed_at dùng để suy
+-- ra trạng thái. deadline_at lấy giờ bắt đầu cộng thời lượng.
 CREATE TABLE exams (
     id INTEGER PRIMARY KEY,
     mode TEXT NOT NULL CHECK (mode IN ('room', 'practice')),
@@ -388,10 +394,13 @@ CREATE TABLE exams (
     CHECK (closed_at IS NULL OR (started_at IS NOT NULL AND closed_at >= started_at))
 ) STRICT;
 
+-- Chỉ lập chỉ mục cho bài đã mở nhưng chưa đóng, đúng tập mà timer dùng để tìm bài hết giờ.
 CREATE INDEX exams_due ON exams(deadline_at)
     WHERE started_at IS NOT NULL AND closed_at IS NULL;
 
 -- NULL means any difficulty. A type's unit comes from the catalog.
+-- Mỗi dòng là số lượng của một dạng câu và độ khó tùy chọn. Ví dụ difficulty NULL nghĩa là có thể
+-- lấy từ bất kỳ độ khó nào còn phù hợp.
 CREATE TABLE exam_type_quotas (
     exam_id INTEGER NOT NULL REFERENCES exams(id),
     question_type TEXT NOT NULL REFERENCES jlpt_question_types(code),
@@ -422,6 +431,8 @@ FROM exam_available_units
 GROUP BY exam_id, question_type, selection_unit;
 
 -- A wildcard quota can use only stock left after the fixed quotas for that type.
+-- Bảo toàn phần kho cho quota khó chọn trước. Ví dụ có 5 đơn vị, trong đó đã dành 2 cho quota độ
+-- khó cố định, quota bất kỳ chỉ còn tối đa 3 đơn vị.
 CREATE VIEW exam_type_quota_shortages AS
 WITH remaining AS (
     SELECT q.exam_id, q.question_type, q.difficulty AS difficulty, t.selection_unit,
@@ -441,6 +452,8 @@ WITH remaining AS (
 )
 SELECT * FROM remaining WHERE required_count > available_count;
 
+-- Lưu bố cục đã chốt theo thứ tự phần. Tầng server dùng thời lượng từng phần để xác định phần nào
+-- đang mở.
 CREATE TABLE exam_sections (
     exam_id INTEGER NOT NULL REFERENCES exams(id),
     position INTEGER NOT NULL CHECK (position > 0),
@@ -453,6 +466,8 @@ CREATE TABLE exam_sections (
 ) STRICT;
 
 -- A group is copied as a unit and appears at most once per exam.
+-- Snapshot gốc được dùng cho chủ phòng và thành viên không có đề riêng. Lưu cả JSON nội dung,
+-- không chỉ ID nhóm từ kho.
 CREATE TABLE exam_groups (
     exam_id INTEGER NOT NULL,
     section_position INTEGER NOT NULL,
@@ -475,6 +490,8 @@ UNION ALL SELECT 'grammar_reading', 'grammar'
 UNION ALL SELECT 'grammar_reading', 'reading'
 UNION ALL SELECT 'listening', 'listening';
 
+-- Tầng bốc đề dùng dữ liệu nhóm ứng viên để so số câu theo độ khó, cấp JLPT, chủ đề và phần thi
+-- mà nhóm có thể thuộc về.
 CREATE VIEW exam_group_candidates AS
 SELECT e.id AS exam_id, s.position AS section_position, g.*
 FROM exams AS e JOIN exam_sections AS s ON s.exam_id = e.id
@@ -553,6 +570,8 @@ FROM exam_groups AS g JOIN exams AS e ON e.id = g.exam_id
 WHERE e.closed_at IS NOT NULL;
 
 -- In room mode, an unstarted attempt also represents waiting-room membership.
+-- Cặp exam_id và user_id chỉ có một dòng. Khi phòng còn chờ, dòng này là thành viên phòng. Khi
+-- thi, nó giữ thời điểm nộp và phiên bản đáp án.
 CREATE TABLE attempts (
     -- The owner attempt also prevents REPLACE from deleting the exam.
     exam_id INTEGER NOT NULL REFERENCES exams(id) ON DELETE RESTRICT,
@@ -568,6 +587,8 @@ CREATE TABLE attempts (
 CREATE INDEX attempts_user_history ON attempts(user_id, submitted_at);
 
 -- Only room members who receive a different version need a private snapshot.
+-- Bản đề riêng gắn cả mã phòng và người làm. Hai người trong một phòng có thể dùng nhóm khác nhau
+-- ở cùng vị trí.
 CREATE TABLE room_attempt_groups (
     exam_id INTEGER NOT NULL,
     user_id INTEGER NOT NULL,
@@ -584,6 +605,8 @@ CREATE TABLE room_attempt_groups (
 
 CREATE INDEX room_attempt_groups_bank_group ON room_attempt_groups(group_id);
 
+-- Vẫn có thể ghi đề riêng khi phòng chưa bắt đầu. Sau khi bắt đầu, các trigger tại đây khóa việc
+-- thêm, sửa hoặc xóa nội dung đã phát.
 CREATE TRIGGER room_attempt_groups_insert_draft BEFORE INSERT ON room_attempt_groups
 WHEN NOT EXISTS (
     SELECT 1 FROM exams WHERE id = NEW.exam_id AND mode = 'room' AND started_at IS NULL
@@ -604,6 +627,9 @@ BEGIN
 END;
 
 -- Practice, legacy rooms, and members sharing the base draw use exam_groups.
+-- Bước 1: Dùng toàn bộ snapshot riêng nếu người làm có đề riêng.
+-- Bước 2: Nếu không có snapshot riêng thì dùng snapshot gốc. Điều kiện NOT EXISTS tránh trộn hai
+-- đề vào một lượt.
 CREATE VIEW attempt_groups AS
 SELECT exam_id, user_id, section_position, position, group_id, payload_json
 FROM room_attempt_groups
@@ -614,6 +640,8 @@ WHERE NOT EXISTS (
     SELECT 1 FROM room_attempt_groups AS own WHERE own.exam_id = a.exam_id AND own.user_id = a.user_id
 );
 
+-- Tách từng câu từ JSON và đánh số lại theo phần, nhóm, câu của đúng người. Câu số 1 của hai
+-- thành viên có thể là hai câu khác nhau.
 CREATE VIEW attempt_questions AS
 SELECT g.exam_id, g.user_id, g.section_position,
        row_number() OVER (PARTITION BY g.exam_id, g.user_id
@@ -621,6 +649,8 @@ SELECT g.exam_id, g.user_id, g.section_position,
        json_extract(q.value, '$.options') AS options_json
 FROM attempt_groups AS g CROSS JOIN json_each(g.payload_json, '$.questions') AS q;
 
+-- Giữ các câu thuộc phần đang mở theo đồng hồ SQLite. Ví dụ phần trước dài 600 giây thì khi tròn
+-- 600 giây, câu phần trước không còn nằm trong view.
 CREATE VIEW open_attempt_questions AS
 SELECT q.exam_id, q.user_id, q.position, q.options_json
 FROM attempt_questions AS q
@@ -630,6 +660,8 @@ WHERE e.closed_at IS NULL
   AND unixepoch() - e.started_at >= s.start_offset_seconds
   AND unixepoch() - e.started_at < s.start_offset_seconds + s.duration_seconds;
 
+-- Mỗi lựa chọn thuộc đúng bài, người và vị trí câu. Đổi lựa chọn cập nhật cùng dòng, còn bỏ chọn
+-- thì xóa dòng.
 CREATE TABLE answers (
     exam_id INTEGER NOT NULL,
     user_id INTEGER NOT NULL,
@@ -639,6 +671,8 @@ CREATE TABLE answers (
     FOREIGN KEY (exam_id, user_id) REFERENCES attempts(exam_id, user_id)
 ) STRICT;
 
+-- Danh sách chỉ lấy phòng thi, ghép tên chủ và đếm thành viên từ attempts. Ưu tiên finished khi
+-- có closed_at, rồi đến running và waiting.
 CREATE VIEW room_list AS
 SELECT e.id AS exam_id, e.room_code, e.owner_id, u.display_name AS owner_name,
        e.question_count, e.duration_seconds, e.deadline_at,
@@ -649,12 +683,15 @@ SELECT e.id AS exam_id, e.room_code, e.owner_id, u.display_name AS owner_name,
 FROM exams AS e JOIN users AS u ON u.id = e.owner_id
 WHERE e.mode = 'room';
 
+-- Lượt còn mở cần đồng thời chưa nộp, phòng chưa đóng, đã bắt đầu và chưa tới hạn.
 CREATE VIEW open_attempts AS
 SELECT a.exam_id, a.user_id
 FROM attempts AS a JOIN exams AS e ON e.id = a.exam_id
 WHERE a.submitted_at IS NULL AND e.closed_at IS NULL
   AND e.started_at <= unixepoch() AND unixepoch() < e.deadline_at;
 
+-- Đọc kết quả lượt đã nộp. View đánh số câu theo bản đề của từng người rồi đếm những lựa chọn
+-- khớp đáp án đúng; câu bỏ trống không có dòng answers để ghép.
 CREATE VIEW attempt_history AS
 SELECT a.exam_id, a.user_id, e.mode, e.room_code, e.started_at,
        a.submitted_at, a.submit_reason, e.question_count,
@@ -674,6 +711,7 @@ SELECT a.exam_id, a.user_id, e.mode, e.room_code, e.started_at,
 FROM attempts AS a JOIN exams AS e ON e.id = a.exam_id
 WHERE a.submitted_at IS NOT NULL;
 
+-- Chỉ có kết quả phòng đã đóng. C còn kiểm tư cách thành viên trước khi gọi truy vấn này.
 CREATE VIEW room_results AS
 SELECT h.*, u.display_name
 FROM attempt_history AS h
@@ -688,6 +726,8 @@ BEGIN
     SELECT RAISE(ABORT, 'Create exam before starting');
 END;
 
+-- Sau khi tạo dòng exams, SQLite tự thêm một lượt cho chủ bài. Trong phòng chờ, đó là thành viên
+-- đầu tiên.
 CREATE TRIGGER exams_enroll_owner
 AFTER INSERT ON exams
 BEGIN
@@ -695,6 +735,8 @@ BEGIN
     VALUES(NEW.id, NEW.owner_id, NEW.created_at);
 END;
 
+-- Khóa các thay đổi làm lệch cấu hình đã công bố. Ví dụ sau khi bắt đầu, không thể đổi thời lượng
+-- hoặc dời giờ bắt đầu.
 CREATE TRIGGER exams_update_state
 BEFORE UPDATE ON exams
 WHEN NEW.id IS NOT OLD.id OR NEW.mode IS NOT OLD.mode
@@ -726,15 +768,20 @@ BEGIN
     SELECT RAISE(ABORT, 'Invalid exam state change');
 END;
 
+-- Chạy khi started_at đổi từ NULL sang có giờ. Nếu một điều kiện không đạt, thao tác bắt đầu bị
+-- hủy trước khi phòng được chuyển sang running.
 CREATE TRIGGER exams_validate_start
 BEFORE UPDATE OF started_at ON exams
 WHEN OLD.started_at IS NULL AND NEW.started_at IS NOT NULL
 BEGIN
+-- Bước 1: Đảm bảo mốc bắt đầu không sớm hơn lúc thành viên tham gia.
     SELECT RAISE(ABORT, 'Start time predates enrollment')
     WHERE EXISTS (
         SELECT 1 FROM attempts WHERE exam_id = OLD.id AND joined_at > NEW.started_at
     );
 
+-- Bước 2: Kiểm kho theo dạng câu nếu dùng chế độ đó, rồi đối chiếu bố cục các phần với thời lượng
+-- và cấu hình.
     SELECT RAISE(ABORT, 'Per-type quotas exceed current question bank inventory')
     WHERE NEW.selection_mode = 'by_type' AND NEW.jlpt_level IS OLD.jlpt_level
       AND NEW.topic_id IS OLD.topic_id AND EXISTS (
@@ -765,6 +812,8 @@ BEGIN
         )
     );
 
+-- Bước 3: Kiểm bản đề gốc đã chép đúng nội dung nhóm ứng viên và nhóm còn hợp lệ với phần, chủ đề
+-- và cấp N.
     SELECT RAISE(ABORT, 'Group snapshot is invalid or out of date')
     WHERE EXISTS (
         SELECT 1 FROM exam_groups AS g
@@ -782,6 +831,7 @@ BEGIN
         )
     );
 
+-- Bước 4: Đếm lại từng mức độ khó hoặc từng dạng câu theo chế độ phòng yêu cầu.
     SELECT RAISE(ABORT, 'Question snapshot does not match difficulty quotas')
     WHERE NEW.selection_mode = 'total' AND NOT EXISTS (
         SELECT count(*) FROM exam_questions AS q WHERE q.exam_id = OLD.id
@@ -827,6 +877,7 @@ BEGIN
         )
     );
 
+-- Bước 5: Với đề JLPT, kiểm thêm số phương án, kiểu hiển thị và thứ tự dạng câu trong từng phần.
     SELECT RAISE(ABORT, 'Option count or presentation does not match JLPT question type')
     WHERE NEW.exam_format = 'jlpt' AND EXISTS (
         -- Snapshots were matched to the current bank above; do not rescan the bank.
@@ -854,6 +905,8 @@ BEGIN
     );
 END;
 
+-- Chế độ theo dạng câu có thể đếm theo nhóm. Khi bắt đầu, cộng số câu thực tế trong JSON của các
+-- nhóm để khóa tổng câu dùng cho kết quả.
 CREATE TRIGGER exams_record_question_count
 AFTER UPDATE OF started_at ON exams
 WHEN OLD.started_at IS NULL AND NEW.started_at IS NOT NULL AND NEW.selection_mode = 'by_type'
@@ -955,6 +1008,8 @@ WHERE e.closed_at IS NULL
   AND unixepoch() - e.started_at >= s.start_offset_seconds
   AND unixepoch() - e.started_at < s.start_offset_seconds + s.duration_seconds;
 
+-- Chỉ thêm lượt trước khi bài bắt đầu. Với luyện tập, người được thêm phải là chủ bài. Với phòng,
+-- cho phép thêm thành viên theo điều kiện giờ tham gia.
 CREATE TRIGGER attempts_join_waiting
 BEFORE INSERT ON attempts
 WHEN NEW.submitted_at IS NOT NULL OR NOT EXISTS (
@@ -967,6 +1022,8 @@ BEGIN
     SELECT RAISE(ABORT, 'Enrollment is closed or unavailable');
 END;
 
+-- Lượt đã nộp giữ nguyên. Ba lý do nộp có quy tắc thời điểm khác nhau: nộp tay trước hạn, hết giờ
+-- tại deadline, chủ phòng đóng sớm tại giờ đóng.
 CREATE TRIGGER attempts_submit_once
 BEFORE UPDATE OF exam_id, user_id, joined_at, submitted_at, submit_reason ON attempts
 WHEN OLD.submitted_at IS NOT NULL OR NEW.submitted_at IS NULL
@@ -990,6 +1047,8 @@ BEGIN
     SELECT RAISE(ABORT, 'Attempt cannot be submitted');
 END;
 
+-- Phiên bản chỉ tăng đúng một đơn vị trong lúc lượt còn mở. Client dùng số này để biết trang đáp
+-- án đang đọc có bị cũ hay không.
 CREATE TRIGGER attempts_revision_step
 BEFORE UPDATE OF answers_revision ON attempts
 WHEN NEW.answers_revision IS NOT OLD.answers_revision
@@ -1000,6 +1059,8 @@ BEGIN
     SELECT RAISE(ABORT, 'Invalid answer revision change');
 END;
 
+-- Thành viên thường có thể rời phòng khi còn chờ. Lượt của chủ phòng và lượt của phòng đã mở được
+-- giữ lại.
 CREATE TRIGGER attempts_delete_waiting
 BEFORE DELETE ON attempts
 WHEN EXISTS (
@@ -1010,6 +1071,8 @@ BEGIN
     SELECT RAISE(ABORT, 'Attempt is locked');
 END;
 
+-- Đóng bài lần đầu sẽ chốt các lượt vẫn còn mở trong cùng giao dịch, kể cả client đã ngắt kết
+-- nối.
 CREATE TRIGGER exams_finalize_remaining
 AFTER UPDATE OF closed_at ON exams
 WHEN OLD.closed_at IS NULL AND NEW.closed_at IS NOT NULL
@@ -1023,6 +1086,8 @@ BEGIN
         SELECT 1 FROM attempts WHERE exam_id = NEW.id AND submitted_at > NEW.closed_at
     );
 
+-- Nếu timer chạy muộn, giờ nộp tự động vẫn là deadline. Ví dụ đóng tại 10:05:02 vì hết giờ lúc
+-- 10:05:00 thì lượt được ghi nộp lúc 10:05:00.
     UPDATE attempts
     SET submitted_at = min(NEW.deadline_at, NEW.closed_at),
         submit_reason = CASE WHEN NEW.closed_at >= NEW.deadline_at THEN 'timeout'
@@ -1030,6 +1095,8 @@ BEGIN
     WHERE exam_id = NEW.id AND submitted_at IS NULL;
 END;
 
+-- Khi ghi lần đầu, kiểm cả lượt còn mở và vị trí lựa chọn thuộc câu ở phần hiện hành của đúng
+-- người.
 CREATE TRIGGER answers_insert_open
 BEFORE INSERT ON answers
 BEGIN
@@ -1045,6 +1112,8 @@ BEGIN
     );
 END;
 
+-- Khi đổi đáp án, giữ nguyên khóa bài, người và câu. Kiểm lại phương án mới từ snapshot của người
+-- làm trước khi ghi.
 CREATE TRIGGER answers_update_open
 BEFORE UPDATE ON answers
 BEGIN
@@ -1061,6 +1130,8 @@ BEGIN
     );
 END;
 
+-- Bỏ lựa chọn cũng phải kiểm lượt và phần đang mở. Nhờ đó không thể xóa đáp án của phần đã qua để
+-- thay đổi điểm.
 CREATE TRIGGER answers_delete_open
 BEFORE DELETE ON answers
 WHEN NOT EXISTS (
@@ -1073,6 +1144,8 @@ BEGIN
     SELECT RAISE(ABORT, 'Attempt is not open for answer changes');
 END;
 
+-- Bản ghi mới, đổi lựa chọn thật sự và xóa lựa chọn đều làm tăng revision. Trigger UPDATE bên
+-- dưới bỏ qua trường hợp giá trị thực tế giữ nguyên.
 CREATE TRIGGER answers_insert_revision
 AFTER INSERT ON answers
 BEGIN

@@ -3,18 +3,48 @@
 
 #define WIRE_INT(value) ((json_int_t)(value))
 
+/**
+ * @brief Tính hoặc chuyển có thể không có dùng trong luồng làm và chấm bài thi.
+ * @param[in] value Giá trị số có cờ cho biết đã được cung cấp hay chưa do bên gọi cung cấp.
+ * @return Nút JSON trả về khi tạo được; NULL nếu không dựng được kết quả. Bên gọi chuyển
+ *   quyền sở hữu hoặc giảm tham chiếu theo nơi sử dụng.
+ */
 static json_t *nullable(NullableInt value)
 { return value.has_value ? json_integer(value.value) : json_null(); }
 
+/**
+ * @brief Tính hoặc chuyển đoạn chữ dùng trong luồng làm và chấm bài thi.
+ * @param[in] value Chuỗi hoặc dãy byte <code>value</code> do bên gọi cung cấp.
+ * @return Nút JSON trả về khi tạo được; NULL nếu không dựng được kết quả. Bên gọi chuyển
+ *   quyền sở hữu hoặc giảm tham chiếu theo nơi sử dụng.
+ */
 static json_t *text(const char *value)
 { return value ? json_string(value) : json_null(); }
 
+/**
+ * @brief Tính hoặc chuyển thuộc quyền sở hữu dùng trong luồng làm và chấm bài thi.
+ * @param[in] value Chuỗi có vùng nhớ riêng và độ dài nội dung do bên gọi cung cấp.
+ * @return Nút JSON trả về khi tạo được; NULL nếu không dựng được kết quả. Bên gọi chuyển
+ *   quyền sở hữu hoặc giảm tham chiếu theo nơi sử dụng.
+ */
 static json_t *owned(const OwnedString *value)
 { return value->data ? json_stringn(value->data, value->length) : json_null(); }
 
+/**
+ * @brief Tính hoặc chuyển <code>doc</code> dùng trong luồng làm và chấm bài thi.
+ * @param[in] value Giá trị <code>value</code> do bên gọi truyền vào.
+ * @return Nút JSON trả về khi tạo được; NULL nếu không dựng được kết quả. Bên gọi chuyển
+ *   quyền sở hữu hoặc giảm tham chiếu theo nơi sử dụng.
+ */
 static json_t *doc(const ContentDocument *value)
 { return value->json.data ? json_loadb(value->json.data, value->json.length, JSON_REJECT_DUPLICATES, NULL) : json_null(); }
 
+/**
+ * @brief Tạo dữ liệu JSON cho phần thi.
+ * @param[in] part Vị trí, mã và thời lượng của một phần thi do bên gọi cung cấp.
+ * @return Nút JSON trả về khi tạo được; NULL nếu không dựng được kết quả. Bên gọi chuyển
+ *   quyền sở hữu hoặc giảm tham chiếu theo nơi sử dụng.
+ */
 static json_t *section_json(const Section *part)
 {
     return json_pack("{s:I,s:s,s:I,s:I}", "position", WIRE_INT(part->position),
@@ -22,6 +52,12 @@ static json_t *section_json(const Section *part)
         "start_offset_seconds", WIRE_INT(part->start_offset_seconds));
 }
 
+/**
+ * @brief Tạo dữ liệu JSON cho câu hỏi.
+ * @param[in] question Giá trị câu hỏi do bên gọi truyền vào.
+ * @return Nút JSON trả về khi tạo được; NULL nếu không dựng được kết quả. Bên gọi chuyển
+ *   quyền sở hữu hoặc giảm tham chiếu theo nơi sử dụng.
+ */
 static json_t *question_json(const ExamQuestion *question)
 {
     json_t *options = json_array();
@@ -46,6 +82,12 @@ static json_t *question_json(const ExamQuestion *question)
     return value;
 }
 
+/**
+ * @brief Tạo dữ liệu JSON cho nhóm câu hỏi.
+ * @param[in] group Giá trị nhóm câu hỏi do bên gọi truyền vào.
+ * @return Nút JSON trả về khi tạo được; NULL nếu không dựng được kết quả. Bên gọi chuyển
+ *   quyền sở hữu hoặc giảm tham chiếu theo nơi sử dụng.
+ */
 static json_t *group_json(const ExamGroup *group)
 {
     json_t *stimuli = json_array(), *questions = json_array(), *assets = json_array();
@@ -73,6 +115,13 @@ done:
     return value;
 }
 
+/**
+ * @brief Tạo dữ liệu JSON cho cấu hình đề.
+ * @param[in] config Cấu hình cấp JLPT, thời lượng, chủ đề và chỉ tiêu chọn câu do bên gọi
+ *   cung cấp.
+ * @return Nút JSON trả về khi tạo được; NULL nếu không dựng được kết quả. Bên gọi chuyển
+ *   quyền sở hữu hoặc giảm tham chiếu theo nơi sử dụng.
+ */
 json_t *exam_config_json(const ExamConfig *config)
 {
     const bool by_type = config->selection_mode == SELECT_BY_TYPE;
@@ -94,6 +143,13 @@ json_t *exam_config_json(const ExamConfig *config)
         by_type ? "type_quotas" : "difficulty_quotas",quotas);
 }
 
+/**
+ * @brief Tạo dữ liệu JSON cho trạng thái bài thi.
+ * @param[in] state Trạng thái bài thi, phần thi và lượt của người đang làm do bên gọi cung
+ *   cấp.
+ * @return Nút JSON trả về khi tạo được; NULL nếu không dựng được kết quả. Bên gọi chuyển
+ *   quyền sở hữu hoặc giảm tham chiếu theo nơi sử dụng.
+ */
 json_t *exam_state_json(const ExamState *state)
 {
     static const char *const statuses[] = {"waiting","running","finished"};
@@ -117,6 +173,18 @@ json_t *exam_state_json(const ExamState *state)
         state->has_result ? protocol_result_json(&state->result) : json_null());
 }
 
+/**
+ * @brief Dựng phản hồi cho bài thi.
+ * @param[in] request Request đã giải mã ở tầng giao thức, được mượn trong lời gọi này.
+ * @param[in] payload Nội dung của yêu cầu hoặc phản hồi trước khi thêm header frame.
+ * @param[in] now Thời gian UTC theo giây, server dùng để kiểm hạn phiên hoặc hạn bài.
+ * @param[out] out Ô của bên gọi nhận phản hồi chứa ID/action của request và nội dung hoặc mã
+ *   lỗi khi thao tác có kết quả.
+ * @param[out] error Ô nhận mã và chi tiết lỗi; các lời gọi không cần chi tiết có thể truyền
+ *   NULL.
+ * @return APP_OK khi bước xử lý thành công; APP_INTERNAL_ERROR khi không hoàn tất được bước
+ *   nội bộ; mã từ bước được gọi nếu lỗi phát sinh ở đó.
+ */
 AppErrorCode exam_respond(const ProtocolRequest *request, json_t *payload, int64_t now,
                           ProtocolResponse *out, AppError *error)
 {
@@ -126,22 +194,61 @@ AppErrorCode exam_respond(const ProtocolRequest *request, json_t *payload, int64
     return code;
 }
 
+/**
+ * @brief Tính hoặc chuyển số nguyên dùng trong luồng làm và chấm bài thi.
+ * @param[in] request Request đã giải mã ở tầng giao thức, được mượn trong lời gọi này.
+ * @param[in] key Chuỗi hoặc dãy byte khóa do bên gọi cung cấp.
+ * @param[in] omitted Giá trị <code>omitted</code> do bên gọi truyền vào.
+ * @return Giá trị số đã tính cho số nguyên.
+ */
 static int64_t integer(const ProtocolRequest *request, const char *key, int64_t omitted)
 {
     json_t *value = json_object_get(request->payload,key);
     return value ? json_integer_value(value) : omitted;
 }
 
+/**
+ * @brief Xử lý GET_EXAM: đọc trạng thái bài thi.
+ * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần
+ *   server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
+ * @param[in] context Ngữ cảnh do bên gọi chuyển xuống, dùng để xác định kết nối và quyền khi
+ *   cần.
+ * @param[in] request Request đã giải mã ở tầng giao thức, được mượn trong lời gọi này.
+ * @param[in] now Thời gian UTC theo giây, server dùng để kiểm hạn phiên hoặc hạn bài.
+ * @param[out] out Ô của bên gọi nhận phản hồi chứa ID/action của request và nội dung hoặc mã
+ *   lỗi khi thao tác có kết quả.
+ * @param[in,out] events Lô sự kiện phía gọi giữ. Hàm có thể nối thêm sự kiện; chỉ phát phần
+ *   đã commit.
+ * @param[out] error Ô nhận mã và chi tiết lỗi; các lời gọi không cần chi tiết có thể truyền
+ *   NULL.
+ * @return APP_OK khi hoàn thành; truyền mã lỗi từ bước kiểm tra hoặc thao tác được gọi nếu
+ *   bước đó thất bại.
+ */
 AppErrorCode handle_get_exam(ServiceContext *services, const RequestContext *context, const ProtocolRequest *request,
                             int64_t now, ProtocolResponse *out, EventBatch *events, AppError *error)
 {
     ExamState state = {0};
+    /* Đọc trạng thái bài và lượt của người đang đăng nhập. Nội dung nhóm câu được tải ở
+     * GET_EXAM_SECTION.
+     */
     AppErrorCode code = exam_get_state(services, context, integer(request,"exam_id",0), now, &state, events, error);
     if (code == APP_OK) code = exam_respond(request, json_pack("{s:o}","exam",exam_state_json(&state)), now, out, error);
     exam_state_free(&state);
     return code;
 }
 
+/**
+ * @brief Tính hoặc chuyển trang dữ liệu phản hồi dùng trong luồng làm và chấm bài thi.
+ * @param[in] request Request đã giải mã ở tầng giao thức, được mượn trong lời gọi này.
+ * @param[in] page Các nhóm câu thuộc một trang của phần thi do bên gọi cung cấp.
+ * @param[in] now Thời gian UTC theo giây, server dùng để kiểm hạn phiên hoặc hạn bài.
+ * @param[out] out Ô của bên gọi nhận phản hồi chứa ID/action của request và nội dung hoặc mã
+ *   lỗi khi thao tác có kết quả.
+ * @param[out] error Ô nhận mã và chi tiết lỗi; các lời gọi không cần chi tiết có thể truyền
+ *   NULL.
+ * @return APP_OK khi bước xử lý thành công; APP_INTERNAL_ERROR khi không hoàn tất được bước
+ *   nội bộ; mã từ bước được gọi nếu lỗi phát sinh ở đó.
+ */
 static AppErrorCode page_response(const ProtocolRequest *request, const GroupPage *page, int64_t now,
                                   ProtocolResponse *out, AppError *error)
 {
@@ -169,50 +276,149 @@ static AppErrorCode page_response(const ProtocolRequest *request, const GroupPag
     return exam_error(error, code);
 }
 
+/**
+ * @brief Xử lý GET_EXAM_SECTION: đọc câu hỏi của một phần đề.
+ * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần
+ *   server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
+ * @param[in] context Ngữ cảnh do bên gọi chuyển xuống, dùng để xác định kết nối và quyền khi
+ *   cần.
+ * @param[in] request Request đã giải mã ở tầng giao thức, được mượn trong lời gọi này.
+ * @param[in] now Thời gian UTC theo giây, server dùng để kiểm hạn phiên hoặc hạn bài.
+ * @param[out] out Ô của bên gọi nhận phản hồi chứa ID/action của request và nội dung hoặc mã
+ *   lỗi khi thao tác có kết quả.
+ * @param[in,out] events Lô sự kiện phía gọi giữ. Hàm có thể nối thêm sự kiện; chỉ phát phần
+ *   đã commit.
+ * @param[out] error Ô nhận mã và chi tiết lỗi; các lời gọi không cần chi tiết có thể truyền
+ *   NULL.
+ * @return APP_OK khi hoàn thành; truyền mã lỗi từ bước kiểm tra hoặc thao tác được gọi nếu
+ *   bước đó thất bại.
+ */
 AppErrorCode handle_get_exam_section(ServiceContext *services, const RequestContext *context,
     const ProtocolRequest *request, int64_t now, ProtocolResponse *out, EventBatch *events, AppError *error)
 {
+    /* Bước 1: Nhận vị trí phần và vị trí nhóm cuối của trang trước. Nếu không có limit thì lấy
+     * tối đa 5 nhóm trong lượt gọi.
+     */
     GroupPageInput in = {integer(request,"exam_id",0),integer(request,"section_position",0),
         integer(request,"after_group_position",0),integer(request,"limit",5),
         json_is_true(json_object_get(request->payload, "review"))};
     GroupPage page = {0};
+    /* Bước 2: Nghiệp vụ kiểm quyền để trả nhóm câu từ snapshot của lượt này. Sau đó handler đổi
+     * trang C thành phản hồi giao thức.
+     */
     AppErrorCode code = exam_get_section(services, context, &in, now, &page, events, error);
     if (code == APP_OK) code = page_response(request, &page, now, out, error);
     group_page_free(&page);
     return code;
 }
 
+/**
+ * @brief Tính hoặc chuyển đáp án phản hồi dùng trong luồng làm và chấm bài thi.
+ * @param[in] request Request đã giải mã ở tầng giao thức, được mượn trong lời gọi này.
+ * @param[in] result Vị trí, lựa chọn đã lưu và phiên bản đáp án mới do bên gọi cung cấp.
+ * @param[in] now Thời gian UTC theo giây, server dùng để kiểm hạn phiên hoặc hạn bài.
+ * @param[out] out Ô của bên gọi nhận phản hồi chứa ID/action của request và nội dung hoặc mã
+ *   lỗi khi thao tác có kết quả.
+ * @param[out] error Ô nhận mã và chi tiết lỗi; các lời gọi không cần chi tiết có thể truyền
+ *   NULL.
+ * @return APP_OK khi hoàn thành; truyền mã lỗi từ bước kiểm tra hoặc thao tác được gọi nếu
+ *   bước đó thất bại.
+ */
 static AppErrorCode answer_response(const ProtocolRequest *request, const AnswerMutation *result, int64_t now,
                                     ProtocolResponse *out, AppError *error)
 {
+    /* Trả phiên bản đáp án cùng lựa chọn đã lưu. selected_option_position trả null nếu người làm
+     * vừa bỏ lựa chọn.
+     */
     return exam_respond(request, json_pack("{s:I,s:I,s:o,s:I}", "exam_id",WIRE_INT(result->exam_id),
         "position",WIRE_INT(result->position),"selected_option_position",nullable(result->selected_option_position),
         "answers_revision",WIRE_INT(result->answers_revision)), now, out, error);
 }
 
+/**
+ * @brief Xử lý UPDATE_ANSWER: lưu lựa chọn.
+ * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần
+ *   server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
+ * @param[in] context Ngữ cảnh do bên gọi chuyển xuống, dùng để xác định kết nối và quyền khi
+ *   cần.
+ * @param[in] request Request đã giải mã ở tầng giao thức, được mượn trong lời gọi này.
+ * @param[in] now Thời gian UTC theo giây, server dùng để kiểm hạn phiên hoặc hạn bài.
+ * @param[out] out Ô của bên gọi nhận phản hồi chứa ID/action của request và nội dung hoặc mã
+ *   lỗi khi thao tác có kết quả.
+ * @param[in,out] events Lô sự kiện phía gọi giữ. Hàm có thể nối thêm sự kiện; chỉ phát phần
+ *   đã commit.
+ * @param[out] error Ô nhận mã và chi tiết lỗi; các lời gọi không cần chi tiết có thể truyền
+ *   NULL.
+ * @return APP_OK khi hoàn thành; truyền mã lỗi từ bước kiểm tra hoặc thao tác được gọi nếu
+ *   bước đó thất bại.
+ */
 AppErrorCode handle_update_answer(ServiceContext *services, const RequestContext *context,
     const ProtocolRequest *request, int64_t now, ProtocolResponse *out, EventBatch *events, AppError *error)
 {
+    /* Client gửi mã bài, vị trí câu và vị trí phương án. Nghiệp vụ dùng phiên trên kết nối để tìm
+     * chủ lượt và kiểm lựa chọn theo đúng bản đề.
+     */
     AnswerUpdateInput in = {integer(request,"exam_id",0),integer(request,"position",0),integer(request,"selected_option_position",0)};
     AnswerMutation result = {0};
     AppErrorCode code = exam_update_answer(services, context, &in, now, &result, events, error);
     return code == APP_OK ? answer_response(request, &result, now, out, error) : code;
 }
 
+/**
+ * @brief Xử lý CLEAR_ANSWER: bỏ lựa chọn.
+ * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần
+ *   server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
+ * @param[in] context Ngữ cảnh do bên gọi chuyển xuống, dùng để xác định kết nối và quyền khi
+ *   cần.
+ * @param[in] request Request đã giải mã ở tầng giao thức, được mượn trong lời gọi này.
+ * @param[in] now Thời gian UTC theo giây, server dùng để kiểm hạn phiên hoặc hạn bài.
+ * @param[out] out Ô của bên gọi nhận phản hồi chứa ID/action của request và nội dung hoặc mã
+ *   lỗi khi thao tác có kết quả.
+ * @param[in,out] events Lô sự kiện phía gọi giữ. Hàm có thể nối thêm sự kiện; chỉ phát phần
+ *   đã commit.
+ * @param[out] error Ô nhận mã và chi tiết lỗi; các lời gọi không cần chi tiết có thể truyền
+ *   NULL.
+ * @return APP_OK khi hoàn thành; truyền mã lỗi từ bước kiểm tra hoặc thao tác được gọi nếu
+ *   bước đó thất bại.
+ */
 AppErrorCode handle_clear_answer(ServiceContext *services, const RequestContext *context,
     const ProtocolRequest *request, int64_t now, ProtocolResponse *out, EventBatch *events, AppError *error)
 {
+    /* Yêu cầu bỏ chọn chỉ cần mã bài và vị trí câu. Hàm lưu dùng chung nhận lựa chọn rỗng để xóa
+     * đáp án.
+     */
     AnswerClearInput in = {integer(request,"exam_id",0),integer(request,"position",0)};
     AnswerMutation result = {0};
     AppErrorCode code = exam_clear_answer(services, context, &in, now, &result, events, error);
     return code == APP_OK ? answer_response(request, &result, now, out, error) : code;
 }
 
+/**
+ * @brief Xử lý SUBMIT_EXAM: nộp bài.
+ * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần
+ *   server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
+ * @param[in] context Ngữ cảnh do bên gọi chuyển xuống, dùng để xác định kết nối và quyền khi
+ *   cần.
+ * @param[in] request Request đã giải mã ở tầng giao thức, được mượn trong lời gọi này.
+ * @param[in] now Thời gian UTC theo giây, server dùng để kiểm hạn phiên hoặc hạn bài.
+ * @param[out] out Ô của bên gọi nhận phản hồi chứa ID/action của request và nội dung hoặc mã
+ *   lỗi khi thao tác có kết quả.
+ * @param[in,out] events Lô sự kiện phía gọi giữ. Hàm có thể nối thêm sự kiện; chỉ phát phần
+ *   đã commit.
+ * @param[out] error Ô nhận mã và chi tiết lỗi; các lời gọi không cần chi tiết có thể truyền
+ *   NULL.
+ * @return APP_OK khi hoàn thành; truyền mã lỗi từ bước kiểm tra hoặc thao tác được gọi nếu
+ *   bước đó thất bại.
+ */
 AppErrorCode handle_submit_exam(ServiceContext *services, const RequestContext *context,
     const ProtocolRequest *request, int64_t now, ProtocolResponse *out, EventBatch *events, AppError *error)
 {
     Result result = {0};
+    /* Bước 1: Gọi lõi chốt lượt và đọc điểm đã tính cho người yêu cầu. */
     AppErrorCode code = exam_submit(services, context, integer(request,"exam_id",0), now, &result, events, error);
+    /* Bước 2: Đóng gói kết quả khi nghiệp vụ thành công. Mã lỗi được gửi về tầng kết nối để dựng
+     * phản hồi lỗi.
+     */
     if (code == APP_OK)
         code = exam_respond(request, json_pack("{s:o}","result",protocol_result_json(&result)), now, out, error);
     result_free(&result);

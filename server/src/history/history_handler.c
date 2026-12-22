@@ -6,11 +6,21 @@
 #include "history_internal.h"
 #include <string.h>
 
-/** Giữ timestamp chưa có giá trị ở dạng JSON null. */
+/**
+ * @brief Giữ timestamp chưa có giá trị ở dạng JSON null.
+ * @param[in] value Giá trị số có cờ cho biết đã được cung cấp hay chưa do bên gọi cung cấp.
+ * @return Nút JSON trả về khi tạo được; NULL nếu không dựng được kết quả. Bên gọi chuyển
+ *   quyền sở hữu hoặc giảm tham chiếu theo nơi sử dụng.
+ */
 static json_t *nullable_json(NullableInt value)
 { return value.has_value ? json_integer(value.value) : json_null(); }
 
-/** Chỉ đưa các trường MyExamSummary của V1 ra wire. */
+/**
+ * @brief Chỉ đưa các trường MyExamSummary của V1 ra wire.
+ * @param[in] item Giá trị <code>item</code> do bên gọi truyền vào.
+ * @return Nút JSON trả về khi tạo được; NULL nếu không dựng được kết quả. Bên gọi chuyển
+ *   quyền sở hữu hoặc giảm tham chiếu theo nơi sử dụng.
+ */
 static json_t *exam_json(const MyExamSummary *item)
 {
     return json_pack("{s:I,s:s,s:o,s:s,s:o,s:o,s:o}", "exam_id", (json_int_t)item->exam_id,
@@ -19,13 +29,25 @@ static json_t *exam_json(const MyExamSummary *item)
         "deadline_at", nullable_json(item->deadline_at), "submitted_at", nullable_json(item->submitted_at));
 }
 
-/** Chỉ trả số câu đúng/tổng câu từ snapshot, không trả đáp án đúng hoặc transcript. */
+/**
+ * @brief Chỉ trả số câu đúng/tổng câu từ snapshot, không trả đáp án đúng hoặc transcript.
+ * @param[in] item Số câu đúng, tổng số câu và thời điểm chốt của một lượt do bên gọi cung
+ *   cấp.
+ * @return Nút JSON trả về khi tạo được; NULL nếu không dựng được kết quả. Bên gọi chuyển
+ *   quyền sở hữu hoặc giảm tham chiếu theo nơi sử dụng.
+ */
 static json_t *result_json(const Result *item)
 {
     return protocol_result_json(item);
 }
 
-/** Dựng trang JSON sở hữu mới và dọn cây dở nếu thiếu bộ nhớ/UTF-8 không hợp lệ. */
+/**
+ * @brief Dựng trang JSON sở hữu mới và dọn cây dở nếu thiếu bộ nhớ/UTF-8 không hợp lệ.
+ * @param[in] exams Giá trị <code>exams</code> do bên gọi truyền vào.
+ * @param[in] history Giá trị lịch sử do bên gọi truyền vào.
+ * @return Nút JSON trả về khi tạo được; NULL nếu không dựng được kết quả. Bên gọi chuyển
+ *   quyền sở hữu hoặc giảm tham chiếu theo nơi sử dụng.
+ */
 static json_t *page_json(const MyExamPage *exams, const HistoryPage *history)
 {
     json_t *items = json_array(); if (!items) return NULL;
@@ -40,7 +62,26 @@ static json_t *page_json(const MyExamPage *exams, const HistoryPage *history)
         "offset", (json_int_t)page.offset, "has_more", history ? history->has_more : exams->has_more);
 }
 
-/** Chuẩn hóa request đã qua validator, gọi service rồi kiểm cả envelope trước khi bàn giao response. */
+/**
+ * @brief Chuẩn hóa request đã qua validator, gọi service rồi kiểm cả envelope trước khi bàn
+ *   giao response.
+ * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần
+ *   server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
+ * @param[in] context Ngữ cảnh do bên gọi chuyển xuống, dùng để xác định kết nối và quyền khi
+ *   cần.
+ * @param[in] request Request đã giải mã ở tầng giao thức, được mượn trong lời gọi này.
+ * @param[in] now Thời gian UTC theo giây, server dùng để kiểm hạn phiên hoặc hạn bài.
+ * @param[in] history Giá trị lịch sử do bên gọi truyền vào.
+ * @param[out] out Ô của bên gọi nhận phản hồi chứa ID/action của request và nội dung hoặc mã
+ *   lỗi khi thao tác có kết quả.
+ * @param[in,out] events Lô sự kiện phía gọi giữ. Hàm có thể nối thêm sự kiện; chỉ phát phần
+ *   đã commit.
+ * @param[out] error Ô nhận mã và chi tiết lỗi; các lời gọi không cần chi tiết có thể truyền
+ *   NULL.
+ * @return APP_OK khi bước xử lý thành công; APP_INVALID_PAYLOAD khi tham số hoặc dữ liệu sai;
+ *   APP_INTERNAL_ERROR khi không hoàn tất được bước nội bộ; mã từ bước được gọi nếu lỗi phát
+ *   sinh ở đó.
+ */
 static AppErrorCode handle_page(ServiceContext *services, const RequestContext *context, const ProtocolRequest *request,
                                  int64_t now, bool history, ProtocolResponse *out, EventBatch *events, AppError *error)
 {
@@ -78,12 +119,45 @@ static AppErrorCode handle_page(ServiceContext *services, const RequestContext *
     my_exam_page_free(&exams); history_page_free(&results); return code;
 }
 
-/** Nhận LIST_MY_EXAMS đã parse; xem contract quyền/ownership và bàn giao router tại history.h. */
+/**
+ * @brief Nhận LIST_MY_EXAMS đã parse; xem contract quyền/ownership và bàn giao router tại
+ *   history.h.
+ * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần
+ *   server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
+ * @param[in] context Ngữ cảnh do bên gọi chuyển xuống, dùng để xác định kết nối và quyền khi
+ *   cần.
+ * @param[in] request Request đã giải mã ở tầng giao thức, được mượn trong lời gọi này.
+ * @param[in] now Thời gian UTC theo giây, server dùng để kiểm hạn phiên hoặc hạn bài.
+ * @param[out] out Ô của bên gọi nhận phản hồi chứa ID/action của request và nội dung hoặc mã
+ *   lỗi khi thao tác có kết quả.
+ * @param[in,out] events Lô sự kiện phía gọi giữ. Hàm có thể nối thêm sự kiện; chỉ phát phần
+ *   đã commit.
+ * @param[out] error Ô nhận mã và chi tiết lỗi; các lời gọi không cần chi tiết có thể truyền
+ *   NULL.
+ * @return APP_OK khi hoàn thành; truyền mã lỗi từ bước kiểm tra hoặc thao tác được gọi nếu
+ *   bước đó thất bại.
+ */
 AppErrorCode handle_list_my_exams(ServiceContext *services, const RequestContext *context, const ProtocolRequest *request,
                                  int64_t now, ProtocolResponse *out, EventBatch *events, AppError *error)
 { return handle_page(services, context, request, now, false, out, events, error); }
 
-/** Nhận GET_HISTORY đã parse; không phát event hoặc thao tác socket. */
+/**
+ * @brief Nhận GET_HISTORY đã parse; không phát event hoặc thao tác socket.
+ * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần
+ *   server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
+ * @param[in] context Ngữ cảnh do bên gọi chuyển xuống, dùng để xác định kết nối và quyền khi
+ *   cần.
+ * @param[in] request Request đã giải mã ở tầng giao thức, được mượn trong lời gọi này.
+ * @param[in] now Thời gian UTC theo giây, server dùng để kiểm hạn phiên hoặc hạn bài.
+ * @param[out] out Ô của bên gọi nhận phản hồi chứa ID/action của request và nội dung hoặc mã
+ *   lỗi khi thao tác có kết quả.
+ * @param[in,out] events Lô sự kiện phía gọi giữ. Hàm có thể nối thêm sự kiện; chỉ phát phần
+ *   đã commit.
+ * @param[out] error Ô nhận mã và chi tiết lỗi; các lời gọi không cần chi tiết có thể truyền
+ *   NULL.
+ * @return APP_OK khi hoàn thành; truyền mã lỗi từ bước kiểm tra hoặc thao tác được gọi nếu
+ *   bước đó thất bại.
+ */
 AppErrorCode handle_get_history(ServiceContext *services, const RequestContext *context, const ProtocolRequest *request,
                                  int64_t now, ProtocolResponse *out, EventBatch *events, AppError *error)
 { return handle_page(services, context, request, now, true, out, events, error); }

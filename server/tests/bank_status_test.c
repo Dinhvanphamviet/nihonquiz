@@ -18,31 +18,67 @@ static ServiceContext services;
 static RequestContext admin, user, anonymous;
 static int64_t now;
 
+/**
+ * @brief Tính hoặc chuyển SQLite cơ sở dữ liệu dùng trong bank_status_test.
+ * @param[in,out] db Kết nối SQLite do tầng trên mở, dùng để thực hiện truy vấn của thao tác
+ *   này.
+ * @param[in] query Chuỗi SQL sắp được chuẩn bị và gắn tham số.
+ */
 static void sql_db(sqlite3 *db,const char *query)
 {
     char *message=NULL; int rc=sqlite3_exec(db,query,NULL,NULL,&message);
     if(rc!=SQLITE_OK) fprintf(stderr,"Fixture: %s\n",message);
     sqlite3_free(message); assert(rc==SQLITE_OK);
 }
+/**
+ * @brief Tính hoặc chuyển SQLite dùng trong bank_status_test.
+ * @param[in] query Chuỗi SQL sắp được chuẩn bị và gắn tham số.
+ */
 static void sql(const char *query) { sql_db(services.db,query); }
+/**
+ * @brief Tính hoặc chuyển <code>scalar</code> cơ sở dữ liệu dùng trong bank_status_test.
+ * @param[in] db Kết nối SQLite do tầng trên mở, dùng để thực hiện truy vấn của thao tác này.
+ * @param[in] query Chuỗi SQL sắp được chuẩn bị và gắn tham số.
+ * @return Giá trị số đã tính cho <code>scalar</code> cơ sở dữ liệu.
+ */
 static int64_t scalar_db(sqlite3 *db,const char *query)
 {
     sqlite3_stmt *stmt=NULL; assert(sqlite3_prepare_v2(db,query,-1,&stmt,NULL)==SQLITE_OK);
     assert(sqlite3_step(stmt)==SQLITE_ROW); int64_t value=sqlite3_column_int64(stmt,0);
     sqlite3_finalize(stmt); return value;
 }
+/**
+ * @brief Tính hoặc chuyển <code>scalar</code> dùng trong bank_status_test.
+ * @param[in] query Chuỗi SQL sắp được chuẩn bị và gắn tham số.
+ * @return Giá trị số đã tính cho <code>scalar</code>.
+ */
 static int64_t scalar(const char *query) { return scalar_db(services.db,query); }
+/**
+ * @brief Tính hoặc chuyển <code>load</code> dùng trong bank_status_test.
+ * @param[in] path Chuỗi hoặc dãy byte đường dẫn do bên gọi cung cấp.
+ */
 static void load(const char *path)
 {
     FILE *file=fopen(path,"rb"); assert(file && !fseek(file,0,SEEK_END)); long length=ftell(file); assert(length>0); rewind(file);
     char *text=calloc((size_t)length+1,1); assert(text && fread(text,1,(size_t)length,file)==(size_t)length);
     fclose(file); sql(text); free(text);
 }
+/**
+ * @brief Sao chép cơ sở dữ liệu.
+ * @param[in] to Kết nối SQLite do bên gọi mở do bên gọi cung cấp.
+ * @param[in] from Kết nối SQLite do bên gọi mở do bên gọi cung cấp.
+ */
 static void copy_db(sqlite3 *to,sqlite3 *from)
 {
     sqlite3_backup *copy=sqlite3_backup_init(to,"main",from,"main"); assert(copy);
     assert(sqlite3_backup_step(copy,-1)==SQLITE_DONE); assert(sqlite3_backup_finish(copy)==SQLITE_OK);
 }
+/**
+ * @brief Gắn người dùng.
+ * @param[in] id ID của đối tượng được xác định bởi thao tác và bảng đang truy vấn.
+ * @param[in,out] context Ngữ cảnh do bên gọi chuyển xuống, dùng để xác định kết nối và quyền
+ *   khi cần.
+ */
 static void bind_user(int64_t id,RequestContext *context)
 {
     SessionRecord record={0}; SessionCredentials credentials={0}; SessionBindingChange change={0};
@@ -50,6 +86,9 @@ static void bind_user(int64_t id,RequestContext *context)
     OK(database_commit(services.db)); OK(session_bind_connection(services.sessions,&record,context->connection,&change,NULL));
     session_credentials_clear(&credentials); context->has_session=true;
 }
+/**
+ * @brief Chuẩn bị <code>setup</code> cho các ca kiểm thử gọi hàm này.
+ */
 static void setup(void)
 {
     services=(ServiceContext){0}; assert(sqlite3_open(":memory:",&services.db)==SQLITE_OK);
@@ -58,20 +97,38 @@ static void setup(void)
     admin=(RequestContext){.connection={1,1},.hello_complete=true}; user=(RequestContext){.connection={2,1},.hello_complete=true};
     anonymous=(RequestContext){.connection={3,1},.hello_complete=true}; bind_user(1,&admin); bind_user(2,&user);
 }
+/**
+ * @brief Tính hoặc chuyển <code>teardown</code> dùng trong bank_status_test.
+ */
 static void teardown(void)
 {
     assert(sqlite3_get_autocommit(services.db) && !sqlite3_next_stmt(services.db,NULL));
     session_registry_destroy(&services.sessions); assert(sqlite3_close(services.db)==SQLITE_OK);
 }
+/**
+ * @brief Tính hoặc chuyển rỗng dùng trong bank_status_test.
+ * @param[out] out Ô của bên gọi nhận kết quả của thao tác này.
+ */
 static void empty(const BankGroupSummary *out)
 { assert(!out->id && !out->question_count && !out->is_active && !out->is_referenced && !out->difficulty.has_value
     && !out->readiness.eligible_now && !out->readiness.jlpt_options_valid.has_value); }
+/**
+ * @brief Đặt đang hoạt động.
+ * @param[in] id ID của đối tượng được xác định bởi thao tác và bảng đang truy vấn.
+ * @param[in] active Giá trị đang hoạt động do bên gọi truyền vào.
+ * @return Giá trị kiểu <code>BankGroupSummary</code> tương ứng với kết quả xử lý.
+ */
 static BankGroupSummary set_active(int64_t id,bool active)
 {
     BankGroupSummary out={0}; OK(bank_set_group_active(&services,&admin,id,active,now,&out,NULL));
     assert(out.id==id && out.is_active==active && out.readiness.eligible_now==active && sqlite3_get_autocommit(services.db));
     return out;
 }
+/**
+ * @brief Tính hoặc chuyển <code>reject</code> dùng trong bank_status_test.
+ * @param[in] id ID của đối tượng được xác định bởi thao tác và bảng đang truy vấn.
+ * @param[in] expected Giá trị dự kiến để so với kết quả thực tế.
+ */
 static void reject(int64_t id,AppErrorCode expected)
 {
     BankGroupSummary out={0}; AppError error={0};
@@ -79,6 +136,9 @@ static void reject(int64_t id,AppErrorCode expected)
     assert(error.code==expected && sqlite3_get_autocommit(services.db)); empty(&out);
 }
 
+/**
+ * @brief Kiểm chứng <code>repository</code> bằng dữ liệu thử.
+ */
 static void test_repository(void)
 {
     EXPECT(bank_group_set_active_tx(services.db,30,false,NULL),APP_INVALID_STATE);
@@ -96,6 +156,9 @@ static void test_repository(void)
     OK(database_commit(services.db)); assert(!scalar("SELECT count(*) FROM bank_ready_groups WHERE group_id=30"));
 }
 
+/**
+ * @brief Kiểm chứng bản tóm tắt <code>and</code> <code>repeat</code> bằng dữ liệu thử.
+ */
 static void test_summary_and_repeat(void)
 {
     BankGroupSummary out=set_active(30,false);
@@ -113,6 +176,10 @@ static void test_summary_and_repeat(void)
     reject(0,APP_INVALID_PAYLOAD); reject(999,APP_QUESTION_NOT_FOUND);
 }
 
+/**
+ * @brief Kiểm chứng <code>custom</code> <code>jlpt</code> <code>and</code>
+ *   <code>difficulty</code> bằng dữ liệu thử.
+ */
 static void test_custom_jlpt_and_difficulty(void)
 {
     /* N5 kanji chỉ còn hai lựa chọn: hợp lệ custom, không tự cấm vì khác option_count JLPT. */
@@ -130,6 +197,10 @@ static void test_custom_jlpt_and_difficulty(void)
         && scalar("SELECT difficulty FROM questions WHERE id=8")==3);
 }
 
+/**
+ * @brief Kiểm chứng <code>draft</code> <code>and</code> <code>disabled</code> câu hỏi bằng dữ
+ *   liệu thử.
+ */
 static void test_draft_and_disabled_question(void)
 {
     sql("INSERT INTO question_groups(id,is_active) VALUES(100,0); UPDATE question_groups SET is_active=0 WHERE id=30;"
@@ -143,6 +214,10 @@ static void test_draft_and_disabled_question(void)
     sql("UPDATE questions SET is_active=1 WHERE id=8"); out=set_active(30,true); assert(out.question_count==2);
 }
 
+/**
+ * @brief Kiểm chứng bản dữ liệu cố định <code>and</code> <code>inventory</code> bằng dữ liệu
+ *   thử.
+ */
 static void test_snapshot_and_inventory(void)
 {
     sql("CREATE TEMP TABLE prior_questions AS SELECT * FROM questions; CREATE TEMP TABLE prior_options AS SELECT * FROM question_options;"
@@ -174,6 +249,9 @@ static void test_snapshot_and_inventory(void)
     assert(scalar("SELECT count(*) FROM bank_ready_groups WHERE group_id IN(1,30,32)")==3);
 }
 
+/**
+ * @brief Kiểm chứng <code>permissions</code> bằng dữ liệu thử.
+ */
 static void test_permissions(void)
 {
     BankGroupSummary out={0};
@@ -190,7 +268,15 @@ static void test_permissions(void)
     assert(scalar("SELECT is_active FROM question_groups WHERE id=30")==1);
 }
 
+/**
+ * @brief Tính hoặc chuyển <code>veto</code> chốt giao dịch dùng trong bank_status_test.
+ * @param[in] unused Tham số chung của giao diện. Hàm này bỏ qua.
+ * @return Giá trị số đã tính cho <code>veto</code> chốt giao dịch.
+ */
 static int veto_commit(void *unused) { (void)unused; return 1; }
+/**
+ * @brief Kiểm chứng <code>transaction</code> <code>failures</code> bằng dữ liệu thử.
+ */
 static void test_transaction_failures(void)
 {
     BankGroupSummary out={0}; OK(database_begin_immediate(services.db));
@@ -209,6 +295,9 @@ static void test_transaction_failures(void)
     assert(scalar("SELECT is_active FROM question_groups WHERE id=30")==1 && sqlite3_get_autocommit(services.db));
 }
 
+/**
+ * @brief Kiểm chứng <code>busy</code> bằng dữ liệu thử.
+ */
 static void test_busy(void)
 {
     char path[]="/tmp/nihonquiz-bank-status-XXXXXX"; int fd=mkstemp(path); assert(fd>=0); close(fd);
@@ -227,6 +316,9 @@ static void test_busy(void)
     assert(sqlite3_close(other)==SQLITE_OK && sqlite3_close(file)==SQLITE_OK); assert(!unlink(path));
 }
 
+/**
+ * @brief Kiểm chứng <code>large</code> định dạng cũ nhóm câu hỏi bằng dữ liệu thử.
+ */
 static void test_large_legacy_group(void)
 {
     /* Transcript không nằm trong frame thí sinh; vị trí stimuli v6 bị hổng vẫn được giữ nguyên. */
@@ -237,6 +329,10 @@ static void test_large_legacy_group(void)
     assert(scalar("SELECT position FROM stimuli WHERE group_id=30")==2); set_active(30,false);
 }
 
+/**
+ * @brief Kiểm chứng <code>alternative</code> nhóm câu hỏi <code>can</code> <code>be</code>
+ *   <code>selected</code>.
+ */
 static void assert_alternative_group_can_be_selected(void)
 {
     TypeQuota quota={QUESTION_READING_SHORT,{true,2},1};
@@ -248,6 +344,9 @@ static void assert_alternative_group_can_be_selected(void)
     exam_plan_free(&plan); OK(database_commit(services.db));
 }
 
+/**
+ * @brief Kiểm chứng công khai payload <code>limit</code> bằng dữ liệu thử.
+ */
 static void test_public_payload_limit(void)
 {
     sql("UPDATE question_groups SET is_active=0 WHERE id=30; UPDATE question_groups SET difficulty=2 WHERE id=34;");
@@ -277,6 +376,11 @@ static void test_public_payload_limit(void)
     assert(!scalar("SELECT is_active FROM question_groups WHERE id=30")); set_active(30,false);
 }
 
+/**
+ * @brief Tính hoặc chuyển <code>instruction</code> đoạn chữ kích thước dùng trong
+ *   bank_status_test.
+ * @param[in] length Số byte nội dung thực tế, không phải sức chứa của vùng nhớ.
+ */
 static void instruction_text_size(size_t length)
 {
     char *text=malloc(length+1); assert(text); memset(text,'x',length); text[length]=0;
@@ -287,6 +391,12 @@ static void instruction_text_size(size_t length)
     assert(sqlite3_step(stmt)==SQLITE_DONE); sqlite3_finalize(stmt); free(text);
 }
 
+/**
+ * @brief Tính hoặc chuyển công khai khung bản tin <code>fits</code> dùng trong
+ *   bank_status_test.
+ * @return APP_OK khi hoàn thành; truyền mã lỗi từ bước kiểm tra hoặc thao tác được gọi nếu
+ *   bước đó thất bại.
+ */
 static AppErrorCode public_frame_fits(void)
 {
     sqlite3_stmt *stmt=NULL;
@@ -299,6 +409,9 @@ static AppErrorCode public_frame_fits(void)
     sqlite3_finalize(stmt); return code;
 }
 
+/**
+ * @brief Kiểm chứng công khai khung bản tin <code>boundary</code> bằng dữ liệu thử.
+ */
 static void test_public_frame_boundary(void)
 {
     /* ASCII tăng một byte thì frame tăng đúng một byte; tìm biên theo helper public thật. */
@@ -319,6 +432,9 @@ static void test_public_frame_boundary(void)
     set_active(30,false);
 }
 
+/**
+ * @brief Kiểm chứng điều kiện sẵn sàng <code>rules</code> bằng dữ liệu thử.
+ */
 static void test_readiness_rules(void)
 {
     const struct { int64_t group_id; const char *mutation; } cases[]={
@@ -357,6 +473,10 @@ static void test_readiness_rules(void)
     assert(sqlite3_close(baseline)==SQLITE_OK);
 }
 
+/**
+ * @brief Chạy các ca kiểm thử trong tệp và báo kết quả qua trạng thái tiến trình.
+ * @return 0 khi các ca trong tệp đã chạy xong; assert dừng tiến trình nếu có ca không đạt.
+ */
 int main(void)
 {
     void (*const tests[])(void)={test_repository,test_summary_and_repeat,test_custom_jlpt_and_difficulty,

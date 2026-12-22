@@ -27,6 +27,12 @@ static const char doc[]="{\"blocks\":[{\"type\":\"text\",\"text\":\"問題\"}]}"
 /* Fault injection chỉ có trong executable test, không thêm hook vào code production. */
 static size_t calloc_until_failure;
 void *__real_calloc(size_t count, size_t size);
+/**
+ * @brief Thay <code>calloc()</code> trong bài test để điều khiển hoặc quan sát lời gọi thật.
+ * @param[in] count Số phần tử thực tế trong tập dữ liệu ở lượt này.
+ * @param[in] size Số byte của đối tượng hoặc vùng dữ liệu được truyền vào.
+ * @return Con trỏ tới dữ liệu tìm được hoặc dựng được; NULL khi không có kết quả hợp lệ.
+ */
 void *__wrap_calloc(size_t count, size_t size)
 {
     if(calloc_until_failure && --calloc_until_failure==0) return NULL;
@@ -35,39 +41,78 @@ void *__wrap_calloc(size_t count, size_t size)
 static json_malloc_t json_original_malloc;
 static json_free_t json_original_free;
 static size_t json_calls, json_fail_at, json_failures;
+/**
+ * @brief Tính hoặc chuyển JSON <code>fault</code> <code>malloc</code> dùng trong
+ *   bank_write_test.
+ * @param[in] size Số byte của đối tượng hoặc vùng dữ liệu được truyền vào.
+ * @return Con trỏ tới dữ liệu tìm được hoặc dựng được; NULL khi không có kết quả hợp lệ.
+ */
 static void *json_fault_malloc(size_t size)
 {
     if(++json_calls>=json_fail_at) { ++json_failures; errno=ENOMEM; return NULL; }
     return json_original_malloc(size);
 }
+/**
+ * @brief Bắt đầu JSON <code>fault</code>.
+ * @param[in] fail_at Giá trị <code>fail</code> <code>at</code> do bên gọi truyền vào.
+ */
 static void json_fault_start(size_t fail_at)
 {
     json_calls=0; json_failures=0; json_fail_at=fail_at;
     json_get_alloc_funcs(&json_original_malloc,&json_original_free);
     json_set_alloc_funcs(json_fault_malloc,json_original_free);
 }
+/**
+ * @brief Tính hoặc chuyển JSON <code>fault</code> <code>stop</code> dùng trong
+ *   bank_write_test.
+ */
 static void json_fault_stop(void)
 { json_set_alloc_funcs(json_original_malloc,json_original_free); }
 
+/**
+ * @brief Tính hoặc chuyển SQLite cơ sở dữ liệu dùng trong bank_write_test.
+ * @param[in,out] db Kết nối SQLite do tầng trên mở, dùng để thực hiện truy vấn của thao tác
+ *   này.
+ * @param[in] query Chuỗi SQL sắp được chuẩn bị và gắn tham số.
+ */
 static void sql_db(sqlite3 *db,const char *query)
 {
     char *message=NULL; int rc=sqlite3_exec(db,query,NULL,NULL,&message);
     if(rc!=SQLITE_OK) fprintf(stderr,"Fixture: %s\n",message);
     sqlite3_free(message); assert(rc==SQLITE_OK);
 }
+/**
+ * @brief Tính hoặc chuyển SQLite dùng trong bank_write_test.
+ * @param[in] query Chuỗi SQL sắp được chuẩn bị và gắn tham số.
+ */
 static void sql(const char *query) { sql_db(services.db,query); }
+/**
+ * @brief Tính hoặc chuyển <code>scalar</code> dùng trong bank_write_test.
+ * @param[in] query Chuỗi SQL sắp được chuẩn bị và gắn tham số.
+ * @return Giá trị số đã tính cho <code>scalar</code>.
+ */
 static int64_t scalar(const char *query)
 {
     sqlite3_stmt *stmt=NULL; assert(sqlite3_prepare_v2(services.db,query,-1,&stmt,NULL)==SQLITE_OK);
     assert(sqlite3_step(stmt)==SQLITE_ROW); int64_t value=sqlite3_column_int64(stmt,0);
     sqlite3_finalize(stmt); return value;
 }
+/**
+ * @brief Tính hoặc chuyển <code>load</code> dùng trong bank_write_test.
+ * @param[in] path Chuỗi hoặc dãy byte đường dẫn do bên gọi cung cấp.
+ */
 static void load(const char *path)
 {
     FILE *file=fopen(path,"rb"); assert(file && !fseek(file,0,SEEK_END)); long size=ftell(file); assert(size>0); rewind(file);
     char *bytes=calloc((size_t)size+1,1); assert(bytes && fread(bytes,1,(size_t)size,file)==(size_t)size);
     fclose(file); sql(bytes); free(bytes);
 }
+/**
+ * @brief Gắn người dùng.
+ * @param[in] id ID của đối tượng được xác định bởi thao tác và bảng đang truy vấn.
+ * @param[in,out] context Ngữ cảnh do bên gọi chuyển xuống, dùng để xác định kết nối và quyền
+ *   khi cần.
+ */
 static void bind_user(int64_t id,RequestContext *context)
 {
     SessionRecord record={0}; SessionCredentials credentials={0}; SessionBindingChange change={0};
@@ -75,6 +120,9 @@ static void bind_user(int64_t id,RequestContext *context)
     OK(database_commit(services.db)); OK(session_bind_connection(services.sessions,&record,context->connection,&change,NULL));
     session_credentials_clear(&credentials); context->has_session=true;
 }
+/**
+ * @brief Chuẩn bị <code>setup</code> cho các ca kiểm thử gọi hàm này.
+ */
 static void setup(void)
 {
     services=(ServiceContext){0}; assert(sqlite3_open(":memory:",&services.db)==SQLITE_OK);
@@ -87,13 +135,24 @@ static void setup(void)
         .correct_option_position=2,.is_active=true,.options=options,.option_count=2};
     input=(BankGroupInput){.instructions_json=VIEW("{\"blocks\":[]}"),.is_active=true,.questions=&question,.question_count=1};
 }
+/**
+ * @brief Tính hoặc chuyển <code>teardown</code> dùng trong bank_write_test.
+ */
 static void teardown(void)
 {
     assert(sqlite3_get_autocommit(services.db)); assert(!sqlite3_next_stmt(services.db,NULL));
     session_registry_destroy(&services.sessions); assert(sqlite3_close(services.db)==SQLITE_OK);
 }
+/**
+ * @brief Tính hoặc chuyển <code>create</code> dùng trong bank_write_test.
+ * @return Giá trị kiểu <code>BankWriteResult</code> tương ứng với kết quả xử lý.
+ */
 static BankWriteResult create(void)
 { BankWriteResult out={0}; OK(bank_create_group(&services,&admin,&input,now,&out,NULL)); return out; }
+/**
+ * @brief Tính hoặc chuyển không hợp lệ dùng trong bank_write_test.
+ * @param[in] expected Giá trị dự kiến để so với kết quả thực tế.
+ */
 static void invalid(AppErrorCode expected)
 {
     int64_t before=scalar("SELECT count(*) FROM question_groups"); BankWriteResult out={0};
@@ -101,6 +160,9 @@ static void invalid(AppErrorCode expected)
     assert(!out.group_id && scalar("SELECT count(*) FROM question_groups")==before && sqlite3_get_autocommit(services.db));
 }
 
+/**
+ * @brief Kiểm chứng <code>create</code> <code>replace</code> bằng dữ liệu thử.
+ */
 static void test_create_replace(void)
 {
     BankWriteResult result=create(); assert(result.group_id>34 && !result.created_version && !result.previous_group_id.has_value);
@@ -129,6 +191,9 @@ static void test_create_replace(void)
     bank_group_detail_free(&group); assert(!scalar("SELECT count(*) FROM pragma_foreign_key_check"));
 }
 
+/**
+ * @brief Kiểm chứng <code>drafts</code> <code>and</code> điều kiện sẵn sàng bằng dữ liệu thử.
+ */
 static void test_drafts_and_readiness(void)
 {
     input.questions=NULL; input.question_count=0; input.is_active=false; create();
@@ -155,6 +220,9 @@ static void test_drafts_and_readiness(void)
     BankStimulusInput stimulus={1,{0},VIEW(doc)}; input.stimuli=&stimulus; input.stimulus_count=1; create();
 }
 
+/**
+ * @brief Kiểm chứng <code>validation</code> bằng dữ liệu thử.
+ */
 static void test_validation(void)
 {
     BankValidation issues={0}; OK(bank_group_validate_input(&input,&issues,NULL)); assert(!issues.count);
@@ -176,6 +244,9 @@ static void test_validation(void)
     input.transcript=VIEW("\xc0\xaf"); invalid(APP_INVALID_PAYLOAD); input.transcript=(StringView){NULL,1}; invalid(APP_INVALID_PAYLOAD);
 }
 
+/**
+ * @brief Kiểm chứng <code>extensions</code> bằng dữ liệu thử.
+ */
 static void test_v1_extensions(void)
 {
     question.prompt_json=VIEW("{\"extra\":{\"metadata\":1},\"blocks\":[{\"type\":\"paragraph\",\"extra\":{\"future\":true},"
@@ -185,6 +256,9 @@ static void test_v1_extensions(void)
     assert(!strstr(detail.questions[0].prompt.json.data,"extra")); bank_group_detail_free(&detail);
 }
 
+/**
+ * @brief Kiểm chứng <code>links</code> bằng dữ liệu thử.
+ */
 static void test_links(void)
 {
     BankValidation issues={0}; EXPECT(bank_group_validate_links_tx(services.db,&input,&issues,NULL),APP_INVALID_STATE);
@@ -199,6 +273,9 @@ static void test_links(void)
     OK(database_commit(services.db)); assert(!issues.count); bank_validation_free(&issues);
 }
 
+/**
+ * @brief Kiểm chứng <code>star</code> bằng dữ liệu thử.
+ */
 static void test_star(void)
 {
     question.jlpt_level=LEVEL_N3; question.question_type=QUESTION_SENTENCE_COMPOSITION; question.option_count=4;
@@ -211,6 +288,9 @@ static void test_star(void)
     input.is_active=false; create(); /* Bản nháp chưa đủ bốn slot vẫn thỏa CHECK/FK. */
 }
 
+/**
+ * @brief Kiểm chứng <code>permissions</code> bằng dữ liệu thử.
+ */
 static void test_permissions(void)
 {
     BankWriteResult out={0};
@@ -222,6 +302,10 @@ static void test_permissions(void)
     EXPECT(bank_create_group(&services,&admin,&input,now,&out,NULL),APP_INVALID_SESSION);
 }
 
+/**
+ * @brief Kiểm chứng <code>expiry</code> <code>and</code> <code>nested</code> bằng dữ liệu
+ *   thử.
+ */
 static void test_expiry_and_nested(void)
 {
     BankWriteResult out={0};
@@ -234,6 +318,9 @@ static void test_expiry_and_nested(void)
     EXPECT(bank_group_replace_children_tx(services.db,999,&input,NULL),APP_INVALID_STATE);
 }
 
+/**
+ * @brief Kiểm chứng <code>referenced</code> <code>versions</code> bằng dữ liệu thử.
+ */
 static void test_referenced_versions(void)
 {
     sql("CREATE TEMP TABLE snapshots_before AS SELECT * FROM exam_groups;"
@@ -255,7 +342,15 @@ static void test_referenced_versions(void)
     EXPECT(bank_group_replace_children_tx(services.db,30,&input,NULL),APP_INVALID_STATE); OK(database_rollback(services.db));
 }
 
+/**
+ * @brief Tính hoặc chuyển <code>veto</code> chốt giao dịch dùng trong bank_write_test.
+ * @param[in] unused Tham số chung của giao diện. Hàm này bỏ qua.
+ * @return Giá trị số đã tính cho <code>veto</code> chốt giao dịch.
+ */
 static int veto_commit(void *unused) { (void)unused; return 1; }
+/**
+ * @brief Kiểm chứng chốt giao dịch <code>and</code> ghi hủy giao dịch bằng dữ liệu thử.
+ */
 static void test_commit_and_write_rollback(void)
 {
     BankWriteResult original=create(), out={0};
@@ -279,6 +374,9 @@ static void test_commit_and_write_rollback(void)
     assert(scalar("SELECT count(*) FROM question_groups")==before);
 }
 
+/**
+ * @brief Kiểm chứng khung bản tin <code>limit</code> bằng dữ liệu thử.
+ */
 static void test_frame_limit(void)
 {
     size_t size=NQ_MAX_FRAME_BYTES; char *text=malloc(size+1); assert(text); memset(text,'a',size); text[size]=0;
@@ -309,6 +407,9 @@ static void test_frame_limit(void)
     assert(scalar("SELECT count(*) FROM question_groups")==before); free(text);
 }
 
+/**
+ * @brief Kiểm chứng <code>large</code> nhóm câu hỏi bằng dữ liệu thử.
+ */
 static void test_large_group(void)
 {
     size_t count=501; BankQuestionInput *questions=calloc(count,sizeof *questions); assert(questions);
@@ -319,6 +420,9 @@ static void test_large_group(void)
     bank_group_detail_free(&detail); free(questions);
 }
 
+/**
+ * @brief Kiểm chứng <code>busy</code> bằng dữ liệu thử.
+ */
 static void test_busy(void)
 {
     char path[]="/tmp/nihonquiz-bank-write-XXXXXX"; int fd=mkstemp(path); assert(fd>=0); close(fd);
@@ -333,12 +437,24 @@ static void test_busy(void)
     assert(sqlite3_close(other)==SQLITE_OK && sqlite3_close(file)==SQLITE_OK); assert(!unlink(path));
 }
 
+/**
+ * @brief Tính hoặc chuyển <code>fail</code> <code>after</code> <code>old</code> nhóm câu hỏi
+ *   <code>disabled</code> dùng trong bank_write_test.
+ * @param[in] unused Tham số chung của giao diện. Hàm này bỏ qua.
+ * @param[in] operation Giá trị <code>operation</code> do bên gọi truyền vào.
+ * @param[in] db Tham số chung của giao diện. Hàm này bỏ qua.
+ * @param[in] table Chuỗi hoặc dãy byte <code>table</code> do bên gọi cung cấp.
+ * @param[in] id ID của đối tượng được xác định bởi thao tác và bảng đang truy vấn.
+ */
 static void fail_after_old_group_disabled(void *unused,int operation,const char *db,const char *table,sqlite3_int64 id)
 {
     (void)unused; (void)db;
     if(operation==SQLITE_UPDATE && !strcmp(table,"question_groups") && id==30) json_fail_at=json_calls+1;
 }
 
+/**
+ * @brief Kiểm chứng <code>allocation</code> <code>errors</code> bằng dữ liệu thử.
+ */
 static void test_allocation_errors(void)
 {
     input.transcript=VIEW("transcript"); input.difficulty=(NullableInt){true,2};
@@ -399,7 +515,12 @@ static void test_allocation_errors(void)
     OK(bank_group_validate_input(&input,&issues,NULL)); assert(!issues.count); create();
 }
 
-/** Tạo document hợp lệ lồng paragraph, không phụ thuộc đường ghi cần kiểm tra. */
+/**
+ * @brief Tạo document hợp lệ lồng paragraph, không phụ thuộc đường ghi cần kiểm tra.
+ * @param[in] depth Giá trị <code>depth</code> do bên gọi truyền vào.
+ * @param[in] leaf Chuỗi hoặc dãy byte <code>leaf</code> do bên gọi cung cấp.
+ * @return Địa chỉ chuỗi hoặc dãy byte tương ứng với đầu vào.
+ */
 static char *nested_document(size_t depth, const char *leaf)
 {
     json_t *node=json_loads(leaf,0,NULL); assert(node);
@@ -408,7 +529,13 @@ static char *nested_document(size_t depth, const char *leaf)
     char *bytes=json_dumps(document,JSON_COMPACT); assert(bytes); json_decref(document); return bytes;
 }
 
-/** Bind document vào fixture v6 để regression không dùng validator ghi khi dựng dữ liệu. */
+/**
+ * @brief Bind document vào fixture v6 để regression không dùng validator ghi khi dựng dữ
+ *   liệu.
+ * @param[in] query Chuỗi SQL sắp được chuẩn bị và gắn tham số.
+ * @param[in] id ID của đối tượng được xác định bởi thao tác và bảng đang truy vấn.
+ * @param[in] document Chuỗi hoặc dãy byte nội dung có cấu trúc do bên gọi cung cấp.
+ */
 static void seed_document(const char *query, int64_t id, const char *document)
 {
     sqlite3_stmt *stmt=NULL; assert(sqlite3_prepare_v2(services.db,query,-1,&stmt,NULL)==SQLITE_OK);
@@ -417,7 +544,9 @@ static void seed_document(const char *query, int64_t id, const char *document)
     assert(sqlite3_step(stmt)==SQLITE_DONE); sqlite3_finalize(stmt);
 }
 
-/** Đọc rồi lưu nguyên aggregate nháp: không thêm trần 128 khác với luồng đọc DB v6. */
+/**
+ * @brief Đọc rồi lưu nguyên aggregate nháp: không thêm trần 128 khác với luồng đọc DB v6.
+ */
 static void test_nested_draft_roundtrip(void)
 {
     const size_t depths[]={129,256,480};
@@ -452,7 +581,11 @@ static void test_nested_draft_roundtrip(void)
     }
 }
 
-/** Đối chiếu nội dung/target/đáp án khi ID câu đổi sau thao tác lưu aggregate. */
+/**
+ * @brief Đối chiếu nội dung/target/đáp án khi ID câu đổi sau thao tác lưu aggregate.
+ * @param[in] before Giá trị <code>before</code> do bên gọi truyền vào.
+ * @param[in] after Giá trị <code>after</code> do bên gọi truyền vào.
+ */
 static void assert_document_unchanged(const ContentDocument *before,const ContentDocument *after)
 {
     json_t *a=json_loadb(before->json.data,before->json.length,JSON_REJECT_DUPLICATES,NULL);
@@ -460,7 +593,12 @@ static void assert_document_unchanged(const ContentDocument *before,const Conten
     assert(a && b && json_equal(a,b)); json_decref(a); json_decref(b);
 }
 
-/** So sánh field và document về nội dung, không phụ thuộc thứ tự key sau chuẩn hóa JSON. */
+/**
+ * @brief So sánh field và document về nội dung, không phụ thuộc thứ tự key sau chuẩn hóa
+ *   JSON.
+ * @param[in] before Giá trị <code>before</code> do bên gọi truyền vào.
+ * @param[in] after Giá trị <code>after</code> do bên gọi truyền vào.
+ */
 static void assert_question_unchanged(const BankQuestion *before,const BankQuestion *after)
 {
     assert(before->position==after->position && before->topic_id==after->topic_id && before->jlpt_level==after->jlpt_level);
@@ -476,7 +614,10 @@ static void assert_question_unchanged(const BankQuestion *before,const BankQuest
     }
 }
 
-/** Ngữ liệu v6 có position=2 vẫn ready: chuẩn hóa input biên tập, không sửa DTO đọc/snapshot cũ. */
+/**
+ * @brief Ngữ liệu v6 có position=2 vẫn ready: chuẩn hóa input biên tập, không sửa DTO
+ *   đọc/snapshot cũ.
+ */
 static void test_gapped_stimuli_roundtrip(void)
 {
     sql("UPDATE stimuli SET position=2 WHERE group_id=30 AND position=1;"
@@ -526,7 +667,10 @@ static void test_gapped_stimuli_roundtrip(void)
     bank_group_edit_free(&edit); bank_group_detail_free(&reread); bank_group_detail_free(&group);
 }
 
-/** Helper chuyển DTO sở hữu mảng riêng; kiểm tra thứ tự nguồn, input sai, OOM và free lặp. */
+/**
+ * @brief Helper chuyển DTO sở hữu mảng riêng; kiểm tra thứ tự nguồn, input sai, OOM và free
+ *   lặp.
+ */
 static void test_prepare_edit_lifecycle(void)
 {
     sql("INSERT INTO stimuli(group_id,position,label,content_json) "
@@ -550,6 +694,10 @@ static void test_prepare_edit_lifecycle(void)
     assert(!edit.input.stimulus_count && !edit.input.question_count); bank_group_edit_free(&edit);
 }
 
+/**
+ * @brief Chạy các ca kiểm thử trong tệp và báo kết quả qua trạng thái tiến trình.
+ * @return 0 khi các ca trong tệp đã chạy xong; assert dừng tiến trình nếu có ca không đạt.
+ */
 int main(void)
 {
     void (*const tests[])(void)={test_create_replace,test_drafts_and_readiness,test_validation,test_v1_extensions,test_links,test_star,

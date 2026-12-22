@@ -20,6 +20,10 @@
 static ServiceContext services;
 static ServerConfig config = {.media_root = { "../sql", sizeof "../sql" - 1 }};
 
+/**
+ * @brief Tính hoặc chuyển SQLite dùng trong exam_runtime_test.
+ * @param[in] statement Chuỗi hoặc dãy byte <code>statement</code> do bên gọi cung cấp.
+ */
 static void sql(const char *statement)
 {
     char *message = NULL;
@@ -29,6 +33,10 @@ static void sql(const char *statement)
     assert(rc == SQLITE_OK);
 }
 
+/**
+ * @brief Nạp SQLite.
+ * @param[in] path Chuỗi hoặc dãy byte đường dẫn do bên gọi cung cấp.
+ */
 static void load_sql(const char *path)
 {
     FILE *file = fopen(path, "rb");
@@ -43,6 +51,9 @@ static void load_sql(const char *path)
     free(text);
 }
 
+/**
+ * @brief Chuẩn bị <code>setup</code> cho các ca kiểm thử gọi hàm này.
+ */
 static void setup(void)
 {
     services = (ServiceContext){ .config=&config };
@@ -52,12 +63,21 @@ static void setup(void)
     OK(session_registry_create(&services.sessions, NULL));
 }
 
+/**
+ * @brief Tính hoặc chuyển <code>teardown</code> dùng trong exam_runtime_test.
+ */
 static void teardown(void)
 {
     session_registry_destroy(&services.sessions);
     assert(sqlite3_close(services.db) == SQLITE_OK);
 }
 
+/**
+ * @brief Tính hoặc chuyển <code>authenticate</code> dùng trong exam_runtime_test.
+ * @param[in] user Giá trị người dùng do bên gọi truyền vào.
+ * @param[in] now Thời gian UTC theo giây, server dùng để kiểm hạn phiên hoặc hạn bài.
+ * @return Giá trị kiểu <code>RequestContext</code> tương ứng với kết quả xử lý.
+ */
 static RequestContext authenticate(int64_t user, int64_t now)
 {
     RequestContext context = {.connection={(uint64_t)user,(uint64_t)user},.hello_complete=true,.has_session=true};
@@ -72,6 +92,13 @@ static RequestContext authenticate(int64_t user, int64_t now)
     return context;
 }
 
+/**
+ * @brief Tính hoặc chuyển <code>start</code> dùng trong exam_runtime_test.
+ * @param[in] id ID của đối tượng được xác định bởi thao tác và bảng đang truy vấn.
+ * @param[in] at Giá trị <code>at</code> do bên gọi truyền vào.
+ * @param[in,out] events Lô sự kiện phía gọi giữ. Hàm có thể nối thêm sự kiện; chỉ phát phần
+ *   đã commit.
+ */
 static void start(int64_t id, int64_t at, EventBatch *events)
 {
     OK(database_begin_immediate(services.db));
@@ -79,6 +106,18 @@ static void start(int64_t id, int64_t at, EventBatch *events)
     OK(database_commit(services.db));
 }
 
+/**
+ * @brief Tính hoặc chuyển <code>call</code> <code>with</code> <code>events</code> dùng trong
+ *   exam_runtime_test.
+ * @param[in] context Ngữ cảnh do bên gọi chuyển xuống, dùng để xác định kết nối và quyền khi
+ *   cần.
+ * @param[in] action Chuỗi hoặc dãy byte lệnh do bên gọi cung cấp.
+ * @param[in] payload Nội dung của yêu cầu hoặc phản hồi trước khi thêm header frame.
+ * @param[in] now Thời gian UTC theo giây, server dùng để kiểm hạn phiên hoặc hạn bài.
+ * @param[in,out] events Lô sự kiện phía gọi giữ. Hàm có thể nối thêm sự kiện; chỉ phát phần
+ *   đã commit.
+ * @return Giá trị kiểu <code>ProtocolResponse</code> tương ứng với kết quả xử lý.
+ */
 static ProtocolResponse call_with_events(const RequestContext *context, const char *action, const char *payload,
                                          int64_t now, EventBatch *events)
 {
@@ -96,6 +135,15 @@ static ProtocolResponse call_with_events(const RequestContext *context, const ch
     return response;
 }
 
+/**
+ * @brief Tính hoặc chuyển <code>call</code> dùng trong exam_runtime_test.
+ * @param[in] context Ngữ cảnh do bên gọi chuyển xuống, dùng để xác định kết nối và quyền khi
+ *   cần.
+ * @param[in] action Chuỗi hoặc dãy byte lệnh do bên gọi cung cấp.
+ * @param[in] payload Nội dung của yêu cầu hoặc phản hồi trước khi thêm header frame.
+ * @param[in] now Thời gian UTC theo giây, server dùng để kiểm hạn phiên hoặc hạn bài.
+ * @return Giá trị kiểu <code>ProtocolResponse</code> tương ứng với kết quả xử lý.
+ */
 static ProtocolResponse call(const RequestContext *context, const char *action, const char *payload, int64_t now)
 {
     EventBatch events = {0};
@@ -104,6 +152,9 @@ static ProtocolResponse call(const RequestContext *context, const char *action, 
     return response;
 }
 
+/**
+ * @brief Kiểm chứng luyện tập bằng dữ liệu thử.
+ */
 static void test_practice(void)
 {
     int64_t now = clock_unix_seconds();
@@ -179,6 +230,10 @@ static void test_practice(void)
     CHECK(exam_get_asset(&services,&learner,&download,now,&asset,&events,NULL), APP_EXAM_CLOSED);
 }
 
+/**
+ * @brief Kiểm chứng hết thời gian chờ bằng dữ liệu thử.
+ * @param[in] close_by_request Giá trị đóng <code>by</code> yêu cầu do bên gọi truyền vào.
+ */
 static void test_timeout(bool close_by_request)
 {
     int64_t now = clock_unix_seconds();
@@ -234,6 +289,9 @@ static void test_timeout(bool close_by_request)
     result_free(&result);
 }
 
+/**
+ * @brief Kiểm chứng khung bản tin <code>budget</code> bằng dữ liệu thử.
+ */
 static void test_frame_budget(void)
 {
     int64_t now = clock_unix_seconds();
@@ -271,6 +329,9 @@ static void test_frame_budget(void)
     OK(database_rollback(services.db));
 }
 
+/**
+ * @brief Kiểm chứng phần thi <code>change</code> bằng dữ liệu thử.
+ */
 static void test_section_change(void)
 {
     const int64_t now = clock_unix_seconds();
@@ -318,11 +379,18 @@ static void test_section_change(void)
     event_batch_free(&events);
 }
 
+/**
+ * @brief Tính hoặc chuyển số mục hủy giao dịch dùng trong exam_runtime_test.
+ * @param[in] count Số phần tử thực tế trong tập dữ liệu ở lượt này.
+ */
 static void count_rollback(void *count)
 {
     ++*(int *)count;
 }
 
+/**
+ * @brief Kiểm chứng ghi <code>crosses</code> hạn thao tác bằng dữ liệu thử.
+ */
 static void test_write_crosses_deadline(void)
 {
     const int64_t now = clock_unix_seconds();
@@ -364,6 +432,10 @@ static void test_write_crosses_deadline(void)
     exam_state_free(&state);
 }
 
+/**
+ * @brief Chạy các ca kiểm thử trong tệp và báo kết quả qua trạng thái tiến trình.
+ * @return 0 khi các ca trong tệp đã chạy xong; assert dừng tiến trình nếu có ca không đạt.
+ */
 int main(void)
 {
     setup(); test_practice(); teardown();

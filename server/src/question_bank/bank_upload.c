@@ -33,14 +33,24 @@ struct BankUploadRegistry {
     BankUpload *items;
 };
 
-/** Sinh ID độc lập, không mang token đăng nhập hoặc tên file phía client. */
+/**
+ * @brief Sinh ID độc lập, không mang token đăng nhập hoặc tên file phía client.
+ * @param[out] out Ô của bên gọi nhận kết quả của thao tác này.
+ */
 static void random_id(char out[UPLOAD_ID_CHARS + 1])
 {
     unsigned char bytes[UPLOAD_ID_BYTES]; randombytes_buf(bytes, sizeof bytes);
     sodium_bin2hex(out, UPLOAD_ID_CHARS + 1, bytes, sizeof bytes);
 }
 
-/** Chỉ xóa đường dẫn còn trỏ đúng inode mà upload sở hữu, không xóa tệp thay thế hoặc symlink. */
+/**
+ * @brief Chỉ xóa đường dẫn còn trỏ đúng inode mà upload sở hữu, không xóa tệp thay thế hoặc
+ *   symlink.
+ * @param[in] directory Giá trị thư mục do bên gọi truyền vào.
+ * @param[in] name Tên của đối tượng đang đọc hoặc ghi trong thao tác này.
+ * @param[in] upload Giá trị lượt tải tệp lên do bên gọi truyền vào.
+ * @return true khi điều kiện kiểm tra trong hàm được thỏa; false khi điều kiện không đúng.
+ */
 static bool unlink_owned(int directory, const char *name, const BankUpload *upload)
 {
     struct stat info;
@@ -50,7 +60,10 @@ static bool unlink_owned(int directory, const char *name, const BankUpload *uplo
     return !unlinkat(directory, name, 0) || errno == ENOENT;
 }
 
-/** Dọn duy nhất tệp tạm đang sở hữu; tuyệt đối không xóa phiên bản asset đã đăng ký. */
+/**
+ * @brief Dọn duy nhất tệp tạm đang sở hữu; tuyệt đối không xóa phiên bản asset đã đăng ký.
+ * @param[out] upload Ô nhận lượt tải tệp lên do hàm tính từ dữ liệu đầu vào.
+ */
 static void release_upload(BankUpload *upload)
 {
     if (!upload->id[0]) return;
@@ -61,7 +74,17 @@ static void release_upload(BankUpload *upload)
     *upload = (BankUpload){0};
 }
 
-/** Khởi tạo registry một luồng, chỉ giữ tối đa maximum_uploads slot, chưa mở thư mục media. */
+/**
+ * @brief Khởi tạo registry một luồng, chỉ giữ tối đa maximum_uploads slot, chưa mở thư mục
+ *   media.
+ * @param[in] limits Giá trị <code>limits</code> do bên gọi truyền vào.
+ * @param[out] out Ô của bên gọi nhận kết quả của thao tác này.
+ * @param[out] error Ô nhận mã và chi tiết lỗi; các lời gọi không cần chi tiết có thể truyền
+ *   NULL.
+ * @return APP_OK khi bước xử lý thành công; APP_INVALID_PAYLOAD khi tham số hoặc dữ liệu sai;
+ *   APP_INTERNAL_ERROR khi không hoàn tất được bước nội bộ; mã từ bước được gọi nếu lỗi phát
+ *   sinh ở đó.
+ */
 AppErrorCode bank_upload_registry_create(const BankUploadLimits *limits, BankUploadRegistry **out, AppError *error)
 {
     if (!limits || !out || *out || limits->maximum_file_bytes < 1 || limits->maximum_file_bytes > NQ_MAX_SAFE_INTEGER
@@ -77,7 +100,10 @@ AppErrorCode bank_upload_registry_create(const BankUploadLimits *limits, BankUpl
     return bank_error(error, APP_OK);
 }
 
-/** App caller hủy khi shutdown; gọi lặp an toàn, dọn tệp tạm của registry đang sống. */
+/**
+ * @brief App bên gọi hủy khi shutdown; gọi lặp an toàn, dọn tệp tạm của registry đang sống.
+ * @param[out] value Ô nhận <code>value</code> do hàm tính từ dữ liệu đầu vào.
+ */
 void bank_upload_registry_destroy(BankUploadRegistry **value)
 {
     if (!value || !*value) return;
@@ -86,7 +112,12 @@ void bank_upload_registry_destroy(BankUploadRegistry **value)
     free(registry->items); free(registry); *value = NULL;
 }
 
-/** Dọn slot hết hạn theo Unix giây; không quét/xóa tệp từ registry cũ hoặc asset đã đăng ký. */
+/**
+ * @brief Dọn slot hết hạn theo Unix giây; không quét/xóa tệp từ registry cũ hoặc asset đã
+ *   đăng ký.
+ * @param[in,out] registry Giá trị bảng đăng ký của bên gọi, được cập nhật trong lượt này.
+ * @param[in] now Thời gian UTC theo giây, server dùng để kiểm hạn phiên hoặc hạn bài.
+ */
 void bank_upload_expire(BankUploadRegistry *registry, int64_t now)
 {
     if (!registry || now < 0 || now > NQ_MAX_SAFE_INTEGER) return;
@@ -96,7 +127,13 @@ void bank_upload_expire(BankUploadRegistry *registry, int64_t now)
             release_upload(&registry->items[i]);
 }
 
-/** Bộ định dạng V1 được nhận diện từ header thực; không thực thi/giải mã nội dung media. */
+/**
+ * @brief Bộ định dạng V1 được nhận diện từ header thực; không thực thi/giải mã nội dung
+ *   media.
+ * @param[in] kind Giá trị <code>kind</code> do bên gọi truyền vào.
+ * @param[in] mime Chuỗi mượn gồm địa chỉ và số byte nội dung do bên gọi cung cấp.
+ * @return Con trỏ tới dữ liệu tìm được hoặc dựng được; NULL khi không có kết quả hợp lệ.
+ */
 static const char *supported_mime(AssetKind kind, StringView mime)
 {
     static const char *const images[] = {"image/png", "image/jpeg", "image/gif", "image/webp"};
@@ -114,14 +151,27 @@ static const char *supported_mime(AssetKind kind, StringView mime)
     return NULL;
 }
 
-/** Tạo/mở thư mục con cố định; từ chối symlink và thư mục không phải directory. */
+/**
+ * @brief Tạo/mở thư mục con cố định; từ chối symlink và thư mục không phải directory.
+ * @param[in] root Giá trị <code>root</code> do bên gọi truyền vào.
+ * @param[in] name Tên của đối tượng đang đọc hoặc ghi trong thao tác này.
+ * @return Giá trị đã tìm hoặc tính được; -1 ở nhánh không tìm thấy hoặc phép tính thất bại.
+ */
 static int media_directory(int root, const char *name)
 {
     if (mkdirat(root, name, 0700) && errno != EEXIST) return -1;
     return openat(root, name, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
 }
 
-/** Tạo file O_EXCL trong gốc tin cậy, giữ descriptor thư mục để không dùng lại đường dẫn client. */
+/**
+ * @brief Tạo file O_EXCL trong gốc tin cậy, giữ descriptor thư mục để không dùng lại đường
+ *   dẫn client.
+ * @param[in] config Cấu hình cổng, đường dẫn DB, TLS, media và số client do bên gọi cung cấp.
+ * @param[in,out] upload Giá trị lượt tải tệp lên của bên gọi, được cập nhật trong lượt này.
+ * @return APP_OK khi bước xử lý thành công; APP_INVALID_STATE khi trạng thái hiện tại không
+ *   cho phép; APP_INTERNAL_ERROR khi không hoàn tất được bước nội bộ; mã từ bước được gọi nếu
+ *   lỗi phát sinh ở đó.
+ */
 static AppErrorCode open_upload(const ServerConfig *config, BankUpload *upload)
 {
     if (!config || !bank_media_text((StringView){config->media_root.data, config->media_root.length})) return APP_INVALID_STATE;
@@ -145,7 +195,14 @@ static AppErrorCode open_upload(const ServerConfig *config, BankUpload *upload)
     return APP_OK;
 }
 
-/** Dựng output độc lập trước khi thay đổi trạng thái/tệp để lỗi cấp phát không mất tiến độ đã xác nhận. */
+/**
+ * @brief Dựng output độc lập trước khi thay đổi trạng thái/tệp để lỗi cấp phát không mất tiến
+ *   độ đã xác nhận.
+ * @param[in] upload Giá trị lượt tải tệp lên do bên gọi truyền vào.
+ * @param[out] out Ô của bên gọi nhận kết quả của thao tác này.
+ * @return APP_OK khi hoàn thành; truyền mã lỗi từ bước kiểm tra hoặc thao tác được gọi nếu
+ *   bước đó thất bại.
+ */
 static AppErrorCode upload_state(const BankUpload *upload, BankUploadState *out)
 {
     BankUploadState result = {.next_offset = upload->next_offset, .byte_size = upload->byte_size, .expires_at = upload->expires_at};
@@ -154,7 +211,23 @@ static AppErrorCode upload_state(const BankUpload *upload, BankUploadState *out)
     return code;
 }
 
-/** Xác minh phiên/admin và chốt snapshot đọc; caller upload không giữ transaction giữa các chunk. */
+/**
+ * @brief Xác minh phiên/admin và chốt snapshot đọc; bên gọi upload không giữ transaction giữa
+ *   các chunk.
+ * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần
+ *   server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
+ * @param[in] context Ngữ cảnh do bên gọi chuyển xuống, dùng để xác định kết nối và quyền khi
+ *   cần.
+ * @param[in,out] registry Giá trị bảng đăng ký của bên gọi, được cập nhật trong lượt này.
+ * @param[in] now Thời gian UTC theo giây, server dùng để kiểm hạn phiên hoặc hạn bài.
+ * @param[in] write Giá trị ghi do bên gọi truyền vào.
+ * @param[in] session Bản ghi phiên đang được lưu trong SQLite do bên gọi cung cấp.
+ * @param[out] error Ô nhận mã và chi tiết lỗi; các lời gọi không cần chi tiết có thể truyền
+ *   NULL.
+ * @return APP_OK khi bước xử lý thành công; APP_INVALID_STATE khi trạng thái hiện tại không
+ *   cho phép; APP_INVALID_PAYLOAD khi tham số hoặc dữ liệu sai; mã từ bước được gọi nếu lỗi
+ *   phát sinh ở đó.
+ */
 static AppErrorCode authorize_upload(ServiceContext *services, const RequestContext *context, BankUploadRegistry *registry,
                                     int64_t now, bool write, SessionRecord *session, AppError *error)
 {
@@ -166,7 +239,18 @@ static AppErrorCode authorize_upload(ServiceContext *services, const RequestCont
     return bank_error(error, code);
 }
 
-/** Sau xác minh DB, tra ID trong registry và kiểm chủ bằng session thật, không dùng snapshot context. */
+/**
+ * @brief Sau xác minh DB, tra ID trong registry và kiểm chủ bằng session thật, không dùng
+ *   snapshot context.
+ * @param[in,out] registry Giá trị bảng đăng ký của bên gọi, được cập nhật trong lượt này.
+ * @param[in] id ID của đối tượng được xác định bởi thao tác và bảng đang truy vấn.
+ * @param[in] session Bản ghi phiên đang được lưu trong SQLite do bên gọi cung cấp.
+ * @param[in] now Thời gian UTC theo giây, server dùng để kiểm hạn phiên hoặc hạn bài.
+ * @param[out] out Ô của bên gọi nhận kết quả của thao tác này.
+ * @return APP_OK khi bước xử lý thành công; APP_INVALID_STATE khi trạng thái hiện tại không
+ *   cho phép; APP_FORBIDDEN khi người gọi không có quyền; mã từ bước được gọi nếu lỗi phát
+ *   sinh ở đó.
+ */
 static AppErrorCode find_upload(BankUploadRegistry *registry, StringView id, const SessionRecord *session,
                                int64_t now, BankUpload **out)
 {
@@ -183,7 +267,23 @@ static AppErrorCode find_upload(BankUploadRegistry *registry, StringView id, con
     return APP_INVALID_STATE;
 }
 
-/** BEGIN xác minh quyền, dung lượng và slot trước khi tạo tệp; không nhận tên file/đường dẫn client. */
+/**
+ * @brief BEGIN xác minh quyền, dung lượng và slot trước khi tạo tệp; không nhận tên
+ *   file/đường dẫn client.
+ * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần
+ *   server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
+ * @param[in] context Ngữ cảnh do bên gọi chuyển xuống, dùng để xác định kết nối và quyền khi
+ *   cần.
+ * @param[in,out] registry Giá trị bảng đăng ký của bên gọi, được cập nhật trong lượt này.
+ * @param[in] input Giá trị <code>input</code> do bên gọi truyền vào.
+ * @param[in] now Thời gian UTC theo giây, server dùng để kiểm hạn phiên hoặc hạn bài.
+ * @param[out] out Ô của bên gọi nhận kết quả của thao tác này.
+ * @param[out] error Ô nhận mã và chi tiết lỗi; các lời gọi không cần chi tiết có thể truyền
+ *   NULL.
+ * @return APP_OK khi bước xử lý thành công; APP_INVALID_PAYLOAD khi tham số hoặc dữ liệu sai;
+ *   APP_PAYLOAD_TOO_LARGE khi dữ liệu vượt giới hạn; APP_SERVER_BUSY khi server hoặc DB đang
+ *   bận; mã từ bước được gọi nếu lỗi phát sinh ở đó.
+ */
 AppErrorCode bank_upload_begin(ServiceContext *services, const RequestContext *context, BankUploadRegistry *registry,
     const BankUploadInput *input, int64_t now, BankUploadState *out, AppError *error)
 {
@@ -215,7 +315,26 @@ AppErrorCode bank_upload_begin(ServiceContext *services, const RequestContext *c
     return bank_error(error, code);
 }
 
-/** CHUNK nhận byte đã giải mã; đúng offset, không giữ cả file trong RAM và chỉ gia hạn khi ghi đủ. */
+/**
+ * @brief CHUNK nhận byte đã giải mã; đúng offset, không giữ cả file trong RAM và chỉ gia hạn
+ *   khi ghi đủ.
+ * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần
+ *   server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
+ * @param[in] context Ngữ cảnh do bên gọi chuyển xuống, dùng để xác định kết nối và quyền khi
+ *   cần.
+ * @param[in,out] registry Giá trị bảng đăng ký của bên gọi, được cập nhật trong lượt này.
+ * @param[in] id ID của đối tượng được xác định bởi thao tác và bảng đang truy vấn.
+ * @param[in] offset Vị trí bắt đầu đọc hoặc ghi, tính từ đầu dữ liệu liên quan.
+ * @param[in] bytes Địa chỉ dãy byte đã nhận; chỉ đọc đúng số byte do tham số độ dài cho biết.
+ * @param[in] length Số byte nội dung thực tế, không phải sức chứa của vùng nhớ.
+ * @param[in] now Thời gian UTC theo giây, server dùng để kiểm hạn phiên hoặc hạn bài.
+ * @param[out] out Ô của bên gọi nhận kết quả của thao tác này.
+ * @param[out] error Ô nhận mã và chi tiết lỗi; các lời gọi không cần chi tiết có thể truyền
+ *   NULL.
+ * @return APP_OK khi bước xử lý thành công; APP_INVALID_PAYLOAD khi tham số hoặc dữ liệu sai;
+ *   APP_INTERNAL_ERROR khi không hoàn tất được bước nội bộ; mã từ bước được gọi nếu lỗi phát
+ *   sinh ở đó.
+ */
 AppErrorCode bank_upload_write_chunk(ServiceContext *services, const RequestContext *context, BankUploadRegistry *registry,
     StringView id, int64_t offset, const unsigned char *bytes, size_t length, int64_t now,
     BankUploadState *out, AppError *error)
@@ -249,7 +368,16 @@ AppErrorCode bank_upload_write_chunk(ServiceContext *services, const RequestCont
     return bank_error(error, code);
 }
 
-/** Đọc đúng vùng đã kiểm kích thước; EIO/EOF bất ngờ là lỗi server, EINTR được thử lại. */
+/**
+ * @brief Đọc đúng vùng đã kiểm kích thước; EIO/EOF bất ngờ là lỗi server, EINTR được thử lại.
+ * @param[in] fd Descriptor socket hoặc tệp đang mở do hệ điều hành cấp.
+ * @param[in] offset Vị trí bắt đầu đọc hoặc ghi, tính từ đầu dữ liệu liên quan.
+ * @param[in,out] buffer Bộ đệm do bên gọi chuẩn bị; số byte dùng được xác định bởi tham số đi
+ *   kèm.
+ * @param[in] length Số byte nội dung thực tế, không phải sức chứa của vùng nhớ.
+ * @return APP_OK khi bước xử lý thành công; APP_INTERNAL_ERROR khi không hoàn tất được bước
+ *   nội bộ; mã từ bước được gọi nếu lỗi phát sinh ở đó.
+ */
 static AppErrorCode header_at(int fd, off_t offset, unsigned char *buffer, size_t length)
 {
     size_t used = 0;
@@ -262,14 +390,25 @@ static AppErrorCode header_at(int fd, off_t offset, unsigned char *buffer, size_
     return APP_OK;
 }
 
-/** MPEG audio frame có version/layer/bitrate/sample-rate không phải giá trị reserved. */
+/**
+ * @brief MPEG audio frame có version/layer/bitrate/sample-rate không phải giá trị reserved.
+ * @param[in] p Chuỗi hoặc dãy byte <code>p</code> do bên gọi cung cấp.
+ * @return true khi điều kiện kiểm tra trong hàm được thỏa; false khi điều kiện không đúng.
+ */
 static bool mpeg_header(const unsigned char *p)
 {
     return p[0] == 0xff && (p[1] & 0xe0) == 0xe0 && (p[1] & 0x18) != 0x08 && (p[1] & 6)
         && (p[2] & 0xf0) != 0 && (p[2] & 0xf0) != 0xf0 && (p[2] & 0x0c) != 0x0c;
 }
 
-/** Phân biệt lỗi đọc với định dạng không nhận diện: APP_OK + out=NULL chỉ có nghĩa không khớp MIME. */
+/**
+ * @brief Phân biệt lỗi đọc với định dạng không nhận diện: APP_OK + out=NULL chỉ có nghĩa
+ *   không khớp MIME.
+ * @param[in] upload Giá trị lượt tải tệp lên do bên gọi truyền vào.
+ * @param[out] out Ô của bên gọi nhận kết quả của thao tác này.
+ * @return APP_OK khi hoàn thành; truyền mã lỗi từ bước kiểm tra hoặc thao tác được gọi nếu
+ *   bước đó thất bại.
+ */
 static AppErrorCode detect_mime(const BankUpload *upload, const char **out)
 {
     *out = NULL;
@@ -308,7 +447,15 @@ static AppErrorCode detect_mime(const BankUpload *upload, const char **out)
     return APP_OK;
 }
 
-/** FINISH tự đọc file, so kích thước và băm streaming bằng thư viện có sẵn, không tin hash client. */
+/**
+ * @brief FINISH tự đọc file, so kích thước và băm streaming bằng thư viện có sẵn, không tin
+ *   hash client.
+ * @param[in] upload Giá trị lượt tải tệp lên do bên gọi truyền vào.
+ * @param[in,out] metadata Giá trị thông tin mô tả của bên gọi, được cập nhật trong lượt này.
+ * @return APP_OK khi bước xử lý thành công; APP_INTERNAL_ERROR khi không hoàn tất được bước
+ *   nội bộ; APP_INVALID_PAYLOAD khi tham số hoặc dữ liệu sai; mã từ bước được gọi nếu lỗi
+ *   phát sinh ở đó.
+ */
 static AppErrorCode inspect_file(const BankUpload *upload, AssetMetadata *metadata)
 {
     /* Bước 1: kiểm tra inode/kích thước thật rồi đối chiếu MIME đã nhận diện từ header. */
@@ -340,7 +487,12 @@ static AppErrorCode inspect_file(const BankUpload *upload, AssetMetadata *metada
     return bank_media_copy((StringView){mime, strlen(mime)}, &metadata->media_type);
 }
 
-/** Công bố bằng hard link tên mới, không ghi đè; fsync thư mục trước khi INSERT DB. */
+/**
+ * @brief Công bố bằng hard link tên mới, không ghi đè; fsync thư mục trước khi INSERT DB.
+ * @param[in,out] upload Giá trị lượt tải tệp lên của bên gọi, được cập nhật trong lượt này.
+ * @return APP_OK khi bước xử lý thành công; APP_INTERNAL_ERROR khi không hoàn tất được bước
+ *   nội bộ; mã từ bước được gọi nếu lỗi phát sinh ở đó.
+ */
 static AppErrorCode publish_file(BankUpload *upload)
 {
     if (fsync(upload->file)) return APP_INTERNAL_ERROR;
@@ -357,7 +509,23 @@ static AppErrorCode publish_file(BankUpload *upload)
     return APP_INTERNAL_ERROR;
 }
 
-/** FINISH giữ transaction ghi trong phép kiểm tra/đăng ký; mọi lỗi sau tra upload sẽ hủy file mới. */
+/**
+ * @brief FINISH giữ transaction ghi trong phép kiểm tra/đăng ký; mọi lỗi sau tra upload sẽ
+ *   hủy file mới.
+ * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần
+ *   server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
+ * @param[in] context Ngữ cảnh do bên gọi chuyển xuống, dùng để xác định kết nối và quyền khi
+ *   cần.
+ * @param[in,out] registry Giá trị bảng đăng ký của bên gọi, được cập nhật trong lượt này.
+ * @param[in] id ID của đối tượng được xác định bởi thao tác và bảng đang truy vấn.
+ * @param[in] now Thời gian UTC theo giây, server dùng để kiểm hạn phiên hoặc hạn bài.
+ * @param[out] out Ô của bên gọi nhận kết quả của thao tác này.
+ * @param[out] error Ô nhận mã và chi tiết lỗi; các lời gọi không cần chi tiết có thể truyền
+ *   NULL.
+ * @return APP_OK khi bước xử lý thành công; APP_INVALID_PAYLOAD khi tham số hoặc dữ liệu sai;
+ *   APP_INVALID_STATE khi trạng thái hiện tại không cho phép; mã từ bước được gọi nếu lỗi
+ *   phát sinh ở đó.
+ */
 AppErrorCode bank_upload_finish(ServiceContext *services, const RequestContext *context, BankUploadRegistry *registry,
     StringView id, int64_t now, AssetMetadata *out, AppError *error)
 {
@@ -388,7 +556,21 @@ AppErrorCode bank_upload_finish(ServiceContext *services, const RequestContext *
     return bank_error(error, code);
 }
 
-/** ABORT chỉ chủ phiên upload, giữ nguyên asset đã đăng ký; ID đã hoàn tất/hết hạn trả INVALID_STATE. */
+/**
+ * @brief ABORT chỉ chủ phiên upload, giữ nguyên asset đã đăng ký; ID đã hoàn tất/hết hạn trả
+ *   INVALID_STATE.
+ * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần
+ *   server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
+ * @param[in] context Ngữ cảnh do bên gọi chuyển xuống, dùng để xác định kết nối và quyền khi
+ *   cần.
+ * @param[in,out] registry Giá trị bảng đăng ký của bên gọi, được cập nhật trong lượt này.
+ * @param[in] id ID của đối tượng được xác định bởi thao tác và bảng đang truy vấn.
+ * @param[in] now Thời gian UTC theo giây, server dùng để kiểm hạn phiên hoặc hạn bài.
+ * @param[out] error Ô nhận mã và chi tiết lỗi; các lời gọi không cần chi tiết có thể truyền
+ *   NULL.
+ * @return APP_OK khi bước xử lý thành công; APP_INTERNAL_ERROR khi không hoàn tất được bước
+ *   nội bộ; mã từ bước được gọi nếu lỗi phát sinh ở đó.
+ */
 AppErrorCode bank_upload_abort(ServiceContext *services, const RequestContext *context, BankUploadRegistry *registry,
     StringView id, int64_t now, AppError *error)
 {

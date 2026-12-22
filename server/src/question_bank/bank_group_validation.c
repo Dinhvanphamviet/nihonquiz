@@ -4,14 +4,28 @@
 #include <stdlib.h>
 #include <string.h>
 
-/** Giữ nguyên lỗi nhập đã biết; NULL từ thao tác JSON hợp lệ là lỗi cấp phát. */
+/**
+ * @brief Giữ nguyên lỗi nhập đã biết; NULL từ thao tác JSON hợp lệ là lỗi cấp phát.
+ * @param[in] value Nút dữ liệu JSON gồm object, mảng hoặc một giá trị do bên gọi cung cấp.
+ * @param[in,out] code Mã kết quả của bước xử lý trước đó do bên gọi cung cấp; hàm cập nhật
+ *   phần trạng thái liên quan.
+ * @return Nút JSON trả về khi tạo được; NULL nếu không dựng được kết quả. Bên gọi chuyển
+ *   quyền sở hữu hoặc giảm tham chiếu theo nơi sử dụng.
+ */
 static json_t *allocated(json_t *value, AppErrorCode *code)
 {
     if (!value && *code == APP_OK) *code = APP_INTERNAL_ERROR;
     return value;
 }
 
-/** Xác minh UTF-8/NUL trước cấp phát để không gộp chuỗi sai với lỗi bộ nhớ. */
+/**
+ * @brief Xác minh UTF-8/NUL trước cấp phát để không gộp chuỗi sai với lỗi bộ nhớ.
+ * @param[in] value Chuỗi mượn gồm địa chỉ và số byte nội dung do bên gọi cung cấp.
+ * @param[in,out] code Mã kết quả của bước xử lý trước đó do bên gọi cung cấp; hàm cập nhật
+ *   phần trạng thái liên quan.
+ * @return Nút JSON trả về khi tạo được; NULL nếu không dựng được kết quả. Bên gọi chuyển
+ *   quyền sở hữu hoặc giảm tham chiếu theo nơi sử dụng.
+ */
 static json_t *text_view(StringView value, AppErrorCode *code)
 {
     if (*code != APP_OK) return NULL;
@@ -19,7 +33,14 @@ static json_t *text_view(StringView value, AppErrorCode *code)
     return allocated(value.data ? json_stringn(value.data, value.length) : json_null(), code);
 }
 
-/** Parse document độc lập; codec T03 kiểm tra tiếp nodes, Unicode và miền số. */
+/**
+ * @brief Parse document độc lập; codec T03 kiểm tra tiếp nodes, Unicode và miền số.
+ * @param[in] value Chuỗi mượn gồm địa chỉ và số byte nội dung do bên gọi cung cấp.
+ * @param[in,out] code Mã kết quả của bước xử lý trước đó do bên gọi cung cấp; hàm cập nhật
+ *   phần trạng thái liên quan.
+ * @return Nút JSON trả về khi tạo được; NULL nếu không dựng được kết quả. Bên gọi chuyển
+ *   quyền sở hữu hoặc giảm tham chiếu theo nơi sử dụng.
+ */
 static json_t *document_view(StringView value, AppErrorCode *code)
 {
     if (*code != APP_OK) return NULL;
@@ -27,6 +48,9 @@ static json_t *document_view(StringView value, AppErrorCode *code)
     json_error_t error = {0};
     /* Jansson có nhánh lex báo syntax khi malloc lỗi; ENOMEM của allocator POSIX giữ nguyên nguyên nhân. */
     int saved_errno = errno; errno = 0;
+    /* Đưa số byte nội dung cho Jansson; dữ liệu JSON đọc từ mạng có thể không có ký tự kết thúc
+     * chuỗi.
+     */
     json_t *document = json_loadb(value.data, value.length, JSON_REJECT_DUPLICATES, &error);
     int parse_errno = errno; errno = saved_errno;
     if (!document) {
@@ -37,7 +61,14 @@ static json_t *document_view(StringView value, AppErrorCode *code)
     return document;
 }
 
-/** Dựng options từ input C; không sửa hoặc giữ con trỏ của caller. */
+/**
+ * @brief Dựng options từ input C; không sửa hoặc giữ con trỏ của bên gọi.
+ * @param[in] question Giá trị câu hỏi do bên gọi truyền vào.
+ * @param[in,out] code Mã kết quả của bước xử lý trước đó do bên gọi cung cấp; hàm cập nhật
+ *   phần trạng thái liên quan.
+ * @return Nút JSON trả về khi tạo được; NULL nếu không dựng được kết quả. Bên gọi chuyển
+ *   quyền sở hữu hoặc giảm tham chiếu theo nơi sử dụng.
+ */
 static json_t *input_options(const BankQuestionInput *question, AppErrorCode *code)
 {
     if (*code != APP_OK) return NULL;
@@ -63,7 +94,13 @@ fail:
     json_decref(items); return NULL;
 }
 
-/** Dựng aggregate wire để dùng lại kiểm tra kiểu/nodes của T03. */
+/**
+ * @brief Dựng aggregate wire để dùng lại kiểm tra kiểu/nodes của T03.
+ * @param[in] input Giá trị <code>input</code> do bên gọi truyền vào.
+ * @param[out] code Mã kết quả của bước xử lý trước đó do bên gọi cung cấp.
+ * @return Nút JSON trả về khi tạo được; NULL nếu không dựng được kết quả. Bên gọi chuyển
+ *   quyền sở hữu hoặc giảm tham chiếu theo nơi sử dụng.
+ */
 static json_t *input_json(const BankGroupInput *input, AppErrorCode *code)
 {
     if (!input || (input->stimulus_count && !input->stimuli) || (input->question_count && !input->questions)
@@ -103,7 +140,14 @@ done:
     json_decref(stimuli); json_decref(questions); return group;
 }
 
-/** Vị trí là hoán vị 1..count; chấp nhận mảng gửi không theo thứ tự, không cho trùng/lỗ. */
+/**
+ * @brief Vị trí là hoán vị 1..count; chấp nhận mảng gửi không theo thứ tự, không cho
+ *   trùng/lỗ.
+ * @param[in] items Nút dữ liệu JSON gồm object, mảng hoặc một giá trị do bên gọi cung cấp.
+ * @return APP_OK khi bước xử lý thành công; APP_INTERNAL_ERROR khi không hoàn tất được bước
+ *   nội bộ; APP_INVALID_PAYLOAD khi tham số hoặc dữ liệu sai; mã từ bước được gọi nếu lỗi
+ *   phát sinh ở đó.
+ */
 static AppErrorCode positions(const json_t *items)
 {
     size_t count = json_array_size(items);
@@ -118,7 +162,16 @@ static AppErrorCode positions(const json_t *items)
     free(seen); return code;
 }
 
-/** Thu ID target từ cây đã qua parser dùng chung với luồng đọc, không áp trần lồng riêng. */
+/**
+ * @brief Thu ID target từ cây đã qua parser dùng chung với luồng đọc, không áp trần lồng
+ *   riêng.
+ * @param[in] nodes Nút dữ liệu JSON gồm object, mảng hoặc một giá trị do bên gọi cung cấp.
+ * @param[in] refs Nút dữ liệu JSON gồm object, mảng hoặc một giá trị do bên gọi cung cấp.
+ * @param[in] source Giá trị <code>source</code> do bên gọi truyền vào.
+ * @return APP_OK khi bước xử lý thành công; APP_INVALID_PAYLOAD khi tham số hoặc dữ liệu sai;
+ *   APP_INTERNAL_ERROR khi không hoàn tất được bước nội bộ; mã từ bước được gọi nếu lỗi phát
+ *   sinh ở đó.
+ */
 static AppErrorCode collect_refs(const json_t *nodes, json_t *refs, int64_t source)
 {
     size_t i; json_t *node;
@@ -141,7 +194,13 @@ static AppErrorCode collect_refs(const json_t *nodes, json_t *refs, int64_t sour
     return APP_OK;
 }
 
-/** Kiểm tra thứ tự, options không rỗng và target liên kết đúng stimulus/prompt của câu. */
+/**
+ * @brief Kiểm tra thứ tự, options không rỗng và target liên kết đúng stimulus/prompt của câu.
+ * @param[in] group Nút dữ liệu JSON gồm object, mảng hoặc một giá trị do bên gọi cung cấp.
+ * @return APP_OK khi bước xử lý thành công; APP_INTERNAL_ERROR khi không hoàn tất được bước
+ *   nội bộ; APP_INVALID_PAYLOAD khi tham số hoặc dữ liệu sai; mã từ bước được gọi nếu lỗi
+ *   phát sinh ở đó.
+ */
 static AppErrorCode structure(const json_t *group)
 {
     const json_t *stimuli = json_object_get(group, "stimuli"), *questions = json_object_get(group, "questions");
@@ -194,7 +253,11 @@ static AppErrorCode structure(const json_t *group)
     json_decref(refs); return code;
 }
 
-/** Kiểm tra NUL trong cây Jansson đã xác minh UTF-8 khi tạo/parse; không cấp phát. */
+/**
+ * @brief Kiểm tra NUL trong cây Jansson đã xác minh UTF-8 khi tạo/parse; không cấp phát.
+ * @param[in] value Nút dữ liệu JSON gồm object, mảng hoặc một giá trị do bên gọi cung cấp.
+ * @return true khi điều kiện kiểm tra trong hàm được thỏa; false khi điều kiện không đúng.
+ */
 static bool no_nul(const json_t *value)
 {
     if (json_is_string(value)) return !memchr(json_string_value(value), 0, json_string_length(value));
@@ -208,7 +271,15 @@ static bool no_nul(const json_t *value)
     return true;
 }
 
-/** Dùng validator payload T03 trên cây đã parse, giữ nguyên nguyên nhân lỗi cấp phát. */
+/**
+ * @brief Dùng validator payload T03 trên cây đã parse, giữ nguyên nguyên nhân lỗi cấp phát.
+ * @param[in] input Giá trị <code>input</code> do bên gọi truyền vào.
+ * @param[out] out Ô của bên gọi nhận nút dữ liệu JSON gồm object, mảng hoặc một giá trị khi
+ *   thao tác có kết quả.
+ * @return APP_OK khi bước xử lý thành công; APP_INTERNAL_ERROR khi không hoàn tất được bước
+ *   nội bộ; APP_PAYLOAD_TOO_LARGE khi dữ liệu vượt giới hạn; APP_INVALID_PAYLOAD khi tham số
+ *   hoặc dữ liệu sai; mã từ bước được gọi nếu lỗi phát sinh ở đó.
+ */
 AppErrorCode bank_group_input_prepare(const BankGroupInput *input, json_t **out)
 {
     /* Bước 1: tạo cây JSON và giữ riêng lỗi dữ liệu/lỗi bộ nhớ ở từng bước. */
@@ -231,7 +302,14 @@ AppErrorCode bank_group_input_prepare(const BankGroupInput *input, json_t **out)
     return code;
 }
 
-/** Ghi một lỗi kiểm tra sở hữu chuỗi; caller giải phóng kể cả khi validator trả lỗi. */
+/**
+ * @brief Ghi một lỗi kiểm tra sở hữu chuỗi; bên gọi giải phóng kể cả khi validator trả lỗi.
+ * @param[out] out Ô của bên gọi nhận kết quả của thao tác này.
+ * @param[in] code Mã kết quả của bước xử lý trước đó do bên gọi cung cấp.
+ * @param[in] field Chuỗi hoặc dãy byte <code>field</code> do bên gọi cung cấp.
+ * @return APP_OK khi bước xử lý thành công; APP_INTERNAL_ERROR khi không hoàn tất được bước
+ *   nội bộ; mã từ bước được gọi nếu lỗi phát sinh ở đó.
+ */
 static AppErrorCode issue(BankValidation *out, AppErrorCode code, const char *field)
 {
     if (code == APP_OK || code == APP_INTERNAL_ERROR || code == APP_SERVER_BUSY) return code;
@@ -246,7 +324,15 @@ static AppErrorCode issue(BankValidation *out, AppErrorCode code, const char *fi
     return code;
 }
 
-/** Kiểm tra thuần; issues thuộc caller kể cả khi lỗi, xem contract question_bank.h. */
+/**
+ * @brief Kiểm tra thuần; issues thuộc bên gọi kể cả khi lỗi, xem contract question_bank.h.
+ * @param[in] input Giá trị <code>input</code> do bên gọi truyền vào.
+ * @param[out] out Ô của bên gọi nhận kết quả của thao tác này.
+ * @param[out] error Ô nhận mã và chi tiết lỗi; các lời gọi không cần chi tiết có thể truyền
+ *   NULL.
+ * @return APP_OK khi bước xử lý thành công; APP_INVALID_PAYLOAD khi tham số hoặc dữ liệu sai;
+ *   mã từ bước được gọi nếu lỗi phát sinh ở đó.
+ */
 AppErrorCode bank_group_validate_input(const BankGroupInput *input, BankValidation *out, AppError *error)
 {
     if (!out || out->items || out->count) return bank_error(error, APP_INVALID_PAYLOAD);
@@ -256,7 +342,17 @@ AppErrorCode bank_group_validate_input(const BankGroupInput *input, BankValidati
     return bank_error(error, issue(out, code, "group"));
 }
 
-/** Kiểm tra tồn tại trong snapshot hiện hành, bind tham số thay vì ghép SQL. */
+/**
+ * @brief Kiểm tra tồn tại trong snapshot hiện hành, bind tham số thay vì ghép SQL.
+ * @param[in] db Kết nối SQLite do tầng trên mở, dùng để thực hiện truy vấn của thao tác này.
+ * @param[in] query Chuỗi SQL sắp được chuẩn bị và gắn tham số.
+ * @param[in] id ID của đối tượng được xác định bởi thao tác và bảng đang truy vấn.
+ * @param[in] first Chuỗi hoặc dãy byte <code>first</code> do bên gọi cung cấp.
+ * @param[in] second Chuỗi hoặc dãy byte <code>second</code> do bên gọi cung cấp.
+ * @param[in] missing Mã kết quả của bước xử lý trước đó do bên gọi cung cấp.
+ * @return APP_OK khi hoàn thành; truyền mã lỗi từ bước kiểm tra hoặc thao tác được gọi nếu
+ *   bước đó thất bại.
+ */
 static AppErrorCode exists(sqlite3 *db, const char *query, int64_t id, const char *first, const char *second, AppErrorCode missing)
 {
     sqlite3_stmt *stmt = NULL;
@@ -268,7 +364,14 @@ static AppErrorCode exists(sqlite3 *db, const char *query, int64_t id, const cha
     sqlite3_finalize(stmt); return code;
 }
 
-/** Duyệt riêng các node media đã biết, kiểm tra cả asset tồn tại và kind. */
+/**
+ * @brief Duyệt riêng các node media đã biết, kiểm tra cả asset tồn tại và kind.
+ * @param[in] db Kết nối SQLite do tầng trên mở, dùng để thực hiện truy vấn của thao tác này.
+ * @param[in] nodes Nút dữ liệu JSON gồm object, mảng hoặc một giá trị do bên gọi cung cấp.
+ * @return APP_OK khi bước xử lý thành công; APP_ASSET_NOT_FOUND khi không tìm thấy tệp trong
+ *   phạm vi truy cập; APP_INVALID_PAYLOAD khi tham số hoặc dữ liệu sai; mã từ bước được gọi
+ *   nếu lỗi phát sinh ở đó.
+ */
 static AppErrorCode media_links(sqlite3 *db, const json_t *nodes)
 {
     size_t i; json_t *node;
@@ -286,7 +389,18 @@ static AppErrorCode media_links(sqlite3 *db, const json_t *nodes)
     return APP_OK;
 }
 
-/** Kiểm tra links trên snapshot caller sau khi xác minh cấu trúc, không tự đổi transaction. */
+/**
+ * @brief Kiểm tra links trên snapshot bên gọi sau khi xác minh cấu trúc, không tự đổi
+ *   transaction.
+ * @param[in] db Kết nối SQLite do tầng trên mở, dùng để thực hiện truy vấn của thao tác này.
+ * @param[in] input Giá trị <code>input</code> do bên gọi truyền vào.
+ * @param[out] out Ô của bên gọi nhận kết quả của thao tác này.
+ * @param[out] error Ô nhận mã và chi tiết lỗi; các lời gọi không cần chi tiết có thể truyền
+ *   NULL.
+ * @return APP_OK khi bước xử lý thành công; APP_INVALID_STATE khi trạng thái hiện tại không
+ *   cho phép; APP_INVALID_PAYLOAD khi tham số hoặc dữ liệu sai; mã từ bước được gọi nếu lỗi
+ *   phát sinh ở đó.
+ */
 AppErrorCode bank_group_validate_links_tx(sqlite3 *db, const BankGroupInput *input, BankValidation *out, AppError *error)
 {
     if (!bank_tx(db)) return bank_error(error, APP_INVALID_STATE);

@@ -2,18 +2,30 @@
 #include "bank_internal.h"
 #include <stdlib.h>
 
-/** Mượn chuỗi đã được DTO đọc sở hữu, không sao chép hoặc thay nội dung. */
+/**
+ * @brief Mượn chuỗi đã được DTO đọc sở hữu, không sao chép hoặc thay nội dung.
+ * @param[in] text Chuỗi có vùng nhớ riêng và độ dài nội dung do bên gọi cung cấp.
+ * @return Giá trị kiểu <code>StringView</code> tương ứng với kết quả xử lý.
+ */
 static StringView borrowed(const OwnedString *text)
 { return (StringView){text->data,text->length}; }
 
-/** So sánh vị trí không dùng phép trừ để tránh tràn số. */
+/**
+ * @brief So sánh vị trí không dùng phép trừ để tránh tràn số.
+ * @param[in] first Giá trị <code>first</code> do bên gọi truyền vào.
+ * @param[in] second Giá trị <code>second</code> do bên gọi truyền vào.
+ * @return Số âm, 0 hoặc số dương theo thứ tự của hai phần tử khi so sánh.
+ */
 static int stimulus_order(const void *first, const void *second)
 {
     int64_t a = ((const BankStimulusInput *)first)->position, b = ((const BankStimulusInput *)second)->position;
     return (a > b) - (a < b);
 }
 
-/** Chỉ dọn mảng đã cấp; chuỗi và document vẫn thuộc DTO nguồn. */
+/**
+ * @brief Chỉ dọn mảng đã cấp; chuỗi và document vẫn thuộc DTO nguồn.
+ * @param[out] edit Ô nhận <code>edit</code> do hàm tính từ dữ liệu đầu vào.
+ */
 void bank_group_edit_free(BankGroupEdit *edit)
 {
     if (!edit) return;
@@ -21,7 +33,16 @@ void bank_group_edit_free(BankGroupEdit *edit)
     *edit = (BankGroupEdit){0};
 }
 
-/** Chuẩn bị input biên tập từ DTO đọc, xem ownership đầy đủ tại question_bank.h. */
+/**
+ * @brief Chuẩn bị input biên tập từ DTO đọc, xem ownership đầy đủ tại question_bank.h.
+ * @param[in] group Giá trị nhóm câu hỏi do bên gọi truyền vào.
+ * @param[out] out Ô của bên gọi nhận kết quả của thao tác này.
+ * @param[out] error Ô nhận mã và chi tiết lỗi; các lời gọi không cần chi tiết có thể truyền
+ *   NULL.
+ * @return APP_OK khi bước xử lý thành công; APP_INVALID_PAYLOAD khi tham số hoặc dữ liệu sai;
+ *   APP_INTERNAL_ERROR khi không hoàn tất được bước nội bộ; mã từ bước được gọi nếu lỗi phát
+ *   sinh ở đó.
+ */
 AppErrorCode bank_group_prepare_edit(const BankGroupDetail *group, BankGroupEdit *out, AppError *error)
 {
     if (!group || !out || out->stimuli || out->questions || out->options || out->input.stimuli || out->input.questions
@@ -79,7 +100,20 @@ AppErrorCode bank_group_prepare_edit(const BankGroupDetail *group, BankGroupEdit
     return bank_error(error, code);
 }
 
-/** Chỉ rollback transaction do dịch vụ này đã mở; không phá transaction caller. */
+/**
+ * @brief Chỉ rollback transaction do dịch vụ này đã mở; không phá transaction bên gọi.
+ * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần
+ *   server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
+ * @param[in] context Ngữ cảnh do bên gọi chuyển xuống, dùng để xác định kết nối và quyền khi
+ *   cần.
+ * @param[in] now Thời gian UTC theo giây, server dùng để kiểm hạn phiên hoặc hạn bài.
+ * @param[in] write Giá trị ghi do bên gọi truyền vào.
+ * @param[out] error Ô nhận mã và chi tiết lỗi; các lời gọi không cần chi tiết có thể truyền
+ *   NULL.
+ * @return APP_OK khi bước xử lý thành công; APP_INVALID_STATE khi trạng thái hiện tại không
+ *   cho phép; APP_INVALID_PAYLOAD khi tham số hoặc dữ liệu sai; mã từ bước được gọi nếu lỗi
+ *   phát sinh ở đó.
+ */
 static AppErrorCode begin(ServiceContext *services, const RequestContext *context, int64_t now, bool write, AppError *error)
 {
     if (!services || !services->db || !services->sessions || !context) return bank_error(error, APP_INVALID_STATE);
@@ -93,7 +127,15 @@ static AppErrorCode begin(ServiceContext *services, const RequestContext *contex
     return bank_error(error, code);
 }
 
-/** COMMIT chỉ khi nghiệp vụ thành công; COMMIT lỗi vẫn phải dọn transaction. */
+/**
+ * @brief COMMIT chỉ khi nghiệp vụ thành công; COMMIT lỗi vẫn phải dọn transaction.
+ * @param[in] db Kết nối SQLite do tầng trên mở, dùng để thực hiện truy vấn của thao tác này.
+ * @param[in] code Mã kết quả của bước xử lý trước đó do bên gọi cung cấp.
+ * @param[out] error Ô nhận mã và chi tiết lỗi; các lời gọi không cần chi tiết có thể truyền
+ *   NULL.
+ * @return APP_OK khi hoàn thành; truyền mã lỗi từ bước kiểm tra hoặc thao tác được gọi nếu
+ *   bước đó thất bại.
+ */
 static AppErrorCode finish(sqlite3 *db, AppErrorCode code, AppError *error)
 {
     if (code == APP_OK) code = database_commit(db);
@@ -101,6 +143,17 @@ static AppErrorCode finish(sqlite3 *db, AppErrorCode code, AppError *error)
     return bank_error(error, code);
 }
 
+/**
+ * @brief Tự mở transaction đọc, xác minh admin và chặn payload trang vượt trần V1. Handler
+ *   kiểm tra toàn response bằng codec theo envelope thực tế của request.
+ * @param[in,out] services DB/registry mượn; không có transaction bên gọi đang mở.
+ * @param[in] context Key kết nối; không lấy quyền từ payload hoặc cache role.
+ * @param[in] page Trang đã chuẩn hóa.
+ * @param[in] now Unix giây dùng kiểm tra hạn phiên.
+ * @param[out] out DTO thuộc bên gọi sau commit; giải phóng bằng topic_page_free.
+ * @param[out] error Lỗi tĩnh, có thể NULL.
+ * @return APP_OK hoặc lỗi quyền/payload/DB/kích thước.
+ */
 AppErrorCode bank_list_topics(ServiceContext *services, const RequestContext *context, const Pagination *page,
                              int64_t now, TopicPage *out, AppError *error)
 {
@@ -116,6 +169,15 @@ AppErrorCode bank_list_topics(ServiceContext *services, const RequestContext *co
     return code;
 }
 
+/**
+ * @brief Tự mở transaction đọc, xác minh admin rồi lấy toàn bộ catalog dạng/cấp JLPT.
+ * @param[in,out] services DB/registry mượn, không có transaction đang mở.
+ * @param[in] context Key phiên admin; role đọc lại từ DB.
+ * @param[in] now Unix giây kiểm tra hạn/thu hồi phiên.
+ * @param[out] out Catalog thuộc bên gọi; dùng bank_type_catalog_free.
+ * @param[out] error Lỗi tĩnh, có thể NULL.
+ * @return APP_OK hoặc lỗi quyền/trạng thái/DB.
+ */
 AppErrorCode bank_get_type_catalog(ServiceContext *services, const RequestContext *context, int64_t now,
                                  BankTypeCatalog *out, AppError *error)
 {
@@ -130,6 +192,20 @@ AppErrorCode bank_get_type_catalog(ServiceContext *services, const RequestContex
     return code;
 }
 
+/**
+ * @brief Mở snapshot đọc và xác minh admin hiện tại trước khi lấy danh sách nhóm.
+ * @param[in,out] services DB/registry mượn, không có transaction đang mở. @param context Key
+ *   phiên hiện hành.
+ * @param[in] context Ngữ cảnh do bên gọi chuyển xuống, dùng để xác định kết nối và quyền khi
+ *   cần.
+ * @param[in] filter Filter C đã chuẩn hóa pagination. @param now Unix giây kiểm tra phiên.
+ * @param[in] now Thời gian UTC theo giây, server dùng để kiểm hạn phiên hoặc hạn bài.
+ * @param[out] out Trang thuộc bên gọi sau COMMIT; dùng bank_group_page_free. @param error Lỗi
+ *   tĩnh.
+ * @param[out] error Ô nhận mã và chi tiết lỗi; các lời gọi không cần chi tiết có thể truyền
+ *   NULL.
+ * @return APP_OK hoặc lỗi quyền/nhập/DB; lỗi không rollback transaction có sẵn của bên gọi.
+ */
 AppErrorCode bank_list_groups(ServiceContext *services, const RequestContext *context, const BankFilter *filter,
                              int64_t now, BankGroupPage *out, AppError *error)
 {
@@ -146,6 +222,20 @@ AppErrorCode bank_list_groups(ServiceContext *services, const RequestContext *co
     return code;
 }
 
+/**
+ * @brief Mở snapshot đọc đầy đủ nhóm dành cho admin, gồm transcript và đáp án đúng.
+ * @param[in,out] services DB/registry mượn, tự quản lý transaction. @param context Key phiên
+ *   admin.
+ * @param[in] context Ngữ cảnh do bên gọi chuyển xuống, dùng để xác định kết nối và quyền khi
+ *   cần.
+ * @param[in] id ID của đối tượng được xác định bởi thao tác và bảng đang truy vấn.
+ * @param[in] now Thời gian UTC theo giây, server dùng để kiểm hạn phiên hoặc hạn bài.
+ * @param[out] out Nhóm thuộc bên gọi sau COMMIT; dùng bank_group_detail_free. @param error Lỗi
+ *   tĩnh.
+ * @param[out] error Ô nhận mã và chi tiết lỗi; các lời gọi không cần chi tiết có thể truyền
+ *   NULL.
+ * @return APP_OK, QUESTION_NOT_FOUND, PAYLOAD_TOO_LARGE hoặc lỗi quyền/nhập/DB.
+ */
 AppErrorCode bank_get_group(ServiceContext *services, const RequestContext *context, int64_t id,
                            int64_t now, BankGroupDetail *out, AppError *error)
 {
@@ -161,8 +251,18 @@ AppErrorCode bank_get_group(ServiceContext *services, const RequestContext *cont
 }
 
 /**
- * Ghi aggregate với một transaction; không sửa bài làm, snapshot hoặc phát event.
- * @param update Chọn sửa nhóm; nhóm có tham chiếu được sao thành phiên bản mới.
+ * @brief Ghi aggregate với một transaction; không sửa bài làm, snapshot hoặc phát event.
+ * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần
+ *   server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
+ * @param[in] context Ngữ cảnh do bên gọi chuyển xuống, dùng để xác định kết nối và quyền khi
+ *   cần.
+ * @param[in] update Chọn sửa nhóm; nhóm có tham chiếu được sao thành phiên bản mới.
+ * @param[in] id ID của đối tượng được xác định bởi thao tác và bảng đang truy vấn.
+ * @param[in] input Giá trị <code>input</code> do bên gọi truyền vào.
+ * @param[in] now Thời gian UTC theo giây, server dùng để kiểm hạn phiên hoặc hạn bài.
+ * @param[out] out Ô của bên gọi nhận kết quả của thao tác này.
+ * @param[out] error Ô nhận mã và chi tiết lỗi; các lời gọi không cần chi tiết có thể truyền
+ *   NULL.
  * @return APP_OK sau COMMIT; mọi lỗi rollback cả bản mới và cờ hoạt động bản cũ.
  */
 static AppErrorCode write_group(ServiceContext *services, const RequestContext *context, bool update,
@@ -211,17 +311,61 @@ static AppErrorCode write_group(ServiceContext *services, const RequestContext *
     return bank_error(error, code);
 }
 
-/** Tạo nhóm admin nguyên tử, trả BankWriteResult sau COMMIT; contract đầy đủ ở question_bank.h. */
+/**
+ * @brief Tạo nhóm admin nguyên tử, trả BankWriteResult sau COMMIT; contract đầy đủ ở
+ *   question_bank.h.
+ * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần
+ *   server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
+ * @param[in] context Ngữ cảnh do bên gọi chuyển xuống, dùng để xác định kết nối và quyền khi
+ *   cần.
+ * @param[in] input Giá trị <code>input</code> do bên gọi truyền vào.
+ * @param[in] now Thời gian UTC theo giây, server dùng để kiểm hạn phiên hoặc hạn bài.
+ * @param[out] out Ô của bên gọi nhận kết quả của thao tác này.
+ * @param[out] error Ô nhận mã và chi tiết lỗi; các lời gọi không cần chi tiết có thể truyền
+ *   NULL.
+ * @return APP_OK khi hoàn thành; truyền mã lỗi từ bước kiểm tra hoặc thao tác được gọi nếu
+ *   bước đó thất bại.
+ */
 AppErrorCode bank_create_group(ServiceContext *services, const RequestContext *context, const BankGroupInput *input,
     int64_t now, BankWriteResult *out, AppError *error)
 { return write_group(services, context, false, 0, input, now, out, error); }
 
-/** Sửa hoặc tạo phiên bản mới trong cùng transaction, bảo toàn mọi snapshot/bài làm hiện có. */
+/**
+ * @brief Sửa hoặc tạo phiên bản mới trong cùng transaction, bảo toàn mọi snapshot/bài làm
+ *   hiện có.
+ * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần
+ *   server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
+ * @param[in] context Ngữ cảnh do bên gọi chuyển xuống, dùng để xác định kết nối và quyền khi
+ *   cần.
+ * @param[in] id ID của đối tượng được xác định bởi thao tác và bảng đang truy vấn.
+ * @param[in] input Giá trị <code>input</code> do bên gọi truyền vào.
+ * @param[in] now Thời gian UTC theo giây, server dùng để kiểm hạn phiên hoặc hạn bài.
+ * @param[out] out Ô của bên gọi nhận kết quả của thao tác này.
+ * @param[out] error Ô nhận mã và chi tiết lỗi; các lời gọi không cần chi tiết có thể truyền
+ *   NULL.
+ * @return APP_OK khi hoàn thành; truyền mã lỗi từ bước kiểm tra hoặc thao tác được gọi nếu
+ *   bước đó thất bại.
+ */
 AppErrorCode bank_update_group(ServiceContext *services, const RequestContext *context, int64_t id,
     const BankGroupInput *input, int64_t now, BankWriteResult *out, AppError *error)
 { return write_group(services, context, true, id, input, now, out, error); }
 
-/** Bật/tắt nhóm nguyên tử và trả summary sau COMMIT; contract đầy đủ tại question_bank.h. */
+/**
+ * @brief Bật/tắt nhóm nguyên tử và trả summary sau COMMIT; contract đầy đủ tại
+ *   question_bank.h.
+ * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần
+ *   server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
+ * @param[in] context Ngữ cảnh do bên gọi chuyển xuống, dùng để xác định kết nối và quyền khi
+ *   cần.
+ * @param[in] id ID của đối tượng được xác định bởi thao tác và bảng đang truy vấn.
+ * @param[in] active Giá trị đang hoạt động do bên gọi truyền vào.
+ * @param[in] now Thời gian UTC theo giây, server dùng để kiểm hạn phiên hoặc hạn bài.
+ * @param[out] out Ô của bên gọi nhận kết quả của thao tác này.
+ * @param[out] error Ô nhận mã và chi tiết lỗi; các lời gọi không cần chi tiết có thể truyền
+ *   NULL.
+ * @return APP_OK khi bước xử lý thành công; APP_INVALID_PAYLOAD khi tham số hoặc dữ liệu sai;
+ *   mã từ bước được gọi nếu lỗi phát sinh ở đó.
+ */
 AppErrorCode bank_set_group_active(ServiceContext *services, const RequestContext *context, int64_t id,
     bool active, int64_t now, BankGroupSummary *out, AppError *error)
 {

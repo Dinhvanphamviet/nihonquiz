@@ -26,6 +26,10 @@ static AppError error;
 static int64_t now = 1000;
 static int tests;
 
+/**
+ * @brief Tính hoặc chuyển SQLite dùng trong auth_test.
+ * @param[in] text Chuỗi hoặc dãy byte đoạn chữ do bên gọi cung cấp.
+ */
 static void sql(const char *text)
 {
     char *message = NULL;
@@ -34,6 +38,11 @@ static void sql(const char *text)
     sqlite3_free(message); assert(rc == SQLITE_OK);
 }
 
+/**
+ * @brief Tính hoặc chuyển <code>scalar</code> dùng trong auth_test.
+ * @param[in] text Chuỗi hoặc dãy byte đoạn chữ do bên gọi cung cấp.
+ * @return Giá trị số đã tính cho <code>scalar</code>.
+ */
 static int64_t scalar(const char *text)
 {
     sqlite3_stmt *stmt = NULL;
@@ -43,6 +52,10 @@ static int64_t scalar(const char *text)
     sqlite3_finalize(stmt); return result;
 }
 
+/**
+ * @brief Nạp SQLite <code>file</code>.
+ * @param[in] path Chuỗi hoặc dãy byte đường dẫn do bên gọi cung cấp.
+ */
 static void load_sql_file(const char *path)
 {
     FILE *file = fopen(path, "rb"); assert(file);
@@ -51,6 +64,9 @@ static void load_sql_file(const char *path)
     assert(fread(text, 1, (size_t)length, file) == (size_t)length); fclose(file); sql(text); free(text);
 }
 
+/**
+ * @brief Tính hoặc chuyển <code>init</code> dùng trong auth_test.
+ */
 static void init(void)
 {
     assert(sqlite3_open(":memory:", &services.db) == SQLITE_OK);
@@ -58,6 +74,9 @@ static void init(void)
     OK(session_registry_create(&services.sessions, &error));
 }
 
+/**
+ * @brief Kiểm chứng mật khẩu bằng dữ liệu thử.
+ */
 static void test_password(void)
 {
     OwnedString a = {0}, b = {0}; bool matches = true;
@@ -77,6 +96,9 @@ static void test_password(void)
     password_hash_clear(&a); password_hash_clear(&a); password_hash_clear(&b); ++tests;
 }
 
+/**
+ * @brief Kiểm chứng <code>register</code> bằng dữ liệu thử.
+ */
 static void test_register(void)
 {
     RegisterInput input = {VIEW("ViEt_01"), VIEW(" \t\xe3\x80\x80Việt\xc2\xa0 "), VIEW("Password123!")};
@@ -99,6 +121,12 @@ static void test_register(void)
     assert(scalar("SELECT count(*) FROM users") == 1); ++tests;
 }
 
+/**
+ * @brief Tính hoặc chuyển <code>login</code> dùng trong auth_test.
+ * @param[in,out] context Ngữ cảnh do bên gọi chuyển xuống, dùng để xác định kết nối và quyền
+ *   khi cần.
+ * @return Giá trị kiểu <code>LoginResult</code> tương ứng với kết quả xử lý.
+ */
 static LoginResult login(RequestContext *context)
 {
     LoginInput input = {VIEW("VIET_01"), VIEW("Password123!")};
@@ -108,6 +136,9 @@ static LoginResult login(RequestContext *context)
     return result;
 }
 
+/**
+ * @brief Kiểm chứng <code>login</code> token bằng dữ liệu thử.
+ */
 static void test_login_token(void)
 {
     LoginInput wrong = {VIEW("viet_01"), VIEW("Wrong-password")};
@@ -144,6 +175,10 @@ static void test_login_token(void)
     login_result_free(&result); ++tests;
 }
 
+/**
+ * @brief Kiểm chứng <code>resume</code> <code>and</code> <code>logout</code> bằng dữ liệu
+ *   thử.
+ */
 static void test_resume_and_logout(void)
 {
     session_detach_connection(services.sessions, first.connection);
@@ -175,8 +210,16 @@ static void test_resume_and_logout(void)
     login_result_free(&initial); login_result_free(&independent); ++tests;
 }
 
+/**
+ * @brief Tính hoặc chuyển <code>reject</code> chốt giao dịch dùng trong auth_test.
+ * @param[in] unused Tham số chung của giao diện. Hàm này bỏ qua.
+ * @return Giá trị số đã tính cho <code>reject</code> chốt giao dịch.
+ */
 static int reject_commit(void *unused) { (void)unused; return 1; }
 
+/**
+ * @brief Kiểm chứng hủy giao dịch bằng dữ liệu thử.
+ */
 static void test_rollback(void)
 {
     int64_t before = scalar("SELECT count(*) FROM users"); User user = {0};
@@ -203,6 +246,9 @@ static void test_rollback(void)
     OK(auth_logout(&services, &first, now, &error)); login_result_free(&current); ++tests;
 }
 
+/**
+ * @brief Kiểm chứng <code>expiry</code> <code>and</code> <code>sweep</code> bằng dữ liệu thử.
+ */
 static void test_expiry_and_sweep(void)
 {
     LoginResult result = login(&first); ResumeResult resumed = {0}; EventBatch events = {0};
@@ -224,6 +270,10 @@ static void test_expiry_and_sweep(void)
     event_batch_free(&events); login_result_free(&result); ++tests;
 }
 
+/**
+ * @brief Kiểm chứng <code>permissions</code> <code>and</code> <code>profile</code> bằng dữ
+ *   liệu thử.
+ */
 static void test_permissions_and_profile(void)
 {
     sql("INSERT INTO users(id,username,display_name,password_hash,role) VALUES(2,'other','Other','fixture','user'),(3,'admin','Admin','fixture','admin')");
@@ -258,6 +308,9 @@ static void test_permissions_and_profile(void)
     OK(auth_logout(&services, &first, now, &error)); login_result_free(&result); ++tests;
 }
 
+/**
+ * @brief Kiểm chứng bảng đăng ký <code>generation</code> bằng dữ liệu thử.
+ */
 static void test_registry_generation(void)
 {
     SessionRegistry *registry = NULL; OK(session_registry_create(&registry, &error));
@@ -273,6 +326,10 @@ static void test_registry_generation(void)
     session_registry_destroy(&registry); session_registry_destroy(&registry); ++tests;
 }
 
+/**
+ * @brief Kiểm chứng cơ sở dữ liệu <code>busy</code> <code>and</code> <code>transaction</code>
+ *   <code>contract</code> bằng dữ liệu thử.
+ */
 static void test_db_busy_and_transaction_contract(void)
 {
     char path[] = "/tmp/nihonquiz-t07-busy-XXXXXX";
@@ -302,6 +359,10 @@ static void test_db_busy_and_transaction_contract(void)
     ++tests;
 }
 
+/**
+ * @brief Kiểm chứng <code>restart</code> <code>and</code> <code>time</code>
+ *   <code>bounds</code> bằng dữ liệu thử.
+ */
 static void test_restart_and_time_bounds(void)
 {
     LoginInput input = {VIEW("viet_01"), VIEW("Password123!")}; LoginResult result = {0}; EventBatch events = {0};
@@ -316,6 +377,16 @@ static void test_restart_and_time_bounds(void)
     resume_result_free(&resume); login_result_free(&result); ++tests;
 }
 
+/**
+ * @brief Đọc <code>deny</code> phiên đăng nhập.
+ * @param[in] unused Tham số chung của giao diện. Hàm này bỏ qua.
+ * @param[in] action Giá trị lệnh do bên gọi truyền vào.
+ * @param[in] table Chuỗi hoặc dãy byte <code>table</code> do bên gọi cung cấp.
+ * @param[in] column Tham số chung của giao diện. Hàm này bỏ qua.
+ * @param[in] database Tham số chung của giao diện. Hàm này bỏ qua.
+ * @param[in] source Tham số chung của giao diện. Hàm này bỏ qua.
+ * @return Số âm, 0 hoặc số dương theo thứ tự của hai phần tử khi so sánh.
+ */
 static int deny_session_read(void *unused, int action, const char *table, const char *column,
     const char *database, const char *source)
 {
@@ -323,6 +394,10 @@ static int deny_session_read(void *unused, int action, const char *table, const 
     return action == SQLITE_READ && table && !strcmp(table, "user_sessions") ? SQLITE_DENY : SQLITE_OK;
 }
 
+/**
+ * @brief Kiểm chứng bị lỗi <code>sweep</code> <code>preserves</code> <code>map</code> bằng dữ
+ *   liệu thử.
+ */
 static void test_failed_sweep_preserves_map(void)
 {
     LoginResult result = login(&first); EventBatch events = {0};
@@ -336,6 +411,10 @@ static void test_failed_sweep_preserves_map(void)
     OK(auth_logout(&services, &first, now, &error)); login_result_free(&result); ++tests;
 }
 
+/**
+ * @brief Kiểm chứng <code>bound</code> không hợp lệ phiên đăng nhập <code>before</code>
+ *   <code>sweep</code> bằng dữ liệu thử.
+ */
 static void test_bound_invalid_session_before_sweep(void)
 {
     LoginInput credentials = {VIEW("viet_01"), VIEW("Password123!")};
@@ -375,6 +454,10 @@ static void test_bound_invalid_session_before_sweep(void)
     ++tests;
 }
 
+/**
+ * @brief Kiểm chứng <code>unbound</code> <code>stale</code> ngữ cảnh <code>and</code> cơ sở
+ *   dữ liệu lỗi <code>guard</code> bằng dữ liệu thử.
+ */
 static void test_unbound_stale_context_and_db_error_guard(void)
 {
     LoginInput credentials = {VIEW("viet_01"), VIEW("Password123!")};
@@ -397,6 +480,12 @@ static void test_unbound_stale_context_and_db_error_guard(void)
     OK(auth_logout(&services, &first, now, &error)); login_result_free(&active); ++tests;
 }
 
+/**
+ * @brief Tính hoặc chuyển yêu cầu dùng trong auth_test.
+ * @param[in] action Chuỗi hoặc dãy byte lệnh do bên gọi cung cấp.
+ * @param[in] payload Nội dung của yêu cầu hoặc phản hồi trước khi thêm header frame.
+ * @return Giá trị kiểu <code>ProtocolRequest</code> tương ứng với kết quả xử lý.
+ */
 static ProtocolRequest request(const char *action, const char *payload)
 {
     char buffer[2048];
@@ -406,6 +495,9 @@ static ProtocolRequest request(const char *action, const char *payload)
     assert(!close); return req;
 }
 
+/**
+ * @brief Kiểm chứng <code>handlers</code> bằng dữ liệu thử.
+ */
 static void test_handlers(void)
 {
     ProtocolResponse response = {0}; EventBatch events = {0};
@@ -435,6 +527,10 @@ static void test_handlers(void)
     protocol_response_free(&response); protocol_request_free(&req); ++tests;
 }
 
+/**
+ * @brief Kiểm chứng <code>disabled</code> <code>demo</code> <code>accounts</code> bằng dữ
+ *   liệu thử.
+ */
 static void test_disabled_demo_accounts(void)
 {
     /* Nạp nguyên dữ liệu demo thật trong DB RAM riêng, không đổi fixture của các test khác. */
@@ -486,7 +582,9 @@ static void test_disabled_demo_accounts(void)
     services = saved; ++tests;
 }
 
-/** Kiểm tra chính sách chung giữa C/TypeScript và đăng nhập tài khoản cũ. */
+/**
+ * @brief Kiểm tra chính sách chung giữa C/TypeScript và đăng nhập tài khoản cũ.
+ */
 static void test_registration_password_policy(void)
 {
     ServiceContext saved = services;
@@ -541,6 +639,10 @@ static void test_registration_password_policy(void)
     services = saved; ++tests;
 }
 
+/**
+ * @brief Chạy các ca kiểm thử trong tệp và báo kết quả qua trạng thái tiến trình.
+ * @return 0 khi các ca trong tệp đã chạy xong; assert dừng tiến trình nếu có ca không đạt.
+ */
 int main(void)
 {
     init(); test_password(); test_register(); test_login_token(); test_resume_and_logout(); test_rollback();

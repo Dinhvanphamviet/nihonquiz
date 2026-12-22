@@ -4,8 +4,19 @@
 #include "permissions.h"
 #include <string.h>
 
+/**
+ * @brief Kiểm tra phòng thi <code>recipient</code>.
+ * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần
+ *   server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
+ * @param[in] event Sự kiện kèm phạm vi người nhận do bên gọi cung cấp.
+ * @param[in] user Giá trị người dùng do bên gọi truyền vào.
+ * @return true khi điều kiện kiểm tra trong hàm được thỏa; false khi điều kiện không đúng.
+ */
 static bool room_recipient(ServiceContext *services, const DomainEvent *event, int64_t user)
 {
+    /* Người vừa rời phòng có thể cần nhận thông báo dù bản ghi thành viên đã bị xóa. Các người
+     * còn lại được kiểm bằng truy vấn thành viên.
+     */
     if (event->extra_user_id.has_value && event->extra_user_id.value == user) return true;
     if (database_begin_read(services->db) != APP_OK) return false;
     AppErrorCode code = require_room_member_tx(services->db, user, event->target_id, NULL);
@@ -15,11 +26,21 @@ static bool room_recipient(ServiceContext *services, const DomainEvent *event, i
 }
 
 /* Log committed lifecycle metadata once per event, independent of its recipient count. */
+/**
+ * @brief Ghi log cho <code>lifecycle</code>.
+ * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần
+ *   server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
+ * @param[in] event Sự kiện kèm phạm vi người nhận do bên gọi cung cấp.
+ * @param[in] now Thời gian UTC theo giây, server dùng để kiểm hạn phiên hoặc hạn bài.
+ */
 static void log_lifecycle(ServiceContext *services, const DomainEvent *event, int64_t now)
 {
     LogContext log = {.timestamp = now};
     const char *message = NULL;
     LogKind kind = LOG_DEADLINE;
+    /* Đổi sự kiện giờ thi, nộp bài hoặc phiên thành mã log cố định. exam_id và user_id giúp tìm
+     * đúng lượt khi đối chiếu.
+     */
     switch (event->payload.type) {
     case EVENT_EXAM_STARTED:
         log.exam_id = (NullableInt){true, event->payload.data.exam_started.exam_id};
@@ -55,10 +76,25 @@ static void log_lifecycle(ServiceContext *services, const DomainEvent *event, in
     if (message) logger_write(services->logger, LOG_INFO, kind, &log, (StringView){message, strlen(message)});
 }
 
+/**
+ * @brief Phát sự kiện <code>bus</code>.
+ * @param[in,out] server Server chứa socket nghe, bảng kết nối và các dịch vụ đang dùng do bên
+ *   gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
+ * @param[in] batch Lô sự kiện phía gọi giữ. Hàm có thể nối thêm sự kiện; chỉ phát phần đã
+ *   commit.
+ * @param[in] now Thời gian UTC theo giây, server dùng để kiểm hạn phiên hoặc hạn bài.
+ * @param[out] error Ô nhận mã và chi tiết lỗi; các lời gọi không cần chi tiết có thể truyền
+ *   NULL.
+ * @return APP_OK khi bước xử lý thành công; APP_INVALID_PAYLOAD khi tham số hoặc dữ liệu sai;
+ *   mã từ bước được gọi nếu lỗi phát sinh ở đó.
+ */
 AppErrorCode event_bus_publish(NetServer *server, const EventBatch *batch, int64_t now, AppError *error)
 {
     for (size_t i = 0; i < batch->count; ++i) {
         const DomainEvent *item = &batch->items[i];
+        /* Bước 1: Kiểm tra kiểu người nhận của sự kiện. Sự kiện kết thúc phiên phải chỉ đích danh
+         * một kết nối.
+         */
         switch (item->audience) {
         case AUDIENCE_ALL_AUTHENTICATED:
         case AUDIENCE_USER:
@@ -81,6 +117,9 @@ AppErrorCode event_bus_publish(NetServer *server, const EventBatch *batch, int64
             if (connection == NULL || connection->close_after_write || !connection->request.hello_complete)
                 continue;
             const RequestContext *request = &connection->request;
+            /* Bước 2: Lọc người nhận. So cả ID và thế hệ nếu gửi tới một socket, hoặc tra thành
+             * viên nếu gửi trong phòng.
+             */
             if (item->audience == AUDIENCE_CONNECTION &&
                 (request->connection.id != item->connection.id ||
                  request->connection.generation != item->connection.generation))
@@ -91,6 +130,9 @@ AppErrorCode event_bus_publish(NetServer *server, const EventBatch *batch, int64
             if (item->audience == AUDIENCE_ROOM_MEMBERS &&
                 !room_recipient(server->services, item, request->user_id)) continue;
 
+            /* Bước 3: Chỉ mã hóa khi gặp người nhận đầu tiên. Dùng lại cùng frame cho các người
+             * nhận khác, hàng gửi của mỗi client sẽ sao chép riêng.
+             */
             if (frame.data == NULL) {
                 const ProtocolEvent event = {
                     .version = NQ_PROTOCOL_VERSION, .server_time = now, .payload = item->payload
@@ -103,6 +145,9 @@ AppErrorCode event_bus_publish(NetServer *server, const EventBatch *batch, int64
                 }
             }
             /* Đặt cờ để decoder ngừng nhận request mà vẫn gửi hết thông báo cuối. */
+            /* Bước 4: Xếp dữ liệu vào hàng gửi. Nếu là thông báo kết thúc phiên, đánh dấu đóng
+             * sau khi đã gửi phản hồi đang chờ.
+             */
             if (connection_queue_frame(server, request->connection, &frame, NULL) != APP_OK)
                 connection_close_after_reply(connection, connection->close_reason, -1);
             else if (terminal)

@@ -6,7 +6,21 @@
 #include "answer_reader_internal.h"
 #include "exam.h"
 
-/** Xác minh phiên và attempt trong transaction hiện tại; identity từ registry/DB, không từ payload. */
+/**
+ * @brief Xác minh phiên và attempt trong transaction hiện tại; identity từ registry/DB, không
+ *   từ payload.
+ * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần
+ *   server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
+ * @param[in] context Ngữ cảnh do bên gọi chuyển xuống, dùng để xác định kết nối và quyền khi
+ *   cần.
+ * @param[in] input ID bài, cursor và phiên bản đáp án cần đọc do bên gọi cung cấp.
+ * @param[in] now Thời gian UTC theo giây, server dùng để kiểm hạn phiên hoặc hạn bài.
+ * @param[out] user_id ID tài khoản mà thao tác đang áp dụng.
+ * @param[out] error Ô nhận mã và chi tiết lỗi; các lời gọi không cần chi tiết có thể truyền
+ *   NULL.
+ * @return APP_OK khi bước xử lý thành công; APP_INVALID_PAYLOAD khi tham số hoặc dữ liệu sai;
+ *   mã từ bước được gọi nếu lỗi phát sinh ở đó.
+ */
 static AppErrorCode authorize_tx(ServiceContext *services, const RequestContext *context,
                                 const AnswerPageInput *input, int64_t now, int64_t *user_id, AppError *error)
 {
@@ -18,7 +32,15 @@ static AppErrorCode authorize_tx(ServiceContext *services, const RequestContext 
     user_free(&user); return code;
 }
 
-/** Kết thúc transaction mà không xóa details.answers_revision của lỗi ANSWERS_CHANGED. */
+/**
+ * @brief Kết thúc transaction mà không xóa details.answers_revision của lỗi ANSWERS_CHANGED.
+ * @param[in] db Kết nối SQLite do tầng trên mở, dùng để thực hiện truy vấn của thao tác này.
+ * @param[in] code Mã kết quả của bước xử lý trước đó do bên gọi cung cấp.
+ * @param[out] error Ô nhận mã và chi tiết lỗi; các lời gọi không cần chi tiết có thể truyền
+ *   NULL.
+ * @return APP_OK khi hoàn thành; truyền mã lỗi từ bước kiểm tra hoặc thao tác được gọi nếu
+ *   bước đó thất bại.
+ */
 static AppErrorCode finish(sqlite3 *db, AppErrorCode code, AppError *error)
 {
     if (code == APP_OK) {
@@ -29,11 +51,35 @@ static AppErrorCode finish(sqlite3 *db, AppErrorCode code, AppError *error)
     return code;
 }
 
-/** Chỉ mở transaction đọc; lỗi BEGIN không đụng transaction caller đang tồn tại. */
+/**
+ * @brief Chỉ mở transaction đọc; lỗi BEGIN không đụng transaction bên gọi đang tồn tại.
+ * @param[in] db Kết nối SQLite do tầng trên mở, dùng để thực hiện truy vấn của thao tác này.
+ * @param[out] error Ô nhận mã và chi tiết lỗi; các lời gọi không cần chi tiết có thể truyền
+ *   NULL.
+ * @return APP_OK khi hoàn thành; truyền mã lỗi từ bước kiểm tra hoặc thao tác được gọi nếu
+ *   bước đó thất bại.
+ */
 static AppErrorCode begin_read(sqlite3 *db, AppError *error)
 { return answer_reader_error(error, database_begin_read(db)); }
 
-/** Đọc lựa chọn cá nhân theo revision; dùng API public của Quân để hoàn tất quá hạn, xem answer_reader.h. */
+/**
+ * @brief Đọc trang lựa chọn đã lưu của chủ lượt thi với kiểm tra phiên bản đáp án.
+ * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần
+ *   server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
+ * @param[in] context Ngữ cảnh do bên gọi chuyển xuống, dùng để xác định kết nối và quyền khi
+ *   cần.
+ * @param[in] input ID bài, cursor và phiên bản đáp án cần đọc do bên gọi cung cấp.
+ * @param[in] now Thời gian UTC theo giây, server dùng để kiểm hạn phiên hoặc hạn bài.
+ * @param[out] out Ô của bên gọi nhận trang đáp án đã lưu và mốc đọc tiếp khi thao tác có kết
+ *   quả.
+ * @param[in,out] events Lô sự kiện phía gọi giữ. Hàm có thể nối thêm sự kiện; chỉ phát phần
+ *   đã commit.
+ * @param[out] error Ô nhận mã và chi tiết lỗi; các lời gọi không cần chi tiết có thể truyền
+ *   NULL.
+ * @return APP_OK khi bước xử lý thành công; APP_INVALID_STATE khi trạng thái hiện tại không
+ *   cho phép; APP_INVALID_PAYLOAD khi tham số hoặc dữ liệu sai; mã từ bước được gọi nếu lỗi
+ *   phát sinh ở đó.
+ */
 AppErrorCode exam_get_answers(ServiceContext *services, const RequestContext *context, const AnswerPageInput *input,
     int64_t now, AnswerPage *out, EventBatch *events, AppError *error)
 {

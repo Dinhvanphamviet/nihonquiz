@@ -3,6 +3,13 @@
 #include <stdlib.h>
 #include <string.h>
 
+/**
+ * @brief Sao chép chuỗi.
+ * @param[out] out Ô của bên gọi nhận chuỗi có vùng nhớ riêng và độ dài nội dung khi thao tác
+ *   có kết quả.
+ * @param[in] text Chuỗi hoặc dãy byte đoạn chữ do bên gọi cung cấp.
+ * @return true khi hoàn thành việc đọc hoặc ghi được yêu cầu; false khi không thể hoàn thành.
+ */
 static bool copy_string(OwnedString *out, const char *text)
 {
     if (text == NULL) return true;
@@ -14,6 +21,12 @@ static bool copy_string(OwnedString *out, const char *text)
     return true;
 }
 
+/**
+ * @brief Sao chép cấu hình để ứng dụng sở hữu độc lập.
+ * @param[in] source Cấu hình nguồn.
+ * @param[out] out Bản sao sở hữu các chuỗi.
+ * @return APP_OK hoặc APP_INTERNAL_ERROR khi hết bộ nhớ.
+ */
 AppErrorCode config_copy(const ServerConfig *source, ServerConfig *out)
 {
     ServerConfig copy = { .port = source->port, .max_clients = source->max_clients };
@@ -30,6 +43,12 @@ AppErrorCode config_copy(const ServerConfig *source, ServerConfig *out)
     return APP_OK;
 }
 
+/**
+ * @brief Tách và kiểm tra giá trị số.
+ * @param[in] text Chuỗi hoặc dãy byte đoạn chữ do bên gọi cung cấp.
+ * @param[in] maximum Cận trên của khoảng cần kiểm tra.
+ * @return Giá trị số đã tính cho <code>parse</code> giá trị số.
+ */
 static unsigned parse_number(const char *text, unsigned maximum)
 {
     unsigned value = 0;
@@ -41,6 +60,14 @@ static unsigned parse_number(const char *text, unsigned maximum)
     return value;
 }
 
+/**
+ * @brief Đọc tham số dòng lệnh và áp dụng cấu hình mặc định.
+ * @param[in] argc Số phần tử trong argv, gồm tên chương trình.
+ * @param[in] argv Mảng tham số dòng lệnh.
+ * @param[out] out Cấu hình sở hữu các chuỗi sau khi đọc thành công.
+ * @param[out] error Mô tả lỗi tĩnh, có thể truyền NULL.
+ * @return APP_INVALID_PAYLOAD khi tham số sai, APP_INTERNAL_ERROR khi hết bộ nhớ.
+ */
 AppErrorCode config_load(int argc, char *const argv[], ServerConfig *out, AppError *error)
 {
     ServerConfig parsed = {

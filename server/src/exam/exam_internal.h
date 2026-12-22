@@ -14,9 +14,15 @@ int exam_enum(const char *, const char *const *, size_t);
 QuestionType exam_type(const char *);
 bool exam_copy(OwnedString *, const char *, size_t);
 NullableInt exam_nullable(sqlite3_stmt *, int);
+/* Đường làm bài kiểm phần đang mở theo giờ server. Đường xem lại có điều kiện riêng và chỉ khi đủ
+ * quyền mới đọc được đáp án đúng.
+ */
 AppErrorCode exam_require_review_tx(ServiceContext *, int64_t user, int64_t exam_id);
 AppErrorCode exam_answer_target_tx(ServiceContext *, int64_t exam_id, int64_t user_id, int64_t section,
                                    int64_t position, NullableInt option);
+/* Cặp mở và kết thúc giao dịch dùng chung cho hai chế độ. Mở giao dịch xác thực chủ lượt, kết
+ * thúc giao dịch chuyển sự kiện cho tầng mạng sau commit.
+ */
 AppErrorCode exam_begin_owned(ServiceContext *, const RequestContext *, int64_t exam_id,
                                int64_t now, int64_t *user_id, EventBatch *events);
 AppErrorCode exam_finish(ServiceContext *, AppErrorCode, EventBatch *pending,
@@ -27,6 +33,9 @@ AppErrorCode exam_add_event(EventBatch *, DomainEvent);
 bool exam_events_ready(const EventBatch *);
 AppErrorCode exam_emit_result_tx(ServiceContext *, int64_t exam_id, int64_t user_id, EventBatch *);
 AppErrorCode exam_emit_practice_closed(const ExamRecord *, int64_t, EventBatch *);
+/* Các hàm có hậu tố _tx chạy trong giao dịch của bên gọi. Bên gọi quyết định commit hay rollback
+ * cả dữ liệu và sự kiện.
+ */
 AppErrorCode exam_close_with_events_tx(ServiceContext *, const ExamRecord *, int64_t, CloseReason, EventBatch *);
 AppErrorCode exam_finalize_overdue_tx(ServiceContext *, int64_t now, bool rooms_only, EventBatch *);
 void exam_coalesce_room_list_events(EventBatch *);

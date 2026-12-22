@@ -5,7 +5,23 @@
  */
 #include "bank_media_internal.h"
 
-/** Mở transaction riêng rồi xác minh lại role/phiên trong DB, không tin identity trong request. */
+/**
+ * @brief Mở transaction riêng rồi xác minh lại role/phiên trong DB, không tin identity trong
+ *   request.
+ * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần
+ *   server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
+ * @param[in] context Ngữ cảnh do bên gọi chuyển xuống, dùng để xác định kết nối và quyền khi
+ *   cần.
+ * @param[in] now Thời gian UTC theo giây, server dùng để kiểm hạn phiên hoặc hạn bài.
+ * @param[in] write Giá trị ghi do bên gọi truyền vào.
+ * @param[out] out Ô của bên gọi nhận bản ghi phiên đang được lưu trong SQLite khi thao tác có
+ *   kết quả.
+ * @param[out] error Ô nhận mã và chi tiết lỗi; các lời gọi không cần chi tiết có thể truyền
+ *   NULL.
+ * @return APP_OK khi bước xử lý thành công; APP_INVALID_STATE khi trạng thái hiện tại không
+ *   cho phép; APP_INVALID_PAYLOAD khi tham số hoặc dữ liệu sai; mã từ bước được gọi nếu lỗi
+ *   phát sinh ở đó.
+ */
 AppErrorCode bank_media_authorize(ServiceContext *services, const RequestContext *context, int64_t now,
                                  bool write, SessionRecord *out, AppError *error)
 {
@@ -21,7 +37,15 @@ AppErrorCode bank_media_authorize(ServiceContext *services, const RequestContext
     return bank_error(error, code);
 }
 
-/** Giữ lỗi gốc, COMMIT lỗi phải rollback; không phát sự kiện hoặc thao tác socket. */
+/**
+ * @brief Giữ lỗi gốc, COMMIT lỗi phải rollback; không phát sự kiện hoặc thao tác socket.
+ * @param[in] db Kết nối SQLite do tầng trên mở, dùng để thực hiện truy vấn của thao tác này.
+ * @param[in] code Mã kết quả của bước xử lý trước đó do bên gọi cung cấp.
+ * @param[out] error Ô nhận mã và chi tiết lỗi; các lời gọi không cần chi tiết có thể truyền
+ *   NULL.
+ * @return APP_OK khi hoàn thành; truyền mã lỗi từ bước kiểm tra hoặc thao tác được gọi nếu
+ *   bước đó thất bại.
+ */
 AppErrorCode bank_media_end(sqlite3 *db, AppErrorCode code, AppError *error)
 {
     if (code == APP_OK) code = database_commit(db);
@@ -29,7 +53,20 @@ AppErrorCode bank_media_end(sqlite3 *db, AppErrorCode code, AppError *error)
     return bank_error(error, code);
 }
 
-/** Danh sách chỉ trả metadata công khai, không trả storage_key. */
+/**
+ * @brief Danh sách chỉ trả metadata công khai, không trả storage_key.
+ * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần
+ *   server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
+ * @param[in] context Ngữ cảnh do bên gọi chuyển xuống, dùng để xác định kết nối và quyền khi
+ *   cần.
+ * @param[in] page Giới hạn số dòng và vị trí bắt đầu trang do bên gọi cung cấp.
+ * @param[in] now Thời gian UTC theo giây, server dùng để kiểm hạn phiên hoặc hạn bài.
+ * @param[out] out Ô của bên gọi nhận kết quả của thao tác này.
+ * @param[out] error Ô nhận mã và chi tiết lỗi; các lời gọi không cần chi tiết có thể truyền
+ *   NULL.
+ * @return APP_OK khi bước xử lý thành công; APP_INVALID_PAYLOAD khi tham số hoặc dữ liệu sai;
+ *   mã từ bước được gọi nếu lỗi phát sinh ở đó.
+ */
 AppErrorCode bank_list_assets(ServiceContext *services, const RequestContext *context, const Pagination *page,
                              int64_t now, BankAssetPage *out, AppError *error)
 {
@@ -44,7 +81,22 @@ AppErrorCode bank_list_assets(ServiceContext *services, const RequestContext *co
     return code;
 }
 
-/** Preview admin không phụ thuộc đề/phần thi; helper assets.h đọc byte an toàn dưới media_root. */
+/**
+ * @brief Preview admin không phụ thuộc đề/phần thi; helper assets.h đọc byte an toàn dưới
+ *   media_root.
+ * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần
+ *   server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
+ * @param[in] context Ngữ cảnh do bên gọi chuyển xuống, dùng để xác định kết nối và quyền khi
+ *   cần.
+ * @param[in] input Giá trị <code>input</code> do bên gọi truyền vào.
+ * @param[in] now Thời gian UTC theo giây, server dùng để kiểm hạn phiên hoặc hạn bài.
+ * @param[out] out Ô của bên gọi nhận kết quả của thao tác này.
+ * @param[out] error Ô nhận mã và chi tiết lỗi; các lời gọi không cần chi tiết có thể truyền
+ *   NULL.
+ * @return APP_OK khi bước xử lý thành công; APP_INVALID_PAYLOAD khi tham số hoặc dữ liệu sai;
+ *   APP_INVALID_STATE khi trạng thái hiện tại không cho phép; mã từ bước được gọi nếu lỗi
+ *   phát sinh ở đó.
+ */
 AppErrorCode bank_get_asset_chunk(ServiceContext *services, const RequestContext *context,
     const BankAssetChunkInput *input, int64_t now, BankAssetChunk *out, AppError *error)
 {

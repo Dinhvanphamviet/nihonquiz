@@ -12,6 +12,10 @@
 static ServiceContext services;
 #define OK(call) assert((call) == APP_OK)
 
+/**
+ * @brief Tính hoặc chuyển SQLite dùng trong exam_plan_test.
+ * @param[in] text Chuỗi hoặc dãy byte đoạn chữ do bên gọi cung cấp.
+ */
 static void sql(const char *text)
 {
     char *message = NULL;
@@ -21,6 +25,10 @@ static void sql(const char *text)
     assert(rc == SQLITE_OK);
 }
 
+/**
+ * @brief Nạp SQLite.
+ * @param[in] path Chuỗi hoặc dãy byte đường dẫn do bên gọi cung cấp.
+ */
 static void load_sql(const char *path)
 {
     FILE *file = fopen(path, "rb");
@@ -35,6 +43,11 @@ static void load_sql(const char *path)
     free(text);
 }
 
+/**
+ * @brief Tính hoặc chuyển <code>scalar</code> dùng trong exam_plan_test.
+ * @param[in] text Chuỗi hoặc dãy byte đoạn chữ do bên gọi cung cấp.
+ * @return Giá trị số đã tính cho <code>scalar</code>.
+ */
 static int64_t scalar(const char *text)
 {
     sqlite3_stmt *stmt = NULL;
@@ -45,6 +58,9 @@ static int64_t scalar(const char *text)
     return value;
 }
 
+/**
+ * @brief Kiểm chứng danh mục bằng dữ liệu thử.
+ */
 static void test_catalog(void)
 {
     const int64_t now = clock_unix_seconds();
@@ -95,6 +111,9 @@ static void test_catalog(void)
     session_detach_connection(services.sessions, context.connection);
 }
 
+/**
+ * @brief Kiểm chứng bản dữ liệu cố định <code>and</code> hủy giao dịch bằng dữ liệu thử.
+ */
 static void test_snapshot_and_rollback(void)
 {
     ExamConfig total = { .duration_seconds = {true, 900}, .difficulty_quotas = {2, 0, 0, 0, 0} };
@@ -149,6 +168,9 @@ static void test_snapshot_and_rollback(void)
     OK(database_rollback(services.db));
 }
 
+/**
+ * @brief Kiểm chứng <code>jlpt</code> bằng dữ liệu thử.
+ */
 static void test_jlpt(void)
 {
     ExamConfig config = { .exam_format = FORMAT_JLPT, .jlpt_level = LEVEL_N3,
@@ -192,6 +214,15 @@ static void test_jlpt(void)
     OK(database_rollback(services.db));
 }
 
+/**
+ * @brief Kiểm tra <code>subset</code>.
+ * @param[in] groups Giá trị <code>groups</code> do bên gọi truyền vào.
+ * @param[in] count Số phần tử thực tế trong tập dữ liệu ở lượt này.
+ * @param[in] mask Giá trị <code>mask</code> do bên gọi truyền vào.
+ * @param[in] easy Giá trị <code>easy</code> do bên gọi truyền vào.
+ * @param[in] medium Giá trị <code>medium</code> do bên gọi truyền vào.
+ * @return Giá trị số đã tính cho <code>check</code> <code>subset</code>.
+ */
 static int check_subset(const GroupCandidate groups[], size_t count, unsigned mask, int64_t easy, int64_t medium)
 {
     unsigned sections = 0;
@@ -204,6 +235,9 @@ static int check_subset(const GroupCandidate groups[], size_t count, unsigned ma
     return sections == 7 && easy == 0 && medium == 0;
 }
 
+/**
+ * @brief Kiểm chứng <code>exact</code> <code>selection</code> bằng dữ liệu thử.
+ */
 static void test_exact_selection(void)
 {
     GroupCandidate groups[8] = {
@@ -253,6 +287,9 @@ static void test_exact_selection(void)
     free(singletons);
 }
 
+/**
+ * @brief Kiểm chứng kích thước bằng dữ liệu thử.
+ */
 static void test_size(void)
 {
     OK(database_begin_read(services.db));
@@ -286,6 +323,10 @@ static void test_size(void)
     OK(database_rollback(services.db));
 }
 
+/**
+ * @brief Chạy các ca kiểm thử trong tệp và báo kết quả qua trạng thái tiến trình.
+ * @return 0 khi các ca trong tệp đã chạy xong; assert dừng tiến trình nếu có ca không đạt.
+ */
 int main(void)
 {
     assert(sqlite3_open(":memory:", &services.db) == SQLITE_OK);

@@ -16,6 +16,12 @@ static const int64_t now = 1000;
 static ServiceContext services;
 static RequestContext admin, user, anonymous;
 
+/**
+ * @brief Tính hoặc chuyển SQLite cơ sở dữ liệu dùng trong bank_catalog_test.
+ * @param[in,out] db Kết nối SQLite do tầng trên mở, dùng để thực hiện truy vấn của thao tác
+ *   này.
+ * @param[in] text Chuỗi hoặc dãy byte đoạn chữ do bên gọi cung cấp.
+ */
 static void sql_db(sqlite3 *db, const char *text)
 {
     char *message = NULL;
@@ -25,8 +31,17 @@ static void sql_db(sqlite3 *db, const char *text)
     assert(rc == SQLITE_OK);
 }
 
+/**
+ * @brief Tính hoặc chuyển SQLite dùng trong bank_catalog_test.
+ * @param[in] text Chuỗi hoặc dãy byte đoạn chữ do bên gọi cung cấp.
+ */
 static void sql(const char *text) { sql_db(services.db, text); }
 
+/**
+ * @brief Tính hoặc chuyển <code>scalar</code> dùng trong bank_catalog_test.
+ * @param[in] text Chuỗi hoặc dãy byte đoạn chữ do bên gọi cung cấp.
+ * @return Giá trị số đã tính cho <code>scalar</code>.
+ */
 static int64_t scalar(const char *text)
 {
     sqlite3_stmt *stmt = NULL;
@@ -37,6 +52,12 @@ static int64_t scalar(const char *text)
     return value;
 }
 
+/**
+ * @brief Gắn người dùng.
+ * @param[in] id ID của đối tượng được xác định bởi thao tác và bảng đang truy vấn.
+ * @param[in,out] context Ngữ cảnh do bên gọi chuyển xuống, dùng để xác định kết nối và quyền
+ *   khi cần.
+ */
 static void bind_user(int64_t id, RequestContext *context)
 {
     SessionRecord record = {0}; SessionCredentials credentials = {0}; SessionBindingChange change = {0};
@@ -48,6 +69,9 @@ static void bind_user(int64_t id, RequestContext *context)
     context->has_session = true;
 }
 
+/**
+ * @brief Chuẩn bị <code>setup</code> cho các ca kiểm thử gọi hàm này.
+ */
 static void setup(void)
 {
     services = (ServiceContext){0};
@@ -67,6 +91,9 @@ static void setup(void)
     bind_user(1, &admin); bind_user(2, &user);
 }
 
+/**
+ * @brief Tính hoặc chuyển <code>teardown</code> dùng trong bank_catalog_test.
+ */
 static void teardown(void)
 {
     assert(sqlite3_get_autocommit(services.db));
@@ -74,6 +101,12 @@ static void teardown(void)
     assert(sqlite3_close(services.db) == SQLITE_OK);
 }
 
+/**
+ * @brief Tính hoặc chuyển yêu cầu dùng trong bank_catalog_test.
+ * @param[in] action Giá trị lệnh do bên gọi truyền vào.
+ * @param[in] payload Nội dung của yêu cầu hoặc phản hồi trước khi thêm header frame.
+ * @return Giá trị kiểu <code>ProtocolRequest</code> tương ứng với kết quả xử lý.
+ */
 static ProtocolRequest request(ProtocolAction action, const char *payload)
 {
     json_error_t error;
@@ -87,6 +120,11 @@ static ProtocolRequest request(ProtocolAction action, const char *payload)
     return result;
 }
 
+/**
+ * @brief Tính hoặc chuyển <code>encoded</code> dùng trong bank_catalog_test.
+ * @param[in] response Phản hồi chứa ID/action của request và nội dung hoặc mã lỗi do bên gọi
+ *   cung cấp.
+ */
 static void encoded(const ProtocolResponse *response)
 {
     OwnedBytes bytes = {0};
@@ -99,6 +137,9 @@ static void encoded(const ProtocolResponse *response)
     json_decref(root); owned_bytes_free(&bytes);
 }
 
+/**
+ * @brief Kiểm chứng <code>repository</code> bằng dữ liệu thử.
+ */
 static void test_repository(void)
 {
     Topic topic = {0}; TopicPage page = {0}; BankTypeCatalog catalog = {0}; Pagination filter = {20, 0};
@@ -119,6 +160,9 @@ static void test_repository(void)
     topic_free(&topic); topic_free(&topic); topic_page_free(&page);
 }
 
+/**
+ * @brief Kiểm chứng <code>pagination</code> bằng dữ liệu thử.
+ */
 static void test_pagination(void)
 {
     sql("INSERT INTO topics(id,name) VALUES(1,'one'),(5,'five'),(9,'nine');");
@@ -139,6 +183,9 @@ static void test_pagination(void)
     }
 }
 
+/**
+ * @brief Kiểm chứng danh mục bằng dữ liệu thử.
+ */
 static void test_catalog(void)
 {
     assert(scalar("SELECT count(*) FROM questions") == 0);
@@ -167,6 +214,9 @@ static void test_catalog(void)
     bank_type_catalog_free(&catalog); bank_type_catalog_free(&catalog);
 }
 
+/**
+ * @brief Kiểm chứng <code>permissions</code> bằng dữ liệu thử.
+ */
 static void test_permissions(void)
 {
     BankTypeCatalog catalog = {0};
@@ -188,6 +238,9 @@ static void test_permissions(void)
     assert(!catalog.items && scalar("SELECT count(*) FROM topics") == 0);
 }
 
+/**
+ * @brief Kiểm chứng <code>handlers</code> bằng dữ liệu thử.
+ */
 static void test_handlers(void)
 {
     EventBatch events = {0}; ProtocolResponse response = {0};
@@ -206,6 +259,9 @@ static void test_handlers(void)
     assert(!events.count && !events.items);
 }
 
+/**
+ * @brief Kiểm chứng <code>bad</code> <code>handlers</code> bằng dữ liệu thử.
+ */
 static void test_bad_handlers(void)
 {
     EventBatch events = {0}; ProtocolResponse response = {0};
@@ -220,6 +276,10 @@ static void test_bad_handlers(void)
     assert(!response.payload && !events.count && scalar("SELECT count(*) FROM topics") == 0);
 }
 
+/**
+ * @brief Kiểm chứng <code>created</code> chủ đề <code>readable</code> <code>at</code> khung
+ *   bản tin <code>boundary</code> bằng dữ liệu thử.
+ */
 static void test_created_topic_readable_at_frame_boundary(void)
 {
     /* Ca PR #18: CREATE chấp nhận ở sát trần nhưng ước lượng envelope LIST từ chối. */
@@ -254,6 +314,10 @@ static void test_created_topic_readable_at_frame_boundary(void)
     assert(scalar("SELECT count(*) FROM topics") == 2);
 }
 
+/**
+ * @brief Kiểm chứng <code>actual</code> trang dữ liệu <code>envelope</code>
+ *   <code>overflow</code> bằng dữ liệu thử.
+ */
 static void test_actual_page_envelope_overflow(void)
 {
     /* DB v6 có thể chứa tên được import trực tiếp: payload vừa nhưng cộng envelope sẽ vượt. */
@@ -272,6 +336,9 @@ static void test_actual_page_envelope_overflow(void)
     protocol_request_free(&req); protocol_response_free(&response);
 }
 
+/**
+ * @brief Kiểm chứng <code>busy</code> bằng dữ liệu thử.
+ */
 static void test_busy(void)
 {
     char path[] = "/tmp/nihonquiz-bank-XXXXXX";
@@ -291,6 +358,9 @@ static void test_busy(void)
     assert(sqlite3_close(blocker) == SQLITE_OK && sqlite3_close(file) == SQLITE_OK); assert(unlink(path) == 0);
 }
 
+/**
+ * @brief Kiểm chứng cơ sở dữ liệu <code>errors</code> bằng dữ liệu thử.
+ */
 static void test_db_errors(void)
 {
     sql("DROP TABLE topics;");
@@ -300,6 +370,10 @@ static void test_db_errors(void)
     assert(!page.items && sqlite3_get_autocommit(services.db));
 }
 
+/**
+ * @brief Chạy các ca kiểm thử trong tệp và báo kết quả qua trạng thái tiến trình.
+ * @return 0 khi các ca trong tệp đã chạy xong; assert dừng tiến trình nếu có ca không đạt.
+ */
 int main(void)
 {
     assert(sodium_init() >= 0);

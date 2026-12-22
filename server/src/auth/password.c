@@ -2,6 +2,11 @@
 #include "auth_internal.h"
 #include <sodium.h>
 
+/**
+ * @brief Kiểm tra mật khẩu đăng ký: ít nhất 9 ký tự Unicode, có số và ký hiệu ASCII.
+ * @param[in] password Chuỗi UTF-8 mượn, tối đa 128 byte; không trim, cấm NUL ẩn.
+ * @return true khi hợp lệ; khoảng trắng/chữ Unicode không thay thế ký hiệu đặc biệt.
+ */
 bool password_registration_valid(StringView password)
 {
     if (password.length > NQ_PASSWORD_MAX_BYTES || !auth_text(password)) return false;
@@ -17,6 +22,14 @@ bool password_registration_valid(StringView password)
     return characters >= NQ_REGISTRATION_PASSWORD_MIN_CHARACTERS && number && special;
 }
 
+/**
+ * @brief Băm mật khẩu UTF-8 8–128 byte bằng Argon2id, salt ngẫu nhiên của libsodium.
+ * @param[in] password Chuỗi mượn, không trim; cấm NUL ẩn.
+ * @param[out] out Ô của bên gọi nhận chuỗi có vùng nhớ riêng và độ dài nội dung khi thao tác
+ *   có kết quả.
+ * @param[out] error Lỗi tĩnh, có thể NULL.
+ * @return APP_OK, INVALID_PAYLOAD hoặc INTERNAL_ERROR khi thư viện/cấp phát lỗi.
+ */
 AppErrorCode password_hash(StringView password, OwnedString *out, AppError *error)
 {
     if (!out || password.length < NQ_PASSWORD_MIN_BYTES || password.length > NQ_PASSWORD_MAX_BYTES || !auth_text(password))
@@ -34,6 +47,14 @@ AppErrorCode password_hash(StringView password, OwnedString *out, AppError *erro
     return auth_error(error, rc == 0 && out->data ? APP_OK : APP_INTERNAL_ERROR);
 }
 
+/**
+ * @brief Xác minh theo tham số trong hash encoded, không tự đổi hash trong DB.
+ * @param[in] password Mật khẩu mượn, giữ nguyên khoảng trắng.
+ * @param[in] encoded Hash mượn; không yêu cầu NUL kết thúc.
+ * @param[out] out_matches true khi khớp, false khi sai; đặt false trước kiểm tra.
+ * @param[out] error Lỗi tĩnh, có thể NULL.
+ * @return APP_OK kể cả sai mật khẩu; hash hỏng trả INTERNAL_ERROR.
+ */
 AppErrorCode password_verify(StringView password, StringView encoded, bool *out_matches, AppError *error)
 {
     if (out_matches) *out_matches = false;

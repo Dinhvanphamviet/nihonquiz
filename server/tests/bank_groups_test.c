@@ -17,6 +17,12 @@ static const int64_t now = 1000;
 static ServiceContext services;
 static RequestContext admin, user, anonymous;
 
+/**
+ * @brief Tính hoặc chuyển SQLite cơ sở dữ liệu dùng trong bank_groups_test.
+ * @param[in,out] db Kết nối SQLite do tầng trên mở, dùng để thực hiện truy vấn của thao tác
+ *   này.
+ * @param[in] text Chuỗi hoặc dãy byte đoạn chữ do bên gọi cung cấp.
+ */
 static void sql_db(sqlite3 *db, const char *text)
 {
     char *message = NULL;
@@ -24,8 +30,17 @@ static void sql_db(sqlite3 *db, const char *text)
     if (rc != SQLITE_OK) fprintf(stderr, "Fixture SQL: %s\n", message);
     sqlite3_free(message); assert(rc == SQLITE_OK);
 }
+/**
+ * @brief Tính hoặc chuyển SQLite dùng trong bank_groups_test.
+ * @param[in] text Chuỗi hoặc dãy byte đoạn chữ do bên gọi cung cấp.
+ */
 static void sql(const char *text) { sql_db(services.db, text); }
 
+/**
+ * @brief Tính hoặc chuyển <code>scalar</code> dùng trong bank_groups_test.
+ * @param[in] text Chuỗi hoặc dãy byte đoạn chữ do bên gọi cung cấp.
+ * @return Giá trị số đã tính cho <code>scalar</code>.
+ */
 static int64_t scalar(const char *text)
 {
     sqlite3_stmt *stmt = NULL;
@@ -34,6 +49,12 @@ static int64_t scalar(const char *text)
     int64_t result = sqlite3_column_int64(stmt, 0); sqlite3_finalize(stmt); return result;
 }
 
+/**
+ * @brief Gắn người dùng.
+ * @param[in] id ID của đối tượng được xác định bởi thao tác và bảng đang truy vấn.
+ * @param[in,out] context Ngữ cảnh do bên gọi chuyển xuống, dùng để xác định kết nối và quyền
+ *   khi cần.
+ */
 static void bind_user(int64_t id, RequestContext *context)
 {
     SessionRecord record = {0}; SessionCredentials credentials = {0}; SessionBindingChange change = {0};
@@ -44,6 +65,9 @@ static void bind_user(int64_t id, RequestContext *context)
     session_credentials_clear(&credentials); context->has_session = true;
 }
 
+/**
+ * @brief Chuẩn bị <code>setup</code> cho các ca kiểm thử gọi hàm này.
+ */
 static void setup(void)
 {
     services = (ServiceContext){0}; assert(sqlite3_open(":memory:", &services.db) == SQLITE_OK);
@@ -95,14 +119,27 @@ static void setup(void)
     OK(session_registry_create(&services.sessions, NULL)); bind_user(1, &admin); bind_user(2, &user);
 }
 
+/**
+ * @brief Tính hoặc chuyển <code>teardown</code> dùng trong bank_groups_test.
+ */
 static void teardown(void)
 {
     assert(sqlite3_get_autocommit(services.db) && sqlite3_next_stmt(services.db, NULL) == NULL);
     session_registry_destroy(&services.sessions); assert(sqlite3_close(services.db) == SQLITE_OK);
 }
 
+/**
+ * @brief Tính hoặc chuyển bộ lọc dùng trong bank_groups_test.
+ * @return Giá trị kiểu <code>BankFilter</code> tương ứng với kết quả xử lý.
+ */
 static BankFilter filter(void) { return (BankFilter){.page={20,0}}; }
 
+/**
+ * @brief Tính hoặc chuyển yêu cầu dùng trong bank_groups_test.
+ * @param[in] action Giá trị lệnh do bên gọi truyền vào.
+ * @param[in] payload Nội dung của yêu cầu hoặc phản hồi trước khi thêm header frame.
+ * @return Giá trị kiểu <code>ProtocolRequest</code> tương ứng với kết quả xử lý.
+ */
 static ProtocolRequest request(ProtocolAction action, const char *payload)
 {
     ProtocolRequest result = {.version=1, .action=action};
@@ -110,6 +147,11 @@ static ProtocolRequest request(ProtocolAction action, const char *payload)
     result.payload = json_loads(payload, 0, NULL); assert(result.payload); return result;
 }
 
+/**
+ * @brief Tách và kiểm tra dữ liệu trao đổi trên mạng yêu cầu.
+ * @param[out] request_value Request đã giải mã, chứa mã yêu cầu, action và payload do bên gọi
+ *   cung cấp.
+ */
 static void parse_wire_request(ProtocolRequest *request_value)
 {
     json_t *root=json_pack("{s:i,s:s,s:s,s:s,s:O}","version",1,"type","request","request_id",request_value->request_id,
@@ -120,15 +162,29 @@ static void parse_wire_request(ProtocolRequest *request_value)
     free(bytes); protocol_request_free(request_value); *request_value=parsed;
 }
 
+/**
+ * @brief Tính hoặc chuyển <code>encoded</code> dùng trong bank_groups_test.
+ * @param[in] response Phản hồi chứa ID/action của request và nội dung hoặc mã lỗi do bên gọi
+ *   cung cấp.
+ */
 static void encoded(const ProtocolResponse *response)
 {
     OwnedBytes bytes = {0}; OK(protocol_response_encode(response, &bytes, NULL));
     assert(bytes.length <= NQ_MAX_FRAME_BYTES); owned_bytes_free(&bytes);
 }
 
+/**
+ * @brief Kiểm tra <code>contains</code>.
+ * @param[in] page Giá trị trang dữ liệu do bên gọi truyền vào.
+ * @param[in] id ID của đối tượng được xác định bởi thao tác và bảng đang truy vấn.
+ * @return true khi <code>contains</code>; false khi không thỏa điều kiện đó.
+ */
 static bool contains(const BankGroupPage *page, int64_t id)
 { for (size_t i=0; i<page->count; ++i) if (page->items[i].id == id) return true; return false; }
 
+/**
+ * @brief Kiểm chứng <code>repository</code> <code>contract</code> bằng dữ liệu thử.
+ */
 static void test_repository_contract(void)
 {
     BankFilter f = filter(); BankGroupPage page = {0}; BankGroupDetail detail = {0}; BankReadiness ready = {0}; bool referenced = false;
@@ -148,6 +204,9 @@ static void test_repository_contract(void)
     bank_group_page_free(&page); OK(database_commit(services.db));
 }
 
+/**
+ * @brief Kiểm chứng <code>pagination</code> bằng dữ liệu thử.
+ */
 static void test_pagination(void)
 {
     BankFilter f=filter(); f.page.limit=4; BankGroupPage page={0};
@@ -164,6 +223,9 @@ static void test_pagination(void)
     assert(!page.count && !page.has_more && page.page.offset==NQ_MAX_SAFE_INTEGER); bank_group_page_free(&page);
 }
 
+/**
+ * @brief Kiểm chứng bản tóm tắt câu hỏi <code>difficulty</code> bằng dữ liệu thử.
+ */
 static void test_summary_question_difficulty(void)
 {
     sql("UPDATE question_groups SET difficulty=5 WHERE id=60;"
@@ -198,6 +260,9 @@ static void test_summary_question_difficulty(void)
     protocol_response_free(&response);protocol_request_free(&req);
 }
 
+/**
+ * @brief Kiểm chứng <code>filters</code> bằng dữ liệu thử.
+ */
 static void test_filters(void)
 {
     BankFilter f=filter(); BankGroupPage page={0};
@@ -228,7 +293,10 @@ static void test_filters(void)
     EXPECT(bank_list_groups(&services,&admin,&f,now,&page,NULL),APP_INVALID_PAYLOAD);
 }
 
-/** Classify the complete aggregate before page boundaries, regardless of question filters/readiness. */
+/**
+ * @brief Classify the complete aggregate before page boundaries, regardless of question
+ *   filters/readiness.
+ */
 static void test_entry_kind_filters(void)
 {
     sql("BEGIN;INSERT INTO question_groups(id,is_active,difficulty) VALUES(1000,0,2);"
@@ -278,6 +346,9 @@ static void test_entry_kind_filters(void)
     protocol_response_free(&response);protocol_request_free(&req);
 }
 
+/**
+ * @brief Kiểm chứng bị thiếu chủ đề bộ lọc bằng dữ liệu thử.
+ */
 static void test_missing_topic_filter(void)
 {
     BankFilter f=filter(); f.topic_id=(NullableInt){true,999}; BankGroupPage page={0};
@@ -311,6 +382,9 @@ static void test_missing_topic_filter(void)
     protocol_response_free(&response); protocol_request_free(&req);
 }
 
+/**
+ * @brief Kiểm chứng điều kiện sẵn sàng bằng dữ liệu thử.
+ */
 static void test_readiness(void)
 {
     OK(database_begin_read(services.db));
@@ -333,6 +407,10 @@ static void test_readiness(void)
     bank_group_page_free(&page);
 }
 
+/**
+ * @brief Kiểm chứng <code>detail</code> <code>and</code> <code>ownership</code> bằng dữ liệu
+ *   thử.
+ */
 static void test_detail_and_ownership(void)
 {
     BankGroupDetail group={0}; OK(bank_get_group(&services,&admin,50,now,&group,NULL));
@@ -354,6 +432,9 @@ static void test_detail_and_ownership(void)
     bank_group_detail_free(&group);
 }
 
+/**
+ * @brief Kiểm chứng mảng <code>growth</code> bằng dữ liệu thử.
+ */
 static void test_array_growth(void)
 {
     sql("BEGIN; WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n WHERE x<12) "
@@ -376,6 +457,10 @@ static void test_array_growth(void)
     bank_group_detail_free(&group);
 }
 
+/**
+ * @brief Kiểm chứng <code>referenced</code> <code>waiting</code> bản dữ liệu cố định bằng dữ
+ *   liệu thử.
+ */
 static void test_referenced_waiting_snapshot(void)
 {
     sql("INSERT INTO exams(id,mode,room_code,owner_id,easy_count,duration_seconds) VALUES(1,'room','WAIT',1,1,300);"
@@ -389,6 +474,9 @@ static void test_referenced_waiting_snapshot(void)
     assert(scalar("SELECT count(*) FROM exam_groups WHERE group_id=10")==1);
 }
 
+/**
+ * @brief Kiểm chứng <code>permissions</code> bằng dữ liệu thử.
+ */
 static void test_permissions(void)
 {
     BankFilter f=filter(); BankGroupPage page={0}; BankGroupDetail group={0};
@@ -410,6 +498,9 @@ static void test_permissions(void)
     assert(!page.items && !group.instructions.json.data);
 }
 
+/**
+ * @brief Kiểm chứng <code>handler</code> dữ liệu trao đổi trên mạng bằng dữ liệu thử.
+ */
 static void test_handler_wire(void)
 {
     EventBatch events={0}; ProtocolResponse response={0};
@@ -435,6 +526,9 @@ static void test_handler_wire(void)
     assert(!response.payload); protocol_request_free(&req);
 }
 
+/**
+ * @brief Kiểm chứng <code>bad</code> <code>payloads</code> bằng dữ liệu thử.
+ */
 static void test_bad_payloads(void)
 {
     const char *payloads[]={"{\"limit\":null}","{\"offset\":-1}","{\"limit\":101}","{\"is_active\":1}",
@@ -453,12 +547,25 @@ static void test_bad_payloads(void)
     protocol_request_free(&req);
 }
 
+/**
+ * @brief Tính hoặc chuyển <code>deny</code> chốt giao dịch dùng trong bank_groups_test.
+ * @param[in] context Tham số chung của giao diện. Hàm này bỏ qua.
+ * @param[in] action Giá trị lệnh do bên gọi truyền vào.
+ * @param[in] first Chuỗi hoặc dãy byte <code>first</code> do bên gọi cung cấp.
+ * @param[in] second Tham số chung của giao diện. Hàm này bỏ qua.
+ * @param[in] db Tham số chung của giao diện. Hàm này bỏ qua.
+ * @param[in] trigger Tham số chung của giao diện. Hàm này bỏ qua.
+ * @return Số âm, 0 hoặc số dương theo thứ tự của hai phần tử khi so sánh.
+ */
 static int deny_commit(void *context, int action, const char *first, const char *second, const char *db, const char *trigger)
 {
     (void)context; (void)second; (void)db; (void)trigger;
     return action==SQLITE_TRANSACTION && !strcmp(first,"COMMIT") ? SQLITE_DENY : SQLITE_OK;
 }
 
+/**
+ * @brief Kiểm chứng <code>transaction</code> <code>errors</code> bằng dữ liệu thử.
+ */
 static void test_transaction_errors(void)
 {
     BankFilter f=filter(); BankGroupPage page={0}; BankGroupDetail group={0};
@@ -477,6 +584,11 @@ static void test_transaction_errors(void)
     assert(!group.instructions.json.data && error.message && !strstr(error.message,"SELECT"));
 }
 
+/**
+ * @brief Đặt <code>transcript</code>.
+ * @param[in] text Chuỗi hoặc dãy byte đoạn chữ do bên gọi cung cấp.
+ * @param[in] length Số byte nội dung thực tế, không phải sức chứa của vùng nhớ.
+ */
 static void set_transcript(const char *text, size_t length)
 {
     sqlite3_stmt *stmt=NULL; assert(sqlite3_prepare_v2(services.db,"UPDATE question_groups SET transcript=? WHERE id=20",-1,&stmt,NULL)==SQLITE_OK);
@@ -484,6 +596,9 @@ static void set_transcript(const char *text, size_t length)
     assert(sqlite3_step(stmt)==SQLITE_DONE); sqlite3_finalize(stmt);
 }
 
+/**
+ * @brief Kiểm chứng <code>actual</code> khung bản tin <code>boundary</code> bằng dữ liệu thử.
+ */
 static void test_actual_frame_boundary(void)
 {
     EventBatch events={0}; ProtocolResponse response={0}; ProtocolRequest req=request(ACTION_BANK_GET_GROUP,"{\"group_id\":20}");
@@ -503,6 +618,10 @@ static void test_actual_frame_boundary(void)
     assert(!response.payload && !events.count); free(text); protocol_request_free(&req);
 }
 
+/**
+ * @brief Kiểm chứng <code>large</code> <code>or</code> không hợp lệ nơi lưu trữ bằng dữ liệu
+ *   thử.
+ */
 static void test_large_or_invalid_storage(void)
 {
     /* Kho import có JSON rất nhiều whitespace nhưng wire nhỏ vẫn đọc được. */
@@ -522,6 +641,9 @@ static void test_large_or_invalid_storage(void)
     EXPECT(bank_get_group(&services,&admin,20,now,&group,NULL),APP_PAYLOAD_TOO_LARGE); assert(!group.stimuli && !group.instructions.json.data);
 }
 
+/**
+ * @brief Kiểm chứng <code>busy</code> <code>and</code> bản dữ liệu cố định bằng dữ liệu thử.
+ */
 static void test_busy_and_snapshot(void)
 {
     char path[]="/tmp/nihonquiz-bank-groups-XXXXXX"; int fd=mkstemp(path); assert(fd>=0); close(fd);
@@ -550,15 +672,29 @@ static void test_busy_and_snapshot(void)
     assert(sqlite3_close(other)==SQLITE_OK && sqlite3_close(file)==SQLITE_OK); assert(!unlink(path));
 }
 
-/** VM budget catches whole-bank readiness scans without depending on machine timing. */
+/**
+ * @brief VM budget catches whole-bank readiness scans without depending on machine timing.
+ * @param[in] value Giá trị <code>value</code> do bên gọi truyền vào.
+ * @return Giá trị số đã tính cho số mục <code>vm</code> <code>work</code>.
+ */
 static int count_vm_work(void *value)
 {
     int *ticks=value;
     return ++*ticks > 5000;
 }
 
+/**
+ * @brief Tính hoặc chuyển <code>record</code> <code>vm</code> <code>work</code> dùng trong
+ *   bank_groups_test.
+ * @param[in] value Giá trị <code>value</code> do bên gọi truyền vào.
+ * @return Giá trị số đã tính cho <code>record</code> <code>vm</code> <code>work</code>.
+ */
 static int record_vm_work(void *value) { ++*(int *)value; return 0; }
 
+/**
+ * @brief Kiểm chứng trang dữ liệu điều kiện sẵn sàng <code>is</code> <code>bounded</code>
+ *   <code>to</code> trang dữ liệu bằng dữ liệu thử.
+ */
 static void test_page_readiness_is_bounded_to_page(void)
 {
     sql("BEGIN IMMEDIATE;"
@@ -629,6 +765,10 @@ static void test_page_readiness_is_bounded_to_page(void)
     OK(database_commit(services.db));
 }
 
+/**
+ * @brief Chạy các ca kiểm thử trong tệp và báo kết quả qua trạng thái tiến trình.
+ * @return 0 khi các ca trong tệp đã chạy xong; assert dừng tiến trình nếu có ca không đạt.
+ */
 int main(void)
 {
     assert(sodium_init()>=0);

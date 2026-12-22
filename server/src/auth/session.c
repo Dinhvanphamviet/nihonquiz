@@ -5,9 +5,20 @@
 typedef struct { SessionRecord session; ConnectionKey key; } Binding;
 struct SessionRegistry { Binding *items; size_t count, capacity; };
 
-/** So khớp cả ID và generation, tránh callback socket cũ gỡ phiên mới. */
+/**
+ * @brief So khớp cả ID và generation, tránh callback socket cũ gỡ phiên mới.
+ * @param[in] a Cặp ID và thế hệ của kết nối do bên gọi cung cấp.
+ * @param[in] b Cặp ID và thế hệ của kết nối do bên gọi cung cấp.
+ * @return true khi giống nhau khóa; false khi không thỏa điều kiện đó.
+ */
 static bool same_key(ConnectionKey a, ConnectionKey b) { return a.id == b.id && a.generation == b.generation; }
 
+/**
+ * @brief Tạo map phiên cho vòng I/O một luồng; registry không sở hữu socket/token gốc.
+ * @param[out] out Registry rỗng thuộc bên gọi, thường là app của Quân.
+ * @param[out] error Lỗi tĩnh, có thể NULL.
+ * @return APP_OK hoặc INTERNAL_ERROR khi cấp phát lỗi.
+ */
 AppErrorCode session_registry_create(SessionRegistry **out, AppError *error)
 {
     if (!out) return auth_error(error, APP_INVALID_PAYLOAD);
@@ -15,12 +26,27 @@ AppErrorCode session_registry_create(SessionRegistry **out, AppError *error)
     return auth_error(error, *out ? APP_OK : APP_INTERNAL_ERROR);
 }
 
+/**
+ * @brief Hủy registry và đặt NULL.
+ * @param[in,out] registry Bảng liên kết giữa khóa kết nối và phiên đã xác thực do bên gọi
+ *   cung cấp; hàm cập nhật phần trạng thái liên quan.
+ */
 void session_registry_destroy(SessionRegistry **registry)
 {
     if (!registry || !*registry) return;
     free((*registry)->items); free(*registry); *registry = NULL;
 }
 
+/**
+ * @brief Chừa chỗ cho phiên đăng nhập.
+ * @param[in,out] registry Bảng liên kết giữa khóa kết nối và phiên đã xác thực do bên gọi
+ *   cung cấp; hàm cập nhật phần trạng thái liên quan.
+ * @param[out] error Ô nhận mã và chi tiết lỗi; các lời gọi không cần chi tiết có thể truyền
+ *   NULL.
+ * @return APP_OK khi bước xử lý thành công; APP_INVALID_STATE khi trạng thái hiện tại không
+ *   cho phép; APP_INTERNAL_ERROR khi không hoàn tất được bước nội bộ; mã từ bước được gọi nếu
+ *   lỗi phát sinh ở đó.
+ */
 AppErrorCode session_reserve(SessionRegistry *registry, AppError *error)
 {
     if (!registry) return auth_error(error, APP_INVALID_STATE);
@@ -33,6 +59,16 @@ AppErrorCode session_reserve(SessionRegistry *registry, AppError *error)
     return auth_error(error, APP_OK);
 }
 
+/**
+ * @brief Chuyển binding nguyên tử trên vòng I/O một luồng; không giữ con trỏ socket.
+ * @param[in,out] registry Map do app sở hữu.
+ * @param[in] session Record đã được service xác minh và commit.
+ * @param[in] key Cặp ID và thế hệ của kết nối do bên gọi cung cấp.
+ * @param[out] out Key cũ cần SESSION_REPLACED/đóng nếu had_previous=true.
+ * @param[out] error Lỗi tĩnh, có thể NULL.
+ * @return APP_OK; ALREADY_AUTHENTICATED nếu key đã gắn phiên khác; lỗi cấp phát không đổi
+ *   map.
+ */
 AppErrorCode session_bind_connection(SessionRegistry *registry, const SessionRecord *session,
     ConnectionKey key, SessionBindingChange *out, AppError *error)
 {
@@ -63,6 +99,12 @@ AppErrorCode session_bind_connection(SessionRegistry *registry, const SessionRec
     return auth_error(error, APP_OK);
 }
 
+/**
+ * @brief Gỡ đúng ID/generation, không thu hồi DB.
+ * @param[in,out] registry Bảng liên kết giữa khóa kết nối và phiên đã xác thực do bên gọi
+ *   cung cấp; hàm cập nhật phần trạng thái liên quan.
+ * @param[in] key Cặp ID và thế hệ của kết nối do bên gọi cung cấp.
+ */
 void session_detach_connection(SessionRegistry *registry, ConnectionKey key)
 {
     if (!registry) return;
@@ -73,6 +115,15 @@ void session_detach_connection(SessionRegistry *registry, ConnectionKey key)
     }
 }
 
+/**
+ * @brief Sao chép binding để net cập nhật context; không thay kiểm tra DB/hạn phiên.
+ * @param[in] registry Map mượn.
+ * @param[in] key Cặp ID và thế hệ của kết nối do bên gọi cung cấp.
+ * @param[out] found false khi không còn gắn phiên.
+ * @param[out] out Bản sao record, không giữ con trỏ vào map.
+ * @param[out] error Lỗi tĩnh, có thể NULL.
+ * @return APP_OK hoặc INVALID_STATE khi thiếu map/key/đầu ra.
+ */
 AppErrorCode session_binding_lookup(const SessionRegistry *registry, ConnectionKey key,
     bool *found, SessionRecord *out, AppError *error)
 {
@@ -85,13 +136,30 @@ AppErrorCode session_binding_lookup(const SessionRegistry *registry, ConnectionK
     return auth_error(error, APP_OK);
 }
 
-/** Đọc record từ statement chỉ chứa phiên đã kiểm tra hợp lệ. */
+/**
+ * @brief Đọc record từ statement chỉ chứa phiên đã kiểm tra hợp lệ.
+ * @param[in,out] stmt Statement SQLite do tầng gọi chuẩn bị; trạng thái dòng hiện tại dùng để
+ *   đọc cột hoặc chạy truy vấn.
+ * @return Giá trị kiểu <code>SessionRecord</code> tương ứng với kết quả xử lý.
+ */
 static SessionRecord read_session(sqlite3_stmt *stmt)
 {
     return (SessionRecord){sqlite3_column_int64(stmt, 0), sqlite3_column_int64(stmt, 1),
         sqlite3_column_int64(stmt, 2), sqlite3_column_int64(stmt, 3)};
 }
 
+/**
+ * @brief Tạo token CSPRNG 32 byte, lưu SHA-256 của 64 byte ASCII vào BLOB DB v6.
+ * @param[in] db DB trong transaction ghi của bên gọi.
+ * @param[in] user_id Tài khoản đã xác thực.
+ * @param[in] now Thời điểm LOGIN; hạn tuyệt đối now+86400, có kiểm tra tràn.
+ * @param[out] out Ô của bên gọi nhận bản ghi phiên đang được lưu trong SQLite khi thao tác có
+ *   kết quả.
+ * @param[in,out] credentials Giá trị thông tin đăng nhập của bên gọi, được cập nhật trong
+ *   lượt này.
+ * @param[out] error Lỗi tĩnh, có thể NULL.
+ * @return APP_OK hoặc lỗi dữ liệu/DB/cấp phát; không commit hoặc bind.
+ */
 AppErrorCode session_create_tx(sqlite3 *db, int64_t user_id, int64_t now,
     SessionRecord *out, SessionCredentials *credentials, AppError *error)
 {
@@ -125,6 +193,15 @@ AppErrorCode session_create_tx(sqlite3 *db, int64_t user_id, int64_t now,
     return auth_error(error, APP_OK);
 }
 
+/**
+ * @brief Tra token hợp lệ trong snapshot bên gọi, không gia hạn hoặc đổi token.
+ * @param[in] db DB trong transaction bên gọi.
+ * @param[in] token Đúng 64 ký tự hex thường; token sai định dạng là INVALID_PAYLOAD.
+ * @param[in] now Token hợp lệ khi now < expires_at và chưa thu hồi.
+ * @param[out] out Record không chứa token/hash.
+ * @param[out] error Lỗi tĩnh, có thể NULL.
+ * @return APP_OK; token không có/hết hạn/thu hồi cùng trả INVALID_SESSION; lỗi DB riêng.
+ */
 AppErrorCode session_lookup_valid_tx(sqlite3 *db, StringView token, int64_t now, SessionRecord *out, AppError *error)
 {
     if (out) *out = (SessionRecord){0};
@@ -138,15 +215,34 @@ AppErrorCode session_lookup_valid_tx(sqlite3 *db, StringView token, int64_t now,
     unsigned char digest[crypto_hash_sha256_BYTES];
     crypto_hash_sha256(digest, (const unsigned char *)token.data, token.length);
     sqlite3_stmt *stmt = NULL;
+    /* Bước 1: Chuẩn bị câu lệnh SQL. Bước gắn tham số và chạy câu lệnh chỉ tiếp tục khi SQLite
+     * trả trạng thái phù hợp. Độ dài SQL là -1 để SQLite đọc tới dấu kết thúc chuỗi. Hàm ghi câu
+     * lệnh đã chuẩn bị vào biến con trỏ phía gọi.
+     */
     int rc = sqlite3_prepare_v2(db, "SELECT s.id,s.user_id,s.created_at,s.expires_at FROM user_sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=?1 AND s.revoked_at IS NULL AND ?2<s.expires_at", -1, &stmt, NULL);
+    /* Bước 2: Gắn dữ liệu của lượt gọi vào tham số SQL trước khi chạy câu lệnh. */
     if (rc == SQLITE_OK) rc = sqlite3_bind_blob(stmt, 1, digest, sizeof digest, SQLITE_TRANSIENT);
     if (rc == SQLITE_OK) rc = sqlite3_bind_int64(stmt, 2, now);
+    /* Bước 3: Chạy câu lệnh đã gắn tham số. SQLITE_ROW báo có một dòng kết quả, SQLITE_DONE báo
+     * câu lệnh đã chạy xong.
+     */
     if (rc == SQLITE_OK) rc = sqlite3_step(stmt);
     if (rc == SQLITE_ROW) *out = read_session(stmt);
+    /* Bước 4: Giải phóng câu lệnh SQLite khi không còn đọc hoặc ghi thêm qua câu lệnh này. */
     sqlite3_finalize(stmt); sodium_memzero(digest, sizeof digest);
     return auth_error(error, rc == SQLITE_ROW ? APP_OK : rc == SQLITE_DONE ? APP_INVALID_SESSION : database_sqlite_error_code(rc));
 }
 
+/**
+ * @brief Xác minh binding hiện hành với DB trong transaction bên gọi.
+ * @param[in] db DB đang có transaction.
+ * @param[in] registry Map mượn, luôn kiểm tra cả ID và generation.
+ * @param[in] key Cặp ID và thế hệ của kết nối do bên gọi cung cấp.
+ * @param[in] now Thời gian giây.
+ * @param[out] out Record đã xác minh; không chứa role/token.
+ * @param[out] error Lỗi tĩnh, có thể NULL.
+ * @return APP_OK, INVALID_SESSION hoặc lỗi DB/trạng thái.
+ */
 AppErrorCode session_check_bound_tx(sqlite3 *db, const SessionRegistry *registry, ConnectionKey key,
     int64_t now, SessionRecord *out, AppError *error)
 {
@@ -157,16 +253,32 @@ AppErrorCode session_check_bound_tx(sqlite3 *db, const SessionRegistry *registry
     if (code != APP_OK) return code;
     if (!found) return auth_error(error, APP_INVALID_SESSION);
     sqlite3_stmt *stmt = NULL;
+    /* Bước 1: Chuẩn bị câu lệnh SQL. Bước gắn tham số và chạy câu lệnh chỉ tiếp tục khi SQLite
+     * trả trạng thái phù hợp.
+     */
     int rc = sqlite3_prepare_v2(db, "SELECT s.id,s.user_id,s.created_at,s.expires_at FROM user_sessions s JOIN users u ON u.id=s.user_id WHERE s.id=?1 AND s.user_id=?2 AND s.revoked_at IS NULL AND ?3<s.expires_at", -1, &stmt, NULL);
+    /* Bước 2: Gắn dữ liệu của lượt gọi vào tham số SQL trước khi chạy câu lệnh. */
     if (rc == SQLITE_OK) rc = sqlite3_bind_int64(stmt, 1, binding.id);
     if (rc == SQLITE_OK) rc = sqlite3_bind_int64(stmt, 2, binding.user_id);
     if (rc == SQLITE_OK) rc = sqlite3_bind_int64(stmt, 3, now);
+    /* Bước 3: Chạy câu lệnh đã gắn tham số. SQLITE_ROW báo có một dòng kết quả, SQLITE_DONE báo
+     * câu lệnh đã chạy xong.
+     */
     if (rc == SQLITE_OK) rc = sqlite3_step(stmt);
     if (rc == SQLITE_ROW) *out = read_session(stmt);
+    /* Bước 4: Giải phóng câu lệnh SQLite khi không còn đọc hoặc ghi thêm qua câu lệnh này. */
     sqlite3_finalize(stmt);
     return auth_error(error, rc == SQLITE_ROW ? APP_OK : rc == SQLITE_DONE ? APP_INVALID_SESSION : database_sqlite_error_code(rc));
 }
 
+/**
+ * @brief Thu hồi một phiên trong DB; chưa gỡ registry trước khi bên gọi commit.
+ * @param[in] db DB có transaction ghi.
+ * @param[in] id ID của đối tượng được xác định bởi thao tác và bảng đang truy vấn.
+ * @param[in] now Thời điểm thu hồi, không trước created_at.
+ * @param[out] error Lỗi tĩnh, có thể NULL.
+ * @return APP_OK, INVALID_SESSION hoặc lỗi DB.
+ */
 AppErrorCode session_revoke_tx(sqlite3 *db, int64_t id, int64_t now, AppError *error)
 {
     if (!auth_tx(db)) return auth_error(error, APP_INVALID_STATE);
@@ -181,6 +293,15 @@ AppErrorCode session_revoke_tx(sqlite3 *db, int64_t id, int64_t now, AppError *e
     return auth_error(error, rc != SQLITE_DONE ? database_sqlite_error_code(rc) : changed ? APP_OK : APP_INVALID_SESSION);
 }
 
+/**
+ * @brief Tự mở snapshot đọc, gom hết hạn/thu hồi rồi gỡ binding sau thành công.
+ * @param[in,out] context Ngữ cảnh do bên gọi chuyển xuống, dùng để xác định kết nối và quyền
+ *   khi cần.
+ * @param[in] now Net gọi ít nhất mỗi giây bằng thời gian UTC hiện tại.
+ * @param[out] out Batch rỗng đầu vào, trả SESSION_ENDED theo key để net gửi/đóng.
+ * @param[out] error Lỗi tĩnh, có thể NULL.
+ * @return APP_OK; lỗi DB/cấp phát giữ map nguyên vẹn và không trả batch một phần.
+ */
 AppErrorCode session_sweep_expired(ServiceContext *context, int64_t now, EventBatch *out, AppError *error)
 {
     if (!context || !context->sessions || !out || out->items || out->count || !auth_time(now)) return auth_error(error, APP_INVALID_STATE);

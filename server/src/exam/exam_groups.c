@@ -2,6 +2,12 @@
 #include <stdlib.h>
 #include <string.h>
 
+/**
+ * @brief Kiểm tra nội dung có cấu trúc.
+ * @param[in] value Nút dữ liệu JSON gồm object, mảng hoặc một giá trị do bên gọi cung cấp.
+ * @param[out] out Ô của bên gọi nhận kết quả của thao tác này.
+ * @return true khi điều kiện kiểm tra trong hàm được thỏa; false khi điều kiện không đúng.
+ */
 static bool document(json_t *value, ContentDocument *out)
 {
     if (!json_is_object(value) || !json_is_array(json_object_get(value, "blocks"))) return false;
@@ -11,12 +17,27 @@ static bool document(json_t *value, ContentDocument *out)
     return true;
 }
 
+/**
+ * @brief Kiểm tra chuỗi.
+ * @param[in] value Nút dữ liệu JSON gồm object, mảng hoặc một giá trị do bên gọi cung cấp.
+ * @param[out] out Ô của bên gọi nhận chuỗi có vùng nhớ riêng và độ dài nội dung khi thao tác
+ *   có kết quả.
+ * @param[in] nullable Giá trị có thể không có do bên gọi truyền vào.
+ * @return true khi điều kiện kiểm tra trong hàm được thỏa; false khi điều kiện không đúng.
+ */
 static bool string(json_t *value, OwnedString *out, bool nullable)
 {
     if (nullable && json_is_null(value)) return true;
     return json_is_string(value) && exam_copy(out, json_string_value(value), json_string_length(value));
 }
 
+/**
+ * @brief Kiểm tra dương.
+ * @param[in] object Nút dữ liệu JSON gồm object, mảng hoặc một giá trị do bên gọi cung cấp.
+ * @param[in] key Chuỗi hoặc dãy byte khóa do bên gọi cung cấp.
+ * @param[out] out Ô của bên gọi nhận kết quả của thao tác này.
+ * @return true khi điều kiện kiểm tra trong hàm được thỏa; false khi điều kiện không đúng.
+ */
 static bool positive(json_t *object, const char *key, int64_t *out)
 {
     json_t *value = json_object_get(object, key);
@@ -24,6 +45,12 @@ static bool positive(json_t *object, const char *key, int64_t *out)
     return json_is_integer(value) && *out > 0 && *out <= NQ_MAX_SAFE_INTEGER;
 }
 
+/**
+ * @brief Đọc các phương án.
+ * @param[in] values Nút dữ liệu JSON gồm object, mảng hoặc một giá trị do bên gọi cung cấp.
+ * @param[in,out] question Giá trị câu hỏi của bên gọi, được cập nhật trong lượt này.
+ * @return true khi hoàn thành việc đọc hoặc ghi được yêu cầu; false khi không thể hoàn thành.
+ */
 static bool read_options(json_t *values, ExamQuestion *question)
 {
     size_t count = json_array_size(values);
@@ -42,6 +69,14 @@ static bool read_options(json_t *values, ExamQuestion *question)
     return true;
 }
 
+/**
+ * @brief Đọc <code>questions</code>.
+ * @param[in] values Nút dữ liệu JSON gồm object, mảng hoặc một giá trị do bên gọi cung cấp.
+ * @param[in] before Giá trị <code>before</code> do bên gọi truyền vào.
+ * @param[in] review Giá trị <code>review</code> do bên gọi truyền vào.
+ * @param[in,out] group Giá trị nhóm câu hỏi của bên gọi, được cập nhật trong lượt này.
+ * @return true khi hoàn thành việc đọc hoặc ghi được yêu cầu; false khi không thể hoàn thành.
+ */
 static bool read_questions(json_t *values, int64_t before, bool review, ExamGroup *group)
 {
     size_t count = json_array_size(values);
@@ -51,6 +86,9 @@ static bool read_questions(json_t *values, int64_t before, bool review, ExamGrou
     for (size_t i = 0; i < count; ++i) {
         json_t *value = json_array_get(values, i);
         ExamQuestion *question = &group->questions[group->question_count++];
+        /* before đếm số câu của các nhóm đi trước trong bản đề người làm. Nếu đã có 7 câu thì câu
+         * đầu nhóm này mang vị trí 8.
+         */
         question->position = before + (int64_t)i + 1;
         const int level = exam_enum(json_string_value(json_object_get(value, "jlpt_level")), exam_levels, 6);
         question->jlpt_level = level < 0 ? LEVEL_NONE : (JlptLevel)level;
@@ -58,6 +96,9 @@ static bool read_questions(json_t *values, int64_t before, bool review, ExamGrou
         json_t *prompt = json_object_get(value, "prompt");
         if (!json_is_object(prompt)) return false;
         json_t *explanation = json_object_get(prompt, "explanation");
+        /* Chỉ đưa đáp án đúng và giải thích vào dữ liệu lúc được phép xem lại. Trường giải thích
+         * được bỏ khỏi prompt để đường làm bài không gửi nhầm.
+         */
         if (review && (!positive(value, "correct_option_position", &question->correct_option_position) ||
             (json_is_string(explanation) && !string(explanation, &question->explanation, false)))) return false;
         json_object_del(prompt, "explanation");
@@ -69,6 +110,12 @@ static bool read_questions(json_t *values, int64_t before, bool review, ExamGrou
     return true;
 }
 
+/**
+ * @brief Đọc <code>assets</code>.
+ * @param[in] values Nút dữ liệu JSON gồm object, mảng hoặc một giá trị do bên gọi cung cấp.
+ * @param[in,out] group Giá trị nhóm câu hỏi của bên gọi, được cập nhật trong lượt này.
+ * @return true khi hoàn thành việc đọc hoặc ghi được yêu cầu; false khi không thể hoàn thành.
+ */
 static bool read_assets(json_t *values, ExamGroup *group)
 {
     if (!json_is_array(values)) return false;
@@ -92,6 +139,12 @@ static bool read_assets(json_t *values, ExamGroup *group)
     return true;
 }
 
+/**
+ * @brief Đọc ngữ liệu.
+ * @param[in] values Nút dữ liệu JSON gồm object, mảng hoặc một giá trị do bên gọi cung cấp.
+ * @param[in,out] group Giá trị nhóm câu hỏi của bên gọi, được cập nhật trong lượt này.
+ * @return true khi hoàn thành việc đọc hoặc ghi được yêu cầu; false khi không thể hoàn thành.
+ */
 static bool read_stimuli(json_t *values, ExamGroup *group)
 {
     if (!json_is_array(values)) return false;
@@ -109,10 +162,21 @@ static bool read_stimuli(json_t *values, ExamGroup *group)
     return true;
 }
 
+/**
+ * @brief Đọc nhóm câu hỏi.
+ * @param[in,out] stmt Statement SQLite do tầng gọi chuẩn bị; trạng thái dòng hiện tại dùng để
+ *   đọc cột hoặc chạy truy vấn.
+ * @param[in] review Giá trị <code>review</code> do bên gọi truyền vào.
+ * @param[out] out Ô của bên gọi nhận kết quả của thao tác này.
+ * @return true khi hoàn thành việc đọc hoặc ghi được yêu cầu; false khi không thể hoàn thành.
+ */
 static bool read_group(sqlite3_stmt *stmt, bool review, ExamGroup *out)
 {
     out->group_position = sqlite3_column_int64(stmt, 0);
     const char *text = (const char *)sqlite3_column_text(stmt, 1);
+    /* Dùng đúng số byte SQLite trả về. json_loadb tạo cây JSON để đọc bài, câu và media, rồi giảm
+     * tham chiếu khi đã dựng phần kết quả.
+     */
     json_t *value = text ? json_loadb(text, (size_t)sqlite3_column_bytes(stmt, 1), JSON_REJECT_DUPLICATES, NULL) : NULL;
     bool ok = value && document(json_object_get(value, "instructions"), &out->instructions) &&
         read_stimuli(json_object_get(value, "stimuli"), out) &&
@@ -122,6 +186,22 @@ static bool read_group(sqlite3_stmt *stmt, bool review, ExamGroup *out)
     return ok;
 }
 
+/**
+ * @brief Tính hoặc chuyển bài thi <code>groups</code> trang dữ liệu dùng trong luồng làm và
+ *   chấm bài thi.
+ * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần
+ *   server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
+ * @param[in] user_id ID tài khoản mà thao tác đang áp dụng.
+ * @param[in] in ID bài, vị trí phần và mốc trang nhóm do bên gọi cung cấp.
+ * @param[out] out Ô của bên gọi nhận các nhóm câu thuộc một trang của phần thi khi thao tác
+ *   có kết quả.
+ * @param[out] error Ô nhận mã và chi tiết lỗi; các lời gọi không cần chi tiết có thể truyền
+ *   NULL.
+ * @return APP_OK khi bước xử lý thành công; APP_INVALID_STATE khi trạng thái hiện tại không
+ *   cho phép; APP_INVALID_PAYLOAD khi tham số hoặc dữ liệu sai; APP_SECTION_NOT_ACTIVE khi
+ *   phần thi không mở; APP_INTERNAL_ERROR khi không hoàn tất được bước nội bộ; mã từ bước
+ *   được gọi nếu lỗi phát sinh ở đó.
+ */
 AppErrorCode exam_groups_page_tx(ServiceContext *services, int64_t user_id, const GroupPageInput *in, GroupPage *out, AppError *error)
 {
     if (!exam_has_tx(services)) return exam_error(error, APP_INVALID_STATE);
@@ -139,11 +219,18 @@ AppErrorCode exam_groups_page_tx(ServiceContext *services, int64_t user_id, cons
     result.groups = calloc((size_t)in->limit, sizeof *result.groups);
     if (!result.groups) return exam_error(error, APP_INTERNAL_ERROR);
     sqlite3_stmt *stmt = NULL;
+    /* Bước 1: Chuẩn bị câu lệnh SQL. Bước gắn tham số và chạy câu lệnh chỉ tiếp tục khi SQLite
+     * trả trạng thái phù hợp.
+     */
+    /* Dùng cả mã bài và người làm để đọc bản đề đã lưu cho thành viên này. Tầng dựng dữ liệu chỉ
+     * đưa đáp án đúng vào phản hồi ở chế độ xem lại.
+     */
     int rc = sqlite3_prepare_v2(services->db,
         "SELECT position,payload_json,before FROM (SELECT position,section_position,payload_json,coalesce(sum("
         "json_array_length(payload_json,'$.questions')) OVER (ORDER BY section_position,position "
         "ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING),0) AS before FROM attempt_groups WHERE exam_id=?1 AND user_id=?5) "
         "WHERE section_position=?2 AND position>?3 ORDER BY position LIMIT ?4", -1, &stmt, NULL);
+    /* Bước 2: Gắn dữ liệu của lượt gọi vào tham số SQL trước khi chạy câu lệnh. */
     if (rc == SQLITE_OK) rc = sqlite3_bind_int64(stmt, 1, in->exam_id);
     if (rc == SQLITE_OK) rc = sqlite3_bind_int64(stmt, 2, in->section_position);
     if (rc == SQLITE_OK) rc = sqlite3_bind_int64(stmt, 3, in->after_group_position);
@@ -151,6 +238,9 @@ AppErrorCode exam_groups_page_tx(ServiceContext *services, int64_t user_id, cons
     if (rc == SQLITE_OK) rc = sqlite3_bind_int64(stmt, 5, user_id);
     if (rc == SQLITE_OK)
         while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
+            /* Đọc thêm một dòng để biết còn trang sau. Cursor lấy vị trí nhóm cuối đã gửi, vì
+             * client cần bắt đầu sau nhóm đó.
+             */
             if (result.count == (size_t)in->limit) {
                 result.next_after_group_position = (NullableInt){true, result.groups[result.count - 1].group_position};
                 rc = SQLITE_DONE;
@@ -158,6 +248,7 @@ AppErrorCode exam_groups_page_tx(ServiceContext *services, int64_t user_id, cons
             }
             if (!read_group(stmt, in->review, &result.groups[result.count++])) { rc = SQLITE_ERROR; break; }
         }
+    /* Bước 3: Giải phóng câu lệnh SQLite khi không còn đọc hoặc ghi thêm qua câu lệnh này. */
     sqlite3_finalize(stmt);
     code = exam_sql(rc);
     if (code == APP_OK) *out = result;

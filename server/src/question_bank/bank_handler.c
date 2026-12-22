@@ -4,7 +4,21 @@
 #include <stdlib.h>
 #include <sodium.h>
 
-/** Kiểm tra envelope trước nghiệp vụ để request không hợp lệ không ghi DB. */
+/**
+ * @brief Kiểm tra envelope trước nghiệp vụ để request không hợp lệ không ghi DB.
+ * @param[in] request Request đã giải mã ở tầng giao thức, được mượn trong lời gọi này.
+ * @param[in] action Giá trị lệnh do bên gọi truyền vào.
+ * @param[in] now Thời gian UTC theo giây, server dùng để kiểm hạn phiên hoặc hạn bài.
+ * @param[out] out Ô của bên gọi nhận phản hồi chứa ID/action của request và nội dung hoặc mã
+ *   lỗi khi thao tác có kết quả.
+ * @param[in,out] events Lô sự kiện phía gọi giữ. Hàm có thể nối thêm sự kiện; chỉ phát phần
+ *   đã commit.
+ * @param[out] error Ô nhận mã và chi tiết lỗi; các lời gọi không cần chi tiết có thể truyền
+ *   NULL.
+ * @return APP_OK khi bước xử lý thành công; APP_INVALID_PAYLOAD khi tham số hoặc dữ liệu sai;
+ *   APP_INTERNAL_ERROR khi không hoàn tất được bước nội bộ; mã từ bước được gọi nếu lỗi phát
+ *   sinh ở đó.
+ */
 static AppErrorCode prepare(const ProtocolRequest *request, ProtocolAction action, int64_t now,
                            ProtocolResponse *out, EventBatch *events, AppError *error)
 {
@@ -20,14 +34,30 @@ static AppErrorCode prepare(const ProtocolRequest *request, ProtocolAction actio
     return code;
 }
 
-/** Chỉ xuất id/name, không mang dữ liệu nội bộ khác vào DTO chủ đề. */
+/**
+ * @brief Chỉ xuất id/name, không mang dữ liệu nội bộ khác vào DTO chủ đề.
+ * @param[in] topic Giá trị chủ đề do bên gọi truyền vào.
+ * @return Nút JSON trả về khi tạo được; NULL nếu không dựng được kết quả. Bên gọi chuyển
+ *   quyền sở hữu hoặc giảm tham chiếu theo nơi sử dụng.
+ */
 static json_t *topic_json(const Topic *topic)
 {
     return json_pack("{s:I,s:s%}", "id", (json_int_t)topic->id,
                      "name", topic->name.data, topic->name.length);
 }
 
-/** Đo toàn bộ response theo envelope thật; lỗi không để lại response thành công dở. */
+/**
+ * @brief Đo toàn bộ response theo envelope thật; lỗi không để lại response thành công dở.
+ * @param[in] request Request đã giải mã ở tầng giao thức, được mượn trong lời gọi này.
+ * @param[in] now Thời gian UTC theo giây, server dùng để kiểm hạn phiên hoặc hạn bài.
+ * @param[in] payload Nội dung của yêu cầu hoặc phản hồi trước khi thêm header frame.
+ * @param[out] out Ô của bên gọi nhận phản hồi chứa ID/action của request và nội dung hoặc mã
+ *   lỗi khi thao tác có kết quả.
+ * @param[out] error Ô nhận mã và chi tiết lỗi; các lời gọi không cần chi tiết có thể truyền
+ *   NULL.
+ * @return APP_OK khi bước xử lý thành công; APP_INTERNAL_ERROR khi không hoàn tất được bước
+ *   nội bộ; mã từ bước được gọi nếu lỗi phát sinh ở đó.
+ */
 static AppErrorCode respond(const ProtocolRequest *request, int64_t now, json_t *payload,
                            ProtocolResponse *out, AppError *error)
 {
@@ -43,7 +73,14 @@ static AppErrorCode respond(const ProtocolRequest *request, int64_t now, json_t 
     return code;
 }
 
-/** Đọc pagination, chỉ dùng mặc định khi key bị bỏ qua; không ép null/số thực. */
+/**
+ * @brief Đọc pagination, chỉ dùng mặc định khi key bị bỏ qua; không ép null/số thực.
+ * @param[in] payload Nội dung của yêu cầu hoặc phản hồi trước khi thêm header frame.
+ * @param[out] out Ô của bên gọi nhận giới hạn số dòng và vị trí bắt đầu trang khi thao tác có
+ *   kết quả.
+ * @return APP_OK khi bước xử lý thành công; APP_INVALID_PAYLOAD khi tham số hoặc dữ liệu sai;
+ *   mã từ bước được gọi nếu lỗi phát sinh ở đó.
+ */
 static AppErrorCode read_page(const json_t *payload, Pagination *out)
 {
     const json_t *limit = json_object_get(payload, "limit"), *offset = json_object_get(payload, "offset");
@@ -54,11 +91,18 @@ static AppErrorCode read_page(const json_t *payload, Pagination *out)
 }
 
 /**
- * Trả trang chủ đề admin theo id giảm dần, không dùng catalog chọn đề của Quân.
- * @param services DB/registry mượn. @param context Kết nối đã HELLO.
- * @param request BANK_LIST_TOPICS với limit/offset tùy chọn. @param now Unix giây.
- * @param out Response độc lập. @param events Batch rỗng, không phát event danh mục.
- * @param error Lỗi tĩnh, có thể NULL. @return APP_OK hoặc lỗi payload/quyền/DB/kích thước.
+ * @brief Trả trang chủ đề admin theo id giảm dần, không dùng catalog chọn đề của Quân.
+ * @param[in,out] services DB/registry mượn. @param context Kết nối đã HELLO.
+ * @param[in] context Ngữ cảnh do bên gọi chuyển xuống, dùng để xác định kết nối và quyền khi
+ *   cần.
+ * @param[in] request BANK_LIST_TOPICS với limit/offset tùy chọn. @param now Unix giây.
+ * @param[in] now Thời gian UTC theo giây, server dùng để kiểm hạn phiên hoặc hạn bài.
+ * @param[out] out Response độc lập. @param events Batch rỗng, không phát event danh mục.
+ * @param[in,out] events Lô sự kiện phía gọi giữ. Hàm có thể nối thêm sự kiện; chỉ phát phần
+ *   đã commit.
+ * @param[out] error Lỗi tĩnh, có thể NULL. @return APP_OK hoặc lỗi payload/quyền/DB/kích
+ *   thước.
+ * @return APP_OK hoặc lỗi payload/quyền/DB/kích thước.
  */
 AppErrorCode handle_bank_list_topics(ServiceContext *services, const RequestContext *context,
     const ProtocolRequest *request, int64_t now, ProtocolResponse *out, EventBatch *events, AppError *error)
@@ -84,11 +128,17 @@ AppErrorCode handle_bank_list_topics(ServiceContext *services, const RequestCont
 }
 
 /**
- * Trả toàn bộ dạng JLPT và cấp được dùng, không phụ thuộc kho câu hỏi hiện tại.
- * @param services DB/registry mượn. @param context Phiên admin hiện hành.
- * @param request BANK_GET_TYPE_CATALOG với object payload. @param now Unix giây.
- * @param out Response độc lập. @param events Không thêm event.
- * @param error Lỗi tĩnh, có thể NULL. @return APP_OK hoặc lỗi quyền/DB/codec.
+ * @brief Trả toàn bộ dạng JLPT và cấp được dùng, không phụ thuộc kho câu hỏi hiện tại.
+ * @param[in,out] services DB/registry mượn. @param context Phiên admin hiện hành.
+ * @param[in] context Ngữ cảnh do bên gọi chuyển xuống, dùng để xác định kết nối và quyền khi
+ *   cần.
+ * @param[in] request BANK_GET_TYPE_CATALOG với object payload. @param now Unix giây.
+ * @param[in] now Thời gian UTC theo giây, server dùng để kiểm hạn phiên hoặc hạn bài.
+ * @param[out] out Response độc lập. @param events Không thêm event.
+ * @param[in,out] events Lô sự kiện phía gọi giữ. Hàm có thể nối thêm sự kiện; chỉ phát phần
+ *   đã commit.
+ * @param[out] error Lỗi tĩnh, có thể NULL. @return APP_OK hoặc lỗi quyền/DB/codec.
+ * @return APP_OK hoặc lỗi quyền/DB/codec.
  */
 AppErrorCode handle_bank_get_type_catalog(ServiceContext *services, const RequestContext *context,
     const ProtocolRequest *request, int64_t now, ProtocolResponse *out, EventBatch *events, AppError *error)
@@ -124,19 +174,39 @@ AppErrorCode handle_bank_get_type_catalog(ServiceContext *services, const Reques
     return bank_error(error, code);
 }
 
-/** Nullable số/chuỗi giữ đúng nullability của DTO, không ép kiểu dữ liệu. */
+/**
+ * @brief Nullable số/chuỗi giữ đúng nullability của DTO, không ép kiểu dữ liệu.
+ * @param[in] value Giá trị số có cờ cho biết đã được cung cấp hay chưa do bên gọi cung cấp.
+ * @return Nút JSON trả về khi tạo được; NULL nếu không dựng được kết quả. Bên gọi chuyển
+ *   quyền sở hữu hoặc giảm tham chiếu theo nơi sử dụng.
+ */
 static json_t *nullable_number(NullableInt value)
 { return value.has_value ? json_integer(value.value) : json_null(); }
 
-/** Chuỗi rỗng khác SQL NULL; json_stringn cũng xác minh UTF-8 từ DB. */
+/**
+ * @brief Chuỗi rỗng khác SQL NULL; json_stringn cũng xác minh UTF-8 từ DB.
+ * @param[in] text Chuỗi có vùng nhớ riêng và độ dài nội dung do bên gọi cung cấp.
+ * @return Nút JSON trả về khi tạo được; NULL nếu không dựng được kết quả. Bên gọi chuyển
+ *   quyền sở hữu hoặc giảm tham chiếu theo nơi sử dụng.
+ */
 static json_t *nullable_text(const OwnedString *text)
 { return text->data ? json_stringn(text->data, text->length) : json_null(); }
 
-/** Chỉ parse JSON document đã được repository sao chép độc lập khỏi statement. */
+/**
+ * @brief Chỉ parse JSON document đã được repository sao chép độc lập khỏi statement.
+ * @param[in] document Giá trị nội dung có cấu trúc do bên gọi truyền vào.
+ * @return Nút JSON trả về khi tạo được; NULL nếu không dựng được kết quả. Bên gọi chuyển
+ *   quyền sở hữu hoặc giảm tham chiếu theo nơi sử dụng.
+ */
 static json_t *document_json(const ContentDocument *document)
 { return json_loadb(document->json.data, document->json.length, JSON_REJECT_DUPLICATES, NULL); }
 
-/** Dựng summary admin; readiness không có dòng tương ứng phải trả null. */
+/**
+ * @brief Dựng summary admin; readiness không có dòng tương ứng phải trả null.
+ * @param[in] group Giá trị nhóm câu hỏi do bên gọi truyền vào.
+ * @return Nút JSON trả về khi tạo được; NULL nếu không dựng được kết quả. Bên gọi chuyển
+ *   quyền sở hữu hoặc giảm tham chiếu theo nơi sử dụng.
+ */
 static json_t *group_summary_json(const BankGroupSummary *group)
 {
     return json_pack("{s:I,s:I,s:o,s:o,s:b,s:b,s:b,s:o}", "id", (json_int_t)group->id,
@@ -147,7 +217,13 @@ static json_t *group_summary_json(const BankGroupSummary *group)
         group->readiness.jlpt_options_valid.has_value ? json_boolean(group->readiness.jlpt_options_valid.value) : json_null());
 }
 
-/** Lấy filter từ payload đã qua validator runtime chung; omit và null không bị gộp. */
+/**
+ * @brief Lấy filter từ payload đã qua validator runtime chung; omit và null không bị gộp.
+ * @param[in] payload Nội dung của yêu cầu hoặc phản hồi trước khi thêm header frame.
+ * @param[out] out Ô của bên gọi nhận kết quả của thao tác này.
+ * @return APP_OK khi bước xử lý thành công; APP_INVALID_PAYLOAD khi tham số hoặc dữ liệu sai;
+ *   mã từ bước được gọi nếu lỗi phát sinh ở đó.
+ */
 static AppErrorCode read_filter(const json_t *payload, BankFilter *out)
 {
     AppErrorCode code = read_page(payload, &out->page);
@@ -187,11 +263,18 @@ static AppErrorCode read_filter(const json_t *payload, BankFilter *out)
 }
 
 /**
- * Xử lý BANK_LIST_GROUPS, gồm nhóm tắt/rỗng và filter cấp câu cùng một EXISTS.
- * @param services DB/registry mượn. @param context Phiên admin được service xác minh lại.
- * @param request Payload filter V1. @param now Unix giây.
- * @param out Response độc lập, đo đúng envelope thực tế. @param events Giữ rỗng.
- * @param error Lỗi tĩnh, không chứa SQL. @return APP_OK hoặc lỗi nhập/quyền/DB/frame.
+ * @brief Xử lý BANK_LIST_GROUPS, gồm nhóm tắt/rỗng và filter cấp câu cùng một EXISTS.
+ * @param[in,out] services DB/registry mượn. @param context Phiên admin được service xác minh
+ *   lại.
+ * @param[in] context Ngữ cảnh do bên gọi chuyển xuống, dùng để xác định kết nối và quyền khi
+ *   cần.
+ * @param[in] request Payload filter V1. @param now Unix giây.
+ * @param[in] now Thời gian UTC theo giây, server dùng để kiểm hạn phiên hoặc hạn bài.
+ * @param[out] out Response độc lập, đo đúng envelope thực tế. @param events Giữ rỗng.
+ * @param[in,out] events Lô sự kiện phía gọi giữ. Hàm có thể nối thêm sự kiện; chỉ phát phần
+ *   đã commit.
+ * @param[out] error Lỗi tĩnh, không chứa SQL. @return APP_OK hoặc lỗi nhập/quyền/DB/frame.
+ * @return APP_OK hoặc lỗi nhập/quyền/DB/frame.
  */
 AppErrorCode handle_bank_list_groups(ServiceContext *services, const RequestContext *context,
     const ProtocolRequest *request, int64_t now, ProtocolResponse *out, EventBatch *events, AppError *error)
@@ -215,7 +298,12 @@ AppErrorCode handle_bank_list_groups(ServiceContext *services, const RequestCont
     return bank_error(error, code);
 }
 
-/** Dựng danh sách lựa chọn; number_only luôn có content=null. */
+/**
+ * @brief Dựng danh sách lựa chọn; number_only luôn có content=null.
+ * @param[in] question Giá trị câu hỏi do bên gọi truyền vào.
+ * @return Nút JSON trả về khi tạo được; NULL nếu không dựng được kết quả. Bên gọi chuyển
+ *   quyền sở hữu hoặc giảm tham chiếu theo nơi sử dụng.
+ */
 static json_t *options_json(const BankQuestion *question)
 {
     json_t *items = json_array();
@@ -230,7 +318,12 @@ static json_t *options_json(const BankQuestion *question)
     return items;
 }
 
-/** Dựng câu admin, gồm topic/difficulty/active và đáp án đúng, không dùng DTO bài thi. */
+/**
+ * @brief Dựng câu admin, gồm topic/difficulty/active và đáp án đúng, không dùng DTO bài thi.
+ * @param[in] group Giá trị nhóm câu hỏi do bên gọi truyền vào.
+ * @return Nút JSON trả về khi tạo được; NULL nếu không dựng được kết quả. Bên gọi chuyển
+ *   quyền sở hữu hoặc giảm tham chiếu theo nơi sử dụng.
+ */
 static json_t *questions_json(const BankGroupDetail *group)
 {
     json_t *items = json_array();
@@ -251,7 +344,12 @@ static json_t *questions_json(const BankGroupDetail *group)
     return items;
 }
 
-/** Ngữ liệu giữ thứ tự position đã đọc từ DB, label null khác chuỗi rỗng. */
+/**
+ * @brief Ngữ liệu giữ thứ tự position đã đọc từ DB, label null khác chuỗi rỗng.
+ * @param[in] group Giá trị nhóm câu hỏi do bên gọi truyền vào.
+ * @return Nút JSON trả về khi tạo được; NULL nếu không dựng được kết quả. Bên gọi chuyển
+ *   quyền sở hữu hoặc giảm tham chiếu theo nơi sử dụng.
+ */
 static json_t *stimuli_json(const BankGroupDetail *group)
 {
     json_t *items = json_array();
@@ -265,7 +363,12 @@ static json_t *stimuli_json(const BankGroupDetail *group)
     return items;
 }
 
-/** Chỉ xuất metadata công khai của asset; không có storage_key/đường dẫn server. */
+/**
+ * @brief Chỉ xuất metadata công khai của asset; không có storage_key/đường dẫn server.
+ * @param[in] group Giá trị nhóm câu hỏi do bên gọi truyền vào.
+ * @return Nút JSON trả về khi tạo được; NULL nếu không dựng được kết quả. Bên gọi chuyển
+ *   quyền sở hữu hoặc giảm tham chiếu theo nơi sử dụng.
+ */
 static json_t *assets_json(const BankGroupDetail *group)
 {
     json_t *items = json_array();
@@ -280,7 +383,12 @@ static json_t *assets_json(const BankGroupDetail *group)
     return items;
 }
 
-/** Dựng đầy đủ DTO admin dùng chung cho đọc và dự trù kích thước trước khi ghi. */
+/**
+ * @brief Dựng đầy đủ DTO admin dùng chung cho đọc và dự trù kích thước trước khi ghi.
+ * @param[in] value Giá trị <code>value</code> do bên gọi truyền vào.
+ * @return Nút JSON trả về khi tạo được; NULL nếu không dựng được kết quả. Bên gọi chuyển
+ *   quyền sở hữu hoặc giảm tham chiếu theo nơi sử dụng.
+ */
 json_t *bank_group_detail_json(const BankGroupDetail *value)
 {
     const BankGroupDetail result = *value;
@@ -293,7 +401,12 @@ json_t *bank_group_detail_json(const BankGroupDetail *value)
         "stimuli", stimuli_json(&result), "questions", questions_json(&result), "assets", assets_json(&result));
 }
 
-/** Kiểm tra toàn bộ response đọc lại với envelope hợp lệ dài nhất trước COMMIT. */
+/**
+ * @brief Kiểm tra toàn bộ response đọc lại với envelope hợp lệ dài nhất trước COMMIT.
+ * @param[in] group Giá trị nhóm câu hỏi do bên gọi truyền vào.
+ * @return APP_OK khi bước xử lý thành công; APP_INTERNAL_ERROR khi không hoàn tất được bước
+ *   nội bộ; mã từ bước được gọi nếu lỗi phát sinh ở đó.
+ */
 AppErrorCode bank_group_readback_fits(const BankGroupDetail *group)
 {
     ProtocolResponse response = {.ok=true, .server_time=NQ_MAX_SAFE_INTEGER};
@@ -309,11 +422,18 @@ AppErrorCode bank_group_readback_fits(const BankGroupDetail *group)
 }
 
 /**
- * Xử lý BANK_GET_GROUP, chỉ admin được nhận transcript và đáp án đúng.
- * @param services DB/registry mượn. @param context Danh tính lấy từ phiên hiện hành.
- * @param request group_id dương, không tồn tại trả QUESTION_NOT_FOUND. @param now Unix giây.
- * @param out Response sở hữu JSON, không trả nhóm từng phần. @param events Giữ rỗng.
- * @param error Lỗi tĩnh. @return APP_OK hoặc lỗi quyền/nhập/DB/frame.
+ * @brief Xử lý BANK_GET_GROUP, chỉ admin được nhận transcript và đáp án đúng.
+ * @param[in,out] services DB/registry mượn. @param context Danh tính lấy từ phiên hiện hành.
+ * @param[in] context Ngữ cảnh do bên gọi chuyển xuống, dùng để xác định kết nối và quyền khi
+ *   cần.
+ * @param[in] request group_id dương, không tồn tại trả QUESTION_NOT_FOUND. @param now Unix
+ *   giây.
+ * @param[in] now Thời gian UTC theo giây, server dùng để kiểm hạn phiên hoặc hạn bài.
+ * @param[out] out Response sở hữu JSON, không trả nhóm từng phần. @param events Giữ rỗng.
+ * @param[in,out] events Lô sự kiện phía gọi giữ. Hàm có thể nối thêm sự kiện; chỉ phát phần
+ *   đã commit.
+ * @param[out] error Lỗi tĩnh. @return APP_OK hoặc lỗi quyền/nhập/DB/frame.
+ * @return APP_OK hoặc lỗi quyền/nhập/DB/frame.
  */
 AppErrorCode handle_bank_get_group(ServiceContext *services, const RequestContext *context,
     const ProtocolRequest *request, int64_t now, ProtocolResponse *out, EventBatch *events, AppError *error)
@@ -339,11 +459,24 @@ AppErrorCode handle_bank_get_group(ServiceContext *services, const RequestContex
 /* T09.2.7: adapter ghi aggregate và media; mọi quyền/transaction vẫn ở service. */
 typedef struct { BankGroupEdit edit; json_t *documents; } WireGroup;
 
-/** Mượn chuỗi JSON, giữ phân biệt NULL và chuỗi rỗng trong suốt lời gọi service. */
+/**
+ * @brief Mượn chuỗi JSON, giữ phân biệt NULL và chuỗi rỗng trong suốt lời gọi service.
+ * @param[in] value Nút dữ liệu JSON gồm object, mảng hoặc một giá trị do bên gọi cung cấp.
+ * @return Giá trị kiểu <code>StringView</code> tương ứng với kết quả xử lý.
+ */
 static StringView wire_text(const json_t *value)
 { return (StringView){json_string_value(value),json_string_length(value)}; }
 
-/** Giữ document đã serialize trong pool sở hữu để mọi StringView sống đến hết service. */
+/**
+ * @brief Giữ document đã serialize trong pool sở hữu để mọi StringView sống đến hết service.
+ * @param[in,out] pool Nút dữ liệu JSON gồm object, mảng hoặc một giá trị do bên gọi cung cấp;
+ *   hàm cập nhật phần trạng thái liên quan.
+ * @param[in] document Nút dữ liệu JSON gồm object, mảng hoặc một giá trị do bên gọi cung cấp.
+ * @param[out] out Ô của bên gọi nhận chuỗi mượn gồm địa chỉ và số byte nội dung khi thao tác
+ *   có kết quả.
+ * @return APP_OK khi bước xử lý thành công; APP_INTERNAL_ERROR khi không hoàn tất được bước
+ *   nội bộ; mã từ bước được gọi nếu lỗi phát sinh ở đó.
+ */
 static AppErrorCode wire_document(json_t *pool,const json_t *document,StringView *out)
 {
     char *encoded=json_dumps(document,JSON_COMPACT);
@@ -354,7 +487,13 @@ static AppErrorCode wire_document(json_t *pool,const json_t *document,StringView
     return json_array_append_new(pool,text) ? APP_INTERNAL_ERROR : APP_OK;
 }
 
-/** Chuyển payload đã qua validator T03 thành input borrowed; caller luôn dọn edit/pool. */
+/**
+ * @brief Chuyển payload đã qua validator T03 thành input borrowed; bên gọi luôn dọn edit/pool.
+ * @param[in] value Nút dữ liệu JSON gồm object, mảng hoặc một giá trị do bên gọi cung cấp.
+ * @param[out] out Ô của bên gọi nhận kết quả của thao tác này.
+ * @return APP_OK khi bước xử lý thành công; APP_INTERNAL_ERROR khi không hoàn tất được bước
+ *   nội bộ; mã từ bước được gọi nếu lỗi phát sinh ở đó.
+ */
 static AppErrorCode wire_group(const json_t *value,WireGroup *out)
 {
     BankGroupEdit *edit=&out->edit; const json_t *stimuli=json_object_get(value,"stimuli"), *questions=json_object_get(value,"questions");
@@ -402,7 +541,24 @@ static AppErrorCode wire_group(const json_t *value,WireGroup *out)
     return code;
 }
 
-/** Ghi nhóm qua service hiện có; response chỉ công bố ID/phiên bản sau COMMIT. */
+/**
+ * @brief Ghi nhóm qua service hiện có; response chỉ công bố ID/phiên bản sau COMMIT.
+ * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần
+ *   server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
+ * @param[in] context Ngữ cảnh do bên gọi chuyển xuống, dùng để xác định kết nối và quyền khi
+ *   cần.
+ * @param[in] request Request đã giải mã ở tầng giao thức, được mượn trong lời gọi này.
+ * @param[in] now Thời gian UTC theo giây, server dùng để kiểm hạn phiên hoặc hạn bài.
+ * @param[in] action Giá trị lệnh do bên gọi truyền vào.
+ * @param[out] out Ô của bên gọi nhận phản hồi chứa ID/action của request và nội dung hoặc mã
+ *   lỗi khi thao tác có kết quả.
+ * @param[in,out] events Lô sự kiện phía gọi giữ. Hàm có thể nối thêm sự kiện; chỉ phát phần
+ *   đã commit.
+ * @param[out] error Ô nhận mã và chi tiết lỗi; các lời gọi không cần chi tiết có thể truyền
+ *   NULL.
+ * @return APP_OK khi hoàn thành; truyền mã lỗi từ bước kiểm tra hoặc thao tác được gọi nếu
+ *   bước đó thất bại.
+ */
 static AppErrorCode write_group(ServiceContext *services,const RequestContext *context,const ProtocolRequest *request,
     int64_t now,ProtocolAction action,ProtocolResponse *out,EventBatch *events,AppError *error)
 {
@@ -419,14 +575,60 @@ static AppErrorCode write_group(ServiceContext *services,const RequestContext *c
     bank_group_edit_free(&parsed.edit); json_decref(parsed.documents); return bank_error(error,code);
 }
 
-/** Adapter tạo nhóm admin, gồm nội dung/câu/options trong cùng transaction của service. */
+/**
+ * @brief Adapter tạo nhóm admin, gồm nội dung/câu/options trong cùng transaction của service.
+ * @param[in,out] s Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần server do
+ *   bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
+ * @param[in] c Thông tin nhận diện kết nối và phiên mà tầng mạng đã gắn vào request do bên
+ *   gọi cung cấp.
+ * @param[in] r Request đã giải mã, chứa mã yêu cầu, action và payload do bên gọi cung cấp.
+ * @param[in] n Giá trị <code>n</code> do bên gọi truyền vào.
+ * @param[in,out] o Phản hồi chứa ID/action của request và nội dung hoặc mã lỗi do bên gọi
+ *   cung cấp; hàm cập nhật phần trạng thái liên quan.
+ * @param[in] e Lô sự kiện, để bên gọi phát sau khi phần ghi dữ liệu chốt thành công do bên
+ *   gọi cung cấp.
+ * @param[in] x Mã và chi tiết lỗi dùng để dựng phản hồi nếu bên gọi cần do bên gọi cung cấp.
+ * @return APP_OK khi hoàn thành; truyền mã lỗi từ bước kiểm tra hoặc thao tác được gọi nếu
+ *   bước đó thất bại.
+ */
 AppErrorCode handle_bank_create_group(ServiceContext *s,const RequestContext *c,const ProtocolRequest *r,int64_t n,ProtocolResponse *o,EventBatch *e,AppError *x)
 { return write_group(s,c,r,n,ACTION_BANK_CREATE_GROUP,o,e,x); }
-/** Adapter sửa nhóm; service giữ nguyên snapshot và tạo phiên bản khi đã tham chiếu. */
+/**
+ * @brief Adapter sửa nhóm; service giữ nguyên snapshot và tạo phiên bản khi đã tham chiếu.
+ * @param[in,out] s Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần server do
+ *   bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
+ * @param[in] c Thông tin nhận diện kết nối và phiên mà tầng mạng đã gắn vào request do bên
+ *   gọi cung cấp.
+ * @param[in] r Request đã giải mã, chứa mã yêu cầu, action và payload do bên gọi cung cấp.
+ * @param[in] n Giá trị <code>n</code> do bên gọi truyền vào.
+ * @param[in,out] o Phản hồi chứa ID/action của request và nội dung hoặc mã lỗi do bên gọi
+ *   cung cấp; hàm cập nhật phần trạng thái liên quan.
+ * @param[in] e Lô sự kiện, để bên gọi phát sau khi phần ghi dữ liệu chốt thành công do bên
+ *   gọi cung cấp.
+ * @param[in] x Mã và chi tiết lỗi dùng để dựng phản hồi nếu bên gọi cần do bên gọi cung cấp.
+ * @return APP_OK khi hoàn thành; truyền mã lỗi từ bước kiểm tra hoặc thao tác được gọi nếu
+ *   bước đó thất bại.
+ */
 AppErrorCode handle_bank_update_group(ServiceContext *s,const RequestContext *c,const ProtocolRequest *r,int64_t n,ProtocolResponse *o,EventBatch *e,AppError *x)
 { return write_group(s,c,r,n,ACTION_BANK_UPDATE_GROUP,o,e,x); }
 
-/** Đổi cờ qua service readiness/frame hiện có, không áp lại quy tắc biên tập lên nhóm cũ. */
+/**
+ * @brief Đổi cờ qua service readiness/frame hiện có, không áp lại quy tắc biên tập lên nhóm
+ *   cũ.
+ * @param[in,out] s Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần server do
+ *   bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
+ * @param[in] c Thông tin nhận diện kết nối và phiên mà tầng mạng đã gắn vào request do bên
+ *   gọi cung cấp.
+ * @param[in] r Request đã giải mã, chứa mã yêu cầu, action và payload do bên gọi cung cấp.
+ * @param[in] n Giá trị <code>n</code> do bên gọi truyền vào.
+ * @param[in,out] o Phản hồi chứa ID/action của request và nội dung hoặc mã lỗi do bên gọi
+ *   cung cấp; hàm cập nhật phần trạng thái liên quan.
+ * @param[in] e Lô sự kiện, để bên gọi phát sau khi phần ghi dữ liệu chốt thành công do bên
+ *   gọi cung cấp.
+ * @param[in] x Mã và chi tiết lỗi dùng để dựng phản hồi nếu bên gọi cần do bên gọi cung cấp.
+ * @return APP_OK khi hoàn thành; truyền mã lỗi từ bước kiểm tra hoặc thao tác được gọi nếu
+ *   bước đó thất bại.
+ */
 AppErrorCode handle_bank_set_group_active(ServiceContext *s,const RequestContext *c,const ProtocolRequest *r,int64_t n,ProtocolResponse *o,EventBatch *e,AppError *x)
 {
     AppErrorCode code=prepare(r,ACTION_BANK_SET_GROUP_ACTIVE,n,o,e,x); BankGroupSummary result={0};
@@ -436,12 +638,32 @@ AppErrorCode handle_bank_set_group_active(ServiceContext *s,const RequestContext
     return bank_error(x,code);
 }
 
-/** Dựng metadata công khai của phiên bản media, không xuất storage_key. */
+/**
+ * @brief Dựng metadata công khai của phiên bản media, không xuất storage_key.
+ * @param[in] asset Giá trị tệp media do bên gọi truyền vào.
+ * @return Nút JSON trả về khi tạo được; NULL nếu không dựng được kết quả. Bên gọi chuyển
+ *   quyền sở hữu hoặc giảm tham chiếu theo nơi sử dụng.
+ */
 static json_t *asset_json(const AssetMetadata *asset)
 { return json_pack("{s:s%,s:s,s:s%,s:s,s:I}","id",asset->id.data,asset->id.length,"kind",asset->kind==ASSET_IMAGE?"image":"audio",
     "media_type",asset->media_type.data,asset->media_type.length,"sha256",asset->sha256,"byte_size",(json_int_t)asset->byte_size); }
 
-/** Danh sách media có thể ngắn hơn limit để vừa frame; giữ has_more của service. */
+/**
+ * @brief Danh sách media có thể ngắn hơn limit để vừa frame; giữ has_more của service.
+ * @param[in,out] s Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần server do
+ *   bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
+ * @param[in] c Thông tin nhận diện kết nối và phiên mà tầng mạng đã gắn vào request do bên
+ *   gọi cung cấp.
+ * @param[in] r Request đã giải mã, chứa mã yêu cầu, action và payload do bên gọi cung cấp.
+ * @param[in] n Giá trị <code>n</code> do bên gọi truyền vào.
+ * @param[in,out] o Phản hồi chứa ID/action của request và nội dung hoặc mã lỗi do bên gọi
+ *   cung cấp; hàm cập nhật phần trạng thái liên quan.
+ * @param[in] e Lô sự kiện, để bên gọi phát sau khi phần ghi dữ liệu chốt thành công do bên
+ *   gọi cung cấp.
+ * @param[in] x Mã và chi tiết lỗi dùng để dựng phản hồi nếu bên gọi cần do bên gọi cung cấp.
+ * @return APP_OK khi bước xử lý thành công; APP_INTERNAL_ERROR khi không hoàn tất được bước
+ *   nội bộ; mã từ bước được gọi nếu lỗi phát sinh ở đó.
+ */
 AppErrorCode handle_bank_list_assets(ServiceContext *s,const RequestContext *c,const ProtocolRequest *r,int64_t n,ProtocolResponse *o,EventBatch *e,AppError *x)
 {
     AppErrorCode code=prepare(r,ACTION_BANK_LIST_ASSETS,n,o,e,x); Pagination page={0}; BankAssetPage result={0}; json_t *items=NULL;
@@ -457,7 +679,22 @@ AppErrorCode handle_bank_list_assets(ServiceContext *s,const RequestContext *c,c
     json_decref(items); bank_asset_page_free(&result); return bank_error(x,code);
 }
 
-/** Đọc chunk preview admin qua helper file hiện có, mặc định 49152 byte chỉ khi omit. */
+/**
+ * @brief Đọc chunk preview admin qua helper file hiện có, mặc định 49152 byte chỉ khi omit.
+ * @param[in,out] s Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần server do
+ *   bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
+ * @param[in] c Thông tin nhận diện kết nối và phiên mà tầng mạng đã gắn vào request do bên
+ *   gọi cung cấp.
+ * @param[in] r Request đã giải mã, chứa mã yêu cầu, action và payload do bên gọi cung cấp.
+ * @param[in] n Giá trị <code>n</code> do bên gọi truyền vào.
+ * @param[in,out] o Phản hồi chứa ID/action của request và nội dung hoặc mã lỗi do bên gọi
+ *   cung cấp; hàm cập nhật phần trạng thái liên quan.
+ * @param[in] e Lô sự kiện, để bên gọi phát sau khi phần ghi dữ liệu chốt thành công do bên
+ *   gọi cung cấp.
+ * @param[in] x Mã và chi tiết lỗi dùng để dựng phản hồi nếu bên gọi cần do bên gọi cung cấp.
+ * @return APP_OK khi hoàn thành; truyền mã lỗi từ bước kiểm tra hoặc thao tác được gọi nếu
+ *   bước đó thất bại.
+ */
 AppErrorCode handle_bank_get_asset_chunk(ServiceContext *s,const RequestContext *c,const ProtocolRequest *r,int64_t n,ProtocolResponse *o,EventBatch *e,AppError *x)
 {
     AppErrorCode code=prepare(r,ACTION_BANK_GET_ASSET_CHUNK,n,o,e,x); BankAssetChunk result={0};
@@ -473,7 +710,24 @@ AppErrorCode handle_bank_get_asset_chunk(ServiceContext *s,const RequestContext 
     bank_asset_chunk_free(&result); return bank_error(x,code);
 }
 
-/** Điều phối 4 lệnh upload, chỉ CHUNK giải mã base64; bytes không được lưu dưới dạng JSON. */
+/**
+ * @brief Điều phối 4 lệnh upload, chỉ CHUNK giải mã base64; bytes không được lưu dưới dạng
+ *   JSON.
+ * @param[in,out] s Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần server do
+ *   bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
+ * @param[in] c Thông tin nhận diện kết nối và phiên mà tầng mạng đã gắn vào request do bên
+ *   gọi cung cấp.
+ * @param[in] r Request đã giải mã, chứa mã yêu cầu, action và payload do bên gọi cung cấp.
+ * @param[in] n Giá trị <code>n</code> do bên gọi truyền vào.
+ * @param[in] action Giá trị lệnh do bên gọi truyền vào.
+ * @param[in,out] o Phản hồi chứa ID/action của request và nội dung hoặc mã lỗi do bên gọi
+ *   cung cấp; hàm cập nhật phần trạng thái liên quan.
+ * @param[in] e Lô sự kiện, để bên gọi phát sau khi phần ghi dữ liệu chốt thành công do bên
+ *   gọi cung cấp.
+ * @param[in] x Mã và chi tiết lỗi dùng để dựng phản hồi nếu bên gọi cần do bên gọi cung cấp.
+ * @return APP_OK khi bước xử lý thành công; APP_INVALID_PAYLOAD khi tham số hoặc dữ liệu sai;
+ *   mã từ bước được gọi nếu lỗi phát sinh ở đó.
+ */
 static AppErrorCode upload_handler(ServiceContext *s,const RequestContext *c,const ProtocolRequest *r,int64_t n,
     ProtocolAction action,ProtocolResponse *o,EventBatch *e,AppError *x)
 {
@@ -501,15 +755,75 @@ static AppErrorCode upload_handler(ServiceContext *s,const RequestContext *c,con
     }
     bank_upload_state_free(&state); asset_metadata_free(&asset); return bank_error(x,code);
 }
-/** Adapter BEGIN upload admin. */
+/**
+ * @brief Adapter BEGIN upload admin.
+ * @param[in,out] s Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần server do
+ *   bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
+ * @param[in] c Thông tin nhận diện kết nối và phiên mà tầng mạng đã gắn vào request do bên
+ *   gọi cung cấp.
+ * @param[in] r Request đã giải mã, chứa mã yêu cầu, action và payload do bên gọi cung cấp.
+ * @param[in] n Giá trị <code>n</code> do bên gọi truyền vào.
+ * @param[in,out] o Phản hồi chứa ID/action của request và nội dung hoặc mã lỗi do bên gọi
+ *   cung cấp; hàm cập nhật phần trạng thái liên quan.
+ * @param[in] e Lô sự kiện, để bên gọi phát sau khi phần ghi dữ liệu chốt thành công do bên
+ *   gọi cung cấp.
+ * @param[in] x Mã và chi tiết lỗi dùng để dựng phản hồi nếu bên gọi cần do bên gọi cung cấp.
+ * @return APP_OK khi hoàn thành; truyền mã lỗi từ bước kiểm tra hoặc thao tác được gọi nếu
+ *   bước đó thất bại.
+ */
 AppErrorCode handle_bank_upload_begin(ServiceContext *s,const RequestContext *c,const ProtocolRequest *r,int64_t n,ProtocolResponse *o,EventBatch *e,AppError *x)
 { return upload_handler(s,c,r,n,ACTION_BANK_UPLOAD_BEGIN,o,e,x); }
-/** Adapter CHUNK upload admin. */
+/**
+ * @brief Adapter CHUNK upload admin.
+ * @param[in,out] s Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần server do
+ *   bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
+ * @param[in] c Thông tin nhận diện kết nối và phiên mà tầng mạng đã gắn vào request do bên
+ *   gọi cung cấp.
+ * @param[in] r Request đã giải mã, chứa mã yêu cầu, action và payload do bên gọi cung cấp.
+ * @param[in] n Giá trị <code>n</code> do bên gọi truyền vào.
+ * @param[in,out] o Phản hồi chứa ID/action của request và nội dung hoặc mã lỗi do bên gọi
+ *   cung cấp; hàm cập nhật phần trạng thái liên quan.
+ * @param[in] e Lô sự kiện, để bên gọi phát sau khi phần ghi dữ liệu chốt thành công do bên
+ *   gọi cung cấp.
+ * @param[in] x Mã và chi tiết lỗi dùng để dựng phản hồi nếu bên gọi cần do bên gọi cung cấp.
+ * @return APP_OK khi hoàn thành; truyền mã lỗi từ bước kiểm tra hoặc thao tác được gọi nếu
+ *   bước đó thất bại.
+ */
 AppErrorCode handle_bank_upload_chunk(ServiceContext *s,const RequestContext *c,const ProtocolRequest *r,int64_t n,ProtocolResponse *o,EventBatch *e,AppError *x)
 { return upload_handler(s,c,r,n,ACTION_BANK_UPLOAD_CHUNK,o,e,x); }
-/** Adapter FINISH upload admin. */
+/**
+ * @brief Adapter FINISH upload admin.
+ * @param[in,out] s Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần server do
+ *   bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
+ * @param[in] c Thông tin nhận diện kết nối và phiên mà tầng mạng đã gắn vào request do bên
+ *   gọi cung cấp.
+ * @param[in] r Request đã giải mã, chứa mã yêu cầu, action và payload do bên gọi cung cấp.
+ * @param[in] n Giá trị <code>n</code> do bên gọi truyền vào.
+ * @param[in,out] o Phản hồi chứa ID/action của request và nội dung hoặc mã lỗi do bên gọi
+ *   cung cấp; hàm cập nhật phần trạng thái liên quan.
+ * @param[in] e Lô sự kiện, để bên gọi phát sau khi phần ghi dữ liệu chốt thành công do bên
+ *   gọi cung cấp.
+ * @param[in] x Mã và chi tiết lỗi dùng để dựng phản hồi nếu bên gọi cần do bên gọi cung cấp.
+ * @return APP_OK khi hoàn thành; truyền mã lỗi từ bước kiểm tra hoặc thao tác được gọi nếu
+ *   bước đó thất bại.
+ */
 AppErrorCode handle_bank_upload_finish(ServiceContext *s,const RequestContext *c,const ProtocolRequest *r,int64_t n,ProtocolResponse *o,EventBatch *e,AppError *x)
 { return upload_handler(s,c,r,n,ACTION_BANK_UPLOAD_FINISH,o,e,x); }
-/** Adapter ABORT upload admin. */
+/**
+ * @brief Adapter ABORT upload admin.
+ * @param[in,out] s Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần server do
+ *   bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
+ * @param[in] c Thông tin nhận diện kết nối và phiên mà tầng mạng đã gắn vào request do bên
+ *   gọi cung cấp.
+ * @param[in] r Request đã giải mã, chứa mã yêu cầu, action và payload do bên gọi cung cấp.
+ * @param[in] n Giá trị <code>n</code> do bên gọi truyền vào.
+ * @param[in,out] o Phản hồi chứa ID/action của request và nội dung hoặc mã lỗi do bên gọi
+ *   cung cấp; hàm cập nhật phần trạng thái liên quan.
+ * @param[in] e Lô sự kiện, để bên gọi phát sau khi phần ghi dữ liệu chốt thành công do bên
+ *   gọi cung cấp.
+ * @param[in] x Mã và chi tiết lỗi dùng để dựng phản hồi nếu bên gọi cần do bên gọi cung cấp.
+ * @return APP_OK khi hoàn thành; truyền mã lỗi từ bước kiểm tra hoặc thao tác được gọi nếu
+ *   bước đó thất bại.
+ */
 AppErrorCode handle_bank_upload_abort(ServiceContext *s,const RequestContext *c,const ProtocolRequest *r,int64_t n,ProtocolResponse *o,EventBatch *e,AppError *x)
 { return upload_handler(s,c,r,n,ACTION_BANK_UPLOAD_ABORT,o,e,x); }

@@ -24,36 +24,71 @@ static int64_t json_failure_after = -1;
 static json_malloc_t json_malloc_original;
 static json_free_t json_free_original;
 void *__real_calloc(size_t,size_t);
+/**
+ * @brief Thay <code>calloc()</code> trong bài test để điều khiển hoặc quan sát lời gọi thật.
+ * @param[in] count Số phần tử thực tế trong tập dữ liệu ở lượt này.
+ * @param[in] size Số byte của đối tượng hoặc vùng dữ liệu được truyền vào.
+ * @return Con trỏ tới dữ liệu tìm được hoặc dựng được; NULL khi không có kết quả hợp lệ.
+ */
 void *__wrap_calloc(size_t count,size_t size)
 {
     if(fail_page_allocation && count==3 && size==sizeof(SavedAnswer)) return NULL;
     return __real_calloc(count,size);
 }
+/**
+ * @brief Tính hoặc chuyển JSON <code>allocate</code> dùng trong answer_reader_test.
+ * @param[in] size Số byte của đối tượng hoặc vùng dữ liệu được truyền vào.
+ * @return Con trỏ tới dữ liệu tìm được hoặc dựng được; NULL khi không có kết quả hợp lệ.
+ */
 static void *json_allocate(size_t size)
 {
     if(fail_json_allocation || json_failure_after==0) return NULL;
     if(json_failure_after>0) --json_failure_after;
     return json_malloc_original(size);
 }
+/**
+ * @brief Tính hoặc chuyển SQLite cơ sở dữ liệu dùng trong answer_reader_test.
+ * @param[in,out] db Kết nối SQLite do tầng trên mở, dùng để thực hiện truy vấn của thao tác
+ *   này.
+ * @param[in] query Chuỗi SQL sắp được chuẩn bị và gắn tham số.
+ */
 static void sql_db(sqlite3 *db,const char *query)
 {
     char *message=NULL; int rc=sqlite3_exec(db,query,NULL,NULL,&message);
     if(rc!=SQLITE_OK) fprintf(stderr,"Fixture: %s\n",message);
     sqlite3_free(message); assert(rc==SQLITE_OK);
 }
+/**
+ * @brief Tính hoặc chuyển SQLite dùng trong answer_reader_test.
+ * @param[in] query Chuỗi SQL sắp được chuẩn bị và gắn tham số.
+ */
 static void sql(const char *query) { sql_db(services.db,query); }
+/**
+ * @brief Tính hoặc chuyển <code>scalar</code> dùng trong answer_reader_test.
+ * @param[in] query Chuỗi SQL sắp được chuẩn bị và gắn tham số.
+ * @return Giá trị số đã tính cho <code>scalar</code>.
+ */
 static int64_t scalar(const char *query)
 {
     sqlite3_stmt *stmt=NULL; assert(sqlite3_prepare_v2(services.db,query,-1,&stmt,NULL)==SQLITE_OK);
     assert(sqlite3_step(stmt)==SQLITE_ROW); int64_t result=sqlite3_column_int64(stmt,0);
     sqlite3_finalize(stmt); return result;
 }
+/**
+ * @brief Tính hoặc chuyển <code>load</code> dùng trong answer_reader_test.
+ * @param[in] path Chuỗi hoặc dãy byte đường dẫn do bên gọi cung cấp.
+ */
 static void load(const char *path)
 {
     FILE *file=fopen(path,"rb"); assert(file && !fseek(file,0,SEEK_END)); long size=ftell(file); assert(size>0); rewind(file);
     char *text=calloc((size_t)size+1,1); assert(text && fread(text,1,(size_t)size,file)==(size_t)size);
     fclose(file); sql(text); free(text);
 }
+/**
+ * @brief Tính hoặc chuyển <code>authenticate</code> dùng trong answer_reader_test.
+ * @param[in] id ID của đối tượng được xác định bởi thao tác và bảng đang truy vấn.
+ * @return Giá trị kiểu <code>RequestContext</code> tương ứng với kết quả xử lý.
+ */
 static RequestContext authenticate(int64_t id)
 {
     RequestContext context={.connection={(uint64_t)id,(uint64_t)id},.hello_complete=true,.has_session=true};
@@ -62,6 +97,9 @@ static RequestContext authenticate(int64_t id)
     OK(database_commit(services.db)); OK(session_bind_connection(services.sessions,&session,context.connection,&change,NULL));
     session_credentials_clear(&credentials); return context;
 }
+/**
+ * @brief Chuẩn bị <code>setup</code> cho các ca kiểm thử gọi hàm này.
+ */
 static void setup(void)
 {
     services=(ServiceContext){0}; assert(sqlite3_open(":memory:",&services.db)==SQLITE_OK);
@@ -72,13 +110,26 @@ static void setup(void)
     fail_page_allocation=fail_json_allocation=deny_answers=false;
     json_failure_after=-1;
 }
+/**
+ * @brief Tính hoặc chuyển <code>teardown</code> dùng trong answer_reader_test.
+ */
 static void teardown(void)
 {
     assert(sqlite3_get_autocommit(services.db) && !sqlite3_next_stmt(services.db,NULL));
     session_registry_destroy(&services.sessions); assert(sqlite3_close(services.db)==SQLITE_OK);
 }
+/**
+ * @brief Tính hoặc chuyển rỗng dùng trong answer_reader_test.
+ * @param[in] page Trang đáp án đã lưu và mốc đọc tiếp do bên gọi cung cấp.
+ */
 static void empty(const AnswerPage *page)
 { assert(!page->exam_id && !page->items && !page->count && !page->answer_count && !page->answers_revision && !page->next_after_position.has_value); }
+/**
+ * @brief Tính hoặc chuyển phiên bản đáp án dùng trong answer_reader_test.
+ * @param[in] exam Giá trị bài thi do bên gọi truyền vào.
+ * @param[in] user Giá trị người dùng do bên gọi truyền vào.
+ * @return Giá trị số đã tính cho phiên bản đáp án.
+ */
 static int64_t revision(int64_t exam,int64_t user)
 {
     sqlite3_stmt *stmt=NULL; assert(sqlite3_prepare_v2(services.db,
@@ -86,6 +137,11 @@ static int64_t revision(int64_t exam,int64_t user)
     sqlite3_bind_int64(stmt,1,exam); sqlite3_bind_int64(stmt,2,user); assert(sqlite3_step(stmt)==SQLITE_ROW);
     int64_t result=sqlite3_column_int64(stmt,0); sqlite3_finalize(stmt); return result;
 }
+/**
+ * @brief Tính hoặc chuyển <code>start</code> dùng trong answer_reader_test.
+ * @param[in] id ID của đối tượng được xác định bởi thao tác và bảng đang truy vấn.
+ * @param[in] at Giá trị <code>at</code> do bên gọi truyền vào.
+ */
 static void start(int64_t id,int64_t at)
 {
     EventBatch events={0}; OK(database_begin_immediate(services.db));
@@ -93,6 +149,9 @@ static void start(int64_t id,int64_t at)
     if(code!=APP_OK) fprintf(stderr,"Fixture start %lld: %s\n",(long long)id,sqlite3_errmsg(services.db));
     OK(code); OK(database_commit(services.db)); event_batch_free(&events);
 }
+/**
+ * @brief Tính hoặc chuyển <code>sparse</code> dùng trong answer_reader_test.
+ */
 static void sparse(void)
 {
     start(21,now);
@@ -100,16 +159,36 @@ static void sparse(void)
         "SELECT 21,3,position,correct_option_position FROM exam_questions WHERE exam_id=21 AND position IN(1,3,5)");
     assert(revision(21,3)==3);
 }
+/**
+ * @brief Tính hoặc chuyển <code>get</code> dùng trong answer_reader_test.
+ * @param[in] context Ngữ cảnh do bên gọi chuyển xuống, dùng để xác định kết nối và quyền khi
+ *   cần.
+ * @param[in] input ID bài, cursor và phiên bản đáp án cần đọc do bên gọi cung cấp.
+ * @return Giá trị kiểu <code>AnswerPage</code> tương ứng với kết quả xử lý.
+ */
 static AnswerPage get(const RequestContext *context,AnswerPageInput input)
 {
     AnswerPage out={0}; EventBatch events={0}; OK(exam_get_answers(&services,context,&input,now,&out,&events,NULL));
     assert(sqlite3_get_autocommit(services.db) && !events.count); event_batch_free(&events); return out;
 }
+/**
+ * @brief Tính hoặc chuyển yêu cầu dùng trong answer_reader_test.
+ * @param[in] payload Nội dung của yêu cầu hoặc phản hồi trước khi thêm header frame.
+ * @return Giá trị kiểu <code>ProtocolRequest</code> tương ứng với kết quả xử lý.
+ */
 static ProtocolRequest request(json_t *payload)
 {
     ProtocolRequest result={.version=1,.action=ACTION_GET_EXAM_ANSWERS,.payload=payload};
     strcpy(result.request_id,"answer-test"); strcpy(result.action_name,"GET_EXAM_ANSWERS"); return result;
 }
+/**
+ * @brief Kiểm chứng đã thay đổi dữ liệu trao đổi trên mạng.
+ * @param[in,out] req Request đã giải mã, chứa mã yêu cầu, action và payload do bên gọi cung
+ *   cấp; hàm cập nhật phần trạng thái liên quan.
+ * @param[out] error Ô nhận mã và chi tiết lỗi; các lời gọi không cần chi tiết có thể truyền
+ *   NULL.
+ * @param[in] expected Giá trị dự kiến để so với kết quả thực tế.
+ */
 static void assert_changed_wire(ProtocolRequest *req,AppError *error,int64_t expected)
 {
     ProtocolResponse response={0}; OwnedBytes bytes={0};
@@ -121,6 +200,9 @@ static void assert_changed_wire(ProtocolRequest *req,AppError *error,int64_t exp
     json_decref(root); owned_bytes_free(&bytes); protocol_response_free(&response);
 }
 
+/**
+ * @brief Kiểm chứng <code>repository</code> <code>contract</code> bằng dữ liệu thử.
+ */
 static void test_repository_contract(void)
 {
     AnswerPage out={0}; AnswerPageInput input={21,0,0,100};
@@ -136,6 +218,10 @@ static void test_repository_contract(void)
     answer_page_free(&out); assert(!sqlite3_get_autocommit(services.db)); OK(database_rollback(services.db));
 }
 
+/**
+ * @brief Kiểm chứng <code>sparse</code> <code>paging</code> <code>and</code>
+ *   <code>closed</code> bằng dữ liệu thử.
+ */
 static void test_sparse_paging_and_closed(void)
 {
     sparse(); AnswerPageInput input={21,3,0,2}; AnswerPage out=get(&learner,input);
@@ -150,6 +236,9 @@ static void test_sparse_paging_and_closed(void)
     out=get(&learner,(AnswerPageInput){20,revision(20,3),0,100}); assert(out.answer_count==1 && out.count==1); answer_page_free(&out);
 }
 
+/**
+ * @brief Kiểm chứng đã thay đổi phiên bản đáp án bằng dữ liệu thử.
+ */
 static void test_changed_revision(void)
 {
     sparse(); AnswerPageInput input={21,3,0,1}; AnswerPage out=get(&learner,input); answer_page_free(&out);
@@ -170,6 +259,9 @@ static void test_changed_revision(void)
     out=get(&learner,input); assert(out.answer_count==2 && out.count==2 && out.items[1].position==5); answer_page_free(&out);
 }
 
+/**
+ * @brief Kiểm chứng <code>permissions</code> bằng dữ liệu thử.
+ */
 static void test_permissions(void)
 {
     AnswerPageInput input={21,0,0,100}; AnswerPage out={0}; EventBatch events={0};
@@ -189,6 +281,10 @@ static void test_permissions(void)
     EXPECT(exam_get_answers(&services,&learner,&input,now,&out,&events,NULL),APP_INVALID_SESSION); empty(&out); assert(!events.count);
 }
 
+/**
+ * @brief Kiểm chứng <code>handler</code> <code>validation</code> <code>and</code> dữ liệu
+ *   trao đổi trên mạng bằng dữ liệu thử.
+ */
 static void test_handler_validation_and_wire(void)
 {
     sparse(); ProtocolRequest req=request(json_pack("{s:i,s:i,s:i}","exam_id",21,"answers_revision",3,"user_id",1));
@@ -215,6 +311,9 @@ static void test_handler_validation_and_wire(void)
     assert_changed_wire(&req,&error,3); protocol_request_free(&req);
 }
 
+/**
+ * @brief Kiểm chứng JSON <code>envelope</code> <code>pipeline</code> bằng dữ liệu thử.
+ */
 static void test_json_envelope_pipeline(void)
 {
     sparse();
@@ -280,6 +379,9 @@ static void test_json_envelope_pipeline(void)
     }
 }
 
+/**
+ * @brief Tính hoặc chuyển đã hết hạn phòng thi dùng trong answer_reader_test.
+ */
 static void expired_room(void)
 {
     sql("INSERT INTO exams(id,mode,owner_id,room_code,easy_count,duration_seconds,created_at) "
@@ -289,6 +391,11 @@ static void expired_room(void)
         "INSERT INTO exam_groups SELECT 50,1,1,group_id,payload_json FROM bank_group_payloads WHERE group_id=1;");
     start(50,now-5);
 }
+/**
+ * @brief Kiểm tra hết thời gian chờ <code>events</code>.
+ * @param[in] events Lô sự kiện phía gọi giữ. Hàm có thể nối thêm sự kiện; chỉ phát phần đã
+ *   commit.
+ */
 static void check_timeout_events(const EventBatch *events)
 {
     assert(events->count==4);
@@ -299,6 +406,9 @@ static void check_timeout_events(const EventBatch *events)
     }
     assert(events->items[2].payload.type==EVENT_EXAM_CLOSED && events->items[3].payload.type==EVENT_ROOM_LIST_UPDATED);
 }
+/**
+ * @brief Kiểm chứng hết thời gian chờ <code>and</code> <code>stale</code> bằng dữ liệu thử.
+ */
 static void test_timeout_and_stale(void)
 {
     expired_room(); AnswerPage out={0}; EventBatch events={0}; AppError error={0};
@@ -311,13 +421,37 @@ static void test_timeout_and_stale(void)
     input.answers_revision=0; out=get(&owner,input); assert(!out.answer_count && !out.count); answer_page_free(&out);
 }
 
+/**
+ * @brief Tính hoặc chuyển <code>veto</code> chốt giao dịch dùng trong answer_reader_test.
+ * @param[in] unused Tham số chung của giao diện. Hàm này bỏ qua.
+ * @return Giá trị số đã tính cho <code>veto</code> chốt giao dịch.
+ */
 static int veto_commit(void *unused) { (void)unused; return 1; }
+/**
+ * @brief Đọc <code>enable</code> <code>failure</code>.
+ * @param[in] unused Tham số chung của giao diện. Hàm này bỏ qua.
+ * @return Giá trị số đã tính cho <code>enable</code> đọc <code>failure</code>.
+ */
 static int enable_read_failure(void *unused) { (void)unused; deny_answers=true; return 0; }
+/**
+ * @brief Tính hoặc chuyển <code>authorizer</code> dùng trong answer_reader_test.
+ * @param[in] unused Tham số chung của giao diện. Hàm này bỏ qua.
+ * @param[in] action Giá trị lệnh do bên gọi truyền vào.
+ * @param[in] table Chuỗi hoặc dãy byte <code>table</code> do bên gọi cung cấp.
+ * @param[in] column Tham số chung của giao diện. Hàm này bỏ qua.
+ * @param[in] db Tham số chung của giao diện. Hàm này bỏ qua.
+ * @param[in] source Tham số chung của giao diện. Hàm này bỏ qua.
+ * @return Số âm, 0 hoặc số dương theo thứ tự của hai phần tử khi so sánh.
+ */
 static int authorizer(void *unused,int action,const char *table,const char *column,const char *db,const char *source)
 {
     (void)unused; (void)column; (void)db; (void)source;
     return deny_answers && action==SQLITE_READ && table && !strcmp(table,"answers") ? SQLITE_DENY : SQLITE_OK;
 }
+/**
+ * @brief Kiểm chứng hết thời gian chờ <code>failure</code> <code>and</code>
+ *   <code>committed</code> <code>events</code> bằng dữ liệu thử.
+ */
 static void test_timeout_failure_and_committed_events(void)
 {
     expired_room(); AnswerPage out={0}; EventBatch events={0}; AnswerPageInput input={50,0,0,100};
@@ -332,6 +466,10 @@ static void test_timeout_failure_and_committed_events(void)
     event_batch_free(&events); out=get(&owner,input); answer_page_free(&out);
 }
 
+/**
+ * @brief Kiểm chứng <code>transaction</code> <code>and</code> <code>allocations</code> bằng
+ *   dữ liệu thử.
+ */
 static void test_transaction_and_allocations(void)
 {
     sparse(); AnswerPageInput input={21,3,0,3}; AnswerPage out={0}; EventBatch events={0}; AppError error={0};
@@ -356,6 +494,10 @@ static void test_transaction_and_allocations(void)
     out=get(&learner,input); assert(out.count==3); answer_page_free(&out);
 }
 
+/**
+ * @brief Kiểm chứng <code>handler</code> <code>failure</code> <code>after</code> hết thời
+ *   gian chờ chốt giao dịch bằng dữ liệu thử.
+ */
 static void test_handler_failure_after_timeout_commit(void)
 {
     expired_room(); ProtocolRequest req=request(json_pack("{s:i,s:i}","exam_id",50,"answers_revision",0));
@@ -370,11 +512,20 @@ static void test_handler_failure_after_timeout_commit(void)
     assert(!events.count); protocol_response_free(&response); protocol_request_free(&req);
 }
 
+/**
+ * @brief Sao chép cơ sở dữ liệu.
+ * @param[in] to Kết nối SQLite do bên gọi mở do bên gọi cung cấp.
+ * @param[in] from Kết nối SQLite do bên gọi mở do bên gọi cung cấp.
+ */
 static void copy_db(sqlite3 *to,sqlite3 *from)
 {
     sqlite3_backup *copy=sqlite3_backup_init(to,"main",from,"main"); assert(copy);
     assert(sqlite3_backup_step(copy,-1)==SQLITE_DONE && sqlite3_backup_finish(copy)==SQLITE_OK);
 }
+/**
+ * @brief Kiểm chứng <code>wal</code> bản dữ liệu cố định <code>and</code> <code>reader</code>
+ *   <code>with</code> <code>writer</code> bằng dữ liệu thử.
+ */
 static void test_wal_snapshot_and_reader_with_writer(void)
 {
     sparse(); char path[]="/tmp/nihonquiz-answer-reader-XXXXXX"; int fd=mkstemp(path); assert(fd>=0); close(fd);
@@ -394,6 +545,9 @@ static void test_wal_snapshot_and_reader_with_writer(void)
     assert(!sqlite3_close(other) && !sqlite3_close(file)); services.db=original; assert(!unlink(path));
 }
 
+/**
+ * @brief Kiểm chứng hết thời gian chờ <code>busy</code> bằng dữ liệu thử.
+ */
 static void test_timeout_busy(void)
 {
     expired_room(); char path[]="/tmp/nihonquiz-answer-busy-XXXXXX"; int fd=mkstemp(path); assert(fd>=0); close(fd);
@@ -411,6 +565,11 @@ static void test_timeout_busy(void)
     assert(!sqlite3_close(other) && !sqlite3_close(file)); services.db=original; assert(!unlink(path));
 }
 
+/**
+ * @brief Tính hoặc chuyển <code>trigger</code> SQLite dùng trong answer_reader_test.
+ * @param[in] name Tên của đối tượng đang đọc hoặc ghi trong thao tác này.
+ * @return Địa chỉ chuỗi hoặc dãy byte tương ứng với đầu vào.
+ */
 static char *trigger_sql(const char *name)
 {
     sqlite3_stmt *stmt=NULL; assert(sqlite3_prepare_v2(services.db,
@@ -419,6 +578,10 @@ static char *trigger_sql(const char *name)
     char *copy=strdup((const char *)sqlite3_column_text(stmt,0)); assert(copy); sqlite3_finalize(stmt); return copy;
 }
 
+/**
+ * @brief Kiểm chứng <code>previous</code> phần thi <code>and</code> <code>submitted</code>
+ *   bằng dữ liệu thử.
+ */
 static void test_previous_section_and_submitted(void)
 {
     sql("BEGIN IMMEDIATE; INSERT INTO question_groups(id) VALUES(100);"
@@ -442,6 +605,9 @@ static void test_previous_section_and_submitted(void)
     out=get(&learner,input); assert(out.count==2 && out.answer_count==2); answer_page_free(&out);
 }
 
+/**
+ * @brief Kiểm chứng <code>large</code> đáp án <code>recovery</code> bằng dữ liệu thử.
+ */
 static void test_large_answer_recovery(void)
 {
     /* 25 nhóm x 1000 câu, mỗi nhóm vừa frame công khai; snapshot được bắt đầu qua helper thật của Quân. */
@@ -486,6 +652,10 @@ static void test_large_answer_recovery(void)
     answer_page_free(&out);
 }
 
+/**
+ * @brief Kiểm chứng đọc <code>failure</code> <code>and</code> <code>no</code>
+ *   <code>mutation</code> bằng dữ liệu thử.
+ */
 static void test_read_failure_and_no_mutation(void)
 {
     sparse(); sql("CREATE TEMP TABLE prior_answers AS SELECT * FROM answers; CREATE TEMP TABLE prior_attempts AS SELECT * FROM attempts;");
@@ -501,6 +671,10 @@ static void test_read_failure_and_no_mutation(void)
     empty(&out); assert(!events.count && error.message && !strstr(error.message,"SQL"));
 }
 
+/**
+ * @brief Chạy các ca kiểm thử trong tệp và báo kết quả qua trạng thái tiến trình.
+ * @return 0 khi các ca trong tệp đã chạy xong; assert dừng tiến trình nếu có ca không đạt.
+ */
 int main(void)
 {
     void (*const tests[])(void)={test_repository_contract,test_sparse_paging_and_closed,test_changed_revision,test_permissions,

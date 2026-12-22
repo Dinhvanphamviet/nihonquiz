@@ -12,14 +12,33 @@
 #include <stdlib.h>
 #include <string.h>
 
-/** Gán lỗi tĩnh; không đưa thông tin SQLite hoặc dữ liệu xác thực vào lỗi. */
+/**
+ * @brief Gán lỗi tĩnh; không đưa thông tin SQLite hoặc dữ liệu xác thực vào lỗi.
+ * @param[out] error Ô nhận mã và chi tiết lỗi; các lời gọi không cần chi tiết có thể truyền
+ *   NULL.
+ * @param[in] code Mã kết quả của bước xử lý trước đó do bên gọi cung cấp.
+ * @return APP_OK khi hoàn thành; truyền mã lỗi từ bước kiểm tra hoặc thao tác được gọi nếu
+ *   bước đó thất bại.
+ */
 static inline AppErrorCode auth_error(AppError *error, AppErrorCode code)
 { app_error_set(error, code); return code; }
-/** Kiểm tra miền thời gian an toàn của protocol. */
+/**
+ * @brief Kiểm tra miền thời gian an toàn của protocol.
+ * @param[in] now Thời gian UTC theo giây, server dùng để kiểm hạn phiên hoặc hạn bài.
+ * @return true khi điều kiện kiểm tra trong hàm được thỏa; false khi điều kiện không đúng.
+ */
 static inline bool auth_time(int64_t now) { return now >= 0 && now <= NQ_MAX_SAFE_INTEGER; }
-/** Kiểm tra caller đã mở transaction cho helper _tx. */
+/**
+ * @brief Kiểm tra bên gọi đã mở transaction cho helper _tx.
+ * @param[in] db Kết nối SQLite do tầng trên mở, dùng để thực hiện truy vấn của thao tác này.
+ * @return true khi điều kiện kiểm tra trong hàm được thỏa; false khi điều kiện không đúng.
+ */
 static inline bool auth_tx(sqlite3 *db) { return db && !sqlite3_get_autocommit(db); }
-/** Kiểm tra chuỗi mượn UTF-8 và cấm NUL ẩn. */
+/**
+ * @brief Kiểm tra chuỗi mượn UTF-8 và cấm NUL ẩn.
+ * @param[in] text Chuỗi mượn gồm địa chỉ và số byte nội dung do bên gọi cung cấp.
+ * @return true khi điều kiện kiểm tra trong hàm được thỏa; false khi điều kiện không đúng.
+ */
 static inline bool auth_text(StringView text)
 {
     if (!text.data || memchr(text.data, 0, text.length)) return false;
@@ -27,7 +46,16 @@ static inline bool auth_text(StringView text)
     if (!value) return false;
     json_decref(value); return true;
 }
-/** Sao chép cột SQLite thành chuỗi độc lập, thuộc caller. */
+/**
+ * @brief Sao chép cột SQLite thành chuỗi độc lập, thuộc bên gọi.
+ * @param[in,out] stmt Statement SQLite do tầng gọi chuẩn bị; trạng thái dòng hiện tại dùng để
+ *   đọc cột hoặc chạy truy vấn.
+ * @param[in] index Giá trị <code>index</code> do bên gọi truyền vào.
+ * @param[out] out Ô của bên gọi nhận chuỗi có vùng nhớ riêng và độ dài nội dung khi thao tác
+ *   có kết quả.
+ * @return APP_OK khi bước xử lý thành công; APP_INTERNAL_ERROR khi không hoàn tất được bước
+ *   nội bộ; mã từ bước được gọi nếu lỗi phát sinh ở đó.
+ */
 static inline AppErrorCode auth_column(sqlite3_stmt *stmt, int index, OwnedString *out)
 {
     const unsigned char *text = sqlite3_column_text(stmt, index);

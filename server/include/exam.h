@@ -31,6 +31,7 @@ AppErrorCode exam_find_tx(ServiceContext *, int64_t exam_id, ExamRecord *out, Ap
 AppErrorCode attempt_find_tx(ServiceContext *, int64_t exam_id, int64_t user_id, AttemptRecord *out, AppError *);
 AppErrorCode exam_sections_load_tx(ServiceContext *, int64_t exam_id, SectionList *out, AppError *);
 
+/** @brief Đọc từng nhóm theo bản đề đã lưu của user_id; bên gọi kiểm quyền trước khi đọc. */
 AppErrorCode exam_groups_page_tx(ServiceContext *, int64_t user_id, const GroupPageInput *, GroupPage *out, AppError *);
 AppErrorCode answer_upsert_tx(ServiceContext *, int64_t user_id, const AnswerUpdateInput *, AppError *);
 AppErrorCode answer_delete_tx(ServiceContext *, int64_t user_id, const AnswerClearInput *, AppError *);

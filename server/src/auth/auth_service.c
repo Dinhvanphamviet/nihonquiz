@@ -3,7 +3,13 @@
 #include "clock.h"
 #include <sodium.h>
 
-/** Chuẩn hóa username ASCII thành chữ thường, không trim mật khẩu/username. */
+/**
+ * @brief Chuẩn hóa username ASCII thành chữ thường, không trim mật khẩu/username.
+ * @param[in] input Chuỗi mượn gồm địa chỉ và số byte nội dung do bên gọi cung cấp.
+ * @param[out] out Ô của bên gọi nhận kết quả của thao tác này.
+ * @return APP_OK khi bước xử lý thành công; APP_INVALID_PAYLOAD khi tham số hoặc dữ liệu sai;
+ *   mã từ bước được gọi nếu lỗi phát sinh ở đó.
+ */
 static AppErrorCode username_normalize(StringView input, char out[NQ_USERNAME_MAX_BYTES + 1])
 {
     if (!input.data || input.length < NQ_USERNAME_MIN_BYTES || input.length > NQ_USERNAME_MAX_BYTES) return APP_INVALID_PAYLOAD;
@@ -16,14 +22,25 @@ static AppErrorCode username_normalize(StringView input, char out[NQ_USERNAME_MA
     out[input.length] = 0; return APP_OK;
 }
 
-/** Nhận diện Unicode White_Space và BOM theo quy tắc trim của client. */
+/**
+ * @brief Nhận diện Unicode White_Space và BOM theo quy tắc trim của client.
+ * @param[in] c Giá trị <code>c</code> do bên gọi truyền vào.
+ * @return true khi điều kiện kiểm tra trong hàm được thỏa; false khi điều kiện không đúng.
+ */
 static bool whitespace(uint32_t c)
 {
     return (c >= 9 && c <= 13) || c == 32 || c == 0xa0 || c == 0x1680 || (c >= 0x2000 && c <= 0x200a)
         || c == 0x2028 || c == 0x2029 || c == 0x202f || c == 0x205f || c == 0x3000 || c == 0xfeff;
 }
 
-/** Trim tên sau kiểm tra UTF-8; trả view mượn và đo giới hạn theo byte. */
+/**
+ * @brief Trim tên sau kiểm tra UTF-8; trả view mượn và đo giới hạn theo byte.
+ * @param[in] input Chuỗi mượn gồm địa chỉ và số byte nội dung do bên gọi cung cấp.
+ * @param[out] out Ô của bên gọi nhận chuỗi mượn gồm địa chỉ và số byte nội dung khi thao tác
+ *   có kết quả.
+ * @return APP_OK khi bước xử lý thành công; APP_INVALID_PAYLOAD khi tham số hoặc dữ liệu sai;
+ *   mã từ bước được gọi nếu lỗi phát sinh ở đó.
+ */
 static AppErrorCode name_normalize(StringView input, StringView *out)
 {
     if (input.length > NQ_MAX_FRAME_BYTES || !auth_text(input)) return APP_INVALID_PAYLOAD;
@@ -41,6 +58,16 @@ static AppErrorCode name_normalize(StringView input, StringView *out)
     *out = (StringView){input.data + start, end - start}; return APP_OK;
 }
 
+/**
+ * @brief Kiểm tra kết nối đã HELLO và chưa có phiên. Dùng được khi payload auth chưa hợp lệ.
+ * @param[in,out] services DB/registry mượn; tự mở snapshot đọc nếu có binding.
+ * @param[in] context Key kết nối hiện tại.
+ * @param[in] request_time Thời điểm Unix giây do bên gọi truyền; NULL dùng đồng hồ hiện tại
+ *   khi cần.
+ * @param[out] error Lỗi tĩnh, có thể NULL.
+ * @return APP_OK nếu chưa có phiên, ALREADY_AUTHENTICATED nếu phiên còn hiệu lực,
+ *   INVALID_SESSION nếu phiên đã mất hiệu lực, hoặc lỗi handshake/DB.
+ */
 AppErrorCode auth_require_unauthenticated(ServiceContext *services, const RequestContext *context,
     const int64_t *request_time, AppError *error)
 {
@@ -64,6 +91,15 @@ AppErrorCode auth_require_unauthenticated(ServiceContext *services, const Reques
     return auth_error(error, code == APP_OK ? APP_ALREADY_AUTHENTICATED : code);
 }
 
+/**
+ * @brief Chuẩn hóa username/tên, băm ngoài transaction rồi tạo user; không tự login.
+ * @param[in,out] services DB/registry mượn, service tự quản lý transaction ghi.
+ * @param[in] context Kết nối đã HELLO, chưa gắn phiên.
+ * @param[in] input Dữ liệu mượn; username ASCII lower, tên trim Unicode; password giữ nguyên.
+ * @param[out] out Profile độc lập role user khi commit thành công.
+ * @param[out] error Lỗi tĩnh, có thể NULL.
+ * @return APP_OK, USERNAME_TAKEN, INVALID_PAYLOAD, lỗi trạng thái/DB/mật mã.
+ */
 AppErrorCode auth_register(ServiceContext *services, const RequestContext *context,
     const RegisterInput *input, User *out, AppError *error)
 {
@@ -88,8 +124,16 @@ AppErrorCode auth_register(ServiceContext *services, const RequestContext *conte
 }
 
 /**
- * Xác minh bằng hash thật hoặc dummy cho username không có/marker demo bị vô hiệu hóa.
- * Chỉ nhận đúng marker đã dùng trong demo.sql; hash khác bị hỏng vẫn là lỗi nội bộ.
+ * @brief Xác minh bằng hash thật hoặc dummy cho username không có/marker demo bị vô hiệu hóa.
+ *   Chỉ nhận đúng marker đã dùng trong demo.sql; hash khác bị hỏng vẫn là lỗi nội bộ.
+ * @param[in] password Mật khẩu do người dùng nhập trong yêu cầu xác thực hoặc đăng ký.
+ * @param[in] record Bản ghi dùng đối chiếu đăng nhập của tài khoản do bên gọi cung cấp.
+ * @param[in] found Giá trị <code>found</code> do bên gọi truyền vào.
+ * @param[out] matches Ô nhận <code>matches</code> do hàm tính từ dữ liệu đầu vào.
+ * @param[out] error Ô nhận mã và chi tiết lỗi; các lời gọi không cần chi tiết có thể truyền
+ *   NULL.
+ * @return APP_OK khi hoàn thành; truyền mã lỗi từ bước kiểm tra hoặc thao tác được gọi nếu
+ *   bước đó thất bại.
  */
 static AppErrorCode verify_credentials(StringView password, const UserAuthRecord *record, bool found, bool *matches, AppError *error)
 {
@@ -109,7 +153,21 @@ static AppErrorCode verify_credentials(StringView password, const UserAuthRecord
     return code;
 }
 
-/** Sau commit, bind dùng slot đã reserve; không còn cấp phát có thể lỗi. */
+/**
+ * @brief Sau commit, bind dùng slot đã reserve; không còn cấp phát có thể lỗi.
+ * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần
+ *   server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
+ * @param[in] context Ngữ cảnh do bên gọi chuyển xuống, dùng để xác định kết nối và quyền khi
+ *   cần.
+ * @param[in] record Bản ghi phiên đang được lưu trong SQLite do bên gọi cung cấp.
+ * @param[in,out] events Lô sự kiện phía gọi giữ. Hàm có thể nối thêm sự kiện; chỉ phát phần
+ *   đã commit.
+ * @param[out] event Sự kiện kèm phạm vi người nhận do bên gọi cung cấp.
+ * @param[out] error Ô nhận mã và chi tiết lỗi; các lời gọi không cần chi tiết có thể truyền
+ *   NULL.
+ * @return APP_OK khi hoàn thành; truyền mã lỗi từ bước kiểm tra hoặc thao tác được gọi nếu
+ *   bước đó thất bại.
+ */
 static AppErrorCode finish_binding(ServiceContext *services, const RequestContext *context, const SessionRecord *record,
     EventBatch *events, DomainEvent *event, AppError *error)
 {
@@ -123,6 +181,18 @@ static AppErrorCode finish_binding(ServiceContext *services, const RequestContex
     return code;
 }
 
+/**
+ * @brief Xác thực mật khẩu, lưu phiên rồi bind; không trực tiếp gửi mạng.
+ * @param[in,out] services DB/registry do app sở hữu; không mở transaction trước lời gọi.
+ * @param[in] context Kết nối đã HELLO, chưa gắn phiên.
+ * @param[in] input Username/password mượn, không ghi log.
+ * @param[in] now Unix timestamp giây lúc tạo phiên, hạn tuyệt đối 24 giờ.
+ * @param[out] out User và token thuộc bên gọi; chỉ LOGIN trả token trên dây.
+ * @param[in,out] events Batch rỗng; LOGIN mới không thay phiên độc lập khác.
+ * @param[out] error Lỗi tĩnh, có thể NULL.
+ * @return APP_OK, INVALID_CREDENTIALS cho sai username/password hoặc marker demo, lỗi trạng
+ *   thái/DB.
+ */
 AppErrorCode auth_login(ServiceContext *services, const RequestContext *context, const LoginInput *input,
     int64_t now, LoginResult *out, EventBatch *events, AppError *error)
 {
@@ -162,6 +232,17 @@ done:
     return auth_error(error, code);
 }
 
+/**
+ * @brief Khôi phục token cũ, không tạo bài/phòng/phiên mới hoặc gia hạn token.
+ * @param[in,out] services DB/registry mượn, tự mở transaction đọc.
+ * @param[in] context Kết nối mới đã HELLO, chưa gắn phiên.
+ * @param[in] token Chuỗi mượn gồm địa chỉ và số byte nội dung do bên gọi cung cấp.
+ * @param[in] now Thời điểm kiểm tra hạn.
+ * @param[out] out User và expires_at, không có token gốc.
+ * @param[in,out] events Batch rỗng; nhận SESSION_REPLACED theo key cũ sau khi mất quyền.
+ * @param[out] error Lỗi tĩnh, có thể NULL.
+ * @return APP_OK, INVALID_PAYLOAD, INVALID_SESSION hoặc lỗi trạng thái/DB.
+ */
 AppErrorCode auth_resume(ServiceContext *services, const RequestContext *context, StringView token,
     int64_t now, ResumeResult *out, EventBatch *events, AppError *error)
 {
@@ -188,6 +269,14 @@ AppErrorCode auth_resume(ServiceContext *services, const RequestContext *context
     return auth_error(error, code);
 }
 
+/**
+ * @brief Thu hồi phiên DB trước commit rồi mới gỡ map; không sửa bài/phòng.
+ * @param[in,out] services DB/registry mượn.
+ * @param[in] context Kết nối hiện tại, danh tính lấy từ registry.
+ * @param[in] now Thời điểm logout.
+ * @param[out] error Lỗi tĩnh, có thể NULL.
+ * @return APP_OK hoặc lỗi xác thực/DB; commit lỗi giữ binding và phiên cũ.
+ */
 AppErrorCode auth_logout(ServiceContext *services, const RequestContext *context, int64_t now, AppError *error)
 {
     if (!services || !context) return auth_error(error, APP_INVALID_STATE);
@@ -204,9 +293,29 @@ AppErrorCode auth_logout(ServiceContext *services, const RequestContext *context
     return auth_error(error, code);
 }
 
+/**
+ * @brief Đọc profile/role hiện tại, không trả hash hoặc token.
+ * @param[in,out] services DB/registry mượn, tự mở transaction đọc.
+ * @param[in] context Snapshot kết nối hiện hành.
+ * @param[in] now Thời điểm kiểm tra phiên.
+ * @param[out] out User độc lập thuộc bên gọi.
+ * @param[out] error Lỗi tĩnh, có thể NULL.
+ * @return APP_OK hoặc lỗi xác thực/DB.
+ */
 AppErrorCode auth_get_profile(ServiceContext *services, const RequestContext *context, int64_t now, User *out, AppError *error)
 { return require_authenticated(services, context, now, out, error); }
 
+/**
+ * @brief Chỉ đổi tên chính mình; nếu đổi tên chủ phòng, tạo invalidation sau commit.
+ * @param[in,out] services DB/registry mượn, tự mở transaction ghi.
+ * @param[in] context Danh tính server xác minh, bỏ qua user_id/role từ payload.
+ * @param[in] display_name Tên UTF-8 sau trim phải dài 1–200 byte.
+ * @param[in] now Thời điểm kiểm tra phiên.
+ * @param[out] out User độc lập sau commit.
+ * @param[in,out] events Batch rỗng, có thể nhận ROOM_LIST_UPDATED; bên gọi phát sau response.
+ * @param[out] error Lỗi tĩnh, có thể NULL.
+ * @return APP_OK, INVALID_PAYLOAD hoặc lỗi xác thực/DB; rollback không trả sự kiện.
+ */
 AppErrorCode auth_update_profile(ServiceContext *services, const RequestContext *context, StringView display_name,
     int64_t now, User *out, EventBatch *events, AppError *error)
 {

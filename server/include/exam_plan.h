@@ -48,6 +48,7 @@ AppErrorCode exam_plan_group_fits(StringView snapshot, int64_t group_position, c
  *  Giữ nguyên snapshot cũ nếu lỗi. Caller có thể bắt đầu kỳ thi rồi commit trong cùng transaction. */
 AppErrorCode exam_plan_store_tx(ServiceContext *, int64_t exam_id, const ExamPlan *, AppError *);
 /* Prefer a distinct draw for each room member; unavailable variants use the base plan. */
+/** @brief Ưu tiên phát bản đề riêng cùng số câu; nếu không có bộ phù hợp khác thì thành viên dùng đề gốc. */
 AppErrorCode exam_room_versions_store_tx(ServiceContext *, int64_t exam_id, int64_t owner_id,
                                          const ExamConfig *, const ExamPlan *);
 void candidate_list_free(CandidateList *value);

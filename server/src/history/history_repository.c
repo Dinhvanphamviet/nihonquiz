@@ -11,19 +11,39 @@ const char *const history_modes[] = {"room", "practice"};
 const char *const history_statuses[] = {"waiting", "running", "finished"};
 const char *const history_reasons[] = {"", "manual", "timeout", "room_closed"};
 
-/** Kiểm phân trang đã áp mặc định; không sửa giá trị sai hoặc cộng offset gây tràn. */
+/**
+ * @brief Kiểm phân trang đã áp mặc định; không sửa giá trị sai hoặc cộng offset gây tràn.
+ * @param[in] page Giới hạn số dòng và vị trí bắt đầu trang do bên gọi cung cấp.
+ * @return true khi dữ liệu đạt các điều kiện của hàm; false khi có điều kiện không đạt.
+ */
 static bool page_valid(Pagination page)
 { return page.limit >= 1 && page.limit <= 100 && page.offset >= 0 && page.offset <= NQ_MAX_SAFE_INTEGER; }
 
-/** Kiểm bộ lọc lượt trước khi dùng enum để truy cập bảng tên. */
+/**
+ * @brief Kiểm bộ lọc lượt trước khi dùng enum để truy cập bảng tên.
+ * @param[in] filter Giá trị bộ lọc do bên gọi truyền vào.
+ * @return true khi dữ liệu đạt các điều kiện của hàm; false khi có điều kiện không đạt.
+ */
 bool my_exams_filter_valid(const MyExamsFilter *filter)
 { return filter && page_valid(filter->page) && (!filter->has_status || (unsigned)filter->status <= STATUS_FINISHED); }
 
-/** Kiểm bộ lọc lịch sử; chỉ room/practice là mode V1. */
+/**
+ * @brief Kiểm bộ lọc lịch sử; chỉ room/practice là mode V1.
+ * @param[in] filter Giá trị bộ lọc do bên gọi truyền vào.
+ * @return true khi dữ liệu đạt các điều kiện của hàm; false khi có điều kiện không đạt.
+ */
 bool history_filter_valid(const HistoryFilter *filter)
 { return filter && page_valid(filter->page) && (!filter->has_mode || (unsigned)filter->mode <= MODE_PRACTICE); }
 
-/** Đọc số nguyên an toàn cho wire, không ép NULL/text thành 0. */
+/**
+ * @brief Đọc số nguyên an toàn cho wire, không ép NULL/text thành 0.
+ * @param[in,out] stmt Statement SQLite do tầng gọi chuẩn bị; trạng thái dòng hiện tại dùng để
+ *   đọc cột hoặc chạy truy vấn.
+ * @param[in] column Chỉ số cột cần lấy từ dòng SQLite đang đứng.
+ * @param[in] minimum Cận dưới của khoảng cần kiểm tra.
+ * @param[out] out Ô của bên gọi nhận kết quả của thao tác này.
+ * @return true khi điều kiện kiểm tra trong hàm được thỏa; false khi điều kiện không đúng.
+ */
 static bool integer_column(sqlite3_stmt *stmt, int column, int64_t minimum, int64_t *out)
 {
     if (sqlite3_column_type(stmt, column) != SQLITE_INTEGER) return false;
@@ -32,7 +52,15 @@ static bool integer_column(sqlite3_stmt *stmt, int column, int64_t minimum, int6
     *out = value; return true;
 }
 
-/** Giữ nguyên NULL của timestamp chưa có giá trị. */
+/**
+ * @brief Giữ nguyên NULL của timestamp chưa có giá trị.
+ * @param[in,out] stmt Statement SQLite do tầng gọi chuẩn bị; trạng thái dòng hiện tại dùng để
+ *   đọc cột hoặc chạy truy vấn.
+ * @param[in] column Chỉ số cột cần lấy từ dòng SQLite đang đứng.
+ * @param[out] out Ô của bên gọi nhận giá trị số có cờ cho biết đã được cung cấp hay chưa khi
+ *   thao tác có kết quả.
+ * @return true khi điều kiện kiểm tra trong hàm được thỏa; false khi điều kiện không đúng.
+ */
 static bool nullable_column(sqlite3_stmt *stmt, int column, NullableInt *out)
 {
     *out = (NullableInt){0};
@@ -40,7 +68,15 @@ static bool nullable_column(sqlite3_stmt *stmt, int column, NullableInt *out)
     out->has_value = true; return integer_column(stmt, column, 0, &out->value);
 }
 
-/** Đọc enum đúng tên DB; giá trị cũ bị hỏng là lỗi nội bộ, không phải lỗi request. */
+/**
+ * @brief Đọc enum đúng tên DB; giá trị cũ bị hỏng là lỗi nội bộ, không phải lỗi request.
+ * @param[in,out] stmt Statement SQLite do tầng gọi chuẩn bị; trạng thái dòng hiện tại dùng để
+ *   đọc cột hoặc chạy truy vấn.
+ * @param[in] column Chỉ số cột cần lấy từ dòng SQLite đang đứng.
+ * @param[in] names Chuỗi hoặc dãy byte <code>names</code> do bên gọi cung cấp.
+ * @param[in] count Số phần tử thực tế trong tập dữ liệu ở lượt này.
+ * @return Giá trị đã tìm hoặc tính được; -1 ở nhánh không tìm thấy hoặc phép tính thất bại.
+ */
 static int enum_column(sqlite3_stmt *stmt, int column, const char *const *names, int count)
 {
     const char *value = (const char *)sqlite3_column_text(stmt, column);
@@ -50,7 +86,17 @@ static int enum_column(sqlite3_stmt *stmt, int column, const char *const *names,
     return -1;
 }
 
-/** Sao chép mã phòng sở hữu; practice phải NULL, không dùng chuỗi rỗng thay NULL. */
+/**
+ * @brief Sao chép mã phòng sở hữu; practice phải NULL, không dùng chuỗi rỗng thay NULL.
+ * @param[in,out] stmt Statement SQLite do tầng gọi chuẩn bị; trạng thái dòng hiện tại dùng để
+ *   đọc cột hoặc chạy truy vấn.
+ * @param[in] column Chỉ số cột cần lấy từ dòng SQLite đang đứng.
+ * @param[in] mode Giá trị <code>mode</code> do bên gọi truyền vào.
+ * @param[out] out Ô của bên gọi nhận chuỗi có vùng nhớ riêng và độ dài nội dung khi thao tác
+ *   có kết quả.
+ * @return APP_OK khi bước xử lý thành công; APP_INTERNAL_ERROR khi không hoàn tất được bước
+ *   nội bộ; mã từ bước được gọi nếu lỗi phát sinh ở đó.
+ */
 static AppErrorCode room_code_column(sqlite3_stmt *stmt, int column, ExamMode mode, OwnedString *out)
 {
     if (mode == MODE_PRACTICE) return sqlite3_column_type(stmt, column) == SQLITE_NULL ? APP_OK : APP_INTERNAL_ERROR;
@@ -63,7 +109,18 @@ static AppErrorCode room_code_column(sqlite3_stmt *stmt, int column, ExamMode mo
     memcpy(copy, text, length); copy[length] = 0; *out = (OwnedString){copy, length}; return APP_OK;
 }
 
-/** Chuẩn bị query chỉ theo user_id đã xác minh, enum tùy chọn, limit+1 và offset. */
+/**
+ * @brief Chuẩn bị query chỉ theo user_id đã xác minh, enum tùy chọn, limit+1 và offset.
+ * @param[in] db Kết nối SQLite do tầng trên mở, dùng để thực hiện truy vấn của thao tác này.
+ * @param[in] query Chuỗi SQL sắp được chuẩn bị và gắn tham số.
+ * @param[in] user Giá trị người dùng do bên gọi truyền vào.
+ * @param[in] filter Chuỗi hoặc dãy byte bộ lọc do bên gọi cung cấp.
+ * @param[in] page Giới hạn số dòng và vị trí bắt đầu trang do bên gọi cung cấp.
+ * @param[out] out Ô của bên gọi nhận câu lệnh SQLite đã được chuẩn bị khi thao tác có kết
+ *   quả.
+ * @return Mã SQLite từ thao tác cuối; bên gọi dùng mã đó để quyết định tiếp tục, thử lại hoặc
+ *   báo lỗi.
+ */
 static int prepare_page(sqlite3 *db, const char *query, int64_t user, const char *filter,
                         Pagination page, sqlite3_stmt **out)
 {
@@ -75,7 +132,18 @@ static int prepare_page(sqlite3 *db, const char *query, int64_t user, const char
     return rc;
 }
 
-/** Đọc trang lượt sở hữu mới; không tự mở/kết thúc transaction, xem history.h. */
+/**
+ * @brief Đọc trang lượt sở hữu mới; không tự mở/kết thúc transaction, xem history.h.
+ * @param[in] db Kết nối SQLite do tầng trên mở, dùng để thực hiện truy vấn của thao tác này.
+ * @param[in] user Giá trị người dùng do bên gọi truyền vào.
+ * @param[in] filter Giá trị bộ lọc do bên gọi truyền vào.
+ * @param[out] out Ô của bên gọi nhận kết quả của thao tác này.
+ * @param[out] error Ô nhận mã và chi tiết lỗi; các lời gọi không cần chi tiết có thể truyền
+ *   NULL.
+ * @return APP_OK khi bước xử lý thành công; APP_INVALID_STATE khi trạng thái hiện tại không
+ *   cho phép; APP_INVALID_PAYLOAD khi tham số hoặc dữ liệu sai; APP_INTERNAL_ERROR khi không
+ *   hoàn tất được bước nội bộ; mã từ bước được gọi nếu lỗi phát sinh ở đó.
+ */
 AppErrorCode my_exams_page_tx(sqlite3 *db, int64_t user, const MyExamsFilter *filter, MyExamPage *out, AppError *error)
 {
     if (!db || sqlite3_get_autocommit(db)) return history_error(error, APP_INVALID_STATE);
@@ -109,7 +177,19 @@ AppErrorCode my_exams_page_tx(sqlite3 *db, int64_t user, const MyExamsFilter *fi
     return history_error(error, code);
 }
 
-/** Đọc kết quả từ view snapshot hiện có; không chấm lại theo ngân hàng câu hỏi đang biên tập. */
+/**
+ * @brief Đọc kết quả từ view snapshot hiện có; không chấm lại theo ngân hàng câu hỏi đang
+ *   biên tập.
+ * @param[in] db Kết nối SQLite do tầng trên mở, dùng để thực hiện truy vấn của thao tác này.
+ * @param[in] user Giá trị người dùng do bên gọi truyền vào.
+ * @param[in] filter Giá trị bộ lọc do bên gọi truyền vào.
+ * @param[out] out Ô của bên gọi nhận kết quả của thao tác này.
+ * @param[out] error Ô nhận mã và chi tiết lỗi; các lời gọi không cần chi tiết có thể truyền
+ *   NULL.
+ * @return APP_OK khi bước xử lý thành công; APP_INVALID_STATE khi trạng thái hiện tại không
+ *   cho phép; APP_INVALID_PAYLOAD khi tham số hoặc dữ liệu sai; APP_INTERNAL_ERROR khi không
+ *   hoàn tất được bước nội bộ; mã từ bước được gọi nếu lỗi phát sinh ở đó.
+ */
 AppErrorCode history_page_tx(sqlite3 *db, int64_t user, const HistoryFilter *filter, HistoryPage *out, AppError *error)
 {
     if (!db || sqlite3_get_autocommit(db)) return history_error(error, APP_INVALID_STATE);

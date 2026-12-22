@@ -3,21 +3,41 @@
 #include <stdlib.h>
 #include <string.h>
 
-/** Ánh xạ ràng buộc dữ liệu; lỗi DB khác giữ nguyên, không lộ SQL. */
+/**
+ * @brief Ánh xạ ràng buộc dữ liệu; lỗi DB khác giữ nguyên, không lộ SQL.
+ * @param[in] rc Mã trạng thái do SQLite hoặc thao tác ngay trước đó trả về.
+ * @return APP_OK khi bước xử lý thành công; APP_INVALID_PAYLOAD khi tham số hoặc dữ liệu sai;
+ *   mã từ bước được gọi nếu lỗi phát sinh ở đó.
+ */
 static AppErrorCode write_result(int rc)
 {
     if (rc == SQLITE_DONE || rc == SQLITE_OK) return APP_OK;
     return (rc & 0xff) == SQLITE_CONSTRAINT ? APP_INVALID_PAYLOAD : database_sqlite_error_code(rc);
 }
 
-/** Bind view nullable, giữ khác biệt NULL/chuỗi rỗng và giới hạn độ dài bằng API text64. */
+/**
+ * @brief Bind view nullable, giữ khác biệt NULL/chuỗi rỗng và giới hạn độ dài bằng API
+ *   text64.
+ * @param[in,out] stmt Statement SQLite do tầng gọi chuẩn bị; trạng thái dòng hiện tại dùng để
+ *   đọc cột hoặc chạy truy vấn.
+ * @param[in] index Giá trị <code>index</code> do bên gọi truyền vào.
+ * @param[in] text Chuỗi mượn gồm địa chỉ và số byte nội dung do bên gọi cung cấp.
+ * @return Mã SQLite từ thao tác cuối; bên gọi dùng mã đó để quyết định tiếp tục, thử lại hoặc
+ *   báo lỗi.
+ */
 static int bind_view(sqlite3_stmt *stmt, int index, StringView text)
 {
     if (!text.data) return text.length ? SQLITE_MISMATCH : sqlite3_bind_null(stmt, index);
     return sqlite3_bind_text64(stmt, index, text.data, text.length, SQLITE_TRANSIENT, SQLITE_UTF8);
 }
 
-/** Chỉ lưu trường node V1 đã biết, tránh để json_tree coi object mở rộng là node nội dung. */
+/**
+ * @brief Chỉ lưu trường node V1 đã biết, tránh để json_tree coi object mở rộng là node nội
+ *   dung.
+ * @param[in] nodes Nút dữ liệu JSON gồm object, mảng hoặc một giá trị do bên gọi cung cấp.
+ * @return Nút JSON trả về khi tạo được; NULL nếu không dựng được kết quả. Bên gọi chuyển
+ *   quyền sở hữu hoặc giảm tham chiếu theo nơi sử dụng.
+ */
 static json_t *storage_nodes(const json_t *nodes)
 {
     json_t *items = json_array();
@@ -50,9 +70,22 @@ static json_t *storage_nodes(const json_t *nodes)
     return items;
 }
 
-/** Chuẩn hóa document JSON trước ghi; statement sao chép byte và không giữ cây JSON. */
+/**
+ * @brief Chuẩn hóa document JSON trước ghi; statement sao chép byte và không giữ cây JSON.
+ * @param[in,out] stmt Statement SQLite do tầng gọi chuẩn bị; trạng thái dòng hiện tại dùng để
+ *   đọc cột hoặc chạy truy vấn.
+ * @param[in] index Giá trị <code>index</code> do bên gọi truyền vào.
+ * @param[in] text Chuỗi mượn gồm địa chỉ và số byte nội dung do bên gọi cung cấp.
+ * @param[in] keep_explanation Giá trị <code>keep</code> <code>explanation</code> do bên gọi
+ *   truyền vào.
+ * @return Mã SQLite từ thao tác cuối; bên gọi dùng mã đó để quyết định tiếp tục, thử lại hoặc
+ *   báo lỗi.
+ */
 static int bind_document(sqlite3_stmt *stmt, int index, StringView text, bool keep_explanation)
 {
+    /* Bước 1: Đọc và kiểm tra nội dung đầu vào trước khi dùng các trường của bản tin. Đưa số byte
+     * nội dung cho Jansson; dữ liệu JSON đọc từ mạng có thể không có ký tự kết thúc chuỗi.
+     */
     json_t *root = text.data ? json_loadb(text.data, text.length, JSON_REJECT_DUPLICATES, NULL) : NULL;
     json_t *stored = root ? json_pack("{s:o}", "blocks", storage_nodes(json_object_get(root, "blocks"))) : NULL;
     json_t *explanation = json_object_get(root, "explanation");
@@ -64,22 +97,38 @@ static int bind_document(sqlite3_stmt *stmt, int index, StringView text, bool ke
     char *bytes = stored ? json_dumps(stored, JSON_COMPACT) : NULL;
     json_decref(stored); json_decref(root);
     if (!bytes) return SQLITE_MISMATCH;
+    /* Bước 2: Gắn dữ liệu của lượt gọi vào tham số SQL trước khi chạy câu lệnh. */
     int rc = sqlite3_bind_text(stmt, index, bytes, -1, SQLITE_TRANSIENT);
     free(bytes); return rc;
 }
 
-/** Ghi metadata nhóm mới hoặc cũ; không mở/đóng transaction caller. */
+/**
+ * @brief Ghi metadata nhóm mới hoặc cũ; không mở/đóng transaction bên gọi.
+ * @param[in] db Kết nối SQLite do tầng trên mở, dùng để thực hiện truy vấn của thao tác này.
+ * @param[in] id ID của đối tượng được xác định bởi thao tác và bảng đang truy vấn.
+ * @param[in] input Giá trị <code>input</code> do bên gọi truyền vào.
+ * @param[out] new_id Ô nhận <code>new</code> ID do hàm tính từ dữ liệu đầu vào.
+ * @return APP_OK khi bước xử lý thành công; APP_INVALID_PAYLOAD khi tham số hoặc dữ liệu sai;
+ *   mã từ bước được gọi nếu lỗi phát sinh ở đó.
+ */
 static AppErrorCode metadata(sqlite3 *db, int64_t id, const BankGroupInput *input, int64_t *new_id)
 {
     sqlite3_stmt *stmt = NULL;
+    /* Bước 1: Chuẩn bị câu lệnh SQL. Bước gắn tham số và chạy câu lệnh chỉ tiếp tục khi SQLite
+     * trả trạng thái phù hợp.
+     */
     int rc = sqlite3_prepare_v2(db, new_id
         ? "INSERT INTO question_groups(instructions_json,transcript,difficulty,is_active) VALUES(?1,?2,?3,?4)"
         : "UPDATE question_groups SET instructions_json=?1,transcript=?2,difficulty=?3,is_active=?4 WHERE id=?5", -1, &stmt, NULL);
     if (rc == SQLITE_OK) rc = bind_document(stmt, 1, input->instructions_json, false);
     if (rc == SQLITE_OK) rc = bind_view(stmt, 2, input->transcript);
+    /* Bước 2: Gắn dữ liệu của lượt gọi vào tham số SQL trước khi chạy câu lệnh. */
     if (rc == SQLITE_OK) rc = input->difficulty.has_value ? sqlite3_bind_int64(stmt, 3, input->difficulty.value) : sqlite3_bind_null(stmt, 3);
     if (rc == SQLITE_OK) rc = sqlite3_bind_int(stmt, 4, input->is_active);
     if (rc == SQLITE_OK && !new_id) rc = sqlite3_bind_int64(stmt, 5, id);
+    /* Bước 3: Chạy câu lệnh đã gắn tham số. SQLITE_ROW báo có một dòng kết quả, SQLITE_DONE báo
+     * câu lệnh đã chạy xong.
+     */
     if (rc == SQLITE_OK) rc = sqlite3_step(stmt);
     AppErrorCode code = write_result(rc);
     if (code == APP_OK && new_id) {
@@ -87,10 +136,18 @@ static AppErrorCode metadata(sqlite3 *db, int64_t id, const BankGroupInput *inpu
         if (!bank_id(inserted)) code = APP_INVALID_PAYLOAD;
         else *new_id = inserted;
     }
+    /* Bước 4: Giải phóng câu lệnh SQLite khi không còn đọc hoặc ghi thêm qua câu lệnh này. */
     sqlite3_finalize(stmt); return code;
 }
 
-/** Chèn ngữ liệu; sử dụng position từ input thay vì thứ tự mảng gửi lên. */
+/**
+ * @brief Chèn ngữ liệu; sử dụng position từ input thay vì thứ tự mảng gửi lên.
+ * @param[in] db Kết nối SQLite do tầng trên mở, dùng để thực hiện truy vấn của thao tác này.
+ * @param[in] id ID của đối tượng được xác định bởi thao tác và bảng đang truy vấn.
+ * @param[in] input Giá trị <code>input</code> do bên gọi truyền vào.
+ * @return APP_OK khi hoàn thành; truyền mã lỗi từ bước kiểm tra hoặc thao tác được gọi nếu
+ *   bước đó thất bại.
+ */
 static AppErrorCode insert_stimuli(sqlite3 *db, int64_t id, const BankGroupInput *input)
 {
     sqlite3_stmt *stmt = NULL;
@@ -107,7 +164,14 @@ static AppErrorCode insert_stimuli(sqlite3 *db, int64_t id, const BankGroupInput
     sqlite3_finalize(stmt); return write_result(rc);
 }
 
-/** Chèn một câu trước options; FK đáp án đúng được hoãn đến COMMIT của caller. */
+/**
+ * @brief Chèn một câu trước options; FK đáp án đúng được hoãn đến COMMIT của bên gọi.
+ * @param[in] db Kết nối SQLite do tầng trên mở, dùng để thực hiện truy vấn của thao tác này.
+ * @param[in] id ID của đối tượng được xác định bởi thao tác và bảng đang truy vấn.
+ * @param[in] q Giá trị <code>q</code> do bên gọi truyền vào.
+ * @return APP_OK khi bước xử lý thành công; APP_INVALID_PAYLOAD khi tham số hoặc dữ liệu sai;
+ *   mã từ bước được gọi nếu lỗi phát sinh ở đó.
+ */
 static AppErrorCode insert_question(sqlite3 *db, int64_t id, const BankQuestionInput *q)
 {
     /* Bước 1: chèn câu để DB cấp ID, dù lựa chọn đúng chưa được thêm ở thời điểm này. */
@@ -143,7 +207,15 @@ static AppErrorCode insert_question(sqlite3 *db, int64_t id, const BankQuestionI
     sqlite3_finalize(stmt); return write_result(rc);
 }
 
-/** Ghi mọi thành phần con; lỗi không tự rollback để caller quyết định toàn bộ aggregate. */
+/**
+ * @brief Ghi mọi thành phần con; lỗi không tự rollback để bên gọi quyết định toàn bộ
+ *   aggregate.
+ * @param[in] db Kết nối SQLite do tầng trên mở, dùng để thực hiện truy vấn của thao tác này.
+ * @param[in] id ID của đối tượng được xác định bởi thao tác và bảng đang truy vấn.
+ * @param[in] input Giá trị <code>input</code> do bên gọi truyền vào.
+ * @return APP_OK khi hoàn thành; truyền mã lỗi từ bước kiểm tra hoặc thao tác được gọi nếu
+ *   bước đó thất bại.
+ */
 static AppErrorCode insert_children(sqlite3 *db, int64_t id, const BankGroupInput *input)
 {
     AppErrorCode code = insert_stimuli(db, id, input);
@@ -151,7 +223,18 @@ static AppErrorCode insert_children(sqlite3 *db, int64_t id, const BankGroupInpu
     return code;
 }
 
-/** Chèn aggregate và bàn giao ID chưa commit; lỗi để caller rollback toàn bộ, xem question_bank.h. */
+/**
+ * @brief Chèn aggregate và bàn giao ID chưa commit; lỗi để bên gọi rollback toàn bộ, xem
+ *   question_bank.h.
+ * @param[in] db Kết nối SQLite do tầng trên mở, dùng để thực hiện truy vấn của thao tác này.
+ * @param[in] input Giá trị <code>input</code> do bên gọi truyền vào.
+ * @param[out] out Ô của bên gọi nhận kết quả của thao tác này.
+ * @param[out] error Ô nhận mã và chi tiết lỗi; các lời gọi không cần chi tiết có thể truyền
+ *   NULL.
+ * @return APP_OK khi bước xử lý thành công; APP_INVALID_STATE khi trạng thái hiện tại không
+ *   cho phép; APP_INVALID_PAYLOAD khi tham số hoặc dữ liệu sai; mã từ bước được gọi nếu lỗi
+ *   phát sinh ở đó.
+ */
 AppErrorCode bank_group_insert_tx(sqlite3 *db, const BankGroupInput *input, int64_t *out, AppError *error)
 {
     if (!bank_tx(db)) return bank_error(error, APP_INVALID_STATE);
@@ -166,7 +249,14 @@ AppErrorCode bank_group_insert_tx(sqlite3 *db, const BankGroupInput *input, int6
     return bank_error(error, code);
 }
 
-/** Từ chối ghi tại chỗ nếu nhóm thiếu hoặc đã được bất kỳ đề nào tham chiếu. */
+/**
+ * @brief Từ chối ghi tại chỗ nếu nhóm thiếu hoặc đã được bất kỳ đề nào tham chiếu.
+ * @param[in] db Kết nối SQLite do tầng trên mở, dùng để thực hiện truy vấn của thao tác này.
+ * @param[in] id ID của đối tượng được xác định bởi thao tác và bảng đang truy vấn.
+ * @param[in] input Giá trị <code>input</code> do bên gọi truyền vào.
+ * @return APP_OK khi bước xử lý thành công; APP_INVALID_STATE khi trạng thái hiện tại không
+ *   cho phép; mã từ bước được gọi nếu lỗi phát sinh ở đó.
+ */
 static AppErrorCode editable(sqlite3 *db, int64_t id, const BankGroupInput *input)
 {
     bool referenced = false;
@@ -177,7 +267,16 @@ static AppErrorCode editable(sqlite3 *db, int64_t id, const BankGroupInput *inpu
     bank_validation_free(&issues); return code;
 }
 
-/** Chỉ sửa metadata của nhóm tồn tại chưa được đề tham chiếu, dùng transaction caller. */
+/**
+ * @brief Chỉ sửa metadata của nhóm tồn tại chưa được đề tham chiếu, dùng transaction bên gọi.
+ * @param[in] db Kết nối SQLite do tầng trên mở, dùng để thực hiện truy vấn của thao tác này.
+ * @param[in] id ID của đối tượng được xác định bởi thao tác và bảng đang truy vấn.
+ * @param[in] input Giá trị <code>input</code> do bên gọi truyền vào.
+ * @param[out] error Ô nhận mã và chi tiết lỗi; các lời gọi không cần chi tiết có thể truyền
+ *   NULL.
+ * @return APP_OK khi bước xử lý thành công; APP_INVALID_STATE khi trạng thái hiện tại không
+ *   cho phép; mã từ bước được gọi nếu lỗi phát sinh ở đó.
+ */
 AppErrorCode bank_group_update_metadata_tx(sqlite3 *db, int64_t id, const BankGroupInput *input, AppError *error)
 {
     if (!bank_tx(db)) return bank_error(error, APP_INVALID_STATE);
@@ -186,7 +285,17 @@ AppErrorCode bank_group_update_metadata_tx(sqlite3 *db, int64_t id, const BankGr
     return bank_error(error, code);
 }
 
-/** Thay thành phần con và cấp ID câu qua DB; caller phải rollback nếu có lỗi giữa chừng. */
+/**
+ * @brief Thay thành phần con và cấp ID câu qua DB; bên gọi phải rollback nếu có lỗi giữa
+ *   chừng.
+ * @param[in] db Kết nối SQLite do tầng trên mở, dùng để thực hiện truy vấn của thao tác này.
+ * @param[in] id ID của đối tượng được xác định bởi thao tác và bảng đang truy vấn.
+ * @param[in] input Giá trị <code>input</code> do bên gọi truyền vào.
+ * @param[out] error Ô nhận mã và chi tiết lỗi; các lời gọi không cần chi tiết có thể truyền
+ *   NULL.
+ * @return APP_OK khi bước xử lý thành công; APP_INVALID_STATE khi trạng thái hiện tại không
+ *   cho phép; mã từ bước được gọi nếu lỗi phát sinh ở đó.
+ */
 AppErrorCode bank_group_replace_children_tx(sqlite3 *db, int64_t id, const BankGroupInput *input, AppError *error)
 {
     if (!bank_tx(db)) return bank_error(error, APP_INVALID_STATE);

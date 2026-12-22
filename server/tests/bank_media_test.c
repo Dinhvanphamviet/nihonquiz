@@ -34,6 +34,14 @@ ssize_t __real_pread64(int, void *, size_t, off_t);
 int __real_fsync(int);
 int __real_linkat(int, const char *, int, const char *, int);
 int __real_unlinkat(int, const char *, int);
+/**
+ * @brief Thay <code>pread64()</code> trong bài test để điều khiển hoặc quan sát lời gọi thật.
+ * @param[in] fd Descriptor socket hoặc tệp đang mở do hệ điều hành cấp.
+ * @param[in] bytes Địa chỉ dãy byte đã nhận; chỉ đọc đúng số byte do tham số độ dài cho biết.
+ * @param[in] length Số byte nội dung thực tế, không phải sức chứa của vùng nhớ.
+ * @param[in] offset Vị trí bắt đầu đọc hoặc ghi, tính từ đầu dữ liệu liên quan.
+ * @return Giá trị đã tìm hoặc tính được; -1 ở nhánh không tìm thấy hoặc phép tính thất bại.
+ */
 ssize_t __wrap_pread64(int fd, void *bytes, size_t length, off_t offset)
 {
     ++read_calls;
@@ -44,6 +52,15 @@ ssize_t __wrap_pread64(int fd, void *bytes, size_t length, off_t offset)
     if (short_reads && length>5) length=5;
     return __real_pread64(fd,bytes,length,offset);
 }
+/**
+ * @brief Thay <code>pwrite64()</code> trong bài test để điều khiển hoặc quan sát lời gọi
+ *   thật.
+ * @param[in] fd Descriptor socket hoặc tệp đang mở do hệ điều hành cấp.
+ * @param[in] bytes Địa chỉ dãy byte đã nhận; chỉ đọc đúng số byte do tham số độ dài cho biết.
+ * @param[in] length Số byte nội dung thực tế, không phải sức chứa của vùng nhớ.
+ * @param[in] offset Vị trí bắt đầu đọc hoặc ghi, tính từ đầu dữ liệu liên quan.
+ * @return Giá trị đã tìm hoặc tính được; -1 ở nhánh không tìm thấy hoặc phép tính thất bại.
+ */
 ssize_t __wrap_pwrite64(int fd, const void *bytes, size_t length, off_t offset)
 {
     ++write_calls;
@@ -52,6 +69,11 @@ ssize_t __wrap_pwrite64(int fd, const void *bytes, size_t length, off_t offset)
     if ((fail_write == 2 || fail_write == 4) && length > 7) length=7;
     return __real_pwrite64(fd,bytes,length,offset);
 }
+/**
+ * @brief Thay <code>fsync()</code> trong bài test để điều khiển hoặc quan sát lời gọi thật.
+ * @param[in] fd Descriptor socket hoặc tệp đang mở do hệ điều hành cấp.
+ * @return Giá trị đã tìm hoặc tính được; -1 ở nhánh không tìm thấy hoặc phép tính thất bại.
+ */
 int __wrap_fsync(int fd)
 {
     struct stat descriptor, media_root;
@@ -66,6 +88,15 @@ int __wrap_fsync(int fd)
     if (fail_sync && --fail_sync == 0) { errno=EIO; return -1; }
     return __real_fsync(fd);
 }
+/**
+ * @brief Thay <code>linkat()</code> trong bài test để điều khiển hoặc quan sát lời gọi thật.
+ * @param[in] from Giá trị <code>from</code> do bên gọi truyền vào.
+ * @param[in] source Chuỗi hoặc dãy byte <code>source</code> do bên gọi cung cấp.
+ * @param[in] to Giá trị <code>to</code> do bên gọi truyền vào.
+ * @param[in] target Chuỗi hoặc dãy byte <code>target</code> do bên gọi cung cấp.
+ * @param[in] flags Giá trị <code>flags</code> do bên gọi truyền vào.
+ * @return Giá trị đã tìm hoặc tính được; -1 ở nhánh không tìm thấy hoặc phép tính thất bại.
+ */
 int __wrap_linkat(int from, const char *source, int to, const char *target, int flags)
 {
     if (fail_link == 1) { errno=ENOSPC; return -1; }
@@ -73,32 +104,71 @@ int __wrap_linkat(int from, const char *source, int to, const char *target, int 
     if (fail_link == 2 && !result) _exit(0);
     return result;
 }
+/**
+ * @brief Thay <code>unlinkat()</code> trong bài test để điều khiển hoặc quan sát lời gọi
+ *   thật.
+ * @param[in] directory Giá trị thư mục do bên gọi truyền vào.
+ * @param[in] name Tên của đối tượng đang đọc hoặc ghi trong thao tác này.
+ * @param[in] flags Giá trị <code>flags</code> do bên gọi truyền vào.
+ * @return Giá trị đã tìm hoặc tính được; -1 ở nhánh không tìm thấy hoặc phép tính thất bại.
+ */
 int __wrap_unlinkat(int directory,const char *name,int flags)
 {
     if(fail_unlink) { errno=EACCES; return -1; }
     return __real_unlinkat(directory,name,flags);
 }
 
+/**
+ * @brief Tính hoặc chuyển SQLite cơ sở dữ liệu dùng trong bank_media_test.
+ * @param[in,out] db Kết nối SQLite do tầng trên mở, dùng để thực hiện truy vấn của thao tác
+ *   này.
+ * @param[in] query Chuỗi SQL sắp được chuẩn bị và gắn tham số.
+ */
 static void sql_db(sqlite3 *db,const char *query)
 {
     char *message=NULL; int rc=sqlite3_exec(db,query,NULL,NULL,&message);
     if(rc!=SQLITE_OK) fprintf(stderr,"Fixture: %s\n",message);
     sqlite3_free(message); assert(rc==SQLITE_OK);
 }
+/**
+ * @brief Tính hoặc chuyển SQLite dùng trong bank_media_test.
+ * @param[in] query Chuỗi SQL sắp được chuẩn bị và gắn tham số.
+ */
 static void sql(const char *query) { sql_db(services.db,query); }
+/**
+ * @brief Tính hoặc chuyển <code>scalar</code> dùng trong bank_media_test.
+ * @param[in] query Chuỗi SQL sắp được chuẩn bị và gắn tham số.
+ * @return Giá trị số đã tính cho <code>scalar</code>.
+ */
 static int64_t scalar(const char *query)
 {
     sqlite3_stmt *stmt=NULL; assert(sqlite3_prepare_v2(services.db,query,-1,&stmt,NULL)==SQLITE_OK);
     assert(sqlite3_step(stmt)==SQLITE_ROW); int64_t value=sqlite3_column_int64(stmt,0);
     sqlite3_finalize(stmt); return value;
 }
+/**
+ * @brief Tính hoặc chuyển <code>file</code> <code>bytes</code> dùng trong bank_media_test.
+ * @param[in] path Chuỗi hoặc dãy byte đường dẫn do bên gọi cung cấp.
+ * @param[out] length Số byte nội dung thực tế, không phải sức chứa của vùng nhớ.
+ * @return Con trỏ đến vùng nhớ mới khi cấp phát được; NULL nếu không tạo được kết quả.
+ */
 static unsigned char *file_bytes(const char *path,size_t *length)
 {
     FILE *file=fopen(path,"rb"); assert(file && !fseek(file,0,SEEK_END)); long size=ftell(file); assert(size>0); rewind(file);
     unsigned char *bytes=calloc((size_t)size+1,1); assert(bytes && fread(bytes,1,(size_t)size,file)==(size_t)size);
     fclose(file); *length=(size_t)size; return bytes;
 }
+/**
+ * @brief Tính hoặc chuyển <code>load</code> dùng trong bank_media_test.
+ * @param[in] path Chuỗi hoặc dãy byte đường dẫn do bên gọi cung cấp.
+ */
 static void load(const char *path) { size_t size; unsigned char *text=file_bytes(path,&size); sql((char *)text); free(text); }
+/**
+ * @brief Gắn người dùng.
+ * @param[in] id ID của đối tượng được xác định bởi thao tác và bảng đang truy vấn.
+ * @param[in,out] context Ngữ cảnh do bên gọi chuyển xuống, dùng để xác định kết nối và quyền
+ *   khi cần.
+ */
 static void bind_user(int64_t id,RequestContext *context)
 {
     SessionRecord record={0}; SessionCredentials credentials={0}; SessionBindingChange change={0};
@@ -106,6 +176,9 @@ static void bind_user(int64_t id,RequestContext *context)
     OK(database_commit(services.db)); OK(session_bind_connection(services.sessions,&record,context->connection,&change,NULL));
     session_credentials_clear(&credentials); context->has_session=true;
 }
+/**
+ * @brief Chuẩn bị <code>setup</code> cho các ca kiểm thử gọi hàm này.
+ */
 static void setup(void)
 {
     services=(ServiceContext){0}; config=(ServerConfig){0}; registry=NULL;
@@ -122,8 +195,20 @@ static void setup(void)
     read_calls=fail_read_call=fail_read_mode=short_reads=0;
     fail_root_sync=root_sync_calls=0;
 }
+/**
+ * @brief Tính hoặc chuyển đường dẫn <code>to</code> dùng trong bank_media_test.
+ * @param[out] out Ô của bên gọi nhận kết quả của thao tác này.
+ * @param[in] capacity Sức chứa tối đa mà lượt này được phép dùng.
+ * @param[in] directory Chuỗi hoặc dãy byte thư mục do bên gọi cung cấp.
+ * @param[in] name Tên của đối tượng đang đọc hoặc ghi trong thao tác này.
+ */
 static void path_to(char *out,size_t capacity,const char *directory,const char *name)
 { int n=snprintf(out,capacity,"%s/%s%s%s",root,directory,*name?"/":"",name); assert(n>0 && (size_t)n<capacity); }
+/**
+ * @brief Tính hoặc chuyển <code>file</code> số mục dùng trong bank_media_test.
+ * @param[in] directory Chuỗi hoặc dãy byte thư mục do bên gọi cung cấp.
+ * @return Giá trị số đã tính cho <code>file</code> số mục.
+ */
 static size_t file_count(const char *directory)
 {
     char path[256]; path_to(path,sizeof path,directory,""); DIR *dir=opendir(path); if(!dir) { assert(errno==ENOENT); return 0; }
@@ -131,6 +216,10 @@ static size_t file_count(const char *directory)
     while((entry=readdir(dir))) if(strcmp(entry->d_name,".") && strcmp(entry->d_name,"..")) ++count;
     closedir(dir); return count;
 }
+/**
+ * @brief Tính hoặc chuyển <code>clean</code> thư mục dùng trong bank_media_test.
+ * @param[in] directory Chuỗi hoặc dãy byte thư mục do bên gọi cung cấp.
+ */
 static void clean_directory(const char *directory)
 {
     char path[256]; path_to(path,sizeof path,directory,""); DIR *dir=opendir(path);
@@ -141,6 +230,9 @@ static void clean_directory(const char *directory)
     }
     closedir(dir); assert(!rmdir(path));
 }
+/**
+ * @brief Tính hoặc chuyển <code>teardown</code> dùng trong bank_media_test.
+ */
 static void teardown(void)
 {
     bank_upload_registry_destroy(&registry); bank_upload_registry_destroy(&registry);
@@ -149,6 +241,13 @@ static void teardown(void)
     assert(sqlite3_get_autocommit(services.db) && !sqlite3_next_stmt(services.db,NULL));
     session_registry_destroy(&services.sessions); assert(sqlite3_close(services.db)==SQLITE_OK);
 }
+/**
+ * @brief Bắt đầu lượt tải tệp lên.
+ * @param[in] kind Giá trị <code>kind</code> do bên gọi truyền vào.
+ * @param[in] mime Chuỗi hoặc dãy byte kiểu MIME do bên gọi cung cấp.
+ * @param[in] size Số byte của đối tượng hoặc vùng dữ liệu được truyền vào.
+ * @return Giá trị kiểu <code>BankUploadState</code> tương ứng với kết quả xử lý.
+ */
 static BankUploadState begin_upload(AssetKind kind,const char *mime,int64_t size)
 {
     BankUploadInput input={kind,SV(mime),size}; BankUploadState out={0};
@@ -156,6 +255,12 @@ static BankUploadState begin_upload(AssetKind kind,const char *mime,int64_t size
     assert(out.upload_id.length==64 && out.next_offset==0 && out.byte_size==size && out.expires_at==now+120);
     return out;
 }
+/**
+ * @brief Gửi <code>bytes</code>.
+ * @param[in] state Giá trị <code>state</code> do bên gọi truyền vào.
+ * @param[in] bytes Địa chỉ dãy byte đã nhận; chỉ đọc đúng số byte do tham số độ dài cho biết.
+ * @param[in] length Số byte nội dung thực tế, không phải sức chứa của vùng nhớ.
+ */
 static void send_bytes(const BankUploadState *state,const unsigned char *bytes,size_t length)
 {
     size_t offset=0;
@@ -166,6 +271,13 @@ static void send_bytes(const BankUploadState *state,const unsigned char *bytes,s
         assert(next.next_offset==(int64_t)(offset+count)); bank_upload_state_free(&next); offset+=count;
     }
 }
+/**
+ * @brief Tính hoặc chuyển lượt tải tệp lên <code>file</code> dùng trong bank_media_test.
+ * @param[in] path Chuỗi hoặc dãy byte đường dẫn do bên gọi cung cấp.
+ * @param[in] kind Giá trị <code>kind</code> do bên gọi truyền vào.
+ * @param[in] mime Chuỗi hoặc dãy byte kiểu MIME do bên gọi cung cấp.
+ * @return Giá trị kiểu <code>AssetMetadata</code> tương ứng với kết quả xử lý.
+ */
 static AssetMetadata upload_file(const char *path,AssetKind kind,const char *mime)
 {
     size_t length; unsigned char *bytes=file_bytes(path,&length); BankUploadState state=begin_upload(kind,mime,(int64_t)length);
@@ -177,6 +289,10 @@ static AssetMetadata upload_file(const char *path,AssetKind kind,const char *mim
     bank_upload_state_free(&state); free(bytes); return out;
 }
 
+/**
+ * @brief Kiểm chứng <code>roundtrip</code> <code>and</code> <code>versions</code> bằng dữ
+ *   liệu thử.
+ */
 static void test_roundtrip_and_versions(void)
 {
     AssetMetadata png=upload_file("../sql/demo-assets/library-hours-v1.png",ASSET_IMAGE,"image/png");
@@ -207,7 +323,10 @@ static void test_roundtrip_and_versions(void)
     asset_metadata_free(&png); asset_metadata_free(&png2); asset_metadata_free(&wav);
 }
 
-/** Lỗi đồng bộ media_root chặn BEGIN cả khi thư mục mới tạo lẫn đã còn lại từ lần lỗi trước. */
+/**
+ * @brief Lỗi đồng bộ media_root chặn BEGIN cả khi thư mục mới tạo lẫn đã còn lại từ lần lỗi
+ *   trước.
+ */
 static void test_media_root_sync_failure(void)
 {
     BankUploadInput input={ASSET_IMAGE,SV("image/png"),12};
@@ -230,6 +349,10 @@ static void test_media_root_sync_failure(void)
     asset_metadata_free(&asset);
 }
 
+/**
+ * @brief Kiểm chứng <code>pagination</code> <code>and</code> <code>repository</code> bằng dữ
+ *   liệu thử.
+ */
 static void test_pagination_and_repository(void)
 {
     BankAssetPage page={0}; Pagination one={1,0}; AssetAccess access={0};
@@ -253,6 +376,9 @@ static void test_pagination_and_repository(void)
     one.offset=1; OK(bank_list_assets(&services,&admin,&one,now,&page,NULL)); assert(page.count==3 && !page.has_more); bank_asset_page_free(&page);
 }
 
+/**
+ * @brief Kiểm chứng <code>permissions</code> <code>and</code> chủ phòng bằng dữ liệu thử.
+ */
 static void test_permissions_and_owner(void)
 {
     BankUploadInput input={ASSET_IMAGE,SV("image/png"),16}; BankUploadState state={0},out={0};
@@ -279,6 +405,10 @@ static void test_permissions_and_owner(void)
     bank_upload_expire(registry,now+120); assert(!file_count(".bank-upload")); bank_upload_state_free(&state);
 }
 
+/**
+ * @brief Kiểm chứng <code>limits</code> <code>offsets</code> <code>and</code>
+ *   <code>expiry</code> bằng dữ liệu thử.
+ */
 static void test_limits_offsets_and_expiry(void)
 {
     BankUploadInput input={ASSET_AUDIO,SV("audio/wav"),104857601}; BankUploadState out={0};
@@ -310,6 +440,10 @@ static void test_limits_offsets_and_expiry(void)
     EXPECT(bank_upload_begin(&services,&admin,registry,&input,NQ_MAX_SAFE_INTEGER,&out,NULL),APP_INVALID_SESSION);
 }
 
+/**
+ * @brief Kiểm chứng không hợp lệ kiểu MIME <code>and</code> <code>actual</code> kích thước
+ *   bằng dữ liệu thử.
+ */
 static void test_invalid_mime_and_actual_size(void)
 {
     BankUploadState state=begin_upload(ASSET_IMAGE,"image/png",32); unsigned char junk[32]={0}; send_bytes(&state,junk,sizeof junk);
@@ -324,7 +458,15 @@ static void test_invalid_mime_and_actual_size(void)
     assert(scalar("SELECT count(*) FROM assets")==2 && !file_count("bank-assets")); free(bytes);
 }
 
+/**
+ * @brief Tính hoặc chuyển <code>veto</code> chốt giao dịch dùng trong bank_media_test.
+ * @param[in] unused Tham số chung của giao diện. Hàm này bỏ qua.
+ * @return Giá trị số đã tính cho <code>veto</code> chốt giao dịch.
+ */
 static int veto_commit(void *unused) { (void)unused; return 1; }
+/**
+ * @brief Kiểm chứng <code>file</code> cơ sở dữ liệu <code>failures</code> bằng dữ liệu thử.
+ */
 static void test_file_db_failures(void)
 {
     size_t length; unsigned char *bytes=file_bytes("../sql/demo-assets/library-hours-v1.png",&length);
@@ -349,6 +491,10 @@ static void test_file_db_failures(void)
     AssetMetadata good=upload_file("../sql/demo-assets/library-hours-v1.png",ASSET_IMAGE,"image/png"); asset_metadata_free(&good);
 }
 
+/**
+ * @brief Kiểm chứng <code>partial</code> ghi <code>and</code> <code>abort</code>
+ *   <code>failure</code> bằng dữ liệu thử.
+ */
 static void test_partial_write_and_abort_failure(void)
 {
     size_t length; unsigned char *bytes=file_bytes("../sql/demo-assets/library-hours-v1.png",&length);
@@ -370,6 +516,9 @@ static void test_partial_write_and_abort_failure(void)
     assert(!file_count(".bank-upload")); bank_upload_state_free(&state);
 }
 
+/**
+ * @brief Kiểm chứng <code>supported</code> <code>headers</code> bằng dữ liệu thử.
+ */
 static void test_supported_headers(void)
 {
     struct { AssetKind kind; const char *mime; unsigned char bytes[48]; size_t length; } cases[]={
@@ -395,6 +544,10 @@ static void test_supported_headers(void)
     bank_upload_state_free(&state);
 }
 
+/**
+ * @brief Kiểm chứng <code>multiple</code> <code>chunks</code> <code>and</code> bảng đăng ký
+ *   <code>limits</code> bằng dữ liệu thử.
+ */
 static void test_multiple_chunks_and_registry_limits(void)
 {
     BankUploadRegistry *invalid=NULL; BankUploadLimits limits=NQ_BANK_UPLOAD_DEFAULT_LIMITS;
@@ -415,6 +568,9 @@ static void test_multiple_chunks_and_registry_limits(void)
     bank_asset_chunk_free(&chunk); bank_upload_state_free(&state); asset_metadata_free(&asset); free(bytes);
 }
 
+/**
+ * @brief Kiểm chứng <code>finish</code> đọc lỗi <code>classification</code> bằng dữ liệu thử.
+ */
 static void test_finish_read_error_classification(void)
 {
     size_t png_length; unsigned char *png=file_bytes("../sql/demo-assets/library-hours-v1.png",&png_length);
@@ -456,6 +612,9 @@ static void test_finish_read_error_classification(void)
     asset_metadata_free(&out); bank_upload_state_free(&state); free(png);
 }
 
+/**
+ * @brief Kiểm chứng cơ sở dữ liệu <code>busy</code> bằng dữ liệu thử.
+ */
 static void test_db_busy(void)
 {
     char path[256]; path_to(path,sizeof path,"busy.sqlite",""); sqlite3 *file=NULL,*locked=NULL,*original=services.db;
@@ -477,6 +636,10 @@ static void test_db_busy(void)
     bank_upload_state_free(&state); free(bytes);
 }
 
+/**
+ * @brief Kiểm chứng <code>paths</code> <code>and</code> <code>preview</code> bằng dữ liệu
+ *   thử.
+ */
 static void test_paths_and_preview(void)
 {
     char path[256]; path_to(path,sizeof path,".bank-upload",""); assert(!symlink("/tmp",path));
@@ -500,6 +663,10 @@ static void test_paths_and_preview(void)
     services.config=NULL; EXPECT(bank_upload_begin(&services,&admin,registry,&input,now,&out,NULL),APP_INVALID_STATE);
 }
 
+/**
+ * @brief Kiểm chứng <code>restart</code> <code>and</code> <code>destroy</code> bằng dữ liệu
+ *   thử.
+ */
 static void test_restart_and_destroy(void)
 {
     BankUploadState state=begin_upload(ASSET_AUDIO,"audio/wav",12);
@@ -526,6 +693,10 @@ static void test_restart_and_destroy(void)
     clean_directory(".bank-upload");
 }
 
+/**
+ * @brief Chạy các ca kiểm thử trong tệp và báo kết quả qua trạng thái tiến trình.
+ * @return 0 khi các ca trong tệp đã chạy xong; assert dừng tiến trình nếu có ca không đạt.
+ */
 int main(void)
 {
     void (*const tests[])(void)={test_roundtrip_and_versions,test_pagination_and_repository,test_permissions_and_owner,

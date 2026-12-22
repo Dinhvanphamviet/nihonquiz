@@ -7,11 +7,23 @@
 #include <stdlib.h>
 #include <string.h>
 
-/** Kiểm tra chuỗi wire UTF-8 không rỗng, không chứa NUL; không nhận đường dẫn từ client. */
+/**
+ * @brief Kiểm tra chuỗi wire UTF-8 không rỗng, không chứa NUL; không nhận đường dẫn từ
+ *   client.
+ * @param[in] text Chuỗi mượn gồm địa chỉ và số byte nội dung do bên gọi cung cấp.
+ * @return true khi điều kiện kiểm tra trong hàm được thỏa; false khi điều kiện không đúng.
+ */
 bool bank_media_text(StringView text)
 { return text.data && text.length && text.length <= NQ_MAX_FRAME_BYTES && bank_text_valid(text); }
 
-/** Sao chép chuỗi mượn; output chỉ thay khi cấp phát thành công. */
+/**
+ * @brief Sao chép chuỗi mượn; output chỉ thay khi cấp phát thành công.
+ * @param[in] text Chuỗi mượn gồm địa chỉ và số byte nội dung do bên gọi cung cấp.
+ * @param[out] out Ô của bên gọi nhận chuỗi có vùng nhớ riêng và độ dài nội dung khi thao tác
+ *   có kết quả.
+ * @return APP_OK khi bước xử lý thành công; APP_INTERNAL_ERROR khi không hoàn tất được bước
+ *   nội bộ; mã từ bước được gọi nếu lỗi phát sinh ở đó.
+ */
 AppErrorCode bank_media_copy(StringView text, OwnedString *out)
 {
     if (!text.data || text.length > NQ_MAX_FRAME_BYTES) return APP_INTERNAL_ERROR;
@@ -22,7 +34,12 @@ AppErrorCode bank_media_copy(StringView text, OwnedString *out)
     return APP_OK;
 }
 
-/** DTO wire không có storage_key. */
+/**
+ * @brief DTO wire không có storage_key.
+ * @param[in] value Giá trị <code>value</code> do bên gọi truyền vào.
+ * @return Nút JSON trả về khi tạo được; NULL nếu không dựng được kết quả. Bên gọi chuyển
+ *   quyền sở hữu hoặc giảm tham chiếu theo nơi sử dụng.
+ */
 static json_t *metadata_json(const AssetMetadata *value)
 {
     return json_pack("{s:s%,s:s,s:s%,s:s,s:I}", "id", value->id.data, value->id.length,
@@ -31,7 +48,15 @@ static json_t *metadata_json(const AssetMetadata *value)
         "sha256", value->sha256, "byte_size", (json_int_t)value->byte_size);
 }
 
-/** Đo envelope thật với ID/thời gian tối đa V1; không cộng một trần phỏng đoán vào payload. */
+/**
+ * @brief Đo envelope thật với ID/thời gian tối đa V1; không cộng một trần phỏng đoán vào
+ *   payload.
+ * @param[in] payload Nội dung của yêu cầu hoặc phản hồi trước khi thêm header frame.
+ * @param[in] action Chuỗi hoặc dãy byte lệnh do bên gọi cung cấp.
+ * @return APP_OK khi bước xử lý thành công; APP_INTERNAL_ERROR khi không hoàn tất được bước
+ *   nội bộ; APP_PAYLOAD_TOO_LARGE khi dữ liệu vượt giới hạn; mã từ bước được gọi nếu lỗi phát
+ *   sinh ở đó.
+ */
 static AppErrorCode payload_fits(json_t *payload, const char *action)
 {
     if (!payload) return APP_INTERNAL_ERROR;
@@ -46,7 +71,12 @@ static AppErrorCode payload_fits(json_t *payload, const char *action)
     return !bytes ? APP_INTERNAL_ERROR : bytes > NQ_MAX_FRAME_BYTES ? APP_PAYLOAD_TOO_LARGE : APP_OK;
 }
 
-/** Preview vẫn phải vừa envelope nếu DB cũ có asset_id dài; không trả DTO đã quá frame. */
+/**
+ * @brief Preview vẫn phải vừa envelope nếu DB cũ có asset_id dài; không trả DTO đã quá frame.
+ * @param[in] value Giá trị <code>value</code> do bên gọi truyền vào.
+ * @return APP_OK khi hoàn thành; truyền mã lỗi từ bước kiểm tra hoặc thao tác được gọi nếu
+ *   bước đó thất bại.
+ */
 AppErrorCode bank_media_chunk_fits(const BankAssetChunk *value)
 {
     json_t *payload = json_pack("{s:s%,s:I,s:I,s:s%,s:b}", "asset_id", value->asset_id.data, value->asset_id.length,
@@ -56,7 +86,13 @@ AppErrorCode bank_media_chunk_fits(const BankAssetChunk *value)
     json_decref(payload); return code;
 }
 
-/** Một asset mới phải đọc lại được cả trong response FINISH lẫn trang danh sách limit=1. */
+/**
+ * @brief Một asset mới phải đọc lại được cả trong response FINISH lẫn trang danh sách
+ *   limit=1.
+ * @param[in] value Giá trị <code>value</code> do bên gọi truyền vào.
+ * @return APP_OK khi bước xử lý thành công; APP_INTERNAL_ERROR khi không hoàn tất được bước
+ *   nội bộ; mã từ bước được gọi nếu lỗi phát sinh ở đó.
+ */
 AppErrorCode bank_media_metadata_fits(const AssetMetadata *value)
 {
     json_t *item = metadata_json(value);
@@ -70,7 +106,17 @@ AppErrorCode bank_media_metadata_fits(const AssetMetadata *value)
     return code;
 }
 
-/** Sao chép cột text thuộc SQLite; nội dung DB lỗi không phải lỗi input client. */
+/**
+ * @brief Sao chép cột text thuộc SQLite; nội dung DB lỗi không phải lỗi input client.
+ * @param[in,out] stmt Statement SQLite do tầng gọi chuẩn bị; trạng thái dòng hiện tại dùng để
+ *   đọc cột hoặc chạy truy vấn.
+ * @param[in] column Chỉ số cột cần lấy từ dòng SQLite đang đứng.
+ * @param[out] out Ô của bên gọi nhận chuỗi có vùng nhớ riêng và độ dài nội dung khi thao tác
+ *   có kết quả.
+ * @return APP_OK khi bước xử lý thành công; APP_PAYLOAD_TOO_LARGE khi dữ liệu vượt giới hạn;
+ *   APP_INTERNAL_ERROR khi không hoàn tất được bước nội bộ; mã từ bước được gọi nếu lỗi phát
+ *   sinh ở đó.
+ */
 static AppErrorCode text_column(sqlite3_stmt *stmt, int column, OwnedString *out)
 {
     const char *text = (const char *)sqlite3_column_text(stmt, column);
@@ -79,7 +125,12 @@ static AppErrorCode text_column(sqlite3_stmt *stmt, int column, OwnedString *out
     return bank_media_copy(view, out);
 }
 
-/** Kiểm tra miền metadata trước INSERT hoặc sau đọc, kể cả hash hex và MIME tương ứng kind. */
+/**
+ * @brief Kiểm tra miền metadata trước INSERT hoặc sau đọc, kể cả hash hex và MIME tương ứng
+ *   kind.
+ * @param[in] value Giá trị <code>value</code> do bên gọi truyền vào.
+ * @return true khi dữ liệu đạt các điều kiện của hàm; false khi có điều kiện không đạt.
+ */
 static bool valid_metadata(const AssetMetadata *value)
 {
     if (!value || !bank_media_text((StringView){value->id.data, value->id.length})
@@ -93,7 +144,14 @@ static bool valid_metadata(const AssetMetadata *value)
     return value->media_type.length > 6 && !memcmp(value->media_type.data, prefix, 6);
 }
 
-/** Ánh xạ id/kind/MIME/hash/size, không lộ đường dẫn lưu trữ. */
+/**
+ * @brief Ánh xạ id/kind/MIME/hash/size, không lộ đường dẫn lưu trữ.
+ * @param[in,out] stmt Statement SQLite do tầng gọi chuẩn bị; trạng thái dòng hiện tại dùng để
+ *   đọc cột hoặc chạy truy vấn.
+ * @param[out] out Ô của bên gọi nhận kết quả của thao tác này.
+ * @return APP_OK khi bước xử lý thành công; APP_INTERNAL_ERROR khi không hoàn tất được bước
+ *   nội bộ; mã từ bước được gọi nếu lỗi phát sinh ở đó.
+ */
 static AppErrorCode read_metadata(sqlite3_stmt *stmt, AssetMetadata *out)
 {
     AssetMetadata result = {0};
@@ -112,7 +170,18 @@ static AppErrorCode read_metadata(sqlite3_stmt *stmt, AssetMetadata *out)
     return code;
 }
 
-/** Phân trang theo id tăng dần và rút ngắn trang nếu cần giữ nguyên frame, không cắt metadata. */
+/**
+ * @brief Phân trang theo id tăng dần và rút ngắn trang nếu cần giữ nguyên frame, không cắt
+ *   metadata.
+ * @param[in] db Kết nối SQLite do tầng trên mở, dùng để thực hiện truy vấn của thao tác này.
+ * @param[in] page Giới hạn số dòng và vị trí bắt đầu trang do bên gọi cung cấp.
+ * @param[out] out Ô của bên gọi nhận kết quả của thao tác này.
+ * @param[out] error Ô nhận mã và chi tiết lỗi; các lời gọi không cần chi tiết có thể truyền
+ *   NULL.
+ * @return APP_OK khi bước xử lý thành công; APP_INVALID_STATE khi trạng thái hiện tại không
+ *   cho phép; APP_INVALID_PAYLOAD khi tham số hoặc dữ liệu sai; APP_INTERNAL_ERROR khi không
+ *   hoàn tất được bước nội bộ; mã từ bước được gọi nếu lỗi phát sinh ở đó.
+ */
 AppErrorCode bank_assets_page_tx(sqlite3 *db, const Pagination *page, BankAssetPage *out, AppError *error)
 {
     if (!bank_tx(db)) return bank_error(error, APP_INVALID_STATE);
@@ -150,26 +219,58 @@ AppErrorCode bank_assets_page_tx(sqlite3 *db, const Pagination *page, BankAssetP
     return bank_error(error, code);
 }
 
-/** Tra metadata và storage_key nội bộ trong transaction caller. */
+/**
+ * @brief Tra metadata và storage_key nội bộ trong transaction bên gọi.
+ * @param[in] db Kết nối SQLite do tầng trên mở, dùng để thực hiện truy vấn của thao tác này.
+ * @param[in] id ID của đối tượng được xác định bởi thao tác và bảng đang truy vấn.
+ * @param[out] out Ô của bên gọi nhận kết quả của thao tác này.
+ * @param[out] error Ô nhận mã và chi tiết lỗi; các lời gọi không cần chi tiết có thể truyền
+ *   NULL.
+ * @return APP_OK khi bước xử lý thành công; APP_INVALID_STATE khi trạng thái hiện tại không
+ *   cho phép; APP_INVALID_PAYLOAD khi tham số hoặc dữ liệu sai; APP_ASSET_NOT_FOUND khi không
+ *   tìm thấy tệp trong phạm vi truy cập; mã từ bước được gọi nếu lỗi phát sinh ở đó.
+ */
 AppErrorCode bank_asset_find_tx(sqlite3 *db, StringView id, AssetAccess *out, AppError *error)
 {
     if (!bank_tx(db)) return bank_error(error, APP_INVALID_STATE);
     if (!out || !bank_media_text(id)) return bank_error(error, APP_INVALID_PAYLOAD);
     sqlite3_stmt *stmt = NULL;
+    /* Bước 1: Chuẩn bị câu lệnh SQL. Bước gắn tham số và chạy câu lệnh chỉ tiếp tục khi SQLite
+     * trả trạng thái phù hợp. Độ dài SQL là -1 để SQLite đọc tới dấu kết thúc chuỗi. Hàm ghi câu
+     * lệnh đã chuẩn bị vào biến con trỏ phía gọi.
+     */
     int rc = sqlite3_prepare_v2(db, "SELECT id,kind,media_type,sha256,byte_size,storage_key FROM assets WHERE id=?1", -1, &stmt, NULL);
+    /* Bước 2: Gắn dữ liệu của lượt gọi vào tham số SQL trước khi chạy câu lệnh. Đưa cả địa chỉ và
+     * số byte nội dung vào SQLite; cờ cuối chỉ cho biết cách mã hóa chuỗi.
+     */
     if (rc == SQLITE_OK) rc = sqlite3_bind_text64(stmt, 1, id.data, id.length, SQLITE_TRANSIENT, SQLITE_UTF8);
+    /* Bước 3: Chạy câu lệnh đã gắn tham số. SQLITE_ROW báo có một dòng kết quả, SQLITE_DONE báo
+     * câu lệnh đã chạy xong.
+     */
     if (rc == SQLITE_OK) rc = sqlite3_step(stmt);
     AssetAccess result = {0};
     AppErrorCode code = rc == SQLITE_ROW ? read_metadata(stmt, &result.metadata)
         : rc == SQLITE_DONE ? APP_ASSET_NOT_FOUND : database_sqlite_error_code(rc);
     if (code == APP_OK) code = text_column(stmt, 5, &result.storage_key);
+    /* Bước 4: Giải phóng câu lệnh SQLite khi không còn đọc hoặc ghi thêm qua câu lệnh này. */
     sqlite3_finalize(stmt);
     if (code == APP_OK) *out = result;
     else asset_access_free(&result);
     return bank_error(error, code);
 }
 
-/** INSERT duy nhất, không ghi đè; output đọc lại thuộc caller và transaction chưa được commit. */
+/**
+ * @brief INSERT duy nhất, không ghi đè; output đọc lại thuộc bên gọi và transaction chưa được
+ *   commit.
+ * @param[in] db Kết nối SQLite do tầng trên mở, dùng để thực hiện truy vấn của thao tác này.
+ * @param[in] value Giá trị <code>value</code> do bên gọi truyền vào.
+ * @param[out] out Ô của bên gọi nhận kết quả của thao tác này.
+ * @param[out] error Ô nhận mã và chi tiết lỗi; các lời gọi không cần chi tiết có thể truyền
+ *   NULL.
+ * @return APP_OK khi bước xử lý thành công; APP_INVALID_STATE khi trạng thái hiện tại không
+ *   cho phép; APP_INVALID_PAYLOAD khi tham số hoặc dữ liệu sai; mã từ bước được gọi nếu lỗi
+ *   phát sinh ở đó.
+ */
 AppErrorCode bank_asset_insert_tx(sqlite3 *db, const AssetAccess *value, AssetMetadata *out, AppError *error)
 {
     if (!bank_tx(db)) return bank_error(error, APP_INVALID_STATE);

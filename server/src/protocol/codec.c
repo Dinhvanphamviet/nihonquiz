@@ -9,6 +9,13 @@ struct FrameDecoder {
     bool failed, feeding;
 };
 
+/**
+ * @brief Tạo bộ tách frame trống cho một kết nối.
+ * @param[out] out Ô của bên gọi nhận trạng thái header và payload dở được giữ theo từng kết
+ *   nối khi thao tác có kết quả.
+ * @return APP_OK khi tạo được, APP_INVALID_PAYLOAD nếu thiếu out, APP_INTERNAL_ERROR khi cấp
+ *   phát thất bại.
+ */
 AppErrorCode frame_decoder_create(FrameDecoder **out)
 {
     if (out == NULL) return APP_INVALID_PAYLOAD;
@@ -16,11 +23,21 @@ AppErrorCode frame_decoder_create(FrameDecoder **out)
     return *out != NULL ? APP_OK : APP_INTERNAL_ERROR;
 }
 
+/**
+ * @brief Xem decoder đã nhận một phần frame nhưng chưa giao payload đủ chưa.
+ * @param[in] decoder Decoder cần kiểm tra, có thể là NULL.
+ * @return true nếu còn frame dở; false nếu decoder là NULL hoặc chưa tích lũy byte nào.
+ */
 bool frame_decoder_has_pending(const FrameDecoder *decoder)
 {
     return decoder != NULL && decoder->header_used != 0;
 }
 
+/**
+ * @brief Giải phóng payload đang giữ và decoder rồi đặt con trỏ phía gọi về NULL.
+ * @param[in,out] decoder Trạng thái header và payload dở được giữ theo từng kết nối do bên
+ *   gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
+ */
 void frame_decoder_destroy(FrameDecoder **decoder)
 {
     if (decoder == NULL || *decoder == NULL) return;
@@ -29,6 +46,22 @@ void frame_decoder_destroy(FrameDecoder **decoder)
     *decoder = NULL;
 }
 
+/**
+ * @brief Tách các frame đủ, đồng thời giữ byte dở cho lần nhận sau.
+ * @param[in,out] decoder Decoder đang hoạt động, chưa gặp lỗi frame/callback.
+ * @param[in] bytes Byte đầu vào được mượn; có thể là NULL nếu length bằng 0.
+ * @param[in] length Số byte đầu vào.
+ * @param[in] consumer Callback đồng bộ nhận từng payload hoàn chỉnh.
+ * @param[in] context Ngữ cảnh do bên gọi chuyển xuống, dùng để xác định kết nối và quyền khi
+ *   cần.
+ * @param[out] error Mô tả lỗi tĩnh, có thể truyền NULL.
+ * @return APP_OK kể cả còn frame dở. APP_INVALID_PAYLOAD khi tham số hoặc độ dài sai,
+ *   APP_INVALID_STATE khi decoder bị khóa, APP_PAYLOAD_TOO_LARGE khi vượt trần,
+ *   APP_INTERNAL_ERROR khi thiếu bộ nhớ, hoặc mã lỗi từ consumer.
+ * @details Nếu mảng đích còn thiếu 6 byte mà TLS chỉ giao 4 byte, decoder giữ 4 byte đó và
+ *   chờ thêm 2 byte ở lượt sau. Callback mượn payload trong lời gọi; decoder giải phóng nó
+ *   sau khi callback trả.
+ */
 AppErrorCode frame_decoder_feed(FrameDecoder *decoder, const unsigned char *bytes, size_t length,
                                FrameConsumer consumer, void *context, AppError *error)
 {
@@ -91,6 +124,15 @@ AppErrorCode frame_decoder_feed(FrameDecoder *decoder, const unsigned char *byte
     return code;
 }
 
+/**
+ * @brief Ghép header độ dài bốn byte big-endian trước payload.
+ * @param[in] payload Byte payload được mượn.
+ * @param[in] length Số byte payload, trong khoảng 1 đến NQ_MAX_FRAME_BYTES.
+ * @param[out] out Buffer frame thuộc bên gọi, giải phóng bằng owned_bytes_free.
+ * @param[out] error Mô tả lỗi tĩnh, có thể truyền NULL.
+ * @return APP_OK khi tạo frame. APP_INVALID_PAYLOAD khi đầu vào thiếu hoặc rỗng,
+ *   APP_PAYLOAD_TOO_LARGE khi vượt giới hạn, APP_INTERNAL_ERROR khi thiếu bộ nhớ.
+ */
 AppErrorCode frame_encode(const unsigned char *payload, size_t length, OwnedBytes *out, AppError *error)
 {
     /* Bước 1: Kiểm tra length là số byte payload hợp lệ, chưa tính header 4 byte. */

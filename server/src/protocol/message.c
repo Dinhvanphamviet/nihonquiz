@@ -3,15 +3,23 @@
 #include <stdlib.h>
 #include <string.h>
 
-/** Kiểm tra số nguyên không âm an toàn cho JavaScript. @param n Giá trị cần kiểm tra. @return true khi hợp lệ. */
+/**
+ * @brief Kiểm tra số nguyên không âm an toàn cho JavaScript.
+ * @param[in] n Giá trị <code>n</code> do bên gọi truyền vào.
+ * @return true khi hợp lệ.
+ */
 static bool safe_nonnegative(int64_t n) { return n >= 0 && n <= NQ_MAX_SAFE_INTEGER; }
-/** Kiểm tra số nguyên dương an toàn cho JavaScript. @param n Giá trị cần kiểm tra. @return true khi hợp lệ. */
+/**
+ * @brief Kiểm tra số nguyên dương an toàn cho JavaScript.
+ * @param[in] n Giá trị <code>n</code> do bên gọi truyền vào.
+ * @return true khi hợp lệ.
+ */
 static bool safe_positive(int64_t n) { return n > 0 && n <= NQ_MAX_SAFE_INTEGER; }
 
 /**
- * Kiểm tra ID/action trong các buffer cố định của envelope, gồm NUL kết thúc.
- * @param id Buffer request_id có NQ_MAX_REQUEST_ID_BYTES + 1 byte.
- * @param action Buffer action_name có NQ_MAX_ACTION_BYTES + 1 byte.
+ * @brief Kiểm tra ID/action trong các buffer cố định của envelope, gồm NUL kết thúc.
+ * @param[in] id Buffer request_id có NQ_MAX_REQUEST_ID_BYTES + 1 byte.
+ * @param[in] action Buffer action_name có NQ_MAX_ACTION_BYTES + 1 byte.
  * @return true khi cả hai chuỗi đúng định dạng.
  */
 static bool identifiers(const char *id, const char *action)
@@ -23,6 +31,18 @@ static bool identifiers(const char *id, const char *action)
         && protocol_identifier_valid(action, (size_t)(action_end - action), true);
 }
 
+/**
+ * @brief Đọc JSON, kiểm tra envelope và kiểu payload request; không kiểm tra quyền hoặc truy
+ *   vấn DB.
+ * @param[in] bytes Byte JSON UTF-8 được mượn, không gồm header frame.
+ * @param[in] length Số byte JSON.
+ * @param[out] out Request thuộc bên gọi; lỗi vẫn có thể giữ ID/action hợp lệ. Luôn gọi
+ *   protocol_request_free.
+ * @param[out] must_close Nhận true khi phải đóng kết nối; sai phiên bản có thể dựng response
+ *   lỗi trước khi đóng.
+ * @param[out] error Mô tả lỗi tĩnh, có thể truyền NULL.
+ * @return APP_OK hoặc lỗi envelope/payload/action/phiên bản/kích thước theo protocol.
+ */
 AppErrorCode protocol_parse_request(const unsigned char *bytes, size_t length, ProtocolRequest *out,
                                     bool *must_close, AppError *error)
 {
@@ -71,6 +91,16 @@ done:
     return code;
 }
 
+/**
+ * @brief Tạo response thành công, giữ ID/action và sao chép độc lập cây JSON payload.
+ * @param[in] request Request nguồn được mượn, có tên action đã biết.
+ * @param[in] payload Nội dung của yêu cầu hoặc phản hồi trước khi thêm header frame.
+ * @param[in] now Thời gian Unix UTC theo giây, trong miền số nguyên an toàn JavaScript.
+ * @param[out] out Response thuộc bên gọi, giải phóng bằng protocol_response_free.
+ * @param[out] error Mô tả lỗi tĩnh, có thể truyền NULL.
+ * @return APP_OK, APP_INVALID_PAYLOAD hoặc APP_INTERNAL_ERROR; kích thước đầy đủ kiểm tra khi
+ *   encode.
+ */
 AppErrorCode protocol_build_success(const ProtocolRequest *request, const json_t *payload,
                                     int64_t now, ProtocolResponse *out, AppError *error)
 {
@@ -90,6 +120,17 @@ done:
     return code;
 }
 
+/**
+ * @brief Tạo response lỗi; mã không nhận diện ánh xạ INTERNAL_ERROR, không có payload thành
+ *   công.
+ * @param[in] request Request có ID/action hợp lệ, kể cả action chưa biết.
+ * @param[in] failure Lỗi khác APP_OK; message mượn chuỗi tĩnh đã làm sạch của service.
+ * @param[in] now Thời gian Unix UTC theo giây, trong miền số nguyên an toàn JavaScript.
+ * @param[out] out Response thuộc bên gọi; ANSWERS_CHANGED bắt buộc có answers_revision hợp
+ *   lệ.
+ * @param[out] error Mô tả lỗi của lời gọi build, có thể truyền NULL.
+ * @return APP_OK hoặc APP_INVALID_PAYLOAD khi đầu vào sai.
+ */
 AppErrorCode protocol_build_error(const ProtocolRequest *request, const AppError *failure,
                                   int64_t now, ProtocolResponse *out, AppError *error)
 {
@@ -118,9 +159,9 @@ done:
 }
 
 /**
- * Đo và serialize một object JSON, không cấp buffer đầu ra khi vượt giới hạn frame.
- * @param root Object JSON được mượn.
- * @param out Byte JSON thuộc bên gọi, giải phóng bằng owned_bytes_free.
+ * @brief Đo và serialize một object JSON, không cấp buffer đầu ra khi vượt giới hạn frame.
+ * @param[in] root Object JSON được mượn.
+ * @param[out] out Byte JSON thuộc bên gọi, giải phóng bằng owned_bytes_free.
  * @return APP_OK hoặc lỗi dữ liệu, kích thước hay bộ nhớ.
  */
 static AppErrorCode dump_json(const json_t *root, OwnedBytes *out)
@@ -136,6 +177,14 @@ static AppErrorCode dump_json(const json_t *root, OwnedBytes *out)
     return APP_OK;
 }
 
+/**
+ * @brief Serialize response thành JSON UTF-8 và kiểm tra giới hạn toàn envelope.
+ * @param[in] response Response nguồn được mượn, chỉ có nhánh success hoặc error tương ứng.
+ * @param[out] out Ô của bên gọi nhận mảng byte có vùng nhớ riêng và độ dài thực khi thao tác
+ *   có kết quả.
+ * @param[out] error Mô tả lỗi tĩnh, có thể truyền NULL.
+ * @return APP_OK, APP_INVALID_PAYLOAD, APP_PAYLOAD_TOO_LARGE hoặc APP_INTERNAL_ERROR.
+ */
 AppErrorCode protocol_response_encode(const ProtocolResponse *response, OwnedBytes *out, AppError *error)
 {
     /* Bước 1: Kiểm tra response trước khi tạo cây JSON tạm. */
@@ -180,8 +229,8 @@ done:
 }
 
 /**
- * Chuyển kết quả đã có sang wire DTO cho event, không tính điểm hoặc đọc DB.
- * @param result Kết quả được mượn, khác NULL.
+ * @brief Chuyển kết quả đã có sang wire DTO cho event, không tính điểm hoặc đọc DB.
+ * @param[in] result Kết quả được mượn, khác NULL.
  * @return Object JSON thuộc bên gọi; NULL khi dữ liệu sai hoặc tạo JSON thất bại.
  */
 json_t *protocol_result_json(const Result *result)
@@ -216,9 +265,9 @@ json_t *protocol_result_json(const Result *result)
 }
 
 /**
- * Chuyển payload sự kiện nội bộ sang JSON và tên sự kiện trên dây.
- * @param event Event được mượn, khác NULL.
- * @param name Nhận chuỗi tên tĩnh nếu xác định được; bên gọi khởi tạo NULL.
+ * @brief Chuyển payload sự kiện nội bộ sang JSON và tên sự kiện trên dây.
+ * @param[in] event Event được mượn, khác NULL.
+ * @param[in] name Nhận chuỗi tên tĩnh nếu xác định được; bên gọi khởi tạo NULL.
  * @return Object JSON thuộc bên gọi, hoặc NULL khi không thể tạo payload.
  */
 static json_t *event_json(const EventPayload *event, const char **name)
@@ -280,6 +329,15 @@ static json_t *event_json(const EventPayload *event, const char **name)
     return NULL;
 }
 
+/**
+ * @brief Serialize event thành JSON UTF-8; không thêm request_id/action hoặc thông tin người
+ *   nhận nội bộ.
+ * @param[in] event Event nguồn được mượn, phiên bản và kiểu sự kiện phải hợp lệ.
+ * @param[out] out Ô của bên gọi nhận mảng byte có vùng nhớ riêng và độ dài thực khi thao tác
+ *   có kết quả.
+ * @param[out] error Mô tả lỗi tĩnh, có thể truyền NULL.
+ * @return APP_OK, APP_INVALID_PAYLOAD, APP_PAYLOAD_TOO_LARGE hoặc APP_INTERNAL_ERROR.
+ */
 AppErrorCode protocol_event_encode(const ProtocolEvent *event, OwnedBytes *out, AppError *error)
 {
     /* Bước 1: Kiểm tra phiên bản/thời gian và chuyển payload nội bộ sang tên + dữ liệu wire. */
@@ -302,6 +360,14 @@ done:
     return code;
 }
 
+/**
+ * @brief Tạo event độc lập với dữ liệu nguồn và kiểm tra khả năng encode.
+ * @param[in] payload Event nguồn được mượn; trường sở hữu bộ nhớ được sao chép.
+ * @param[in] now Thời gian Unix UTC theo giây, trong miền số nguyên an toàn JavaScript.
+ * @param[out] out Event thuộc bên gọi, giải phóng bằng protocol_event_free.
+ * @param[out] error Mô tả lỗi tĩnh, có thể truyền NULL.
+ * @return APP_OK, APP_INVALID_PAYLOAD, APP_PAYLOAD_TOO_LARGE hoặc APP_INTERNAL_ERROR.
+ */
 AppErrorCode protocol_build_event(const EventPayload *payload, int64_t now, ProtocolEvent *out, AppError *error)
 {
     /* Bước 1: Kiểm tra đầu vào và tạo bản sao tạm; chưa chuyển quyền sở hữu con trỏ nguồn. */

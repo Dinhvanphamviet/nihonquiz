@@ -5,7 +5,12 @@
  */
 #include "answer_reader_internal.h"
 
-/** Dựng JSON sở hữu mới; vị trí chưa có lựa chọn không được thêm placeholder. */
+/**
+ * @brief Dựng JSON sở hữu mới; vị trí chưa có lựa chọn không được thêm placeholder.
+ * @param[in] page Trang đáp án đã lưu và mốc đọc tiếp do bên gọi cung cấp.
+ * @return Nút JSON trả về khi tạo được; NULL nếu không dựng được kết quả. Bên gọi chuyển
+ *   quyền sở hữu hoặc giảm tham chiếu theo nơi sử dụng.
+ */
 static json_t *page_json(const AnswerPage *page)
 {
     json_t *items = json_array();
@@ -22,12 +27,21 @@ static json_t *page_json(const AnswerPage *page)
 }
 
 /**
- * Nhận request đã parse envelope, kiểm payload rồi đọc trang; router/net của Quân dựng response lỗi/phát event.
- * @param services DB/phiên mượn. @param context Kết nối hiện hành, không lấy user_id từ payload.
- * @param request Action GET_EXAM_ANSWERS, payload mượn; cursor mặc định 0, limit mặc định 100 khi omit.
- * @param now Unix giây. @param out Response sở hữu sau thành công, free bằng protocol_response_free.
- * @param events Batch rỗng đầu vào, nhận sự kiện timeout đã commit kể cả khi bước đọc/encode sau đó lỗi.
- * @param error Lỗi tĩnh; ANSWERS_CHANGED giữ details revision qua AppError.
+ * @brief Nhận request đã parse envelope, kiểm payload rồi đọc trang; router/net của Quân dựng
+ *   response lỗi/phát event.
+ * @param[in,out] services DB/phiên mượn. @param context Kết nối hiện hành, không lấy user_id
+ *   từ payload.
+ * @param[in] context Ngữ cảnh do bên gọi chuyển xuống, dùng để xác định kết nối và quyền khi
+ *   cần.
+ * @param[in] request Action GET_EXAM_ANSWERS, payload mượn; cursor mặc định 0, limit mặc định
+ *   100 khi omit.
+ * @param[in] now Unix giây. @param out Response sở hữu sau thành công, free bằng
+ *   protocol_response_free.
+ * @param[out] out Ô của bên gọi nhận phản hồi chứa ID/action của request và nội dung hoặc mã
+ *   lỗi khi thao tác có kết quả.
+ * @param[in,out] events Batch rỗng đầu vào, nhận sự kiện timeout đã commit kể cả khi bước
+ *   đọc/encode sau đó lỗi.
+ * @param[out] error Lỗi tĩnh; ANSWERS_CHANGED giữ details revision qua AppError.
  * @return APP_OK hoặc lỗi kiểu dữ liệu/quyền/revision/DB/cấp phát.
  */
 AppErrorCode handle_get_exam_answers(ServiceContext *services, const RequestContext *context,

@@ -7,7 +7,19 @@
 #include "exam.h"
 #include <stdlib.h>
 
-/** Lấy user hiện hành trong DB; role admin không thay đổi phạm vi cá nhân. */
+/**
+ * @brief Lấy user hiện hành trong DB; role admin không thay đổi phạm vi cá nhân.
+ * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần
+ *   server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
+ * @param[in] context Ngữ cảnh do bên gọi chuyển xuống, dùng để xác định kết nối và quyền khi
+ *   cần.
+ * @param[in] now Thời gian UTC theo giây, server dùng để kiểm hạn phiên hoặc hạn bài.
+ * @param[out] id ID của đối tượng được xác định bởi thao tác và bảng đang truy vấn.
+ * @param[out] error Ô nhận mã và chi tiết lỗi; các lời gọi không cần chi tiết có thể truyền
+ *   NULL.
+ * @return APP_OK khi hoàn thành; truyền mã lỗi từ bước kiểm tra hoặc thao tác được gọi nếu
+ *   bước đó thất bại.
+ */
 static AppErrorCode authorize_tx(ServiceContext *services, const RequestContext *context,
                                  int64_t now, int64_t *id, AppError *error)
 {
@@ -17,7 +29,15 @@ static AppErrorCode authorize_tx(ServiceContext *services, const RequestContext 
     user_free(&user); return code;
 }
 
-/** COMMIT transaction do service mở; khi lỗi chỉ rollback transaction đang sở hữu. */
+/**
+ * @brief COMMIT transaction do service mở; khi lỗi chỉ rollback transaction đang sở hữu.
+ * @param[in] db Kết nối SQLite do tầng trên mở, dùng để thực hiện truy vấn của thao tác này.
+ * @param[in] code Mã kết quả của bước xử lý trước đó do bên gọi cung cấp.
+ * @param[out] error Ô nhận mã và chi tiết lỗi; các lời gọi không cần chi tiết có thể truyền
+ *   NULL.
+ * @return APP_OK khi hoàn thành; truyền mã lỗi từ bước kiểm tra hoặc thao tác được gọi nếu
+ *   bước đó thất bại.
+ */
 static AppErrorCode finish(sqlite3 *db, AppErrorCode code, AppError *error)
 {
     if (code == APP_OK) code = history_error(error, database_commit(db));
@@ -25,7 +45,16 @@ static AppErrorCode finish(sqlite3 *db, AppErrorCode code, AppError *error)
     return code;
 }
 
-/** Tìm lượt quá hạn của đúng user, không giới hạn theo trang/filter đang yêu cầu. */
+/**
+ * @brief Tìm lượt quá hạn của đúng user, không giới hạn theo trang/filter đang yêu cầu.
+ * @param[in] db Kết nối SQLite do tầng trên mở, dùng để thực hiện truy vấn của thao tác này.
+ * @param[in] user Giá trị người dùng do bên gọi truyền vào.
+ * @param[in] now Thời gian UTC theo giây, server dùng để kiểm hạn phiên hoặc hạn bài.
+ * @param[out] out Ô của bên gọi nhận câu lệnh SQLite đã được chuẩn bị khi thao tác có kết
+ *   quả.
+ * @return Mã SQLite từ thao tác cuối; bên gọi dùng mã đó để quyết định tiếp tục, thử lại hoặc
+ *   báo lỗi.
+ */
 static int due_query(sqlite3 *db, int64_t user, int64_t now, sqlite3_stmt **out)
 {
     int rc = sqlite3_prepare_v2(db, "SELECT e.id FROM attempts a JOIN exams e ON e.id=a.exam_id "
@@ -36,7 +65,15 @@ static int due_query(sqlite3 *db, int64_t user, int64_t now, sqlite3_stmt **out)
     return rc;
 }
 
-/** Kiểm tra có cần ghi hay không; luồng đọc bình thường không lấy khóa ghi SQLite. */
+/**
+ * @brief Kiểm tra có cần ghi hay không; luồng đọc bình thường không lấy khóa ghi SQLite.
+ * @param[in] db Kết nối SQLite do tầng trên mở, dùng để thực hiện truy vấn của thao tác này.
+ * @param[in] user Giá trị người dùng do bên gọi truyền vào.
+ * @param[in] now Thời gian UTC theo giây, server dùng để kiểm hạn phiên hoặc hạn bài.
+ * @param[out] due Ô nhận đến hạn do hàm tính từ dữ liệu đầu vào.
+ * @return APP_OK khi hoàn thành; truyền mã lỗi từ bước kiểm tra hoặc thao tác được gọi nếu
+ *   bước đó thất bại.
+ */
 static AppErrorCode has_due_tx(sqlite3 *db, int64_t user, int64_t now, bool *due)
 {
     sqlite3_stmt *stmt = NULL; int rc = due_query(db, user, now, &stmt);
@@ -45,13 +82,28 @@ static AppErrorCode has_due_tx(sqlite3 *db, int64_t user, int64_t now, bool *due
     *due = rc == SQLITE_ROW; sqlite3_finalize(stmt); return code;
 }
 
-/** Chốt danh sách ID trước khi cập nhật, tránh thay dữ liệu trong cursor đang duyệt. */
+/**
+ * @brief Chốt danh sách ID trước khi cập nhật, tránh thay dữ liệu trong cursor đang duyệt.
+ * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần
+ *   server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
+ * @param[in] user Giá trị người dùng do bên gọi truyền vào.
+ * @param[in] now Thời gian UTC theo giây, server dùng để kiểm hạn phiên hoặc hạn bài.
+ * @param[in,out] events Lô sự kiện phía gọi giữ. Hàm có thể nối thêm sự kiện; chỉ phát phần
+ *   đã commit.
+ * @param[out] error Ô nhận mã và chi tiết lỗi; các lời gọi không cần chi tiết có thể truyền
+ *   NULL.
+ * @return APP_OK khi bước xử lý thành công; APP_INTERNAL_ERROR khi không hoàn tất được bước
+ *   nội bộ; mã từ bước được gọi nếu lỗi phát sinh ở đó.
+ */
 static AppErrorCode finalize_due_tx(ServiceContext *services, int64_t user, int64_t now,
                                     EventBatch *events, AppError *error)
 {
     sqlite3_stmt *stmt = NULL; int64_t *ids = NULL; size_t count = 0, capacity = 0;
     int rc = due_query(services->db, user, now, &stmt);
     AppErrorCode code = database_sqlite_error_code(rc);
+    /* Bước 1: Chạy câu lệnh đã gắn tham số. SQLITE_ROW báo có một dòng kết quả, SQLITE_DONE báo
+     * câu lệnh đã chạy xong.
+     */
     while (code == APP_OK && (rc = sqlite3_step(stmt)) == SQLITE_ROW) {
         if (count == capacity) {
             size_t next = capacity ? capacity * 2 : 16;
@@ -65,18 +117,48 @@ static AppErrorCode finalize_due_tx(ServiceContext *services, int64_t user, int6
         ids[count++] = id;
     }
     if (code == APP_OK && rc != SQLITE_DONE) code = database_sqlite_error_code(rc);
+    /* Bước 2: Giải phóng câu lệnh SQLite khi không còn đọc hoặc ghi thêm qua câu lệnh này. */
     sqlite3_finalize(stmt);
     for (size_t i = 0; code == APP_OK && i < count; ++i)
         code = exam_finalize_due_tx(services, ids[i], now, events, error);
     free(ids); return history_error(error, code);
 }
 
-/** Gọi đúng repository theo kiểu trang; bộ lọc đã được xác minh sau quyền phiên. */
+/**
+ * @brief Gọi đúng repository theo kiểu trang; bộ lọc đã được xác minh sau quyền phiên.
+ * @param[in] db Kết nối SQLite do tầng trên mở, dùng để thực hiện truy vấn của thao tác này.
+ * @param[in] user Giá trị người dùng do bên gọi truyền vào.
+ * @param[in] history Giá trị lịch sử do bên gọi truyền vào.
+ * @param[in] filter Giá trị bộ lọc do bên gọi truyền vào.
+ * @param[out] out Ô của bên gọi nhận kết quả của thao tác này.
+ * @param[out] error Ô nhận mã và chi tiết lỗi; các lời gọi không cần chi tiết có thể truyền
+ *   NULL.
+ * @return APP_OK khi hoàn thành; truyền mã lỗi từ bước kiểm tra hoặc thao tác được gọi nếu
+ *   bước đó thất bại.
+ */
 static AppErrorCode read_page(sqlite3 *db, int64_t user, bool history, const void *filter,
                                void *out, AppError *error)
 { return history ? history_page_tx(db, user, filter, out, error) : my_exams_page_tx(db, user, filter, out, error); }
 
-/** Điều phối transaction; batch timeout đã COMMIT vẫn trả cho caller nếu đọc trang sau đó lỗi. */
+/**
+ * @brief Điều phối transaction; batch timeout đã COMMIT vẫn trả cho bên gọi nếu đọc trang sau
+ *   đó lỗi.
+ * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần
+ *   server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
+ * @param[in] context Ngữ cảnh do bên gọi chuyển xuống, dùng để xác định kết nối và quyền khi
+ *   cần.
+ * @param[in] filter Giá trị bộ lọc do bên gọi truyền vào.
+ * @param[in] history Giá trị lịch sử do bên gọi truyền vào.
+ * @param[in] now Thời gian UTC theo giây, server dùng để kiểm hạn phiên hoặc hạn bài.
+ * @param[out] out Ô của bên gọi nhận kết quả của thao tác này.
+ * @param[in,out] events Lô sự kiện phía gọi giữ. Hàm có thể nối thêm sự kiện; chỉ phát phần
+ *   đã commit.
+ * @param[out] error Ô nhận mã và chi tiết lỗi; các lời gọi không cần chi tiết có thể truyền
+ *   NULL.
+ * @return APP_OK khi bước xử lý thành công; APP_INVALID_STATE khi trạng thái hiện tại không
+ *   cho phép; APP_INVALID_PAYLOAD khi tham số hoặc dữ liệu sai; mã từ bước được gọi nếu lỗi
+ *   phát sinh ở đó.
+ */
 static AppErrorCode list_personal(ServiceContext *services, const RequestContext *context, const void *filter,
                                   bool history, int64_t now, void *out, EventBatch *events, AppError *error)
 {
@@ -122,12 +204,43 @@ done:
     return code;
 }
 
-/** Đọc lượt cá nhân, không trả lượt của người khác; ownership/transaction xem history.h. */
+/**
+ * @brief Đọc lượt cá nhân, không trả lượt của người khác; ownership/transaction xem
+ *   history.h.
+ * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần
+ *   server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
+ * @param[in] context Ngữ cảnh do bên gọi chuyển xuống, dùng để xác định kết nối và quyền khi
+ *   cần.
+ * @param[in] filter Giá trị bộ lọc do bên gọi truyền vào.
+ * @param[in] now Thời gian UTC theo giây, server dùng để kiểm hạn phiên hoặc hạn bài.
+ * @param[out] out Ô của bên gọi nhận kết quả của thao tác này.
+ * @param[in,out] events Lô sự kiện phía gọi giữ. Hàm có thể nối thêm sự kiện; chỉ phát phần
+ *   đã commit.
+ * @param[out] error Ô nhận mã và chi tiết lỗi; các lời gọi không cần chi tiết có thể truyền
+ *   NULL.
+ * @return APP_OK khi hoàn thành; truyền mã lỗi từ bước kiểm tra hoặc thao tác được gọi nếu
+ *   bước đó thất bại.
+ */
 AppErrorCode history_list_my_exams(ServiceContext *services, const RequestContext *context, const MyExamsFilter *filter,
                                   int64_t now, MyExamPage *out, EventBatch *events, AppError *error)
 { return list_personal(services, context, filter, false, now, out, events, error); }
 
-/** Đọc kết quả đã nộp của cá nhân, không thay đổi lý do/thời điểm nộp sớm. */
+/**
+ * @brief Đọc kết quả đã nộp của cá nhân, không thay đổi lý do/thời điểm nộp sớm.
+ * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần
+ *   server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
+ * @param[in] context Ngữ cảnh do bên gọi chuyển xuống, dùng để xác định kết nối và quyền khi
+ *   cần.
+ * @param[in] filter Giá trị bộ lọc do bên gọi truyền vào.
+ * @param[in] now Thời gian UTC theo giây, server dùng để kiểm hạn phiên hoặc hạn bài.
+ * @param[out] out Ô của bên gọi nhận kết quả của thao tác này.
+ * @param[in,out] events Lô sự kiện phía gọi giữ. Hàm có thể nối thêm sự kiện; chỉ phát phần
+ *   đã commit.
+ * @param[out] error Ô nhận mã và chi tiết lỗi; các lời gọi không cần chi tiết có thể truyền
+ *   NULL.
+ * @return APP_OK khi hoàn thành; truyền mã lỗi từ bước kiểm tra hoặc thao tác được gọi nếu
+ *   bước đó thất bại.
+ */
 AppErrorCode history_get(ServiceContext *services, const RequestContext *context, const HistoryFilter *filter,
                           int64_t now, HistoryPage *out, EventBatch *events, AppError *error)
 { return list_personal(services, context, filter, true, now, out, events, error); }

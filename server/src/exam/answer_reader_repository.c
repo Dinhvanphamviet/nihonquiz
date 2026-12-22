@@ -6,7 +6,11 @@
 #include "answer_reader_internal.h"
 #include <stdlib.h>
 
-/** Kiểm miền các trường đã áp mặc định, không ép giá trị sai thành mặc định. */
+/**
+ * @brief Kiểm miền các trường đã áp mặc định, không ép giá trị sai thành mặc định.
+ * @param[in] input ID bài, cursor và phiên bản đáp án cần đọc do bên gọi cung cấp.
+ * @return true khi dữ liệu đạt các điều kiện của hàm; false khi có điều kiện không đạt.
+ */
 bool answer_reader_input_valid(const AnswerPageInput *input)
 {
     return input && input->exam_id > 0 && input->exam_id <= NQ_MAX_SAFE_INTEGER
@@ -15,7 +19,18 @@ bool answer_reader_input_valid(const AnswerPageInput *input)
         && input->limit >= 1 && input->limit <= 100;
 }
 
-/** Chuẩn bị truy vấn chỉ theo cặp exam/user đã xác minh; không tự mở hoặc kết thúc transaction. */
+/**
+ * @brief Chuẩn bị truy vấn chỉ theo cặp exam/user đã xác minh; không tự mở hoặc kết thúc
+ *   transaction.
+ * @param[in] db Kết nối SQLite do tầng trên mở, dùng để thực hiện truy vấn của thao tác này.
+ * @param[in] query Chuỗi SQL sắp được chuẩn bị và gắn tham số.
+ * @param[in] exam Giá trị bài thi do bên gọi truyền vào.
+ * @param[in] user Giá trị người dùng do bên gọi truyền vào.
+ * @param[out] out Ô của bên gọi nhận câu lệnh SQLite đã được chuẩn bị khi thao tác có kết
+ *   quả.
+ * @return Mã SQLite từ thao tác cuối; bên gọi dùng mã đó để quyết định tiếp tục, thử lại hoặc
+ *   báo lỗi.
+ */
 static int prepare(sqlite3 *db, const char *query, int64_t exam, int64_t user, sqlite3_stmt **out)
 {
     int rc = sqlite3_prepare_v2(db, query, -1, out, NULL);
@@ -24,7 +39,17 @@ static int prepare(sqlite3 *db, const char *query, int64_t exam, int64_t user, s
     return rc;
 }
 
-/** Lấy revision và phân biệt đề thiếu với người không có attempt, không đọc dữ liệu người khác. */
+/**
+ * @brief Lấy revision và phân biệt đề thiếu với người không có attempt, không đọc dữ liệu
+ *   người khác.
+ * @param[in] db Kết nối SQLite do tầng trên mở, dùng để thực hiện truy vấn của thao tác này.
+ * @param[in] exam Giá trị bài thi do bên gọi truyền vào.
+ * @param[in] user Giá trị người dùng do bên gọi truyền vào.
+ * @param[out] out Ô của bên gọi nhận kết quả của thao tác này.
+ * @return APP_OK khi bước xử lý thành công; APP_EXAM_NOT_FOUND khi không tìm thấy bài;
+ *   APP_FORBIDDEN khi người gọi không có quyền; APP_INTERNAL_ERROR khi không hoàn tất được
+ *   bước nội bộ; mã từ bước được gọi nếu lỗi phát sinh ở đó.
+ */
 static AppErrorCode load_revision(sqlite3 *db, int64_t exam, int64_t user, int64_t *out)
 {
     sqlite3_stmt *stmt = NULL;
@@ -41,7 +66,16 @@ static AppErrorCode load_revision(sqlite3 *db, int64_t exam, int64_t user, int64
     sqlite3_finalize(stmt); return code;
 }
 
-/** COUNT chỉ trên primary key của đúng bài/người, không quét snapshot hoặc đáp án người khác. */
+/**
+ * @brief COUNT chỉ trên primary key của đúng bài/người, không quét snapshot hoặc đáp án người
+ *   khác.
+ * @param[in] db Kết nối SQLite do tầng trên mở, dùng để thực hiện truy vấn của thao tác này.
+ * @param[in] exam Giá trị bài thi do bên gọi truyền vào.
+ * @param[in] user Giá trị người dùng do bên gọi truyền vào.
+ * @param[out] out Ô của bên gọi nhận kết quả của thao tác này.
+ * @return APP_OK khi bước xử lý thành công; APP_INTERNAL_ERROR khi không hoàn tất được bước
+ *   nội bộ; mã từ bước được gọi nếu lỗi phát sinh ở đó.
+ */
 static AppErrorCode load_count(sqlite3 *db, int64_t exam, int64_t user, int64_t *out)
 {
     sqlite3_stmt *stmt = NULL;
@@ -56,7 +90,19 @@ static AppErrorCode load_count(sqlite3 *db, int64_t exam, int64_t user, int64_t 
     sqlite3_finalize(stmt); return code;
 }
 
-/** Đọc trang trong transaction caller; contract/ownership đầy đủ tại answer_reader.h. */
+/**
+ * @brief Đọc trang trong transaction bên gọi; contract/ownership đầy đủ tại answer_reader.h.
+ * @param[in] db Kết nối SQLite do tầng trên mở, dùng để thực hiện truy vấn của thao tác này.
+ * @param[in] user Giá trị người dùng do bên gọi truyền vào.
+ * @param[in] input ID bài, cursor và phiên bản đáp án cần đọc do bên gọi cung cấp.
+ * @param[out] out Ô của bên gọi nhận trang đáp án đã lưu và mốc đọc tiếp khi thao tác có kết
+ *   quả.
+ * @param[out] error Ô nhận mã và chi tiết lỗi; các lời gọi không cần chi tiết có thể truyền
+ *   NULL.
+ * @return APP_OK khi bước xử lý thành công; APP_INVALID_STATE khi trạng thái hiện tại không
+ *   cho phép; APP_INVALID_PAYLOAD khi tham số hoặc dữ liệu sai; APP_INTERNAL_ERROR khi không
+ *   hoàn tất được bước nội bộ; mã từ bước được gọi nếu lỗi phát sinh ở đó.
+ */
 AppErrorCode answers_page_tx(sqlite3 *db, int64_t user, const AnswerPageInput *input,
                             AnswerPage *out, AppError *error)
 {

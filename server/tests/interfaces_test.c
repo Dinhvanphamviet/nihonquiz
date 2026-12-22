@@ -55,6 +55,11 @@ _Static_assert(0 NQ_ACTIONS(COUNT_HANDLER) == 42, "42 shared protocol actions");
 _Static_assert(0 NQ_BANK_ACTIONS(COUNT_BANK_HANDLER) == 13, "13 bank handlers");
 #undef COUNT_BANK_HANDLER
 
+/**
+ * @brief Sao chép chuỗi.
+ * @param[in] s Chuỗi hoặc dãy byte <code>s</code> do bên gọi cung cấp.
+ * @return Giá trị kiểu <code>OwnedString</code> tương ứng với kết quả xử lý.
+ */
 static OwnedString copy_string(const char *s)
 {
     size_t n = strlen(s);
@@ -64,6 +69,9 @@ static OwnedString copy_string(const char *s)
     return (OwnedString){data, n};
 }
 
+/**
+ * @brief Kiểm chứng dữ liệu trao đổi trên mạng <code>names</code> bằng dữ liệu thử.
+ */
 static void test_wire_names(void)
 {
 #define HANDLER_NAME(name) #name,
@@ -109,6 +117,9 @@ static void test_wire_names(void)
     assert(question_type_string(QUESTION_TYPE_NONE) == NULL);
 }
 
+/**
+ * @brief Kiểm chứng <code>validation</code> bằng dữ liệu thử.
+ */
 static void test_validation(void)
 {
     assert(validate_safe_integer(NQ_MAX_SAFE_INTEGER, 0, NQ_MAX_SAFE_INTEGER) == APP_OK);
@@ -146,6 +157,9 @@ static void test_validation(void)
     json_decref(object);
 }
 
+/**
+ * @brief Kiểm chứng thuộc quyền sở hữu <code>outputs</code> bằng dữ liệu thử.
+ */
 static void test_owned_outputs(void)
 {
     /* Kiểm tra giải phóng dữ liệu lồng nhau và kết quả mới tạo được một phần. */
@@ -207,6 +221,9 @@ static void test_owned_outputs(void)
     json_decref(shared);
 }
 
+/**
+ * @brief Kiểm chứng <code>quan</code> <code>outputs</code> bằng dữ liệu thử.
+ */
 static void test_quan_outputs(void)
 {
     ServerConfig config = {0};
@@ -237,6 +254,12 @@ static void test_quan_outputs(void)
     room_page_free(NULL); member_page_free(NULL); room_result_page_free(NULL);
 }
 
+/**
+ * @brief Tính hoặc chuyển số mục <code>rows</code> dùng trong interfaces_test.
+ * @param[in] db Kết nối SQLite do tầng trên mở, dùng để thực hiện truy vấn của thao tác này.
+ * @param[in] query Chuỗi SQL sắp được chuẩn bị và gắn tham số.
+ * @return Giá trị số đã tính cho số mục <code>rows</code>.
+ */
 static int64_t count_rows(sqlite3 *db, const char *query)
 {
     sqlite3_stmt *statement = NULL;
@@ -247,6 +270,9 @@ static int64_t count_rows(sqlite3 *db, const char *query)
     return count;
 }
 
+/**
+ * @brief Kiểm chứng <code>transactions</code> bằng dữ liệu thử.
+ */
 static void test_transactions(void)
 {
     sqlite3 *db = NULL;
@@ -308,6 +334,9 @@ static void test_transactions(void)
     assert(database_rollback(NULL) == APP_INTERNAL_ERROR);
 }
 
+/**
+ * @brief Kiểm chứng ngân hàng câu hỏi <code>ownership</code> bằng dữ liệu thử.
+ */
 static void test_bank_ownership(void)
 {
     assert(NQ_BANK_UPLOAD_DEFAULT_LIMITS.maximum_file_bytes == INT64_C(100) * 1024 * 1024);
@@ -351,6 +380,9 @@ static void test_bank_ownership(void)
     asset_chunk_data_free(NULL);
 }
 
+/**
+ * @brief Kiểm chứng <code>server</code> <code>foundation</code> bằng dữ liệu thử.
+ */
 static void test_server_foundation(void)
 {
     char log_path[] = "/tmp/nihonquiz-log-XXXXXX";
@@ -433,6 +465,16 @@ AppErrorCode __real_bank_upload_registry_create(const BankUploadLimits *, BankUp
 void __real_bank_upload_registry_destroy(BankUploadRegistry **);
 void __real_bank_upload_expire(BankUploadRegistry *, int64_t);
 
+/**
+ * @brief Thay <code>bank_upload_registry_create()</code> trong bài test để điều khiển hoặc
+ *   quan sát lời gọi thật.
+ * @param[in] limits Giá trị <code>limits</code> do bên gọi truyền vào.
+ * @param[out] out Ô của bên gọi nhận kết quả của thao tác này.
+ * @param[out] error Ô nhận mã và chi tiết lỗi; các lời gọi không cần chi tiết có thể truyền
+ *   NULL.
+ * @return APP_OK khi bước xử lý thành công; APP_INTERNAL_ERROR khi không hoàn tất được bước
+ *   nội bộ; mã từ bước được gọi nếu lỗi phát sinh ở đó.
+ */
 AppErrorCode __wrap_bank_upload_registry_create(const BankUploadLimits *limits, BankUploadRegistry **out, AppError *error)
 {
     ++upload_registry_creates;
@@ -446,6 +488,11 @@ AppErrorCode __wrap_bank_upload_registry_create(const BankUploadLimits *limits, 
     return code;
 }
 
+/**
+ * @brief Thay <code>bank_upload_registry_destroy()</code> trong bài test để điều khiển hoặc
+ *   quan sát lời gọi thật.
+ * @param[out] value Ô nhận <code>value</code> do hàm tính từ dữ liệu đầu vào.
+ */
 void __wrap_bank_upload_registry_destroy(BankUploadRegistry **value)
 {
     if (value && *value) {
@@ -456,6 +503,12 @@ void __wrap_bank_upload_registry_destroy(BankUploadRegistry **value)
     __real_bank_upload_registry_destroy(value);
 }
 
+/**
+ * @brief Thay <code>bank_upload_expire()</code> trong bài test để điều khiển hoặc quan sát
+ *   lời gọi thật.
+ * @param[in,out] registry Giá trị bảng đăng ký của bên gọi, được cập nhật trong lượt này.
+ * @param[in] now Thời gian UTC theo giây, server dùng để kiểm hạn phiên hoặc hạn bài.
+ */
 void __wrap_bank_upload_expire(BankUploadRegistry *registry, int64_t now)
 {
     assert(registry == application_uploads);
@@ -464,6 +517,9 @@ void __wrap_bank_upload_expire(BankUploadRegistry *registry, int64_t now)
     __real_bank_upload_expire(registry, now);
 }
 
+/**
+ * @brief Kiểm chứng lượt tải tệp lên <code>timer</code> bằng dữ liệu thử.
+ */
 static void test_upload_timer(void)
 {
     int descriptors[2];
@@ -479,6 +535,9 @@ static void test_upload_timer(void)
     assert(close(descriptors[0]) == 0 && close(descriptors[1]) == 0);
 }
 
+/**
+ * @brief Kiểm chứng <code>application</code> <code>lifecycle</code> bằng dữ liệu thử.
+ */
 static void test_application_lifecycle(void)
 {
     char db_path[] = "/tmp/nihonquiz-app-db-XXXXXX";
@@ -532,6 +591,10 @@ static void test_application_lifecycle(void)
     assert(unlink(log_path) == 0);
 }
 
+/**
+ * @brief Chạy các ca kiểm thử trong tệp và báo kết quả qua trạng thái tiến trình.
+ * @return 0 khi các ca trong tệp đã chạy xong; assert dừng tiến trình nếu có ca không đạt.
+ */
 int main(void)
 {
     test_wire_names(); test_validation(); test_owned_outputs();

@@ -32,6 +32,14 @@ typedef struct {
     bool valid;
 } FailedState;
 
+/**
+ * @brief So sánh <code>ids</code>.
+ * @param[in] a Địa chỉ phần tử thứ nhất do qsort chuyển vào, được đọc theo kiểu phần tử của
+ *   mảng sắp xếp.
+ * @param[in] b Địa chỉ phần tử thứ hai do qsort chuyển vào, được đọc theo kiểu phần tử của
+ *   mảng sắp xếp.
+ * @return Số âm, 0 hoặc số dương theo thứ tự của hai phần tử khi so sánh.
+ */
 static int compare_ids(const void *a, const void *b)
 {
     const RankedGroup *left = a, *right = b;
@@ -39,12 +47,28 @@ static int compare_ids(const void *a, const void *b)
            (left->group->group_id < right->group->group_id);
 }
 
+/**
+ * @brief So sánh thứ tự.
+ * @param[in] a Địa chỉ phần tử thứ nhất do qsort chuyển vào, được đọc theo kiểu phần tử của
+ *   mảng sắp xếp.
+ * @param[in] b Địa chỉ phần tử thứ hai do qsort chuyển vào, được đọc theo kiểu phần tử của
+ *   mảng sắp xếp.
+ * @return Số âm, 0 hoặc số dương theo thứ tự của hai phần tử khi so sánh.
+ */
 static int compare_order(const void *a, const void *b)
 {
     const RankedGroup *left = a, *right = b;
     return (left->order > right->order) - (left->order < right->order);
 }
 
+/**
+ * @brief So sánh <code>buckets</code>.
+ * @param[in] a Địa chỉ phần tử thứ nhất do qsort chuyển vào, được đọc theo kiểu phần tử của
+ *   mảng sắp xếp.
+ * @param[in] b Địa chỉ phần tử thứ hai do qsort chuyển vào, được đọc theo kiểu phần tử của
+ *   mảng sắp xếp.
+ * @return Số âm, 0 hoặc số dương theo thứ tự của hai phần tử khi so sánh.
+ */
 static int compare_buckets(const void *a, const void *b)
 {
     const GroupCandidate *left = ((const RankedGroup *)a)->group;
@@ -58,6 +82,14 @@ static int compare_buckets(const void *a, const void *b)
     return 0;
 }
 
+/**
+ * @brief So sánh <code>placement</code>.
+ * @param[in] a Địa chỉ phần tử thứ nhất do qsort chuyển vào, được đọc theo kiểu phần tử của
+ *   mảng sắp xếp.
+ * @param[in] b Địa chỉ phần tử thứ hai do qsort chuyển vào, được đọc theo kiểu phần tử của
+ *   mảng sắp xếp.
+ * @return Số âm, 0 hoặc số dương theo thứ tự của hai phần tử khi so sánh.
+ */
 static int compare_placement(const void *a, const void *b)
 {
     const GroupCandidate *left = ((const RankedGroup *)a)->group;
@@ -69,6 +101,17 @@ static int compare_placement(const void *a, const void *b)
     return compare_order(a, b);
 }
 
+/**
+ * @brief Xếp thứ tự <code>groups</code>.
+ * @param[in] candidates Các nhóm câu đủ điều kiện từ kho do bên gọi cung cấp.
+ * @param[in] sections Số phần thi trong cấu hình, dùng để giới hạn vị trí phần của mỗi nhóm
+ *   ứng viên.
+ * @param[out] out Nhận mảng RankedGroup mới có candidates->count ô. Bên gọi phải giải phóng
+ *   mảng khi dùng xong.
+ * @return APP_OK khi bước xử lý thành công; APP_INVALID_PAYLOAD khi tham số hoặc dữ liệu sai;
+ *   APP_INSUFFICIENT_QUESTIONS khi kho không đủ câu phù hợp; APP_INTERNAL_ERROR khi không
+ *   hoàn tất được bước nội bộ; mã từ bước được gọi nếu lỗi phát sinh ở đó.
+ */
 static AppErrorCode rank_groups(const CandidateList *candidates, size_t sections, RankedGroup **out)
 {
     if (!candidates || (candidates->count && !candidates->items) || sections == 0 || sections > MAX_SECTIONS)
@@ -90,8 +133,14 @@ static AppErrorCode rank_groups(const CandidateList *candidates, size_t sections
             free(ranked);
             return APP_INVALID_PAYLOAD;
         }
+        /* Gán một giá trị ngẫu nhiên cho từng ứng viên. Các bước chọn sau dùng giá trị này để
+         * thay đổi thứ tự thử giữa những nhóm cùng điều kiện.
+         */
         ranked[i] = (RankedGroup){ group, randombytes_random() };
     }
+    /* Xếp theo ID để hai bản ghi trùng ID nằm cạnh nhau. Nếu phát hiện trùng, trả lỗi đầu vào
+     * thay vì cho cùng nhóm tham gia bốc hai lần.
+     */
     qsort(ranked, candidates->count, sizeof *ranked, compare_ids);
     for (size_t i = 1; i < candidates->count; ++i) {
         if (ranked[i - 1].group->group_id == ranked[i].group->group_id) {
@@ -103,6 +152,16 @@ static AppErrorCode rank_groups(const CandidateList *candidates, size_t sections
     return APP_OK;
 }
 
+/**
+ * @brief Tạo <code>selection</code>.
+ * @param[in] picked Giá trị <code>picked</code> do bên gọi truyền vào.
+ * @param[in] count Số phần tử thực tế trong tập dữ liệu ở lượt này.
+ * @param[in] order_types Giá trị thứ tự <code>types</code> do bên gọi truyền vào.
+ * @param[out] out Ô của bên gọi nhận các vị trí và ID nhóm câu đã chọn khi thao tác có kết
+ *   quả.
+ * @return APP_OK khi bước xử lý thành công; APP_INTERNAL_ERROR khi không hoàn tất được bước
+ *   nội bộ; mã từ bước được gọi nếu lỗi phát sinh ở đó.
+ */
 static AppErrorCode make_selection(RankedGroup *picked, size_t count, bool order_types, GroupSelection *out)
 {
     for (size_t i = 0; i < count; ++i) picked[i].order = randombytes_random();
@@ -120,6 +179,18 @@ static AppErrorCode make_selection(RankedGroup *picked, size_t count, bool order
     return APP_OK;
 }
 
+/**
+ * @brief Chừa chỗ cho <code>sections</code>.
+ * @param[in] first Giá trị <code>first</code> do bên gọi truyền vào.
+ * @param[in] sections Các phần thi của cấu hình; nếu tham số là số, đây là số phần được phép
+ *   khi ghép.
+ * @param[in] section Giá trị phần thi do bên gọi truyền vào.
+ * @param[in] covered Giá trị <code>covered</code> do bên gọi truyền vào.
+ * @param[in] need Giá trị <code>need</code> do bên gọi truyền vào.
+ * @param[out] picked Ô nhận <code>picked</code> do hàm tính từ dữ liệu đầu vào.
+ * @param[in] count Số phần tử thực tế trong tập dữ liệu ở lượt này.
+ * @return true khi điều kiện kiểm tra trong hàm được thỏa; false khi điều kiện không đúng.
+ */
 static bool reserve_sections(const RankedGroup *first[MAX_SECTIONS][LEVEL_COUNT], size_t sections,
                              size_t section, unsigned covered, int64_t need[LEVEL_COUNT],
                              RankedGroup *picked, size_t *count)
@@ -138,6 +209,11 @@ static bool reserve_sections(const RankedGroup *first[MAX_SECTIONS][LEVEL_COUNT]
     return false;
 }
 
+/**
+ * @brief Tìm vị trí độ khó có một câu trong nhóm chứa một câu.
+ * @param[in] group Ứng viên từ kho, giữ số câu của nhóm ở mỗi độ khó.
+ * @return Chỉ số đầu tiên có số câu bằng 1, đếm từ 0. Trả 0 mặc định nếu không tìm thấy.
+ */
 static int singleton_level(const GroupCandidate *group)
 {
     for (int i = 0; i < LEVEL_COUNT; ++i)
@@ -145,6 +221,17 @@ static int singleton_level(const GroupCandidate *group)
     return 0;
 }
 
+/**
+ * @brief Kiểm tra <code>fill</code> <code>singletons</code>.
+ * @param[in] pool Giá trị tập ứng viên do bên gọi truyền vào.
+ * @param[in] size Số byte của đối tượng hoặc vùng dữ liệu được truyền vào.
+ * @param[in] sections Các phần thi của cấu hình; nếu tham số là số, đây là số phần được phép
+ *   khi ghép.
+ * @param[in] frame Giá trị khung bản tin do bên gọi truyền vào.
+ * @param[out] picked Ô nhận <code>picked</code> do hàm tính từ dữ liệu đầu vào.
+ * @param[out] count Số phần tử thực tế trong tập dữ liệu ở lượt này.
+ * @return true khi hoàn thành việc đọc hoặc ghi được yêu cầu; false khi không thể hoàn thành.
+ */
 static bool fill_singletons(const RankedGroup *pool, size_t size, size_t sections,
                            const SearchFrame *frame, RankedGroup *picked, size_t *count)
 {
@@ -157,8 +244,14 @@ static bool fill_singletons(const RankedGroup *pool, size_t size, size_t section
     int64_t need[LEVEL_COUNT];
     memcpy(need, frame->need, sizeof need);
     *count = 0;
+    /* Đặt trước một nhóm cho mỗi phần chưa có câu. Nếu dùng hết quota của một độ khó quá sớm,
+     * phần còn trống có thể không còn nhóm phù hợp.
+     */
     if (!reserve_sections(first, sections, 0, frame->covered, need, picked, count)) return false;
 
+    /* Bù đúng số câu từng độ khó còn thiếu rồi bỏ qua nhóm đã đặt trước để một nhóm không được
+     * tính hai lần.
+     */
     const size_t reserved = *count;
     for (size_t i = 0; i < size; ++i) {
         const int level = singleton_level(pool[i].group);
@@ -173,6 +266,15 @@ static bool fill_singletons(const RankedGroup *pool, size_t size, size_t section
     return true;
 }
 
+/**
+ * @brief Tìm ô ghi nhớ cho trạng thái tìm kiếm theo độ sâu, số phần đã phủ và số câu còn thiếu.
+ * @param[in] memo Bảng MEMO_SIZE ô do hàm tìm kiếm quản lý.
+ * @param[in] depth Vị trí nhóm phân loại đang xét trong lượt tìm.
+ * @param[in] frame Trạng thái hiện tại, cung cấp tập phần đã phủ và số câu còn cần theo từng độ
+ *   khó.
+ * @return Địa chỉ ô trong memo. Hai trạng thái có thể rơi vào một ô, nên bên gọi cần kiểm tra
+ *   khóa trước khi dùng kết quả cũ.
+ */
 static FailedState *memo_slot(FailedState *memo, size_t depth, const SearchFrame *frame)
 {
     size_t hash = depth * 31 + frame->covered;
@@ -180,6 +282,16 @@ static FailedState *memo_slot(FailedState *memo, size_t depth, const SearchFrame
     return &memo[hash % MEMO_SIZE];
 }
 
+/**
+ * @brief Tính số nhóm tối thiểu và tối đa có thể chọn từ loại đang xét.
+ * @param[in,out] frame Trạng thái chứa số câu còn thiếu theo độ khó. Hàm ghi cận dưới, cận trên
+ *   và hướng thử.
+ * @param[in] bucket Các nhóm cùng kiểu phân bố độ khó, cho biết số nhóm và số câu mỗi độ khó
+ *   trong một nhóm.
+ * @param[in] suffix Số câu tối đa còn có thể lấy từ các loại nhóm ở phía sau, theo từng độ khó.
+ * @return true nếu còn khoảng hợp lệ để thử. false nếu các nhóm còn lại không bù được số câu
+ *   thiếu hoặc cận dưới lớn hơn cận trên.
+ */
 static bool set_range(SearchFrame *frame, const Bucket *bucket, const int64_t *suffix)
 {
     size_t minimum = 0;
@@ -203,10 +315,25 @@ static bool set_range(SearchFrame *frame, const Bucket *bucket, const int64_t *s
     return minimum <= frame->maximum;
 }
 
+/**
+ * @brief Khớp tổng mỗi độ khó, giữ nguyên nhóm và chọn ít nhất một nhóm cho mỗi phần.
+ * @param[in] candidates Các nhóm câu đủ điều kiện từ kho do bên gọi cung cấp.
+ * @param[in] quotas Giá trị <code>quotas</code> do bên gọi truyền vào.
+ * @param[in] sections Các phần thi của cấu hình; nếu tham số là số, đây là số phần được phép
+ *   khi ghép.
+ * @param[out] out Ô của bên gọi nhận các vị trí và ID nhóm câu đã chọn khi thao tác có kết
+ *   quả.
+ * @param[out] error Ô nhận mã và chi tiết lỗi; các lời gọi không cần chi tiết có thể truyền
+ *   NULL.
+ * @return APP_OK khi bước xử lý thành công; APP_INVALID_PAYLOAD khi tham số hoặc dữ liệu sai;
+ *   APP_INTERNAL_ERROR khi không hoàn tất được bước nội bộ; APP_INSUFFICIENT_QUESTIONS khi
+ *   kho không đủ câu phù hợp; mã từ bước được gọi nếu lỗi phát sinh ở đó.
+ */
 AppErrorCode select_groups_total(const CandidateList *candidates, const int64_t quotas[5], size_t sections,
                                  GroupSelection *out, AppError *error)
 {
     if (!quotas || !out) return questions_result(error, APP_INVALID_PAYLOAD);
+    /* Bước 1: Kiểm năm số lượng độ khó. Tổng bằng 0 là cấu hình rỗng. */
     int64_t total = 0;
     for (int i = 0; i < LEVEL_COUNT; ++i) {
         if (quotas[i] < 0 || quotas[i] > NQ_MAX_SAFE_INTEGER - total)
@@ -221,6 +348,9 @@ AppErrorCode select_groups_total(const CandidateList *candidates, const int64_t 
     const size_t size = candidates->count;
     size_t singles = 0, end = size;
     /* Gom câu lẻ sang đầu, nhóm nhiều câu sang cuối; bỏ nhóm đã vượt quota. */
+    /* Bước 2: Bỏ nhóm vượt bất kỳ quota nào rồi đưa nhóm một câu lên đầu để dùng bù số câu còn
+     * thiếu.
+     */
     for (size_t i = 0; i < end;) {
         const GroupCandidate *group = ranked[i].group;
         bool fits = true;
@@ -245,6 +375,9 @@ AppErrorCode select_groups_total(const CandidateList *candidates, const int64_t 
     RankedGroup *picked = malloc(size * sizeof *picked);
     if (!buckets || !stack || !memo || !picked) { code = APP_INTERNAL_ERROR; goto done; }
 
+    /* Bước 3: Gom các nhóm nhiều câu theo cùng phần thi và phân bố độ khó. Trong mỗi nhóm phân
+     * loại, thử theo thứ tự đã xáo ngẫu nhiên.
+     */
     size_t bucket_count = 0;
     for (size_t first = singles; first < end;) {
         size_t last = first + 1;
@@ -257,6 +390,9 @@ AppErrorCode select_groups_total(const CandidateList *candidates, const int64_t 
         memcpy(bucket->levels, ranked[first].group->difficulty_counts, sizeof bucket->levels);
         first = last;
     }
+    /* Bước 4: Tính lượng câu còn có thể lấy ở phần kho chưa xét. Nếu đang thiếu 3 câu mức 2 mà
+     * phần còn lại chỉ có 2, bỏ nhánh này ngay.
+     */
     int64_t (*caps)[LEVEL_COUNT] = calloc(bucket_count + 1, sizeof *caps);
     unsigned *coverage = calloc(bucket_count + 1, sizeof *coverage);
     if (!caps || !coverage) { free(caps); free(coverage); code = APP_INTERNAL_ERROR; goto done; }
@@ -278,6 +414,9 @@ AppErrorCode select_groups_total(const CandidateList *candidates, const int64_t 
         }
     }
 
+    /* Bước 5: Thử số nhóm cần lấy ở từng loại. Khi không thể phủ đủ phần thi hoặc đủ số câu, quay
+     * lui để thử số lượng khác.
+     */
     memcpy(stack[0].need, quotas, sizeof stack[0].need);
     const unsigned full_mask = (1u << sections) - 1;
     code = APP_INSUFFICIENT_QUESTIONS;
@@ -291,6 +430,9 @@ AppErrorCode select_groups_total(const CandidateList *candidates, const int64_t 
                 memcmp(entry->state.need, frame->need, sizeof frame->need) == 0) possible = false;
             for (int level = 0; level < LEVEL_COUNT; ++level)
                 if (frame->need[level] > caps[depth][level]) possible = false;
+            /* Khi đã xét hết nhóm nhiều câu, thử bù bằng nhóm một câu. Chỉ trả kết quả nếu các
+             * phần và toàn bộ quota đều khớp.
+             */
             if (possible && depth == bucket_count) {
                 size_t count = 0;
                 if (fill_singletons(ranked, singles, sections, frame, picked, &count)) {
@@ -332,10 +474,26 @@ done:
     return questions_result(error, code);
 }
 
+/**
+ * @brief Chọn theo dạng và đơn vị kho; dùng quota độ khó trước quota wildcard.
+ * @param[in] candidates Các nhóm câu đủ điều kiện từ kho do bên gọi cung cấp.
+ * @param[in] quotas Giá trị <code>quotas</code> do bên gọi truyền vào.
+ * @param[in] quota_count Giá trị số chỉ tiêu do bên gọi truyền vào.
+ * @param[out] out Ô của bên gọi nhận các vị trí và ID nhóm câu đã chọn khi thao tác có kết
+ *   quả.
+ * @param[out] error Ô nhận mã và chi tiết lỗi; các lời gọi không cần chi tiết có thể truyền
+ *   NULL.
+ * @return APP_OK khi bước xử lý thành công; APP_INVALID_PAYLOAD khi tham số hoặc dữ liệu sai;
+ *   APP_INTERNAL_ERROR khi không hoàn tất được bước nội bộ; APP_INSUFFICIENT_QUESTIONS khi
+ *   kho không đủ câu phù hợp; mã từ bước được gọi nếu lỗi phát sinh ở đó.
+ */
 AppErrorCode select_groups_by_type(const CandidateList *candidates, const TypeQuota *quotas,
                                    size_t quota_count, GroupSelection *out, AppError *error)
 {
     if (!out || !quotas || !quota_count) return questions_result(error, APP_INVALID_PAYLOAD);
+    /* Bước 1: Kiểm dạng câu và số lượng từng quota. Nếu một cấu hình lặp lại cùng dạng câu và độ
+     * khó thì báo lỗi.
+     */
     for (size_t i = 0; i < quota_count; ++i) {
         const TypeQuota *q = &quotas[i];
         if (!question_type_string(q->question_type) || q->quantity < 1 || q->quantity > NQ_MAX_SAFE_INTEGER ||
@@ -357,6 +515,9 @@ AppErrorCode select_groups_by_type(const CandidateList *candidates, const TypeQu
     if (!picked) { free(ranked); return questions_result(error, APP_INTERNAL_ERROR); }
     qsort(ranked, size, sizeof *ranked, compare_order);
     size_t count = 0;
+    /* Bước 2: Xếp quota có độ khó cụ thể trước. Ví dụ cần một nhóm đọc mức 3 và một nhóm đọc bất
+     * kỳ thì giữ nhóm mức 3 cho quota chặt trước.
+     */
     for (int wildcard = 0; wildcard < 2 && code == APP_OK; ++wildcard) {
         for (size_t i = 0; i < quota_count && code == APP_OK; ++i) {
             const TypeQuota *q = &quotas[i];
@@ -369,12 +530,18 @@ AppErrorCode select_groups_by_type(const CandidateList *candidates, const TypeQu
                     (!wildcard && (!group->selection_difficulty.has_value ||
                                    group->selection_difficulty.value != q->difficulty.value))) continue;
                 picked[count++] = ranked[j];
+                /* Đánh dấu nhóm vừa lấy để quota sau không lấy lại. Với dạng chọn theo nhóm, nhận
+                 * một nhóm làm giảm số lượng cần đúng một đơn vị.
+                 */
                 ranked[j].group = NULL;
                 --remaining;
             }
             if (remaining) code = APP_INSUFFICIENT_QUESTIONS;
         }
     }
+    /* Bước 3: Chỉ giao danh sách đã chọn khi mọi quota đều đủ. Nếu thiếu, trả
+     * APP_INSUFFICIENT_QUESTIONS để tầng phòng quyết định bước tiếp.
+     */
     if (code == APP_OK) code = make_selection(picked, count, true, out);
     free(picked);
     free(ranked);

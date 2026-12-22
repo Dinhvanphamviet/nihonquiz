@@ -7,15 +7,15 @@
 
 /**
  * @brief Kiểm tra request, tạo lượt luyện tập và dựng phản hồi trạng thái.
- * @param services Ngữ cảnh dịch vụ được mượn.
- * @param context Phiên và kết nối của người gọi, được service xác minh lại.
- * @param request Request START_PRACTICE chứa cấu hình theo giao thức hiện có.
- * @param now Thời gian server theo giây Unix.
- * @param out Nhận phản hồi thành công; giải phóng bằng protocol_response_free.
- * @param events Danh sách sự kiện rỗng; bên gọi luôn xử lý/giải phóng kể cả khi dựng phản hồi lỗi.
- * @param error Nhận mã lỗi, có thể NULL.
+ * @param[in,out] services Ngữ cảnh dịch vụ được mượn.
+ * @param[in] context Phiên và kết nối của người gọi, được service xác minh lại.
+ * @param[in] request Request START_PRACTICE chứa cấu hình theo giao thức hiện có.
+ * @param[in] now Thời gian server theo giây Unix.
+ * @param[out] out Nhận phản hồi thành công; giải phóng bằng protocol_response_free.
+ * @param[in,out] events Danh sách sự kiện rỗng; bên gọi luôn xử lý/giải phóng kể cả khi dựng
+ *   phản hồi lỗi.
+ * @param[out] error Nhận mã lỗi, có thể NULL.
  * @return APP_OK hoặc lỗi kiểm tra payload, nghiệp vụ, DB hay dựng phản hồi.
- * @note Lỗi dựng phản hồi sau COMMIT không hủy bài đã tạo; không tự gửi lại thao tác tạo bài.
  */
 AppErrorCode handle_start_practice(ServiceContext *services, const RequestContext *context,
                                    const ProtocolRequest *request, int64_t now,

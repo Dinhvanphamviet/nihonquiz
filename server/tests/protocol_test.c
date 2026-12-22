@@ -5,6 +5,15 @@
 #include <string.h>
 
 typedef struct { size_t count; const unsigned char *expected; size_t length; } Frames;
+/**
+ * @brief Tính hoặc chuyển <code>collect</code> dùng trong protocol_test.
+ * @param[in] bytes Địa chỉ dãy byte đã nhận; chỉ đọc đúng số byte do tham số độ dài cho biết.
+ * @param[in] length Số byte nội dung thực tế, không phải sức chứa của vùng nhớ.
+ * @param[in] context Ngữ cảnh do bên gọi chuyển xuống, dùng để xác định kết nối và quyền khi
+ *   cần.
+ * @return APP_OK khi hoàn thành; truyền mã lỗi từ bước kiểm tra hoặc thao tác được gọi nếu
+ *   bước đó thất bại.
+ */
 static AppErrorCode collect(const unsigned char *bytes, size_t length, void *context)
 {
     Frames *frames = context;
@@ -12,12 +21,23 @@ static AppErrorCode collect(const unsigned char *bytes, size_t length, void *con
     frames->count++;
     return APP_OK;
 }
+/**
+ * @brief Tính hoặc chuyển <code>reject</code> khung bản tin dùng trong protocol_test.
+ * @param[in] bytes Tham số chung của giao diện. Hàm này bỏ qua.
+ * @param[in] length Tham số chung của giao diện. Hàm này bỏ qua.
+ * @param[in] context Tham số chung của giao diện. Hàm này bỏ qua.
+ * @return APP_OK khi hoàn thành; truyền mã lỗi từ bước kiểm tra hoặc thao tác được gọi nếu
+ *   bước đó thất bại.
+ */
 static AppErrorCode reject_frame(const unsigned char *bytes, size_t length, void *context)
 {
     (void)bytes; (void)length; (void)context;
     return APP_INVALID_ENVELOPE;
 }
 
+/**
+ * @brief Kiểm chứng <code>frames</code> bằng dữ liệu thử.
+ */
 static void test_frames(void)
 {
     const unsigned char payload[] = "{\"text\":\"日本語😀\"}";
@@ -73,6 +93,12 @@ static void test_frames(void)
     free(maximum);
 }
 
+/**
+ * @brief Tách và kiểm tra <code>expect</code>.
+ * @param[in] text Chuỗi hoặc dãy byte đoạn chữ do bên gọi cung cấp.
+ * @param[in] expected Giá trị dự kiến để so với kết quả thực tế.
+ * @param[in] expected_close Giá trị <code>expected</code> đóng do bên gọi truyền vào.
+ */
 static void expect_parse(const char *text, AppErrorCode expected, bool expected_close)
 {
     ProtocolRequest request = {0}; AppError error = {0}; bool close = !expected_close;
@@ -83,6 +109,9 @@ static void expect_parse(const char *text, AppErrorCode expected, bool expected_
     protocol_request_free(&request);
 }
 
+/**
+ * @brief Kiểm chứng <code>requests</code> bằng dữ liệu thử.
+ */
 static void test_requests(void)
 {
     json_t *cases = json_load_file("protocol_cases.json", JSON_REJECT_DUPLICATES, NULL); assert(cases);
@@ -127,6 +156,10 @@ static void test_requests(void)
     protocol_request_free(&request);
 }
 
+/**
+ * @brief Tính hoặc chuyển <code>ping</code> dùng trong protocol_test.
+ * @return Giá trị kiểu <code>ProtocolRequest</code> tương ứng với kết quả xử lý.
+ */
 static ProtocolRequest ping(void)
 {
     ProtocolRequest request = {.version = 1, .action = ACTION_PING};
@@ -134,6 +167,9 @@ static ProtocolRequest ping(void)
     return request;
 }
 
+/**
+ * @brief Kiểm chứng <code>responses</code> bằng dữ liệu thử.
+ */
 static void test_responses(void)
 {
     ProtocolRequest request = ping(); AppError error = {0};
@@ -169,6 +205,10 @@ static void test_responses(void)
     protocol_response_free(&response);
 }
 
+/**
+ * @brief Kiểm chứng <code>events</code> bằng dữ liệu thử.
+ * @param[in] emit Giá trị <code>emit</code> do bên gọi truyền vào.
+ */
 static void test_events(bool emit)
 {
     EventPayload events[] = {
@@ -199,6 +239,9 @@ static void test_events(bool emit)
     assert(protocol_build_event(&bad, 150, &event, &error) == APP_INVALID_PAYLOAD);
 }
 
+/**
+ * @brief Gom thông báo về <code>responses</code>.
+ */
 static void emit_responses(void)
 {
     ProtocolRequest request = ping(); ProtocolResponse response = {0}; AppError error = {0}; OwnedBytes bytes = {0};
@@ -231,6 +274,15 @@ static void emit_responses(void)
     owned_bytes_free(&bytes); protocol_response_free(&response);
 }
 
+/**
+ * @brief Tách và kiểm tra <code>client</code> khung bản tin.
+ * @param[in] bytes Địa chỉ dãy byte đã nhận; chỉ đọc đúng số byte do tham số độ dài cho biết.
+ * @param[in] length Số byte nội dung thực tế, không phải sức chứa của vùng nhớ.
+ * @param[in] context Ngữ cảnh do bên gọi chuyển xuống, dùng để xác định kết nối và quyền khi
+ *   cần.
+ * @return APP_OK khi hoàn thành; truyền mã lỗi từ bước kiểm tra hoặc thao tác được gọi nếu
+ *   bước đó thất bại.
+ */
 static AppErrorCode parse_client_frame(const unsigned char *bytes, size_t length, void *context)
 {
     size_t *count = context;
@@ -241,6 +293,10 @@ static AppErrorCode parse_client_frame(const unsigned char *bytes, size_t length
     return APP_OK;
 }
 
+/**
+ * @brief Đọc <code>client</code> <code>frames</code>.
+ * @param[in] path Chuỗi hoặc dãy byte đường dẫn do bên gọi cung cấp.
+ */
 static void read_client_frames(const char *path)
 {
     FILE *file = fopen(path, "rb"); assert(file);
@@ -255,6 +311,12 @@ static void read_client_frames(const char *path)
     puts("T03 TypeScript -> C request interoperability OK");
 }
 
+/**
+ * @brief Chạy các ca kiểm thử trong tệp và báo kết quả qua trạng thái tiến trình.
+ * @param[in] argc Số đối số của tiến trình, tính cả tên chương trình.
+ * @param[out] argv Mảng chuỗi từ dòng lệnh; argv[0] là tên chương trình.
+ * @return 0 khi các ca trong tệp đã chạy xong; assert dừng tiến trình nếu có ca không đạt.
+ */
 int main(int argc, char **argv)
 {
     if (argc == 2 && strcmp(argv[1], "--emit-messages") == 0) { test_events(true); emit_responses(); return 0; }

@@ -6,7 +6,24 @@
 #include "permissions.h"
 #include "../exam/exam_internal.h"
 
-/** @brief Tạo và bắt đầu luyện tập trong một giao dịch bằng các helper hiện có. */
+/**
+ * @brief Tạo và bắt đầu luyện tập trong một giao dịch bằng các helper hiện có.
+ * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần
+ *   server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
+ * @param[in] context Ngữ cảnh do bên gọi chuyển xuống, dùng để xác định kết nối và quyền khi
+ *   cần.
+ * @param[in] input Cấu hình cấp JLPT, thời lượng, chủ đề và chỉ tiêu chọn câu do bên gọi cung
+ *   cấp.
+ * @param[in] now Thời gian UTC theo giây, server dùng để kiểm hạn phiên hoặc hạn bài.
+ * @param[out] out Ô của bên gọi nhận trạng thái bài thi, phần thi và lượt của người đang làm
+ *   khi thao tác có kết quả.
+ * @param[in,out] events Lô sự kiện phía gọi giữ. Hàm có thể nối thêm sự kiện; chỉ phát phần
+ *   đã commit.
+ * @param[out] error Ô nhận mã và chi tiết lỗi; các lời gọi không cần chi tiết có thể truyền
+ *   NULL.
+ * @return APP_OK khi bước xử lý thành công; APP_INVALID_PAYLOAD khi tham số hoặc dữ liệu sai;
+ *   mã từ bước được gọi nếu lỗi phát sinh ở đó.
+ */
 AppErrorCode practice_start(ServiceContext *services, const RequestContext *context, const ExamConfig *input,
                             int64_t now, ExamState *out, EventBatch *events, AppError *error)
 {
@@ -14,6 +31,7 @@ AppErrorCode practice_start(ServiceContext *services, const RequestContext *cont
         now < 0 || now > NQ_MAX_SAFE_INTEGER)
         return exam_error(error, APP_INVALID_PAYLOAD);
     /* BEGIN thất bại không được rollback giao dịch đang thuộc bên gọi. */
+    /* Bước 1: Kiểm tra trạng thái hoặc quyền đầu vào trước khi thao tác ở bước sau. */
     AppErrorCode code = database_begin_immediate(services->db);
     if (code != APP_OK) return exam_error(error, code);
     User user = {0};
@@ -24,6 +42,7 @@ AppErrorCode practice_start(ServiceContext *services, const RequestContext *cont
     int64_t id = 0;
     code = require_authenticated_tx(services, context, now, &user, NULL);
     if (code == APP_OK) code = exam_config_validate_tx(services, input, &config, NULL);
+    /* Bước 2: Chọn ứng viên theo cấu hình hiện tại, giữ nhóm câu theo quy tắc của kho. */
     if (code == APP_OK) code = exam_plan_build_tx(services, &config, &plan, NULL);
     if (code == APP_OK) code = practice_exam_insert_at_tx(services->db, user.id, &config, now, &id, NULL);
     if (code == APP_OK) code = exam_plan_store_tx(services, id, &plan, NULL);
@@ -33,6 +52,7 @@ AppErrorCode practice_start(ServiceContext *services, const RequestContext *cont
     user_free(&user);
     exam_config_free(&config);
     exam_plan_free(&plan);
+    /* Bước 3: Kết thúc giao dịch theo mã xử lý hiện tại rồi chuyển kết quả về bên gọi. */
     code = exam_finish(services, code, &pending, events, error);
     if (code == APP_OK) *out = result;
     else exam_state_free(&result);

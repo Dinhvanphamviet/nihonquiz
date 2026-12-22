@@ -25,6 +25,10 @@
 static ServiceContext services;
 static ServerConfig config = {.media_root = { "../sql", sizeof "../sql" - 1 }};
 
+/**
+ * @brief Tính hoặc chuyển SQLite dùng trong practice_test.
+ * @param[in] statement Chuỗi hoặc dãy byte <code>statement</code> do bên gọi cung cấp.
+ */
 static void sql(const char *statement)
 {
     char *message = NULL;
@@ -34,6 +38,10 @@ static void sql(const char *statement)
     assert(rc == SQLITE_OK);
 }
 
+/**
+ * @brief Nạp SQLite.
+ * @param[in] path Chuỗi hoặc dãy byte đường dẫn do bên gọi cung cấp.
+ */
 static void load_sql(const char *path)
 {
     FILE *file = fopen(path, "rb");
@@ -48,6 +56,9 @@ static void load_sql(const char *path)
     free(text);
 }
 
+/**
+ * @brief Chuẩn bị <code>setup</code> cho các ca kiểm thử gọi hàm này.
+ */
 static void setup(void)
 {
     services = (ServiceContext){ .config=&config };
@@ -57,12 +68,21 @@ static void setup(void)
     OK(session_registry_create(&services.sessions, NULL));
 }
 
+/**
+ * @brief Tính hoặc chuyển <code>teardown</code> dùng trong practice_test.
+ */
 static void teardown(void)
 {
     session_registry_destroy(&services.sessions);
     assert(sqlite3_close(services.db) == SQLITE_OK);
 }
 
+/**
+ * @brief Tính hoặc chuyển <code>authenticate</code> dùng trong practice_test.
+ * @param[in] user Giá trị người dùng do bên gọi truyền vào.
+ * @param[in] now Thời gian UTC theo giây, server dùng để kiểm hạn phiên hoặc hạn bài.
+ * @return Giá trị kiểu <code>RequestContext</code> tương ứng với kết quả xử lý.
+ */
 static RequestContext authenticate(int64_t user, int64_t now)
 {
     RequestContext context = {.connection={(uint64_t)user,(uint64_t)user},.hello_complete=true,.has_session=true};
@@ -78,6 +98,11 @@ static RequestContext authenticate(int64_t user, int64_t now)
 }
 
 
+/**
+ * @brief Tính hoặc chuyển giá trị số dùng trong practice_test.
+ * @param[in] query Chuỗi SQL sắp được chuẩn bị và gắn tham số.
+ * @return Giá trị số đã tính cho giá trị số.
+ */
 static int64_t number(const char *query)
 {
     sqlite3_stmt *stmt = NULL;
@@ -91,25 +116,88 @@ static int64_t number(const char *query)
 /* Lỗi giả chỉ dùng trong test để kiểm chứng có gọi helper chung và rollback ở từng giai đoạn. */
 static int fail_stage, calls[5];
 AppErrorCode __real_exam_plan_store_tx(ServiceContext *, int64_t, const ExamPlan *, AppError *);
+/**
+ * @brief Thay <code>exam_plan_store_tx()</code> trong bài test để điều khiển hoặc quan sát
+ *   lời gọi thật.
+ * @param[in,out] s Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần server do
+ *   bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
+ * @param[in] id ID của đối tượng được xác định bởi thao tác và bảng đang truy vấn.
+ * @param[in] p Kế hoạch ghép gồm phần thi và payload cố định của từng nhóm câu do bên gọi
+ *   cung cấp.
+ * @param[in] e Mã và chi tiết lỗi dùng để dựng phản hồi nếu bên gọi cần do bên gọi cung cấp.
+ * @return APP_OK khi bước xử lý thành công; APP_INTERNAL_ERROR khi không hoàn tất được bước
+ *   nội bộ; mã từ bước được gọi nếu lỗi phát sinh ở đó.
+ */
 AppErrorCode __wrap_exam_plan_store_tx(ServiceContext *s, int64_t id, const ExamPlan *p, AppError *e)
 { ++calls[0]; return fail_stage == 1 ? APP_INTERNAL_ERROR : __real_exam_plan_store_tx(s,id,p,e); }
 AppErrorCode __real_exam_start_tx(ServiceContext *, int64_t, int64_t, EventBatch *, AppError *);
+/**
+ * @brief Thay <code>exam_start_tx()</code> trong bài test để điều khiển hoặc quan sát lời gọi
+ *   thật.
+ * @param[in,out] s Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần server do
+ *   bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
+ * @param[in] id ID của đối tượng được xác định bởi thao tác và bảng đang truy vấn.
+ * @param[in] now Thời gian UTC theo giây, server dùng để kiểm hạn phiên hoặc hạn bài.
+ * @param[out] out Ô của bên gọi nhận lô sự kiện, để bên gọi phát sau khi phần ghi dữ liệu
+ *   chốt thành công khi thao tác có kết quả.
+ * @param[in] e Mã và chi tiết lỗi dùng để dựng phản hồi nếu bên gọi cần do bên gọi cung cấp.
+ * @return APP_OK khi bước xử lý thành công; APP_INTERNAL_ERROR khi không hoàn tất được bước
+ *   nội bộ; mã từ bước được gọi nếu lỗi phát sinh ở đó.
+ */
 AppErrorCode __wrap_exam_start_tx(ServiceContext *s, int64_t id, int64_t now, EventBatch *out, AppError *e)
 { ++calls[1]; return fail_stage == 2 ? APP_INTERNAL_ERROR : __real_exam_start_tx(s,id,now,out,e); }
 AppErrorCode __real_exam_get_state_tx(ServiceContext *, int64_t, int64_t, int64_t, ExamState *, AppError *);
+/**
+ * @brief Thay <code>exam_get_state_tx()</code> trong bài test để điều khiển hoặc quan sát lời
+ *   gọi thật.
+ * @param[in,out] s Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần server do
+ *   bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
+ * @param[in] user Giá trị người dùng do bên gọi truyền vào.
+ * @param[in] id ID của đối tượng được xác định bởi thao tác và bảng đang truy vấn.
+ * @param[in] now Thời gian UTC theo giây, server dùng để kiểm hạn phiên hoặc hạn bài.
+ * @param[out] out Ô của bên gọi nhận trạng thái bài thi, phần thi và lượt của người đang làm
+ *   khi thao tác có kết quả.
+ * @param[in] e Mã và chi tiết lỗi dùng để dựng phản hồi nếu bên gọi cần do bên gọi cung cấp.
+ * @return APP_OK khi bước xử lý thành công; APP_INTERNAL_ERROR khi không hoàn tất được bước
+ *   nội bộ; mã từ bước được gọi nếu lỗi phát sinh ở đó.
+ */
 AppErrorCode __wrap_exam_get_state_tx(ServiceContext *s, int64_t user, int64_t id, int64_t now, ExamState *out, AppError *e)
 { ++calls[2]; return fail_stage == 3 ? APP_INTERNAL_ERROR : __real_exam_get_state_tx(s,user,id,now,out,e); }
 AppErrorCode __real_exam_started_response_fits(const ExamState *, const char *);
+/**
+ * @brief Thay <code>exam_started_response_fits()</code> trong bài test để điều khiển hoặc
+ *   quan sát lời gọi thật.
+ * @param[in] state Trạng thái bài thi, phần thi và lượt của người đang làm do bên gọi cung
+ *   cấp.
+ * @param[in] action Chuỗi hoặc dãy byte lệnh do bên gọi cung cấp.
+ * @return APP_OK khi bước xử lý thành công; APP_PAYLOAD_TOO_LARGE khi dữ liệu vượt giới hạn;
+ *   mã từ bước được gọi nếu lỗi phát sinh ở đó.
+ */
 AppErrorCode __wrap_exam_started_response_fits(const ExamState *state, const char *action)
 { ++calls[3]; assert(!strcmp(action,"START_PRACTICE")); return fail_stage == 4 ? APP_PAYLOAD_TOO_LARGE : __real_exam_started_response_fits(state,action); }
 AppErrorCode __real_database_commit(sqlite3 *);
+/**
+ * @brief Thay <code>database_commit()</code> trong bài test để điều khiển hoặc quan sát lời
+ *   gọi thật.
+ * @param[in] db Kết nối SQLite do tầng trên mở, dùng để thực hiện truy vấn của thao tác này.
+ * @return APP_OK khi bước xử lý thành công; APP_SERVER_BUSY khi server hoặc DB đang bận; mã
+ *   từ bước được gọi nếu lỗi phát sinh ở đó.
+ */
 AppErrorCode __wrap_database_commit(sqlite3 *db)
 { ++calls[4]; return fail_stage == 5 ? APP_SERVER_BUSY : __real_database_commit(db); }
 
+/**
+ * @brief Tính hoặc chuyển <code>custom</code> dùng trong practice_test.
+ * @return Giá trị kiểu <code>ExamConfig</code> tương ứng với kết quả xử lý.
+ */
 static ExamConfig custom(void)
 { return (ExamConfig){.exam_format=FORMAT_CUSTOM,.selection_mode=SELECT_TOTAL,
     .duration_seconds={true,120},.difficulty_quotas={1,0,0,0,0}}; }
 
+/**
+ * @brief Kiểm chứng <code>repository</code> <code>and</code> <code>transaction</code>
+ *   <code>ownership</code> bằng dữ liệu thử.
+ */
 static void test_repository_and_transaction_ownership(void)
 {
     ExamConfig config = custom(); int64_t id = -1;
@@ -130,6 +218,10 @@ static void test_repository_and_transaction_ownership(void)
     assert(!events.count && !state.exam_id);
 }
 
+/**
+ * @brief Kiểm chứng <code>start</code> <code>total</code> <code>and</code>
+ *   <code>shared</code> <code>core</code> bằng dữ liệu thử.
+ */
 static void test_start_total_and_shared_core(void)
 {
     const int64_t now = clock_unix_seconds();
@@ -169,6 +261,10 @@ static void test_start_total_and_shared_core(void)
     exam_state_free(&state); event_batch_free(&events);
 }
 
+/**
+ * @brief Kiểm chứng <code>by</code> kiểu <code>preserves</code> <code>groups</code>
+ *   <code>and</code> bản dữ liệu cố định bằng dữ liệu thử.
+ */
 static void test_by_type_preserves_groups_and_snapshot(void)
 {
     int64_t now = clock_unix_seconds(); RequestContext learner = authenticate(3,now);
@@ -191,6 +287,10 @@ static void test_by_type_preserves_groups_and_snapshot(void)
     group_page_free(&before); group_page_free(&after); event_batch_free(&events);
 }
 
+/**
+ * @brief Kiểm chứng <code>failures</code> hủy giao dịch <code>every</code>
+ *   <code>creation</code> <code>stage</code> bằng dữ liệu thử.
+ */
 static void test_failures_rollback_every_creation_stage(void)
 {
     const int64_t now = clock_unix_seconds(); RequestContext learner = authenticate(3,now);
@@ -221,6 +321,9 @@ static void test_failures_rollback_every_creation_stage(void)
     assert(number(counts[0]) == before[0]);
 }
 
+/**
+ * @brief Kiểm chứng xác thực <code>and</code> <code>input</code> bằng dữ liệu thử.
+ */
 static void test_auth_and_input(void)
 {
     int64_t now = clock_unix_seconds(); RequestContext learner = authenticate(3,now), missing = {.connection={99,99},.hello_complete=true};
@@ -236,6 +339,10 @@ static void test_auth_and_input(void)
     CHECK(practice_start(&services,&learner,&config,now,&state,&events,NULL),APP_INVALID_SESSION);
 }
 
+/**
+ * @brief Kiểm chứng hết thời gian chờ <code>uses</code> <code>existing</code>
+ *   <code>lifecycle</code> bằng dữ liệu thử.
+ */
 static void test_timeout_uses_existing_lifecycle(void)
 {
     int64_t now = clock_unix_seconds(); RequestContext learner = authenticate(3,now);
@@ -253,12 +360,24 @@ static void test_timeout_uses_existing_lifecycle(void)
 }
 
 /* Mô phỏng ghép đề qua giây mới, không chờ thực hoặc thêm hook đồng hồ vào mã chạy thật. */
+/**
+ * @brief Tính hoặc chuyển <code>later</code> SQLite <code>clock</code> dùng trong
+ *   practice_test.
+ * @param[in] context Ngữ cảnh do bên gọi chuyển xuống, dùng để xác định kết nối và quyền khi
+ *   cần.
+ * @param[in] argc Tham số chung của giao diện. Hàm này bỏ qua.
+ * @param[in] argv Tham số chung của giao diện. Hàm này bỏ qua.
+ */
 static void later_sql_clock(sqlite3_context *context, int argc, sqlite3_value **argv)
 {
     (void)argc; (void)argv;
     sqlite3_result_int64(context, *(int64_t *)sqlite3_user_data(context));
 }
 
+/**
+ * @brief Kiểm chứng <code>creation</code> <code>uses</code> <code>one</code>
+ *   <code>server</code> <code>timestamp</code> bằng dữ liệu thử.
+ */
 static void test_creation_uses_one_server_timestamp(void)
 {
     int64_t now=clock_unix_seconds(), later=now+2;
@@ -271,6 +390,10 @@ static void test_creation_uses_one_server_timestamp(void)
     assert(sqlite3_create_function(services.db,"unixepoch",0,SQLITE_UTF8,NULL,NULL,NULL,NULL) == SQLITE_OK);
 }
 
+/**
+ * @brief Kiểm chứng <code>handler</code> dữ liệu trao đổi trên mạng <code>and</code>
+ *   <code>extensions</code> bằng dữ liệu thử.
+ */
 static void test_handler_wire_and_extensions(void)
 {
     int64_t now=clock_unix_seconds(); RequestContext learner=authenticate(3,now);
@@ -291,6 +414,10 @@ static void test_handler_wire_and_extensions(void)
     protocol_request_free(&request);
 }
 
+/**
+ * @brief Chạy các ca kiểm thử trong tệp và báo kết quả qua trạng thái tiến trình.
+ * @return 0 khi các ca trong tệp đã chạy xong; assert dừng tiến trình nếu có ca không đạt.
+ */
 int main(void)
 {
     setup(); test_repository_and_transaction_ownership(); teardown();
