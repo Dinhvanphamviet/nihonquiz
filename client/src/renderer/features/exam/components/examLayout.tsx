@@ -1,11 +1,17 @@
 import { Navigate, Outlet } from "react-router";
 import { useAuth } from "@/features/auth/hooks/useAuth";
 import { PageSkeleton } from "@/components/layout/pageSkeleton";
+import { LoaderCircle } from "lucide-react";
 
 export function ExamLayout() {
   const { state, loading } = useAuth();
   if (state.status === "restoring")
-    return <div className="flex min-h-dvh flex-col bg-[#f7f5f1] p-6"><PageSkeleton layout="exam" label="Đang kết nối lại và khôi phục bài thi từ máy chủ" /></div>;
+    return <main data-slot="exam-layout" className="flex min-h-dvh w-full items-center justify-center bg-[#f7f5f1] px-5 py-8 text-[#292725]">
+      <div role="status" aria-live="polite" className="flex w-full max-w-md flex-col items-center gap-4 text-center">
+        <LoaderCircle aria-hidden="true" className="size-9 animate-spin text-[#a53a3d] motion-reduce:animate-none" />
+        <p className="text-base font-semibold leading-7 sm:text-lg">Đang kết nối lại và khôi phục bài thi từ máy chủ…</p>
+      </div>
+    </main>;
   if (loading) return <div className="flex min-h-dvh flex-col bg-[#f7f5f1] p-6"><PageSkeleton layout="exam" label="Đang tải bài thi" /></div>;
   if (state.status !== "authenticated") return <Navigate to="/login" replace />;
   return (
