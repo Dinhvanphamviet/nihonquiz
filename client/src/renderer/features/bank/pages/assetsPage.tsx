@@ -35,7 +35,10 @@ export function AssetsPanel({kind,onChoose}:{kind?:'image'|'audio';onChoose?:(as
     uploading.current=false;setBusy(false)
     if(input.current)input.current.value=''
     setProgress(null)
-    if(asset){toast.success('Đã tải tệp lên.');setOffsets([0]);data.reload()}
+    if(asset){
+      if(onChoose){toast.success('Đã tải lên và gắn tệp.');onChoose(asset);return}
+      toast.success('Đã tải tệp lên.');setOffsets([0]);data.reload()
+    }
   }
   const locked=busy||ops.pending||ops.uncertain
   return <>
