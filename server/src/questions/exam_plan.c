@@ -344,3 +344,171 @@ AppErrorCode exam_plan_store_tx(ServiceContext *services, int64_t exam_id, const
     }
     return questions_result(error, rc == SQLITE_NOTFOUND ? APP_INSUFFICIENT_QUESTIONS : questions_db_result(rc));
 }
+
+typedef struct { int64_t *ids; size_t count; } RoomVersion;
+
+static int compare_group_id(const void *a, const void *b)
+{
+    const int64_t left = *(const int64_t *)a, right = *(const int64_t *)b;
+    return (left > right) - (left < right);
+}
+
+static AppErrorCode draw_room_version(const ExamConfig *config, const CandidateList *candidates,
+                                      const ExamPlan *base, const RoomVersion *used, size_t used_count,
+                                      GroupSelection *selection, RoomVersion *version)
+{
+    AppErrorCode code = config->selection_mode == SELECT_TOTAL
+        ? select_groups_total(candidates, config->difficulty_quotas, base->section_count, selection, NULL)
+        : select_groups_by_type(candidates, config->type_quotas, config->type_quota_count, selection, NULL);
+    if (code != APP_OK) return code;
+
+    ExamPlan tally = {0};
+    int64_t *ids = malloc(selection->count * sizeof *ids);
+    if (!ids) return APP_INTERNAL_ERROR;
+    for (size_t i = 0; code == APP_OK && i < selection->count; ++i) {
+        ids[i] = selection->items[i].group_id;
+        code = tally_group(candidates, ids[i], &tally);
+    }
+    if (code == APP_OK && tally.question_count != base->question_count) code = APP_INSUFFICIENT_QUESTIONS;
+    if (code == APP_OK) {
+        qsort(ids, selection->count, sizeof *ids, compare_group_id);
+        for (size_t i = 0; i < used_count; ++i)
+            if (used[i].count == selection->count && !memcmp(used[i].ids, ids, selection->count * sizeof *ids)) {
+                code = APP_INSUFFICIENT_QUESTIONS;
+                break;
+            }
+    }
+    if (code == APP_OK) *version = (RoomVersion){ids, selection->count};
+    else free(ids);
+    return code;
+}
+
+static AppErrorCode store_room_version(sqlite3 *db, int64_t exam_id, int64_t user_id,
+                                       const ExamPlan *base, const GroupSelection *selection)
+{
+    sqlite3_stmt *read = NULL, *write = NULL;
+    int rc = sqlite3_prepare_v2(db, "SELECT payload_json FROM bank_group_payloads WHERE group_id=?1", -1, &read, NULL);
+    if (rc == SQLITE_OK) rc = sqlite3_prepare_v2(db,
+        "INSERT INTO room_attempt_groups(exam_id,user_id,section_position,position,group_id,payload_json)"
+        " VALUES(?1,?2,?3,?4,?5,?6)", -1, &write, NULL);
+    AppErrorCode code = questions_db_result(rc);
+    for (size_t i = 0; code == APP_OK && i < selection->count; ++i) {
+        const SelectedGroup *g = &selection->items[i];
+        OwnedString snapshot = {0};
+        code = copy_snapshot(read, g->group_id, &snapshot);
+        if (code == APP_OK)
+            code = exam_plan_group_fits((StringView){snapshot.data, snapshot.length}, g->position,
+                                        &base->sections[g->section_position - 1]);
+        if (code == APP_OK) {
+            rc = sqlite3_reset(write);
+            if (rc == SQLITE_OK) rc = sqlite3_bind_int64(write, 1, exam_id);
+            if (rc == SQLITE_OK) rc = sqlite3_bind_int64(write, 2, user_id);
+            if (rc == SQLITE_OK) rc = sqlite3_bind_int64(write, 3, g->section_position);
+            if (rc == SQLITE_OK) rc = sqlite3_bind_int64(write, 4, g->position);
+            if (rc == SQLITE_OK) rc = sqlite3_bind_int64(write, 5, g->group_id);
+            if (rc == SQLITE_OK) rc = sqlite3_bind_text64(write, 6, snapshot.data, snapshot.length,
+                                                        SQLITE_TRANSIENT, SQLITE_UTF8);
+            if (rc == SQLITE_OK) rc = sqlite3_step(write);
+            code = rc == SQLITE_DONE ? APP_OK : questions_db_result(rc);
+        }
+        owned_string_free(&snapshot);
+    }
+    sqlite3_finalize(write);
+    sqlite3_finalize(read);
+    return code;
+}
+
+AppErrorCode exam_room_versions_store_tx(ServiceContext *services, int64_t exam_id, int64_t owner,
+                                         const ExamConfig *config, const ExamPlan *base)
+{
+    if (!transaction_open(services)) return APP_INVALID_STATE;
+    sqlite3 *db = services->db;
+    sqlite3_stmt *members = NULL;
+    int rc = sqlite3_prepare_v2(db, "SELECT user_id FROM attempts WHERE exam_id=?1 AND user_id<>?2 ORDER BY user_id",
+                               -1, &members, NULL);
+    if (rc == SQLITE_OK) rc = sqlite3_bind_int64(members, 1, exam_id);
+    if (rc == SQLITE_OK) rc = sqlite3_bind_int64(members, 2, owner);
+    if (rc == SQLITE_OK) rc = sqlite3_step(members);
+    if (rc != SQLITE_ROW) {
+        sqlite3_finalize(members);
+        return rc == SQLITE_DONE ? APP_OK : questions_db_result(rc);
+    }
+
+    const SectionList sections = {base->sections, base->section_count};
+    CandidateList candidates = {0};
+    RoomVersion *used = NULL;
+    size_t used_count = 0, capacity = 0;
+    AppErrorCode code = question_candidates_load_tx(services, config, &sections, &candidates, NULL);
+    if (code == APP_OK && candidates.count > base->group_count) {
+        capacity = 4;
+        used = calloc(capacity, sizeof *used);
+        if (!used) code = APP_INTERNAL_ERROR;
+        if (code == APP_OK) {
+            used[0].ids = malloc(base->group_count * sizeof *used[0].ids);
+            if (!used[0].ids) code = APP_INTERNAL_ERROR;
+            else {
+                used_count = 1;
+                used[0].count = base->group_count;
+                for (size_t i = 0; i < base->group_count; ++i) used[0].ids[i] = base->groups[i].placement.group_id;
+                qsort(used[0].ids, used[0].count, sizeof *used[0].ids, compare_group_id);
+            }
+        }
+    }
+
+    while (code == APP_OK && rc == SQLITE_ROW && used_count) {
+        const int64_t user_id = sqlite3_column_int64(members, 0);
+        RoomVersion version = {0};
+        GroupSelection selection = {0};
+        AppErrorCode draw = APP_INSUFFICIENT_QUESTIONS;
+        for (size_t attempt = 0; attempt < 16 && draw == APP_INSUFFICIENT_QUESTIONS; ++attempt) {
+            draw = draw_room_version(config, &candidates, base, used, used_count, &selection, &version);
+            if (draw != APP_OK) group_selection_free(&selection);
+        }
+        /* For a one-group exam, exhaust the alternatives before falling back. */
+        if (draw == APP_INSUFFICIENT_QUESTIONS && base->group_count == 1) {
+            for (size_t i = 0; i < candidates.count && draw == APP_INSUFFICIENT_QUESTIONS; ++i) {
+                CandidateList single = {&candidates.items[i], 1};
+                draw = draw_room_version(config, &single, base, used, used_count, &selection, &version);
+                if (draw != APP_OK) group_selection_free(&selection);
+            }
+        }
+        /* A rare second draw may be missed by random retries. Try omitting each
+         * group in the base draw: every genuinely different set omits at least one. */
+        if (draw == APP_INSUFFICIENT_QUESTIONS && used_count == 1 && base->group_count > 1) {
+            CandidateList filtered = {malloc(candidates.count * sizeof *filtered.items), 0};
+            if (!filtered.items) draw = APP_INTERNAL_ERROR;
+            for (size_t omitted = 0; omitted < base->group_count && draw == APP_INSUFFICIENT_QUESTIONS; ++omitted) {
+                const int64_t group_id = base->groups[omitted].placement.group_id;
+                filtered.count = 0;
+                for (size_t i = 0; i < candidates.count; ++i)
+                    if (candidates.items[i].group_id != group_id)
+                        filtered.items[filtered.count++] = candidates.items[i];
+                draw = draw_room_version(config, &filtered, base, used, used_count, &selection, &version);
+                if (draw != APP_OK) group_selection_free(&selection);
+            }
+            free(filtered.items);
+        }
+        if (draw == APP_OK) {
+            if (used_count == capacity) {
+                if (capacity > SIZE_MAX / 2 / sizeof *used) code = APP_INTERNAL_ERROR;
+                else {
+                    RoomVersion *grown = realloc(used, capacity * 2 * sizeof *used);
+                    if (!grown) code = APP_INTERNAL_ERROR;
+                    else { used = grown; capacity *= 2; }
+                }
+            }
+            if (code == APP_OK) code = store_room_version(db, exam_id, user_id, base, &selection);
+            if (code == APP_OK) used[used_count++] = version;
+            else free(version.ids);
+        } else if (draw != APP_INSUFFICIENT_QUESTIONS) code = draw;
+        /* No separate snapshot means this member uses the frozen base version. */
+        group_selection_free(&selection);
+        if (code == APP_OK) rc = sqlite3_step(members);
+    }
+    if (code == APP_OK && rc != SQLITE_ROW && rc != SQLITE_DONE) code = questions_db_result(rc);
+    sqlite3_finalize(members);
+    for (size_t i = 0; i < used_count; ++i) free(used[i].ids);
+    free(used);
+    candidate_list_free(&candidates);
+    return code;
+}

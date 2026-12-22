@@ -848,6 +848,8 @@ Response thành công giữ nguyên hạn dùng ban đầu, không phát hành t
 | `CLOSE_ROOM` | `{exam_id}` | `{exam_id, closed_at}` | Chủ phòng, đã bắt đầu; gọi lặp trả thời điểm đóng cũ |
 | `GET_ROOM_RESULTS` | `{exam_id, limit?, offset?}` | `{exam_id, question_count, items: [Result kèm display_name], limit, offset, has_more}` | Thành viên, phòng đã kết thúc |
 
+Khi bắt đầu phòng, server ưu tiên ghép các bộ nhóm khác nhau cho từng thành viên từ cùng cấu hình, giữ nguyên tổng số câu và thời lượng. Đổi thứ tự nhóm không được tính là một bộ khác. Nếu không tìm được thêm bộ phù hợp trong kho, thành viên dùng lại bộ gốc và phòng vẫn bắt đầu. exam_id vẫn là ID phòng chung. Các request đọc đề, media, lưu đáp án và xem lại dùng snapshot đã chốt cho người gọi; kết nối lại không bốc đề lần nữa.
+
 Response thành công của `START_ROOM` trả `exam.mode = room`, `exam.status = running`. Điều kiện phòng đang chờ áp dụng trước khi bắt đầu; không trả phòng `waiting` hoặc bài `practice` trong response thành công.
 
 Một mục `LIST_QUESTION_TYPES` có `question_type`, `category`, `selection_unit`, `available_count`, `level_1_count` đến `level_5_count`, `unrated_count`. Chỉ đếm nhóm sẵn sàng, hoạt động, đúng cấp/chủ đề và đơn vị chọn như `exam_available_types`. Thông tin này để tham khảo; tạo/bắt đầu vẫn kiểm tra kho lại.

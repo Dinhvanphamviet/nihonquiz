@@ -201,7 +201,7 @@ END"""
             self.assertEqual(after, before)
             self.assertEqual({asset["id"] for asset in after[1000]["assets"]}, {"source-instructions", "source-stimulus", "source-prompt", "source-option"})
             self.assertEqual(connection.execute("SELECT * FROM exam_groups").fetchall(), historical)
-            self.assertEqual(connection.execute("PRAGMA user_version").fetchone()[0], 6)
+            self.assertEqual(connection.execute("PRAGMA user_version").fetchone()[0], 7)
             self.assertEqual(bank.refresh_bank_views(connection), [])
 
 

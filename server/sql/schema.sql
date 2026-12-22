@@ -567,6 +567,69 @@ CREATE TABLE attempts (
 
 CREATE INDEX attempts_user_history ON attempts(user_id, submitted_at);
 
+-- Only room members who receive a different version need a private snapshot.
+CREATE TABLE room_attempt_groups (
+    exam_id INTEGER NOT NULL,
+    user_id INTEGER NOT NULL,
+    section_position INTEGER NOT NULL,
+    position INTEGER NOT NULL CHECK (position > 0),
+    group_id INTEGER NOT NULL REFERENCES question_groups(id),
+    payload_json TEXT NOT NULL CHECK (CASE WHEN json_valid(payload_json)
+                                     THEN json_type(payload_json, '$.questions') IS 'array' ELSE 0 END),
+    PRIMARY KEY (exam_id, user_id, section_position, position),
+    UNIQUE (exam_id, user_id, group_id),
+    FOREIGN KEY (exam_id, user_id) REFERENCES attempts(exam_id, user_id),
+    FOREIGN KEY (exam_id, section_position) REFERENCES exam_sections(exam_id, position)
+) STRICT;
+
+CREATE INDEX room_attempt_groups_bank_group ON room_attempt_groups(group_id);
+
+CREATE TRIGGER room_attempt_groups_insert_draft BEFORE INSERT ON room_attempt_groups
+WHEN NOT EXISTS (
+    SELECT 1 FROM exams WHERE id = NEW.exam_id AND mode = 'room' AND started_at IS NULL
+)
+BEGIN
+    SELECT RAISE(ABORT, 'Room attempt snapshot is locked');
+END;
+
+CREATE TRIGGER room_attempt_groups_update_locked BEFORE UPDATE ON room_attempt_groups
+BEGIN
+    SELECT RAISE(ABORT, 'Room attempt snapshot is immutable');
+END;
+
+CREATE TRIGGER room_attempt_groups_delete_draft BEFORE DELETE ON room_attempt_groups
+WHEN EXISTS (SELECT 1 FROM exams WHERE id = OLD.exam_id AND started_at IS NOT NULL)
+BEGIN
+    SELECT RAISE(ABORT, 'Room attempt snapshot is locked');
+END;
+
+-- Practice, legacy rooms, and members sharing the base draw use exam_groups.
+CREATE VIEW attempt_groups AS
+SELECT exam_id, user_id, section_position, position, group_id, payload_json
+FROM room_attempt_groups
+UNION ALL
+SELECT g.exam_id, a.user_id, g.section_position, g.position, g.group_id, g.payload_json
+FROM attempts AS a JOIN exam_groups AS g ON g.exam_id = a.exam_id
+WHERE NOT EXISTS (
+    SELECT 1 FROM room_attempt_groups AS own WHERE own.exam_id = a.exam_id AND own.user_id = a.user_id
+);
+
+CREATE VIEW attempt_questions AS
+SELECT g.exam_id, g.user_id, g.section_position,
+       row_number() OVER (PARTITION BY g.exam_id, g.user_id
+           ORDER BY g.section_position, g.position, json_extract(q.value, '$.position')) AS position,
+       json_extract(q.value, '$.options') AS options_json
+FROM attempt_groups AS g CROSS JOIN json_each(g.payload_json, '$.questions') AS q;
+
+CREATE VIEW open_attempt_questions AS
+SELECT q.exam_id, q.user_id, q.position, q.options_json
+FROM attempt_questions AS q
+JOIN exam_section_payload AS s ON s.exam_id = q.exam_id AND s.position = q.section_position
+JOIN exams AS e ON e.id = q.exam_id
+WHERE e.closed_at IS NULL
+  AND unixepoch() - e.started_at >= s.start_offset_seconds
+  AND unixepoch() - e.started_at < s.start_offset_seconds + s.duration_seconds;
+
 CREATE TABLE answers (
     exam_id INTEGER NOT NULL,
     user_id INTEGER NOT NULL,
@@ -602,8 +665,8 @@ SELECT a.exam_id, a.user_id, e.mode, e.room_code, e.started_at,
                        ORDER BY g.section_position, g.position, json_extract(item.value, '$.position')
                    ) AS position,
                    json_extract(item.value, '$.correct_option_position') AS correct_option_position
-            FROM exam_groups AS g CROSS JOIN json_each(g.payload_json, '$.questions') AS item
-            WHERE g.exam_id = a.exam_id
+            FROM attempt_groups AS g CROSS JOIN json_each(g.payload_json, '$.questions') AS item
+            WHERE g.exam_id = a.exam_id AND g.user_id = a.user_id
         ) AS q
         JOIN answers AS ans ON ans.exam_id = a.exam_id AND ans.user_id = a.user_id
                            AND ans.position = q.position
@@ -976,8 +1039,8 @@ BEGIN
     );
     SELECT RAISE(ABORT, 'Selected option is unavailable in the active section')
     WHERE NOT EXISTS (
-        SELECT 1 FROM open_exam_questions AS q, json_each(q.options_json) AS o
-        WHERE q.exam_id = NEW.exam_id AND q.position = NEW.position
+        SELECT 1 FROM open_attempt_questions AS q, json_each(q.options_json) AS o
+        WHERE q.exam_id = NEW.exam_id AND q.user_id = NEW.user_id AND q.position = NEW.position
           AND json_extract(o.value, '$.position') = NEW.selected_option_position
     );
 END;
@@ -992,8 +1055,8 @@ BEGIN
       );
     SELECT RAISE(ABORT, 'Selected option is unavailable in the active section')
     WHERE NOT EXISTS (
-        SELECT 1 FROM open_exam_questions AS q, json_each(q.options_json) AS o
-        WHERE q.exam_id = NEW.exam_id AND q.position = NEW.position
+        SELECT 1 FROM open_attempt_questions AS q, json_each(q.options_json) AS o
+        WHERE q.exam_id = NEW.exam_id AND q.user_id = NEW.user_id AND q.position = NEW.position
           AND json_extract(o.value, '$.position') = NEW.selected_option_position
     );
 END;
@@ -1003,7 +1066,8 @@ BEFORE DELETE ON answers
 WHEN NOT EXISTS (
     SELECT 1 FROM open_attempts WHERE exam_id = OLD.exam_id AND user_id = OLD.user_id
 ) OR NOT EXISTS (
-    SELECT 1 FROM open_exam_questions WHERE exam_id = OLD.exam_id AND position = OLD.position
+    SELECT 1 FROM open_attempt_questions
+    WHERE exam_id = OLD.exam_id AND user_id = OLD.user_id AND position = OLD.position
 )
 BEGIN
     SELECT RAISE(ABORT, 'Attempt is not open for answer changes');
@@ -1031,5 +1095,5 @@ BEGIN
     WHERE exam_id = OLD.exam_id AND user_id = OLD.user_id;
 END;
 
-PRAGMA user_version = 6;
+PRAGMA user_version = 7;
 COMMIT;

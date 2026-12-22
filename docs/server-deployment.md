@@ -23,9 +23,11 @@ python3 server/sql/init_db.py
 make -j4 -C server CFLAGS='-std=c11 -Wall -Wextra -Werror -g'
 ```
 
-DB mặc định là `server/data/nihonquiz.sqlite`, schema v6. Script từ chối ghi đè file có sẵn. DB mới có danh mục chủ đề, chưa có tài khoản hoặc ngân hàng câu hỏi. Dùng đăng ký từ client để tạo tài khoản; không dùng tài khoản demo để đăng nhập.
+DB mặc định là `server/data/nihonquiz.sqlite`, schema v7. Script từ chối ghi đè file có sẵn. DB mới có danh mục chủ đề, chưa có tài khoản hoặc ngân hàng câu hỏi. Dùng đăng ký từ client để tạo tài khoản; không dùng tài khoản demo để đăng nhập.
 
 Nếu chỉ muốn dữ liệu thử, tạo một DB khác bằng `python3 server/sql/init_db.py server/data/demo.sqlite --demo` và truyền đúng `--db`. Media mẫu dùng `--media-root server/sql`. Hướng dẫn seed kho và media nằm ở [server/sql/README.md](../server/sql/README.md). Giữ đúng gốc media tương ứng DB; đổi media-root không tự di chuyển file.
+
+Nếu đang có database v6, dùng hướng dẫn nâng cấp trong [server/sql/README.md](../server/sql/README.md#nâng-cấp-database-đang-dùng) để tạo bản sao v7 rồi truyền đường dẫn mới qua tham số --db.
 
 ## 3. TLS và chạy trên cùng máy
 

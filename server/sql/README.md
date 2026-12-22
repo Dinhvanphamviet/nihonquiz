@@ -27,7 +27,7 @@ Server mở database ở chế độ đọc/ghi, bật khóa ngoại và kiểm 
 
 ## Nâng cấp database đang dùng
 
-Nếu server đang dùng schema 5, dừng server và tạo một file mới bằng lệnh sau từ thư mục gốc repo.
+Server trên nhánh đề ngẫu nhiên dùng schema **7**. Nếu server đang dùng schema 5 hoặc 6, dừng server rồi tạo một file mới từ thư mục gốc repo. Các file DB v6 được sao lưu nguyên trạng trước khi bổ sung cấu trúc đề riêng. File v6 gốc không bị sửa; phòng đã bắt đầu và bài làm cũ vẫn dùng snapshot ban đầu.
 
 ```sh
 python3 server/sql/migrate_v1.py server/data/nihonquiz.sqlite server/data/nihonquiz-upgraded.sqlite

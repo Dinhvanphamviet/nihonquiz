@@ -217,6 +217,7 @@ AppErrorCode room_start(ServiceContext *services, const RequestContext *context,
     if (code == APP_OK && exam.status != STATUS_WAITING) code = APP_ROOM_NOT_WAITING;
     if (code == APP_OK) code = exam_plan_build_tx(services, &exam.config, &plan, NULL);
     if (code == APP_OK) code = exam_plan_store_tx(services, id, &plan, NULL);
+    if (code == APP_OK) code = exam_room_versions_store_tx(services, id, user, &exam.config, &plan);
     if (code == APP_OK) code = exam_start_tx(services, id, now, &pending, NULL);
     if (code == APP_OK) code = exam_get_state_tx(services, user, id, now, &result, NULL);
     if (code == APP_OK) code = room_started_response_fits(&result);

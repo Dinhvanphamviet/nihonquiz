@@ -15,7 +15,7 @@ QuestionType exam_type(const char *);
 bool exam_copy(OwnedString *, const char *, size_t);
 NullableInt exam_nullable(sqlite3_stmt *, int);
 AppErrorCode exam_require_review_tx(ServiceContext *, int64_t user, int64_t exam_id);
-AppErrorCode exam_answer_target_tx(ServiceContext *, int64_t exam_id, int64_t section,
+AppErrorCode exam_answer_target_tx(ServiceContext *, int64_t exam_id, int64_t user_id, int64_t section,
                                    int64_t position, NullableInt option);
 AppErrorCode exam_begin_owned(ServiceContext *, const RequestContext *, int64_t exam_id,
                                int64_t now, int64_t *user_id, EventBatch *events);
@@ -68,7 +68,7 @@ AppErrorCode exam_response_fits(json_t *payload, const char *action);
 AppErrorCode exam_started_response_fits(const ExamState *state, const char *action);
 json_t *exam_config_json(const ExamConfig *);
 json_t *exam_state_json(const ExamState *);
-AppErrorCode asset_find_for_section_tx(ServiceContext *, int64_t exam_id, int64_t section,
+AppErrorCode asset_find_for_section_tx(ServiceContext *, int64_t exam_id, int64_t user_id, int64_t section,
                                       StringView asset_id, AssetAccess *);
 AppErrorCode exam_respond(const ProtocolRequest *, json_t *payload, int64_t now,
                           ProtocolResponse *, AppError *);

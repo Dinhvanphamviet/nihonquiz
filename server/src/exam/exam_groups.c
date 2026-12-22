@@ -122,7 +122,7 @@ static bool read_group(sqlite3_stmt *stmt, bool review, ExamGroup *out)
     return ok;
 }
 
-AppErrorCode exam_groups_page_tx(ServiceContext *services, const GroupPageInput *in, GroupPage *out, AppError *error)
+AppErrorCode exam_groups_page_tx(ServiceContext *services, int64_t user_id, const GroupPageInput *in, GroupPage *out, AppError *error)
 {
     if (!exam_has_tx(services)) return exam_error(error, APP_INVALID_STATE);
     if (!in || !out || in->exam_id <= 0 || in->section_position <= 0 ||
@@ -142,12 +142,13 @@ AppErrorCode exam_groups_page_tx(ServiceContext *services, const GroupPageInput 
     int rc = sqlite3_prepare_v2(services->db,
         "SELECT position,payload_json,before FROM (SELECT position,section_position,payload_json,coalesce(sum("
         "json_array_length(payload_json,'$.questions')) OVER (ORDER BY section_position,position "
-        "ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING),0) AS before FROM exam_groups WHERE exam_id=?1) "
+        "ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING),0) AS before FROM attempt_groups WHERE exam_id=?1 AND user_id=?5) "
         "WHERE section_position=?2 AND position>?3 ORDER BY position LIMIT ?4", -1, &stmt, NULL);
     if (rc == SQLITE_OK) rc = sqlite3_bind_int64(stmt, 1, in->exam_id);
     if (rc == SQLITE_OK) rc = sqlite3_bind_int64(stmt, 2, in->section_position);
     if (rc == SQLITE_OK) rc = sqlite3_bind_int64(stmt, 3, in->after_group_position);
     if (rc == SQLITE_OK) rc = sqlite3_bind_int64(stmt, 4, in->limit + 1);
+    if (rc == SQLITE_OK) rc = sqlite3_bind_int64(stmt, 5, user_id);
     if (rc == SQLITE_OK)
         while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
             if (result.count == (size_t)in->limit) {

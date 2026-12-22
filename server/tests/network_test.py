@@ -599,6 +599,74 @@ class NetworkTests(unittest.TestCase):
             self.assertEqual(message["payload"]["exam_id"], exam_id)
         return message["payload"]
 
+    def test_room_draws_distinct_persistent_versions_and_scores_each_member(self):
+        topic, template_group = seed_room_stock(self.database, "Distinct room draws")
+        with closing(sqlite3.connect(self.database)) as db, db:
+            question = db.execute("SELECT id FROM questions WHERE group_id=?", (template_group,)).fetchone()[0]
+            group = db.execute("INSERT INTO question_groups DEFAULT VALUES").lastrowid
+            alternate = db.execute(
+                "INSERT INTO questions(group_id,position,topic_id,difficulty,prompt_json,correct_option_position) "
+                "VALUES(?,1,?,1,?,2)",
+                (group, topic, '{"blocks":[{"type":"text","text":"Đề khác"}]}'),
+            ).lastrowid
+            db.execute(
+                "INSERT INTO question_options(question_id,position,content_json) "
+                "SELECT ?,position,content_json FROM question_options WHERE question_id=?",
+                (alternate, question),
+            )
+        config = {"exam_format": "custom", "selection_mode": "total", "topic_id": topic,
+                  "jlpt_level": None, "duration_seconds": 180,
+                  "difficulty_quotas": {"1": 1, "2": 0, "3": 0, "4": 0, "5": 0}}
+        with self.ready_client() as owner, self.ready_client() as guest:
+            owner_user = self.register(owner, "unique_owner")
+            guest_user = self.register(guest, "unique_guest")
+            self.login(owner, owner_user["username"])
+            self.login(guest, guest_user["username"])
+            room = self.request(owner, "create", "CREATE_ROOM", {"config": config})["room"]
+            exam = {"exam_id": room["exam_id"]}
+            self.assert_room_event(owner, "ROOM_UPDATED", room["exam_id"])
+            for peer in (owner, guest):
+                self.assert_room_event(peer, "ROOM_LIST_UPDATED")
+            self.request(guest, "join", "JOIN_ROOM", {"room_code": room["room_code"]})
+            for peer in (owner, guest):
+                self.assert_room_event(peer, "ROOM_UPDATED", room["exam_id"])
+                self.assert_room_event(peer, "ROOM_LIST_UPDATED")
+            self.request(owner, "start", "START_ROOM", exam)
+            for peer in (owner, guest):
+                self.assert_room_event(peer, "EXAM_STARTED", room["exam_id"])
+                self.assert_room_event(peer, "ROOM_LIST_UPDATED")
+            section = {**exam, "section_position": 1}
+
+            def load(peer, request_id, review=False):
+                payload = {**section, **({"review": True} if review else {})}
+                return self.request(peer, request_id, "GET_EXAM_SECTION", payload)["groups"][0]["questions"][0]
+
+            a = load(owner, "section-owner")
+            b = load(guest, "section-guest")
+            self.assertNotEqual(a["prompt"], b["prompt"])
+            self.assertEqual(b, load(guest, "section-guest-again"))
+            self.assertNotIn("correct_option_position", a)
+            self.assertNotIn("correct_option_position", b)
+
+            for peer, name in ((owner, "owner"), (guest, "guest")):
+                self.request(peer, f"answer-{name}", "UPDATE_ANSWER", {**exam, "position": 1,
+                                                                       "selected_option_position": 1})
+                self.assert_room_event(peer, "ATTEMPT_UPDATED", room["exam_id"])
+            result_a = self.request(owner, "submit-owner", "SUBMIT_EXAM", exam)["result"]
+            self.assert_room_event(owner, "ATTEMPT_SUBMITTED")
+            self.assert_room_event(owner, "ROOM_UPDATED", room["exam_id"])
+            result_b = self.request(guest, "submit-guest", "SUBMIT_EXAM", exam)["result"]
+            self.assert_room_event(guest, "ATTEMPT_SUBMITTED")
+            self.assert_room_event(owner, "ROOM_UPDATED", room["exam_id"])
+            self.assertEqual(sorted((result_a["correct_count"], result_b["correct_count"])), [0, 1])
+            self.request(owner, "close", "CLOSE_ROOM", exam)
+            for peer in (owner, guest):
+                self.assert_room_event(peer, "EXAM_CLOSED", room["exam_id"])
+                self.assert_room_event(peer, "ROOM_LIST_UPDATED")
+            review_b = load(guest, "review-guest", review=True)
+            self.assertEqual(review_b["prompt"], b["prompt"])
+            self.assertEqual(review_b["correct_option_position"] == 1, result_b["correct_count"] == 1)
+
     def test_room_lifecycle_over_tls(self):
         topic, group = seed_room_stock(self.database)
         config = {"exam_format": "custom", "selection_mode": "total", "topic_id": topic,
@@ -676,6 +744,10 @@ class NetworkTests(unittest.TestCase):
             self.request(guest, "leave-running", "LEAVE_ROOM", exam, failure="ROOM_NOT_WAITING")
             self.request(guest, "close-member", "CLOSE_ROOM", exam, failure="FORBIDDEN")
 
+            one = {**exam, "section_position": 1}
+            owner_groups = self.request(owner, "single-stock-owner", "GET_EXAM_SECTION", one)["groups"]
+            guest_groups = self.request(guest, "single-stock-guest", "GET_EXAM_SECTION", one)["groups"]
+            self.assertEqual(owner_groups, guest_groups)
             self.request(guest, "answer", "UPDATE_ANSWER", {**exam, "position": 1, "selected_option_position": 1})
             self.assert_room_event(guest, "ATTEMPT_UPDATED", exam_id)
             submitted = self.request(guest, "submit", "SUBMIT_EXAM", exam)["result"]

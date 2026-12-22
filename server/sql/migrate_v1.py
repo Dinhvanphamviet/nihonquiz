@@ -151,8 +151,42 @@ def copy_structured(source, destination):
         )
 
 
+def migrate_v6(source, destination):
+    """Copy v6 as-is, then install just the v7 room snapshot schema."""
+    with closing(sqlite3.connect(":memory:")) as reference:
+        reference.executescript(Path(__file__).with_name("schema.sql").read_text(encoding="utf-8"))
+        objects = (
+            "room_attempt_groups", "room_attempt_groups_bank_group",
+            "room_attempt_groups_insert_draft", "room_attempt_groups_update_locked",
+            "room_attempt_groups_delete_draft", "attempt_groups", "attempt_questions",
+            "open_attempt_questions", "attempt_history",
+            "answers_insert_open", "answers_update_open", "answers_delete_open",
+        )
+        definitions = [
+            reference.execute("SELECT sql FROM sqlite_schema WHERE name=?", (name,)).fetchone()[0]
+            for name in objects
+        ]
+    source.backup(destination)
+    destination.execute("PRAGMA foreign_keys = ON")
+    with destination:
+        destination.execute("BEGIN IMMEDIATE")
+        for name in ("answers_insert_open", "answers_update_open", "answers_delete_open"):
+            destination.execute(f"DROP TRIGGER {name}")
+        destination.execute("DROP VIEW attempt_history")
+        for definition in definitions:
+            destination.execute(definition)
+        destination.execute("PRAGMA user_version = 7")
+        if destination.execute("PRAGMA foreign_key_check").fetchone() is not None:
+            raise ValueError("The migrated database has invalid foreign keys.")
+        if destination.execute("PRAGMA integrity_check").fetchone() != ("ok",):
+            raise ValueError("The migrated database did not pass integrity_check.")
+
+
 def migrate(source, destination):
     source.row_factory = sqlite3.Row
+    if source.execute("PRAGMA user_version").fetchone()[0] == 6:
+        migrate_v6(source, destination)
+        return
     source.execute("BEGIN")
     version = source.execute("PRAGMA user_version").fetchone()[0]
     question_columns = {row["name"] for row in source.execute("PRAGMA table_info(questions)")}
@@ -161,7 +195,7 @@ def migrate(source, destination):
     elif version in (2, 3, 4, 5) and "prompt_json" in question_columns:
         copy_data = copy_structured
     else:
-        raise ValueError("Expected a NihonQuiz database with schema version 1 through 5.")
+        raise ValueError("Expected a NihonQuiz database with schema version 1 through 6.")
     if source.execute("PRAGMA foreign_key_check").fetchone() is not None:
         raise ValueError("The source database has invalid foreign keys.")
 
