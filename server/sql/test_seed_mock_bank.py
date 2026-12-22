@@ -5,6 +5,8 @@ import hashlib
 import json
 from pathlib import Path
 import sqlite3
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -25,6 +27,87 @@ class MockBankSeedTest(unittest.TestCase):
     def snapshot(self, tables):
         with closing(sqlite3.connect(self.database)) as connection:
             return {table: connection.execute(f"SELECT * FROM {table} ORDER BY 1").fetchall() for table in tables}
+
+    def test_default_fills_each_type_to_fifty_including_existing_demo_and_repeats_without_growth(self):
+        protected = self.snapshot(('users', 'user_sessions', 'exams', 'exam_groups', 'attempts', 'answers'))
+        old = self.snapshot(('questions', 'question_groups', 'question_options', 'stimuli'))
+        result = bank.seed(self.database, self.media, progress=lambda *a, **k: None)
+        self.assertEqual(result['questions_per_type'], 50)
+        with closing(sqlite3.connect(self.database)) as db:
+            counts = dict(db.execute('SELECT question_type,count(*) FROM questions WHERE question_type IS NOT NULL GROUP BY question_type'))
+            self.assertEqual(counts, {code: 50 for code in bank.TYPE_NAMES})
+            self.assertEqual(db.execute('SELECT count(*) FROM (SELECT DISTINCT jlpt_level,question_type,difficulty FROM questions WHERE question_type IS NOT NULL)').fetchone()[0], 83 * 5)
+            first_new = max(row[0] for row in old['question_groups'])
+            new_ready = db.execute('SELECT count(*) FROM bank_ready_groups WHERE group_id>? AND jlpt_options_valid', (first_new,)).fetchone()[0]
+            self.assertEqual(new_ready, result['created_groups'])
+            self.assertEqual(db.execute('PRAGMA foreign_key_check').fetchall(), [])
+        for table, rows in old.items():
+            after = self.snapshot((table,))[table]
+            self.assertEqual(after[:len(rows)], rows, table)
+        tables = ('topics', 'questions', 'question_groups', 'question_options', 'stimuli', 'assets')
+        once = self.snapshot(tables)
+        repeated = bank.seed(self.database, self.media, progress=lambda *a, **k: None)
+        self.assertEqual((repeated['created_groups'], repeated['created_questions']), (0, 0))
+        self.assertEqual(self.snapshot(tables), once)
+        self.assertEqual(self.snapshot(protected), protected)
+
+    def test_default_empty_database_has_exactly_1050_questions(self):
+        database = Path(self.folder.name) / 'empty.sqlite'
+        with closing(sqlite3.connect(database)) as db:
+            db.executescript((bank.SQL_DIR / 'schema.sql').read_text(encoding='utf-8'))
+        result = bank.seed(database, self.media, progress=lambda *a, **k: None)
+        self.assertEqual(result['created_questions'], 1050)
+        with closing(sqlite3.connect(database)) as db:
+            self.assertEqual(dict(db.execute('SELECT question_type,count(*) FROM questions GROUP BY question_type')),
+                             {code: 50 for code in bank.TYPE_NAMES})
+            self.assertEqual(db.execute('PRAGMA integrity_check').fetchall(), [('ok',)])
+
+    def test_cli_defaults_to_fifty_and_repeated_run_creates_no_questions(self):
+        command = [sys.executable, '-B', str(bank.SQL_DIR / 'seed_mock_bank.py'),
+                   str(self.database), '--media-root', str(self.media)]
+        for attempt in range(2):
+            output = subprocess.run(command, check=True, capture_output=True, text=True, encoding='utf-8')
+            result = json.loads(output.stdout[output.stdout.index('{'):])
+            self.assertEqual(result['questions_per_type'], 50)
+            if attempt:
+                self.assertEqual(result['created_questions'], 0)
+            with closing(sqlite3.connect(self.database)) as db:
+                self.assertEqual(dict(db.execute('SELECT question_type,count(*) FROM questions WHERE question_type IS NOT NULL GROUP BY question_type')),
+                                 {code: 50 for code in bank.TYPE_NAMES})
+
+    def test_default_counts_custom_inactive_and_sparse_old_markers_instead_of_restoring_deleted_templates(self):
+        bank.seed(self.database, self.media, progress=lambda *a, **k: None)
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute('PRAGMA foreign_keys=ON')
+            db.execute('PRAGMA defer_foreign_keys=ON')
+            ids = db.execute("SELECT q.id,q.group_id FROM questions q JOIN question_groups g ON g.id=q.group_id WHERE q.question_type='kanji_reading' AND g.instructions_json LIKE ? ORDER BY q.id", ('%' + bank.PREFIX + '%',)).fetchall()
+            for question_id, group_id in ids[1:15:2]:
+                db.execute('DELETE FROM question_options WHERE question_id=?', (question_id,))
+                db.execute('DELETE FROM questions WHERE id=?', (question_id,))
+                db.execute('DELETE FROM stimuli WHERE group_id=?', (group_id,))
+                db.execute('DELETE FROM question_groups WHERE id=?', (group_id,))
+            db.execute('UPDATE question_groups SET instructions_json=?,is_active=0 WHERE id=?',
+                       (bank.document([bank.text('Câu tự nhập')]), ids[0][1]))
+            db.execute('UPDATE questions SET is_active=0 WHERE id=?', (ids[0][0],))
+        result = bank.seed(self.database, self.media, progress=lambda *a, **k: None)
+        self.assertEqual(result['created_questions'], 7)
+        with closing(sqlite3.connect(self.database)) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM questions WHERE question_type='kanji_reading'").fetchone()[0], 50)
+            self.assertEqual(db.execute('SELECT is_active FROM questions WHERE id=?', (ids[0][0],)).fetchone()[0], 0)
+            self.assertIn('Câu tự nhập', db.execute('SELECT instructions_json FROM question_groups WHERE id=?', (ids[0][1],)).fetchone()[0])
+        self.assertEqual(bank.seed(self.database, self.media, progress=lambda *a, **k: None)['created_questions'], 0)
+
+    def test_default_preserves_large_existing_inventory_and_only_fills_types_below_fifty(self):
+        bank.seed(self.database, self.media, groups_per_cell=2, progress=lambda *a, **k: None)
+        before = self.snapshot(('questions', 'question_groups', 'question_options', 'stimuli', 'exam_groups', 'attempts', 'answers'))
+        with closing(sqlite3.connect(self.database)) as db:
+            counts = dict(db.execute('SELECT question_type,count(*) FROM questions GROUP BY question_type'))
+        bank.seed(self.database, self.media, progress=lambda *a, **k: None)
+        with closing(sqlite3.connect(self.database)) as db:
+            self.assertEqual(dict(db.execute('SELECT question_type,count(*) FROM questions GROUP BY question_type')),
+                             {code: max(50, count) if code is not None else count for code, count in counts.items()})
+        for table, rows in before.items():
+            self.assertEqual(self.snapshot((table,))[table][:len(rows)], rows, table)
 
     def test_additive_repeatable_eligible_inventory_and_real_media(self):
         before = self.snapshot(("users", "user_sessions", "exams", "attempts", "answers", "question_groups", "questions"))
@@ -84,7 +167,7 @@ class MockBankSeedTest(unittest.TestCase):
         with closing(sqlite3.connect(database)) as db:
             before={t:db.execute(f'SELECT * FROM {t} ORDER BY 1').fetchall() for t in ('users','exams','exam_groups','exam_sections','attempts','answers','assets')}
             original_ids=db.execute('SELECT id FROM question_groups ORDER BY id').fetchall()
-        result=bank.seed(database,self.media,normalize_legacy_topics=True,progress=lambda *a,**k:None)
+        result=bank.seed(database,self.media,groups_per_cell=24,normalize_legacy_topics=True,progress=lambda *a,**k:None)
         self.assertEqual(result['normalized_groups'],96)
         self.assertTrue(Path(result['backup']).is_file())
         with closing(sqlite3.connect(result['backup'])) as db:
@@ -100,7 +183,7 @@ class MockBankSeedTest(unittest.TestCase):
                 CASE t.category WHEN 'vocabulary' THEN 'Từ vựng' WHEN 'grammar' THEN 'Ngữ pháp'
                 WHEN 'reading' THEN 'Đọc hiểu' WHEN 'listening' THEN 'Nghe hiểu' END""").fetchone()[0],0)
             for table,rows in before.items():self.assertEqual(db.execute(f'SELECT * FROM {table} ORDER BY 1').fetchall(),rows,table)
-        repeated=bank.seed(database,self.media,normalize_legacy_topics=True,progress=lambda *a,**k:None)
+        repeated=bank.seed(database,self.media,groups_per_cell=24,normalize_legacy_topics=True,progress=lambda *a,**k:None)
         self.assertEqual(repeated['created_groups'],0)
         self.assertEqual(repeated['normalized_groups'],0)
         self.assertEqual(repeated['skipped_groups'],9960)

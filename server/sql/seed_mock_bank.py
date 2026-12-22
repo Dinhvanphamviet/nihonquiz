@@ -1,4 +1,4 @@
-"""Add a broad, repeatable mock question bank to an existing v6 database."""
+"""Bổ sung kho mẫu lặp lại an toàn, mặc định tối đa 50 câu mỗi dạng trong DB hiện có."""
 
 import argparse
 from contextlib import closing
@@ -24,7 +24,7 @@ TOPIC_CATEGORIES = {
     "Đọc hiểu": "reading", "Nghe hiểu": "listening",
 }
 TOPICS = tuple(TOPIC_CATEGORIES)
-DEFAULT_GROUPS_PER_CELL = 24
+DEFAULT_QUESTIONS_PER_TYPE = 50
 TYPE_NAMES = {
     "kanji_reading": "Cách đọc Kanji", "orthography": "Cách viết",
     "word_formation": "Cấu tạo từ", "contextual_expression": "Từ trong ngữ cảnh",
@@ -165,10 +165,51 @@ def question_content(code, category, level, serial, position):
     return prompt, target, options
 
 
+def group_size(code, unit, serial):
+    """Giữ quy tắc nhóm 1/2/3 câu của các mẫu đã có."""
+    return 1 if unit == "question" or serial % 2 else 2 + (code in ("reading_long", "listening_integrated"))
+
+
+def capped_group_plan(connection, kinds, existing):
+    """Chỉ bù phần thiếu; tính cả câu tự nhập/tắt và không phụ thuộc nhãn còn đủ hay không."""
+    inventory = {}
+    for level, code, difficulty, count in connection.execute("""SELECT jlpt_level,question_type,difficulty,count(*)
+            FROM questions GROUP BY jlpt_level,question_type,difficulty"""):
+        inventory.setdefault(code, {})[level, difficulty] = count
+    by_type = {}
+    for kind in kinds:
+        by_type.setdefault(kind[1], []).append(kind)
+    for code, entries in by_type.items():
+        cells = inventory.get(code, {}).copy()
+        total = sum(cells.values())
+        while total < DEFAULT_QUESTIONS_PER_TYPE:
+            remaining = DEFAULT_QUESTIONS_PER_TYPE - total
+            candidates = []
+            for level, _, category, option_count, unit in entries:
+                topic_name = next(name for name, value in TOPIC_CATEGORIES.items() if value == category)
+                for difficulty in range(1, 6):
+                    serial = 1
+                    while True:
+                        marker = f"{PREFIX} · {topic_name} · {level} · {TYPE_NAMES[code]} · Mức {difficulty} · Mẫu {serial:03d}"
+                        size = group_size(code, unit, serial)
+                        if marker not in existing and size <= remaining:
+                            break
+                        serial += 1
+                    count = cells.get((level, difficulty), 0)
+                    level_count = sum(n for (current, _), n in cells.items() if current == level)
+                    # Phủ các ô cấp/độ khó trước, sau đó thêm nhóm nhiều câu nếu còn chỗ.
+                    priority = (count > 0, level_count, count, size if count == 0 else -size, level, difficulty)
+                    candidates.append((priority, (level, code, category, option_count, unit, difficulty, serial), size))
+            _, item, size = min(candidates, key=lambda candidate: candidate[0])
+            yield item
+            cells[item[0], item[5]] = cells.get((item[0], item[5]), 0) + size
+            total += size
+
+
 def insert_group(connection, topic_id, topic_name, level, code, category, option_count, unit, difficulty, serial, assets):
     marker = f"{PREFIX} · {topic_name} · {level} · {TYPE_NAMES[code]} · Mức {difficulty} · Mẫu {serial:03d}"
     # Every group-based type has singleton and multi-question examples.
-    size = 1 if unit == "question" or serial % 2 else 2 + (code in ("reading_long", "listening_integrated"))
+    size = group_size(code, unit, serial)
     transcript = "Dữ liệu audio mock dùng chung để kiểm tra phát media. お待たせしてすみません。1. いいえ、今来たところです。2. はい、お先に失礼します。3. どうぞ、いただきます。" if category == "listening" else None
     group_id = connection.execute("INSERT INTO question_groups(instructions_json,transcript,difficulty) VALUES (?,?,?)",
                                   (document([text(marker)]), transcript, difficulty)).lastrowid
@@ -269,12 +310,12 @@ def normalize_mock_topics(connection):
     return {"normalized_groups": len(groups), "normalized_questions": question_count, "removed_legacy_topics": removed}
 
 
-def seed(database, media_root, groups_per_cell=DEFAULT_GROUPS_PER_CELL, progress=print, normalize_legacy_topics=False):
+def seed(database, media_root, groups_per_cell=None, progress=print, normalize_legacy_topics=False):
     database = Path(database).resolve()
     media_root = Path(media_root).resolve()
     if not database.is_file():
         raise ValueError(f"Existing database required: {database}")
-    if not 1 <= groups_per_cell <= 100:
+    if groups_per_cell is not None and not 1 <= groups_per_cell <= 100:
         raise ValueError("groups-per-cell must be between 1 and 100")
     with closing(sqlite3.connect(f"{database.as_uri()}?mode=rw", uri=True, timeout=10)) as connection:
         connection.execute("PRAGMA foreign_keys=ON")
@@ -311,21 +352,24 @@ def seed(database, media_root, groups_per_cell=DEFAULT_GROUPS_PER_CELL, progress
             for topic_name in TOPICS:
                 connection.execute("INSERT INTO topics(name) VALUES (?) ON CONFLICT(name) DO NOTHING", (topic_name,))
                 topic_id = connection.execute("SELECT id FROM topics WHERE name=?", (topic_name,)).fetchone()[0]
-                for level, code, category, option_count, unit in kinds:
-                    if category != TOPIC_CATEGORIES[topic_name]:
+                topic_kinds = [kind for kind in kinds if kind[2] == TOPIC_CATEGORIES[topic_name]]
+                if groups_per_cell is None:
+                    plan = capped_group_plan(connection, topic_kinds, existing)
+                else:
+                    # Chế độ kho lớn chỉ chạy khi người gọi chủ động yêu cầu.
+                    plan = ((*kind, difficulty, serial) for kind in topic_kinds
+                            for difficulty in range(1, 6) for serial in range(1, groups_per_cell + 1))
+                for level, code, category, option_count, unit, difficulty, serial in plan:
+                    marker = f"{PREFIX} · {topic_name} · {level} · {TYPE_NAMES[code]} · Mức {difficulty} · Mẫu {serial:03d}"
+                    if marker in existing:
+                        skipped += 1
                         continue
-                    for difficulty in range(1, 6):
-                        for serial in range(1, groups_per_cell + 1):
-                            marker = f"{PREFIX} · {topic_name} · {level} · {TYPE_NAMES[code]} · Mức {difficulty} · Mẫu {serial:03d}"
-                            if marker in existing:
-                                skipped += 1
-                                continue
-                            group_id, count, marker = insert_group(connection, topic_id, topic_name, level, code, category, option_count, unit, difficulty, serial, assets)
-                            first_id = group_id if first_id is None else first_id
-                            last_id = group_id
-                            existing.add(marker)
-                            created += 1
-                            questions += count
+                    group_id, count, marker = insert_group(connection, topic_id, topic_name, level, code, category, option_count, unit, difficulty, serial, assets)
+                    first_id = group_id if first_id is None else first_id
+                    last_id = group_id
+                    existing.add(marker)
+                    created += 1
+                    questions += count
                 progress(f"Prepared {topic_name}: {created:,} new groups, {questions:,} new questions", flush=True)
             if created:
                 progress("Validating bank_ready_groups and JLPT options before COMMIT...", flush=True)
@@ -339,6 +383,8 @@ def seed(database, media_root, groups_per_cell=DEFAULT_GROUPS_PER_CELL, progress
                 raise ValueError("Integrity validation failed; seed rolled back.")
             connection.commit()
             return {"created_groups": created, "created_questions": questions, "skipped_groups": skipped,
+                    "questions_per_type": DEFAULT_QUESTIONS_PER_TYPE if groups_per_cell is None else None,
+                    "groups_per_cell": groups_per_cell,
                     "seed_topics": len(TOPICS), "level_type_pairs": len(kinds), "media_root": str(media_root),
                     "backup": str(backup) if backup else None, **normalized,
                     "refreshed_views": [name for name in refreshed_views if name != "exams_validate_start"],
@@ -352,7 +398,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("database", nargs="?", type=Path, default=DEFAULT_DATABASE)
     parser.add_argument("--media-root", type=Path, default=DEFAULT_MEDIA_ROOT)
-    parser.add_argument("--groups-per-cell", type=int, default=DEFAULT_GROUPS_PER_CELL, help="Groups per level/type/difficulty within its category topic (default: 24).")
+    parser.add_argument("--groups-per-cell", type=int, default=None,
+                        help="Explicit large-bank mode: 1–100 groups per level/type/difficulty; overrides the default 50-question-per-type cap.")
     parser.add_argument("--normalize-legacy-topics", action="store_true", help="Back up, then reclassify old owned mock topics into the four JLPT categories; keep exam rows/snapshots.")
     args = parser.parse_args()
     try:
