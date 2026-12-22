@@ -11,6 +11,15 @@
 #include "models.h"
 #define NQ_PASSWORD_MIN_BYTES 8u
 #define NQ_PASSWORD_MAX_BYTES 128u
+#define NQ_REGISTRATION_PASSWORD_MIN_CHARACTERS 9u
+
+/**
+ * Kiểm tra mật khẩu đăng ký: ít nhất 9 ký tự Unicode, có số và ký hiệu ASCII.
+ * @param password Chuỗi UTF-8 mượn, tối đa 128 byte; không trim, cấm NUL ẩn.
+ * @return true khi hợp lệ; khoảng trắng/chữ Unicode không thay thế ký hiệu đặc biệt.
+ * @note Không dùng chính sách này cho đăng nhập hoặc băm hash của tài khoản cũ.
+ */
+bool password_registration_valid(StringView password);
 
 /**
  * Băm mật khẩu UTF-8 8–128 byte bằng Argon2id, salt ngẫu nhiên của libsodium.

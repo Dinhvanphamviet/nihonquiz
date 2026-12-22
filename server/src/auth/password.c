@@ -2,6 +2,21 @@
 #include "auth_internal.h"
 #include <sodium.h>
 
+bool password_registration_valid(StringView password)
+{
+    if (password.length > NQ_PASSWORD_MAX_BYTES || !auth_text(password)) return false;
+    size_t characters = 0;
+    bool number = false, special = false;
+    for (size_t i = 0; i < password.length; ++i) {
+        unsigned char c = (unsigned char)password.data[i];
+        if ((c & 0xc0) != 0x80) ++characters;
+        if (c >= '0' && c <= '9') number = true;
+        if ((c >= 0x21 && c <= 0x2f) || (c >= 0x3a && c <= 0x40)
+            || (c >= 0x5b && c <= 0x60) || (c >= 0x7b && c <= 0x7e)) special = true;
+    }
+    return characters >= NQ_REGISTRATION_PASSWORD_MIN_CHARACTERS && number && special;
+}
+
 AppErrorCode password_hash(StringView password, OwnedString *out, AppError *error)
 {
     if (!out || password.length < NQ_PASSWORD_MIN_BYTES || password.length > NQ_PASSWORD_MAX_BYTES || !auth_text(password))

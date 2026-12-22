@@ -157,7 +157,7 @@ $(EXAM_PLAN_TARGET): exam_plan_test.c $(COMMON_SOURCES) $(HEADERS) ../sql/schema
 test-auth: $(AUTH_TARGET)
 	./$(AUTH_TARGET)
 
-$(AUTH_TARGET): auth_test.c $(COMMON_SOURCES) $(HEADERS) ../sql/schema.sql ../sql/demo.sql
+$(AUTH_TARGET): auth_test.c registration_password_cases.json $(COMMON_SOURCES) $(HEADERS) ../sql/schema.sql ../sql/demo.sql
 	mkdir -p ../build
 	$(CC) $(CPPFLAGS) $(CFLAGS) auth_test.c $(COMMON_SOURCES) $(LDLIBS) -o $@
 

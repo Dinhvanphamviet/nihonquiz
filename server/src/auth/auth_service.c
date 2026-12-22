@@ -73,6 +73,7 @@ AppErrorCode auth_register(ServiceContext *services, const RequestContext *conte
     char username[NQ_USERNAME_MAX_BYTES + 1]; StringView name = {0}; OwnedString hash = {0};
     code = username_normalize(input->username, username);
     if (code == APP_OK) code = name_normalize(input->display_name, &name);
+    if (code == APP_OK && !password_registration_valid(input->password)) code = APP_INVALID_PAYLOAD;
     /* Bước 1: băm ngoài transaction để không giữ khóa ghi trong lúc tính Argon2id. */
     if (code == APP_OK) code = password_hash(input->password, &hash, error);
     if (code == APP_OK) code = database_begin_immediate(services->db);
