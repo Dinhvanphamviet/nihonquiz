@@ -169,7 +169,7 @@ AppErrorCode bank_group_summary_tx(sqlite3 *db, int64_t id, BankGroupSummary *ou
     if (!out || !bank_id(id)) return bank_error(error, APP_INVALID_PAYLOAD);
     sqlite3_stmt *stmt = NULL;
     int rc = sqlite3_prepare_v2(db, "SELECT g.id,(SELECT count(*) FROM questions q WHERE q.group_id=g.id),"
-        "g.difficulty,g.is_active,EXISTS(SELECT 1 FROM exam_groups e WHERE e.group_id=g.id),"
+        "g.difficulty,g.is_active,EXISTS(SELECT 1 FROM exam_groups e WHERE e.group_id=g.id UNION ALL SELECT 1 FROM room_attempt_groups a WHERE a.group_id=g.id),"
         "0,NULL,CASE WHEN (SELECT count(*) FROM questions q WHERE q.group_id=g.id)=1 "
         "THEN (SELECT q.difficulty FROM questions q WHERE q.group_id=g.id LIMIT 1) END "
         "FROM question_groups g WHERE g.id=?1", -1, &stmt, NULL);
@@ -254,7 +254,7 @@ AppErrorCode bank_groups_page_tx(sqlite3 *db, const BankFilter *filter, BankGrou
     /* Bước 1: mọi bộ lọc cấp câu phải khớp cùng một câu; omit vẫn cho phép nhóm rỗng. */
     const char *query =
         "SELECT g.id,(SELECT count(*) FROM questions q WHERE q.group_id=g.id),g.difficulty,g.is_active,"
-        "EXISTS(SELECT 1 FROM exam_groups e WHERE e.group_id=g.id),0,NULL,"
+        "EXISTS(SELECT 1 FROM exam_groups e WHERE e.group_id=g.id UNION ALL SELECT 1 FROM room_attempt_groups a WHERE a.group_id=g.id),0,NULL,"
         "CASE WHEN (SELECT count(*) FROM questions q WHERE q.group_id=g.id)=1 "
         "THEN (SELECT q.difficulty FROM questions q WHERE q.group_id=g.id LIMIT 1) END "
         "FROM question_groups g "
@@ -317,7 +317,7 @@ static AppErrorCode group_status(sqlite3 *db, int64_t id, bool referenced, bool 
     if (!bank_id(id) || (referenced ? !out_reference : !out_ready)) return bank_error(error, APP_INVALID_PAYLOAD);
     sqlite3_stmt *stmt = NULL;
     int rc = sqlite3_prepare_v2(db, referenced
-        ? "SELECT EXISTS(SELECT 1 FROM exam_groups e WHERE e.group_id=g.id) FROM question_groups g WHERE g.id=?1"
+        ? "SELECT EXISTS(SELECT 1 FROM exam_groups e WHERE e.group_id=g.id UNION ALL SELECT 1 FROM room_attempt_groups a WHERE a.group_id=g.id) FROM question_groups g WHERE g.id=?1"
         : "SELECT (SELECT b.jlpt_options_valid FROM bank_ready_groups b WHERE b.group_id=?1) "
           "FROM question_groups g WHERE g.id=?1", -1, &stmt, NULL);
     if (rc == SQLITE_OK) rc = sqlite3_bind_int64(stmt, 1, id);

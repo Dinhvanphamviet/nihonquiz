@@ -3,7 +3,7 @@
 #include "permissions.h"
 #include <string.h>
 
-AppErrorCode asset_find_for_section_tx(ServiceContext *services, int64_t exam, int64_t section,
+AppErrorCode asset_find_for_section_tx(ServiceContext *services, int64_t exam, int64_t user_id, int64_t section,
                                       StringView id, AssetAccess *out)
 {
     if (!id.data || !id.length || id.length > NQ_MAX_FRAME_BYTES || !out) return APP_INVALID_PAYLOAD;
@@ -11,11 +11,12 @@ AppErrorCode asset_find_for_section_tx(ServiceContext *services, int64_t exam, i
     int rc = sqlite3_prepare_v2(services->db,
         "SELECT json_extract(a.value,'$.kind'),json_extract(a.value,'$.storage_key'),"
         "json_extract(a.value,'$.media_type'),json_extract(a.value,'$.sha256'),json_extract(a.value,'$.byte_size') "
-        "FROM exam_group_payload g CROSS JOIN json_each(g.assets_json) a WHERE g.exam_id=?1 "
+        "FROM attempt_groups g CROSS JOIN json_each(g.payload_json,'$.assets') a WHERE g.exam_id=?1 AND g.user_id=?4 "
         "AND (?2=0 OR g.section_position=?2) AND json_extract(a.value,'$.id')=?3 LIMIT 1", -1, &stmt, NULL);
     if (rc == SQLITE_OK) rc = sqlite3_bind_int64(stmt, 1, exam);
     if (rc == SQLITE_OK) rc = sqlite3_bind_int64(stmt, 2, section);
     if (rc == SQLITE_OK) rc = sqlite3_bind_text64(stmt, 3, id.data, id.length, SQLITE_TRANSIENT, SQLITE_UTF8);
+    if (rc == SQLITE_OK) rc = sqlite3_bind_int64(stmt, 4, user_id);
     if (rc == SQLITE_OK) rc = sqlite3_step(stmt);
     AssetAccess result = {0};
     AppErrorCode code = rc == SQLITE_DONE ? APP_ASSET_NOT_FOUND : exam_sql(rc);
@@ -51,7 +52,7 @@ AppErrorCode asset_find_authorized_tx(ServiceContext *services, const RequestCon
     SectionWindow part = {0};
     AppErrorCode code = require_authenticated_tx(services, context, now, &user, NULL);
     if (code == APP_OK) code = exam_require_active_section_tx(services, user.id, exam, now, &part, NULL);
-    if (code == APP_OK) code = asset_find_for_section_tx(services, exam, part.section.position, id, out);
+    if (code == APP_OK) code = asset_find_for_section_tx(services, exam, user.id, part.section.position, id, out);
     user_free(&user);
     return exam_error(error, code);
 }

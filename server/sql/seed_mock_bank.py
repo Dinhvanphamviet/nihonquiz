@@ -278,8 +278,8 @@ def seed(database, media_root, groups_per_cell=DEFAULT_GROUPS_PER_CELL, progress
         raise ValueError("groups-per-cell must be between 1 and 100")
     with closing(sqlite3.connect(f"{database.as_uri()}?mode=rw", uri=True, timeout=10)) as connection:
         connection.execute("PRAGMA foreign_keys=ON")
-        if connection.execute("PRAGMA user_version").fetchone()[0] != 6:
-            raise ValueError("Schema version 6 is required; this script does not migrate databases.")
+        if connection.execute("PRAGMA user_version").fetchone()[0] not in (6, 7):
+            raise ValueError("Schema version 6 or 7 is required; this script does not migrate databases.")
         backup = None
         if normalize_legacy_topics:
             folder = database.parent / "backups"

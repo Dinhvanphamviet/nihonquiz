@@ -163,14 +163,15 @@ AppErrorCode exam_sections_load_tx(ServiceContext *services, int64_t id, Section
     return exam_error(error, code);
 }
 
-AppErrorCode exam_answer_target_tx(ServiceContext *services, int64_t id, int64_t section,
+AppErrorCode exam_answer_target_tx(ServiceContext *services, int64_t id, int64_t user_id, int64_t section,
                                    int64_t position, NullableInt option)
 {
     sqlite3_stmt *stmt = NULL;
     int rc = bound_query(services->db, "SELECT section_position, EXISTS(SELECT 1 FROM json_each(options_json) "
-        "WHERE json_extract(value,'$.position')=?3) FROM exam_payload WHERE exam_id=?1 AND position=?2", id, &stmt);
+        "WHERE json_extract(value,'$.position')=?3) FROM attempt_questions WHERE exam_id=?1 AND user_id=?4 AND position=?2", id, &stmt);
     if (rc == SQLITE_OK) rc = sqlite3_bind_int64(stmt, 2, position);
     if (rc == SQLITE_OK && option.has_value) rc = sqlite3_bind_int64(stmt, 3, option.value);
+    if (rc == SQLITE_OK) rc = sqlite3_bind_int64(stmt, 4, user_id);
     if (rc == SQLITE_OK) rc = sqlite3_step(stmt);
     AppErrorCode code = rc == SQLITE_DONE ? APP_QUESTION_NOT_FOUND : exam_sql(rc);
     if (rc == SQLITE_ROW) {

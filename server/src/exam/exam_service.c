@@ -168,7 +168,7 @@ AppErrorCode exam_get_section(ServiceContext *services, const RequestContext *co
         code = exam_require_active_section_tx(services, user, in->exam_id, now, &section, NULL);
         if (code == APP_OK && section.section.position != in->section_position) code = APP_SECTION_NOT_ACTIVE;
     }
-    if (code == APP_OK) code = exam_groups_page_tx(services, in, &result, NULL);
+    if (code == APP_OK) code = exam_groups_page_tx(services, user, in, &result, NULL);
     code = exam_finish_request(services, in->exam_id, now, code, &pending, events, error);
     if (code == APP_OK) *out = result;
     else group_page_free(&result);
@@ -188,7 +188,7 @@ static AppErrorCode save_answer(ServiceContext *services, const RequestContext *
     SectionWindow section = {0};
     AttemptRecord attempt = {0};
     code = exam_require_active_section_tx(services, user, id, now, &section, NULL);
-    if (code == APP_OK) code = exam_answer_target_tx(services, id, section.section.position, position, option);
+    if (code == APP_OK) code = exam_answer_target_tx(services, id, user, section.section.position, position, option);
     if (code == APP_OK) {
         code = option.has_value
             ? answer_upsert_tx(services, user, &(AnswerUpdateInput){id,position,option.value}, NULL)
