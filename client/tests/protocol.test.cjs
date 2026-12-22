@@ -26,6 +26,19 @@ const response = (action, payload) => ({ version: 1, type: 'response', request_i
 const event = (name, payload) => ({ version: 1, type: 'event', event: name, server_time: 100, payload })
 const invalid = operation => assert.throws(operation, ProtocolError)
 
+/* Cùng bộ dữ liệu với server: Main/IPC không cho bỏ qua chính sách đăng ký. */
+for (const item of JSON.parse(fs.readFileSync(path.join(__dirname, '../../server/tests/registration_password_cases.json'), 'utf8'))) {
+  const attempt = () => encodeFrame(request('REGISTER', { username: 'viet', display_name: 'Việt', password: item.password }))
+  if (item.valid) {
+    assert.doesNotThrow(attempt, item.name)
+    assert.doesNotThrow(() => encodeFrame(request('LOGIN', { username: 'viet', password: item.password })), item.name + ' can log in')
+  }
+  else invalid(attempt)
+}
+for (const password of ['password', 'oldpass8', 'あいう', ' 123456 ']) {
+  assert.doesNotThrow(() => encodeFrame(request('LOGIN', { username: 'viet', password })))
+}
+
 const frame = encodeFrame(request('REGISTER'))
 assert.equal(frame.readUInt32BE(0), frame.length - 4)
 assert.ok(frame.length - 4 > frame.subarray(4).toString('utf8').length)

@@ -47,12 +47,13 @@ async function fixture() {
   const port = probe.address().port
   await new Promise(resolve => probe.close(resolve))
   const folder = linuxPath(directory), workspace = linuxPath(root)
+  const serverBinary = linuxPath(path.resolve(root, process.env.NIHONQUIZ_TEST_SERVER ?? 'server/build/nihonquiz-server'))
   shell(`set -e; openssl req -x509 -newkey rsa:2048 -nodes -keyout ${quote(`${folder}/key.pem`)} -out ${quote(`${folder}/cert.pem`)} -days 1 -subj '/CN=localhost' -addext 'subjectAltName=DNS:localhost,IP:127.0.0.1' 2>/dev/null; sqlite3 ${quote(`${folder}/test.sqlite`)} < ${quote(`${workspace}/server/sql/schema.sql`)}`)
   shell(`sqlite3 ${quote(`${folder}/test.sqlite`)} < ${quote(`${workspace}/server/sql/demo.sql`)}`)
   const wide = process.env.NIHONQUIZ_TEST_WIDE_BANK === '1'
   const mediaRoot = wide ? `${folder}/media` : `${workspace}/server/sql`
   if (wide) shell(`python3 -B ${quote(`${workspace}/server/sql/seed_mock_bank.py`)} ${quote(`${folder}/test.sqlite`)} --media-root ${quote(mediaRoot)}`)
-  const command = `echo NQ_PID:$$; cd ${quote(workspace)}; exec ./server/build/nihonquiz-server --host 127.0.0.1 --port ${port} --db ${quote(`${folder}/test.sqlite`)} --media-root ${quote(mediaRoot)} --tls-cert ${quote(`${folder}/cert.pem`)} --tls-key ${quote(`${folder}/key.pem`)}`
+  const command = `echo NQ_PID:$$; cd ${quote(workspace)}; exec ${quote(serverBinary)} --host 127.0.0.1 --port ${port} --db ${quote(`${folder}/test.sqlite`)} --media-root ${quote(mediaRoot)} --tls-cert ${quote(`${folder}/cert.pem`)} --tls-key ${quote(`${folder}/key.pem`)}`
   const child = process.platform === 'win32'
     ? spawn('wsl.exe', ['-d', process.env.NIHONQUIZ_TEST_WSL ?? 'Ubuntu', '--', 'bash', '-lc', command], { windowsHide: true })
     : spawn('bash', ['-lc', command])
@@ -77,7 +78,7 @@ async function fixture() {
       socket.once('error', () => { socket.destroy(); resolve(false) })
     }), 'client-side TCP endpoint readiness')
     return { config: { host: '127.0.0.1', port, serverName: 'localhost', ca: fs.readFileSync(path.join(directory, 'cert.pem')) },
-      stop, count: action => output.split('\n').filter(line => line.includes(`"action":"${action}"`)).length,
+      stop, count: action => output.split('\n').filter(line => line.includes('"kind":"request"') && line.includes(`"action":"${action}"`)).length,
       sql: sql => shell(`sqlite3 ${quote(`${folder}/test.sqlite`)} ${quote(sql)}`).trim() }
   } catch (error) { await stop(); throw error }
 }
@@ -138,13 +139,13 @@ async function run() {
     const opening = await auth.connect()
     assert.equal(opening.ok, true, JSON.stringify(opening))
     await waitFor(() => auth.getAuthState().status === 'unauthenticated', 'auth ready before registration')
-    const registration = await auth.register({ username: 'rooms_viet', display_name: 'Việt UI', password: 'password123' })
+    const registration = await auth.register({ username: 'rooms_viet', display_name: 'Việt UI', password: 'password123!' })
     assert.equal(registration.ok, true, JSON.stringify(registration))
-    assert.equal((await auth.login({ username: 'rooms_viet', password: 'password123' })).ok, true)
+    assert.equal((await auth.login({ username: 'rooms_viet', password: 'password123!' })).ok, true)
     await wait(`location.hash === '#/app' && !!document.querySelector('[data-slot="app-layout"]') && document.body.textContent.includes('Xin chào, Việt UI')`, 'renderer finishes authenticated redirect before opening rooms')
     await peer.connectTransport(server.config)
-    await peer.sendRequest('REGISTER', { username: 'rooms_quan', display_name: 'Quân peer', password: 'password123' })
-    await peer.sendRequest('LOGIN', { username: 'rooms_quan', password: 'password123' })
+    await peer.sendRequest('REGISTER', { username: 'rooms_quan', display_name: 'Quân peer', password: 'password123!' })
+    await peer.sendRequest('LOGIN', { username: 'rooms_quan', password: 'password123!' })
     await route('/app/rooms')
     await wait(`!!document.querySelector('[data-slot="room-card"]')`)
     await button('Đang thi')

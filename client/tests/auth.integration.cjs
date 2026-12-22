@@ -70,10 +70,10 @@ async function run() {
     while (auth.getAuthState().status === 'restoring' && performance.now() < initialDeadline) {
       await new Promise(resolve => setTimeout(resolve, 10))
     }
-    const registered = await window.webContents.executeJavaScript(`window.desktop.register({username:'viet',display_name:'Việt',password:'password123'})`)
+    const registered = await window.webContents.executeJavaScript(`window.desktop.register({username:'viet',display_name:'Việt',password:'password123!'})`)
     assert.deepEqual(registered, { ok: true, data: user })
     assert.equal(auth.getAuthState().status, 'unauthenticated')
-    const result = await window.webContents.executeJavaScript(`window.desktop.login({username:'viet',password:'password123'})`)
+    const result = await window.webContents.executeJavaScript(`window.desktop.login({username:'viet',password:'password123!'})`)
     assert.deepEqual(result, { ok: true, data: user })
     const state = await window.webContents.executeJavaScript('window.desktop.getAuthState()')
     assert.deepEqual(state, { status: 'authenticated', user })
@@ -108,6 +108,6 @@ app.once('quit', () => {
 })
 app.whenReady().then(run).then(() => app.quit(), error => {
   console.error('T08 native IPC integration failed:', error.name,
-    String(error.message).replace(/[a-f0-9]{64}/g, '[redacted]').replaceAll('password123', '[redacted]'))
+    String(error.message).replace(/[a-f0-9]{64}/g, '[redacted]').replaceAll('password123!', '[redacted]'))
   app.exit(1)
 })

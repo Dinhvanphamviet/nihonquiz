@@ -7,9 +7,10 @@ import { Label } from "@/components/ui/label";
 export interface AuthFieldProps extends InputHTMLAttributes<HTMLInputElement> {
   label: string;
   error?: string;
+  hint?: string;
 }
 
-export function AuthField({ label, error, type, id, ...props }: AuthFieldProps) {
+export function AuthField({ label, error, hint, type, id, ...props }: AuthFieldProps) {
   const [visible, setVisible] = useState(false);
   const isPassword = type === "password";
   const inputType = isPassword && visible ? "text" : type;
@@ -23,7 +24,7 @@ export function AuthField({ label, error, type, id, ...props }: AuthFieldProps) 
           id={id}
           type={inputType}
           aria-invalid={Boolean(error)}
-          aria-describedby={error ? `${id}-error` : undefined}
+          aria-describedby={[hint ? `${id}-hint` : '', error ? `${id}-error` : ''].filter(Boolean).join(' ') || undefined}
           className={`h-[46px] w-full rounded-lg border bg-white px-3 text-sm font-normal shadow-none outline-none transition-colors placeholder:text-[#aaa59f] focus:ring-2 disabled:bg-[#f1efeb] ${
             isPassword ? "pr-11" : ""
           } ${
@@ -46,6 +47,7 @@ export function AuthField({ label, error, type, id, ...props }: AuthFieldProps) 
           </Button>
         )}
       </span>
+      {hint && <span id={`${id}-hint`} className="mt-1.5 block text-xs leading-5 text-[#77716c]">{hint}</span>}
       {error && (
         <span id={`${id}-error`} className="mt-1.5 block text-xs font-medium text-[#a23d3d]">
           {error}

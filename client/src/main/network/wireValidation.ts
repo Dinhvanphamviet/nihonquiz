@@ -1,5 +1,6 @@
 import type { Action, EventName } from '../../shared/protocol'
 import type { ExamState } from '../../shared/models'
+import { isRegistrationPassword } from '../../shared/passwordPolicy'
 
 type Check = (value: unknown) => boolean
 type RecordValue = Record<string, unknown>
@@ -154,7 +155,7 @@ const credentials = shape({ username: pattern(/^[A-Za-z0-9_-]{3,32}$/), password
 
 export const requestChecks: Record<Action, Check> = {
   HELLO: shape({ client_name: text(1, 64), client_version: text(1, 64) }), PING: empty,
-  REGISTER: all(credentials, shape({ display_name: text() })), LOGIN: credentials,
+  REGISTER: all(credentials, shape({ display_name: text(), password: isRegistrationPassword })), LOGIN: credentials,
   RESUME_SESSION: shape({ resume_token: hex }), LOGOUT: empty, GET_PROFILE: empty,
   UPDATE_PROFILE: shape({ display_name: text() }), LIST_TOPICS: pageInput,
   LIST_QUESTION_TYPES: all(pageInput, shape({ jlpt_level: level, topic_id: nullable(positive) })),

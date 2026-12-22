@@ -9,7 +9,9 @@ function load(file, react = {}) {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
   }).outputText
   const module = { exports: {} }
-  new Function('require', 'module', 'exports', source)(name => name === 'react' ? react : require(name), module, module.exports)
+  const localRequire = name => name === 'react' ? react
+    : name.startsWith('@shared/') ? load(`../shared/${name.slice(8)}.ts`, react) : require(name)
+  new Function('require', 'module', 'exports', source)(localRequire, module, module.exports)
   return module.exports
 }
 const user = { id: 3, username: 'viet', display_name: 'Việt', role: 'user' }
@@ -67,6 +69,29 @@ test('form errors explain missing, short, long and invalid values without storag
   messages.push(displayNameError('あ'.repeat(67)), displayNameError('\0'))
   for (const message of messages) assert.doesNotMatch(message, /byte|UTF-8|encoding|payload|trim/i)
   assert.deepEqual(validateSignIn({ username: 'viet', password: 'あいう' }), {})
+})
+
+test('registration enforces character count, number and special symbol while old login stays valid', () => {
+  const { validateSignIn, validateSignUp } = load('features/auth/lib/validation.ts')
+  const cases = JSON.parse(fs.readFileSync(path.join(__dirname, '../../server/tests/registration_password_cases.json'), 'utf8'))
+  for (const item of cases) {
+    const errors = validateSignUp({ username: 'viet', displayName: 'Việt', password: item.password, confirmPassword: item.password })
+    assert.equal(!errors.password, item.valid, item.name)
+    if (item.valid) assert.deepEqual(validateSignIn({ username: 'viet', password: item.password }), {}, item.name + ' can log in')
+  }
+  const signUp = password => validateSignUp({ username: 'viet', displayName: 'Việt', password, confirmPassword: password })
+  assert.equal(signUp('x'.repeat(126) + '1!').password, undefined)
+  assert.match(signUp('x'.repeat(127) + '1!').password, /quá dài/)
+  assert.equal(signUp('あ'.repeat(42) + '1!').password, undefined)
+  assert.match(signUp('あ'.repeat(43) + '1!').password, /quá dài/)
+  assert.match(signUp('\ud800abcdefg1!').password, /không được hỗ trợ/)
+  for (const password of ['password', 'oldpass8', 'あいう', ' 123456 ']) {
+    assert.deepEqual(validateSignIn({ username: 'viet', password }), {})
+    assert.ok(signUp(password).password)
+  }
+  assert.match(signUp('abcdef1!').password, /ít nhất 9 ký tự/)
+  assert.match(signUp('abcdefgh!').password, /chữ số/)
+  assert.match(signUp('abcdefgh1').password, /ký tự đặc biệt/)
 })
 
 test('account operation errors stay with the calling form or dialog instead of duplicating the global banner', async t => {

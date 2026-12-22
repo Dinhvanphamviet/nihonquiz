@@ -787,7 +787,7 @@ Trường có `?` là được bỏ qua. Các bảng chỉ mô tả `payload`; e
 | `GET_PROFILE` | `{}` | `{user: User}` | Tài khoản hiện tại |
 | `UPDATE_PROFILE` | `{display_name}` | `{user: User}` | Chỉ đổi tên hiển thị của chính mình |
 
-Username dài 3–32 ký tự ASCII, chỉ chữ, số, `_`, `-`; server chuẩn hóa chữ thường khi lưu/tìm. `display_name` sau trim dài 1–200 byte UTF-8. Mật khẩu dài 8–128 byte UTF-8; không trim, không trả lại/ghi log. Server băm kèm salt trước khi lưu. Sai username và sai mật khẩu cùng trả `INVALID_CREDENTIALS`. V1 chưa có lệnh đổi username hoặc mật khẩu.
+Username dài 3–32 ký tự ASCII, chỉ chữ, số, `_`, `-`; server chuẩn hóa chữ thường khi lưu/tìm. `display_name` sau trim dài 1–200 byte UTF-8. `REGISTER` yêu cầu mật khẩu có ít nhất 9 ký tự Unicode (đếm code point), ít nhất một số ASCII `0–9` và một ký tự đặc biệt ASCII (các khoảng U+0021–002F, U+003A–0040, U+005B–0060, U+007B–007E, ví dụ `!`, `@`, `#`, `_`). Khoảng trắng và chữ Unicode không tính là ký tự đặc biệt. Giới hạn tối đa vẫn là 128 byte UTF-8; cấm NUL hoặc Unicode không hợp lệ. Chính sách mới được kiểm tra tại UI, Main/IPC và server (cả protocol lẫn service); vi phạm trả `INVALID_PAYLOAD`, không tạo tài khoản/phiên. `LOGIN` giữ miền 8–128 byte UTF-8 để tương thích tài khoản cũ, không yêu cầu độ mạnh mới. Mật khẩu không trim, không trả lại/ghi log. Server giữ nguyên cách băm kèm salt trước khi lưu. Sai username và sai mật khẩu cùng trả `INVALID_CREDENTIALS`. V1 chưa có lệnh đổi username hoặc mật khẩu; thay đổi này không đổi schema hay cấu trúc envelope/payload.
 
 Ví dụ payload thành công của `LOGIN` (token minh họa, không dùng làm token thực):
 
