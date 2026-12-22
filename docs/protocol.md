@@ -1080,7 +1080,7 @@ Chỉ gửi đến kết nối đã đăng nhập và có quyền. Không phát 
 | Event | Payload | Người nhận và thời điểm |
 | --- | --- | --- |
 | `ROOM_LIST_UPDATED` | `{}` | Mọi kết nối đã đăng nhập có phiên hợp lệ khi dữ liệu danh sách phòng thay đổi; quy tắc tải lại ở mục 8.1 |
-| `ROOM_UPDATED` | `{exam_id}` | Mọi kết nối của thành viên sau tạo/vào/rời phòng; gồm cả người vừa rời để đóng màn hình phòng |
+| `ROOM_UPDATED` | `{exam_id}` | Mọi kết nối của thành viên sau tạo/vào/rời phòng; gồm cả người vừa rời để đóng màn hình phòng. Khi nộp bài thủ công lần đầu, gửi riêng cho chủ phòng để tải lại trạng thái `submitted_at` của thành viên; không chứa điểm số, không phát lại khi nộp lặp. |
 | `EXAM_STARTED` | `{exam_id, started_at, deadline_at}` | Thành viên sau bắt đầu phòng; người luyện tập sau `START_PRACTICE` |
 | `SECTION_CHANGED` | `{exam_id, section_position, section_started_at, section_deadline_at}` | Người chưa nộp khi đổi phần; phần đầu đã có `EXAM_STARTED` |
 | `ATTEMPT_UPDATED` | `{exam_id, answers_revision}` | Mọi kết nối của chính người làm sau lưu/xóa đáp án; dùng `GET_EXAM` và `GET_EXAM_ANSWERS` để đồng bộ |

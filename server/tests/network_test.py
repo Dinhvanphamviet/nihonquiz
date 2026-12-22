@@ -681,6 +681,11 @@ class NetworkTests(unittest.TestCase):
             submitted = self.request(guest, "submit", "SUBMIT_EXAM", exam)["result"]
             self.assertEqual((submitted["correct_count"], submitted["submit_reason"]), (1, "manual"))
             self.assertEqual(self.assert_room_event(guest, "ATTEMPT_SUBMITTED")["result"], submitted)
+            self.assertEqual(self.assert_room_event(owner, "ROOM_UPDATED", exam_id), exam)
+            members = self.request(owner, "submitted-members", "LIST_ROOM_MEMBERS", exam)["items"]
+            self.assertEqual(next(item for item in members if item["user_id"] == guest_user["id"])["submitted_at"],
+                             submitted["submitted_at"])
+            self.assertEqual(self.request(guest, "submit-again", "SUBMIT_EXAM", exam)["result"], submitted)
             self.request(owner, "no-personal-event", "PING")
 
             closed = self.request(owner, "close", "CLOSE_ROOM", exam)
