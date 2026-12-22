@@ -10,6 +10,7 @@ import { ConfigSelect } from "./configSelect";
 import { useExamConfiguration } from "../model/useExamConfiguration";
 import type { ExamConfigDraft } from "../model/validation";
 import { ExamConfigurationSummary } from "./examConfigurationSummary";
+import { PageSkeleton } from "@/components/layout/pageSkeleton";
 
 const field = "mt-2 block h-10 w-full min-w-0 box-border leading-5 rounded-lg border border-[#d9d5ce] bg-white px-3 text-sm font-normal text-[#35322f] shadow-none outline-none focus-visible:border-[#a53a3d] focus-visible:ring-2 focus-visible:ring-[#a53a3d]/15 disabled:bg-[#f4f1eb] disabled:text-[#999]";
 const levels = ["N5", "N4", "N3", "N2", "N1"] as const;
@@ -18,6 +19,7 @@ const choiceClass = "h-9 w-full min-w-0 rounded-md border border-transparent px-
 
 export function ExamConfigurationForm({onSubmit,purpose="room",blocked=false}:{onSubmit?:(config:ExamConfigInput)=>Promise<void>;purpose?:"room"|"practice";blocked?:boolean}) {
   const m=useExamConfiguration(onSubmit,blocked), {draft}=m;
+  if (!m.catalog && !m.catalogError) return <div className="mt-6"><PageSkeleton layout="form" header={false} label="Đang tải cấu hình luyện tập" /></div>;
   return <form onSubmit={event=>void m.handleSubmit(event)} data-slot="exam-configuration" className="@container/config mt-6 min-w-0">
     <div data-slot="exam-configuration-grid" className="grid min-w-0 items-start gap-5 @min-[880px]/config:grid-cols-[minmax(0,1fr)_280px] @min-[1200px]/config:grid-cols-[minmax(0,1fr)_300px]">
       <fieldset disabled={m.busy} data-slot="room-creation-config" className="@container/fields min-w-0 overflow-hidden rounded-2xl border bg-card">

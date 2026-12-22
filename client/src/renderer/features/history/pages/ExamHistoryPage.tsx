@@ -6,6 +6,7 @@ import { ResultDetailsDialog } from "../components/ResultDetailsDialog";
 import { formatDuration } from "../lib/format-result";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/layout/pageHeader";
+import { PageSkeleton } from "@/components/layout/pageSkeleton";
 import { filterHistory, summarizeHistory, type HistoryMode, type HistoryPeriod } from "../model/history-statistics";
 import { useExamHistory } from "../model/useExamHistory";
 import { HistoryTrend } from "../components/HistoryTrend";
@@ -14,7 +15,7 @@ import { HistoryFilters } from "../components/HistoryFilters";
 
 export function ExamHistoryPage() {
   const {state}=useAuth();
-  const {results,loading,error,reload,loaded}=useExamHistory();
+  const {results,loading,error,reload}=useExamHistory();
   const [mode,setMode]=useState<HistoryMode>("all");
   const [period,setPeriod]=useState<HistoryPeriod>("all");
   const [page,setPage]=useState(1);
@@ -30,7 +31,7 @@ export function ExamHistoryPage() {
   return <>
     <PageHeader title="Lịch sử & thống kê" compact actions={<Button variant="outline" disabled={loading} onClick={refresh}><RefreshCw className={`size-4 ${loading?"animate-spin":""}`} />Tải lại</Button>} />
     <HistoryFilters mode={mode} period={period} onModeChange={value=>{setMode(value);setPage(1);}} onPeriodChange={value=>{setPeriod(value);setPage(1);}} />
-    {loading ? <div role="status" className="mt-5 space-y-5"><p className="text-sm text-[#817b75]">Đang tải toàn bộ lịch sử… {loaded > 0 ? `${loaded} bài` : ""}</p><div className="grid grid-cols-2 gap-4 xl:grid-cols-4">{[1,2,3,4].map(i=><div key={i} className="h-28 animate-pulse rounded-xl border border-[#e8e3dc] bg-white" />)}</div><div className="h-72 animate-pulse rounded-2xl border border-[#e8e3dc] bg-white" /></div>
+    {loading ? <div className="mt-5"><PageSkeleton layout="history" header={false} label="Đang tải toàn bộ lịch sử" /></div>
     : error ? <div role="alert" className="mt-5 rounded-xl border border-[#e0cbc8] bg-white p-6"><CircleAlert className="size-5 text-[#a53a3d]" /><h3 className="mt-3 font-semibold">Chưa tải được lịch sử</h3><p className="mt-2 text-sm text-[#746f69]">{error}</p><Button variant="outline" size="sm" className="mt-4" onClick={refresh}>Thử lại</Button></div>
     : !filtered.length ? <section className="mt-5 grid min-h-80 place-items-center rounded-2xl border border-[#dfdbd4] bg-white p-6 text-center"><div><History className="mx-auto size-8 text-[#a53a3d]" /><h3 className="mt-4 text-lg font-semibold">{results.length?"Không có bài làm phù hợp":"Chưa có lịch sử làm bài"}</h3><p className="mx-auto mt-2 max-w-md text-sm leading-6 text-[#817b75]">{results.length?"Thử chọn chế độ khác hoặc mở rộng khoảng thời gian.":"Kết quả thi phòng và luyện tập sẽ xuất hiện tại đây sau khi bạn nộp bài."}</p>{!!results.length && <Button className="mt-4" variant="outline" onClick={()=>{setMode("all");setPeriod("all");setPage(1);}}>Xóa bộ lọc</Button>}</div></section>
     : <>

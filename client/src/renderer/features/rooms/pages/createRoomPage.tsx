@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router'
 import { ArrowLeft, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import type { AvailableQuestionType, QuestionTypeCode } from '@shared/models'
 import { PageHeader } from '@/components/layout/pageHeader'
+import { PageSkeleton } from '@/components/layout/pageSkeleton'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -20,6 +21,7 @@ export function CreateRoomPage() {
   const byType = draft.kind === 'custom_by_type'
   const { topics, types, loading, error: catalogError, retry } = useExamCatalog(store.api, byType, draft.level, draft.topic)
   const update = (patch: Partial<ConfigDraft>) => { setDraft(previous => ({ ...previous, ...patch })); setError(null) }
+  if (loading && !topics.length && !catalogError) return <PageSkeleton layout="form" label="Đang tải cấu hình phòng thi" />
   return <>
     <PageHeader title="Tạo phòng thi" compact actions={<Button variant="outline" asChild><Link to="/app/rooms"><ArrowLeft className="size-4" />Danh sách phòng</Link></Button>} />
     <RoomFeedback />

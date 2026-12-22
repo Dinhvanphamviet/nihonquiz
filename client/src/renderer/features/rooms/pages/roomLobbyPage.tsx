@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router'
 import { ArrowLeft, Copy, Crown, RefreshCw, UsersRound } from 'lucide-react'
 import { toast } from 'sonner'
 import { PageHeader } from '@/components/layout/pageHeader'
+import { PageSkeleton } from '@/components/layout/pageSkeleton'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog'
 import { useAuth } from '@/features/auth/hooks/useAuth'
@@ -100,7 +101,7 @@ export function RoomLobbyPage() {
       <Button variant="outline" asChild><Link to="/app/rooms"><ArrowLeft className="size-4" />Danh sách phòng</Link></Button>
     </>} />
     <RoomFeedback /><RoomError message={!validId ? 'Địa chỉ phòng thi không hợp lệ.' : state.error} retry={validId ? () => store.refreshRoom() : undefined} />
-    {state.loading && <p role="status" className="mt-6 text-sm text-muted-foreground">Đang tải phòng thi…</p>}
+    {state.loading && !room && <div className="mt-6"><PageSkeleton layout="room" header={false} label="Đang tải phòng thi" /></div>}
     {state.error && !room && <Button variant="outline" onClick={() => setJoinOpen(true)}>Tham gia bằng mã phòng</Button>}
     {room && config && members && <>
       <div className="mt-5 flex flex-wrap items-center gap-3 text-sm"><span className="text-muted-foreground">Mã tham gia</span><span className="select-all font-mono text-base font-bold tracking-wider">{room.room_code}</span>

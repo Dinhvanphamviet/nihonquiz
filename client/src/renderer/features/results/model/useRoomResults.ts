@@ -15,12 +15,11 @@ export function useRoomResults(examId:string) {
   const [statusRetry, setStatusRetry] = useState(0);
   const reload=useCallback(async()=>{
     if (!ready.current) { setStatusRetry(value => value + 1); return; }
-    const request=++generation.current;setLoading(true);setError("");setResults([]);setDetails(null);
+    const request=++generation.current;setLoading(true);setError("");
     try {
       const next=await api.getRoomDetails(examId);
       if(request!==generation.current)return;
-      setDetails(next);
-      if(next.room.status!=="finished")return;
+      if(next.room.status!=="finished") { setDetails(next); setResults([]); return; }
       const all: RoomResultDto[] = [];
       const seen = new Set<number>();
       const incomplete = "Kết quả phòng chưa đầy đủ. Vui lòng tải lại.";
@@ -40,11 +39,13 @@ export function useRoomResults(examId:string) {
         offset += page.items.length;
       }
       if (all.length !== next.room.member_count) throw new Error(incomplete);
+      setDetails(next);
       setResults(all.sort((a, b) => b.correct_count - a.correct_count || a.user_id - b.user_id));
     } catch(e){if(request===generation.current)setError(e instanceof Error?e.message:"Không thể tải kết quả phòng.");}
     finally{if(request===generation.current)setLoading(false);}
   },[examId,api]);
   useEffect(() => {
+    setDetails(null); setResults([]); setLoading(true); setError("");
     let alive = true, connectionRevision = 0, authRevision = 0;
     let connected = preview, authenticated = preview, userId: number | null = null;
     ready.current = preview;

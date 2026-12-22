@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router'
 import { Plus, RefreshCw, Search } from 'lucide-react'
 import type { Page, RoomSummary } from '@shared/models'
 import { PageHeader } from '@/components/layout/pageHeader'
+import { PageSkeleton } from '@/components/layout/pageSkeleton'
 import { Button } from '@/components/ui/button'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { RoomCard } from '../components/roomCard'
@@ -22,13 +23,7 @@ export function RoomsPage() {
   useEffect(() => { store.showList(true); return () => store.showList(false) }, [store])
   const page = state.data
   const previousPage = useRef<Page<RoomSummary> | null>(null)
-  const [showLoading, setShowLoading] = useState(false)
   useLayoutEffect(() => { if (page) previousPage.current = page }, [page])
-  useEffect(() => {
-    if (!state.loading) { setShowLoading(false); return }
-    const timer = setTimeout(() => setShowLoading(true), 150)
-    return () => clearTimeout(timer)
-  }, [state.loading])
   const displayPage = page ?? (state.loading && !state.error ? previousPage.current : null)
   const updating = state.loading || state.stale || !page
   return <div className="flex min-w-0 flex-1 flex-col">
@@ -65,8 +60,7 @@ export function RoomsPage() {
       })}</div>}
       {displayPage.items.length === 0 && <div className="flex min-h-[180px] items-center justify-center rounded-xl border bg-white p-12 text-center text-muted-foreground">Chưa có phòng phù hợp. Bạn có thể tạo phòng mới hoặc đổi bộ lọc.</div>}
       </div>}
-      {!displayPage && !state.error && !authError && <div aria-hidden="true" className="flex min-h-[180px] items-center justify-center rounded-xl border bg-white"><span className="h-4 w-48 animate-pulse rounded bg-muted motion-reduce:animate-none" /></div>}
-      {showLoading && state.loading && displayPage && <div aria-hidden="true" className="absolute inset-0 flex items-center justify-center rounded-xl bg-white/70 text-sm text-muted-foreground">Đang tải danh sách phòng…</div>}
+      {!displayPage && !state.error && !authError && <PageSkeleton header={false} label="Đang tải danh sách phòng" />}
     </section>
     <div className="mt-auto pt-6 pb-2">{displayPage ? <RoomPagination offset={displayPage.offset} limit={displayPage.limit} hasMore={displayPage.has_more} disabled={updating} onPage={offset => store.page(offset)} /> : <div aria-hidden="true" className="mt-6 h-9" />}</div>
     <JoinRoomDialog open={joinOpen} onOpenChange={setJoinOpen} />

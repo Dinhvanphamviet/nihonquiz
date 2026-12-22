@@ -3,7 +3,7 @@ import { Link } from 'react-router'
 import type { Result } from '@shared/models'
 import { Button } from '@/components/ui/button'
 
-export function ReviewExamButton({ result }: { result: Result }) {
+export function ReviewExamButton({ result, showUnavailableHint = true }: { result: Result; showUnavailableHint?: boolean }) {
   const [allowedId, setAllowedId] = useState<number | null>(null)
   useEffect(() => {
     setAllowedId(null)
@@ -24,6 +24,6 @@ export function ReviewExamButton({ result }: { result: Result }) {
     return () => { active = false; off.forEach(unsubscribe => unsubscribe()) }
   }, [result.exam_id, result.mode])
   if (result.mode === 'room' && allowedId !== result.exam_id)
-    return <p className="text-sm text-muted-foreground">Có thể xem lại từng câu khi phòng thi kết thúc.</p>
+    return showUnavailableHint ? <p className="text-sm text-muted-foreground">Có thể xem lại từng câu khi phòng thi kết thúc.</p> : null
   return <Button asChild><Link to={`/app/${result.mode === 'practice' ? 'practice' : 'rooms'}/${result.exam_id}/review`}>Xem lại từng câu</Link></Button>
 }

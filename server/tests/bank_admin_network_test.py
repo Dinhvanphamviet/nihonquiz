@@ -25,7 +25,7 @@ class BankAdminTests(unittest.TestCase):
         self.server.command += ['--media-root', self.media]
         if self._testMethodName == 'test_large_bank_pages_do_not_scan_all_readiness':
             subprocess.run([sys.executable, str(Path(__file__).resolve().parents[1] / 'sql/seed_mock_bank.py'),
-                            str(self.server.database), '--media-root', str(self.media)],
+                            str(self.server.database), '--media-root', str(self.media), '--groups-per-cell', '24'],
                            check=True, stdout=subprocess.DEVNULL, timeout=60)
         running = self.server.running()
         running.__enter__()

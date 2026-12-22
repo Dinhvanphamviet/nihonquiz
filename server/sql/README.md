@@ -86,15 +86,17 @@ python3 server/sql/generate_exam.py server/data/demo.sqlite 12 --quota reading_s
 
 ### Seed kho mock rộng vào DB đang dùng
 
-`seed_mock_bank.py` thêm dữ liệu thử nghiệm vào **DB v6 đã có**, không tạo lại schema, không sửa/xóa tài khoản, phiên, phòng, bài làm hoặc câu hỏi cũ. Chạy từ gốc repo trong WSL/Linux:
+`seed_mock_bank.py` thêm dữ liệu thử nghiệm vào **DB v6/v7 đã có**, không tạo lại schema, không sửa/xóa tài khoản, phiên, phòng, bài làm hoặc câu hỏi cũ. Chạy từ gốc repo trong WSL/Linux:
 
 ```bash
 python3 -B server/sql/seed_mock_bank.py server/data/nihonquiz.sqlite --media-root server/data/media
 ```
 
-Mặc định dùng đúng bốn chủ đề mẫu **Từ vựng, Ngữ pháp, Đọc hiểu, Nghe hiểu**, thêm 9.960 nhóm và 13.140 câu hỏi: đủ 83 tổ hợp cấp–dạng được schema hỗ trợ, 5 mức khó, 24 nhóm cho mỗi tổ hợp cấp/dạng/độ khó. Mỗi dạng chỉ được seed vào chủ đề tương ứng category của jlpt_question_types, không nhân chéo dạng từ vựng vào Đọc hiểu hoặc Nghe hiểu. Schema phân biệt category JLPT với bảng topics đặt tên tự do; đây là quy tắc của bộ seed, không thêm ràng buộc hay đổi schema/protocol. Có câu độc lập và nhóm 1/2/3 câu, câu sắp xếp ★, ô trống trong ngữ liệu, bài đọc A/B, bảng và câu nghe 3 hoặc 4 lựa chọn. Nhóm nhiều câu luôn được ghép nguyên nhóm. Nội dung được ghi nhãn `NihonQuiz mock v1` để phân biệt dữ liệu thử; mẫu câu/media có lặp để test chức năng, không phải bộ đề luyện thi chuẩn hóa.
+Mặc định chỉ bổ sung cho mỗi dạng đến **50 câu**, tính cả câu đã có, câu tự nhập và câu đang tắt. Trên DB rỗng, kết quả là **21 dạng × 50 = 1.050 câu**. Nếu DB đã giảm còn 50 câu mỗi dạng, chạy lại không thêm câu, kể cả các nhãn mẫu cũ không còn liên tiếp. Dạng đã vượt 50 được giữ nguyên, không seed thêm và không tự xóa dữ liệu; câu tùy chỉnh không có mã dạng cũng được giữ nguyên. Đây là số câu, không phải số nhóm.
 
-Chạy lại cùng tham số sẽ bỏ qua nhóm đã seed dựa trên nhãn cố định; không dùng REPLACE hoặc cập nhật bản cũ. Có thể dùng `--groups-per-cell 2` cho kho nhỏ 830 nhóm/1.095 câu, hoặc tăng từ mặc định 24 lên `--groups-per-cell 32` để bổ sung mẫu 025–032, giữ các mẫu đã có. Mỗi cấp/dạng/độ khó có 24 nhóm trong đúng chủ đề chuyên môn của dạng đó. Lọc chủ đề sẽ chỉ thấy các dạng thuộc chủ đề tương ứng; không thể ghép đề JLPT đầy đủ các phần nếu đồng thời lọc chỉ Từ vựng. Số lượng theo dạng là đơn vị câu/nhóm từ catalog, không coi mỗi nhóm là một câu.
+Script dùng đúng bốn chủ đề mẫu **Từ vựng, Ngữ pháp, Đọc hiểu, Nghe hiểu**; dạng nào thuộc category nào chỉ seed vào chủ đề đó. Các câu bổ sung ưu tiên phủ trình độ hợp lệ và năm mức khó trước khi tăng số câu trong từng ô. Với kho rỗng, phủ đủ 83 tổ hợp cấp–dạng × 5 độ khó. Nếu kho cũ lệch phân bố nhưng đã đủ 50 câu, script không thay đổi câu cũ để cân lại. Nhóm 1/2/3 câu được tạo nguyên vẹn, không cắt nhóm để đạt giới hạn. Có câu sắp xếp ★, ô trống, bài đọc A/B, bảng và nghe 3 hoặc 4 lựa chọn. Nội dung mang nhãn `NihonQuiz mock v1`; mẫu câu/media có lặp để kiểm thử chức năng, không phải bộ đề luyện thi chuẩn hóa. Không đổi schema/protocol.
+
+**Chế độ kho lớn chỉ bật khi truyền rõ `--groups-per-cell`.** Ví dụ `--groups-per-cell 24` tạo kho kiểm thử cũ 9.960 nhóm/13.140 câu mock (cộng dữ liệu có sẵn); `--groups-per-cell 2` tạo 830 nhóm/1.095 câu mock. Chế độ này chủ động bỏ giới hạn mặc định 50 câu/dạng, dùng cho stress test; không dùng nếu muốn giữ kho runtime ở 50 câu/dạng. Chạy lại bỏ qua nhãn đã seed, không dùng REPLACE hoặc sửa câu cũ. Test TLS kho lớn truyền `--groups-per-cell 24` để giữ đúng quy mô kiểm thử.
 
 Nếu đã dùng bản seed cũ có 12 chủ đề theo bối cảnh (Đời sống, Du lịch...), có thể chuẩn hoá **chỉ dữ liệu mock mang nhãn của script**:
 

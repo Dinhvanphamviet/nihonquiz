@@ -5,6 +5,7 @@ import { useAuth } from "@/features/auth/hooks/useAuth";
 import { PreviewNotice } from "@/features/exam/components/previewNotice";
 import { formatResultDate, formatDuration } from "@/features/results/model/resultFormat";
 import { PageHeader } from "@/components/layout/pageHeader";
+import { PageSkeleton } from "@/components/layout/pageSkeleton";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
@@ -28,8 +29,9 @@ export function RoomResultsPage(){
     <PageHeader title={room?`Kết quả phòng ${room.room_code}`:"Kết quả phòng thi"} compact
       actions={<><Button variant="outline" disabled={loading} onClick={()=>void reload()}><RefreshCw className={`size-4 ${loading?"animate-spin":""}`} />Tải lại</Button><Button variant="outline" asChild><Link to={examId.startsWith("preview-") ? "/app/rooms" : `/app/rooms/${examId}`}><ArrowLeft className="size-4" />Thông tin phòng</Link></Button></>} />
     <PreviewNotice examId={examId} />
-    {loading?<div role="status" className="mt-6 rounded-xl border border-[#dfdbd4] bg-white p-6 text-sm text-[#817b75]">Đang tải kết quả phòng thi…</div>
-    :error?<Card className="mt-6 border-[#e0cbc8] bg-white shadow-none"><CardContent className="pt-6"><div role="alert"><CircleAlert className="size-5 text-[#a53a3d]" /><h3 className="mt-3 font-semibold">Chưa tải được kết quả</h3><p className="mt-2 text-sm text-[#746f69]">{error}</p><Button variant="outline" className="mt-4" onClick={()=>void reload()}>Thử lại</Button></div></CardContent></Card>
+    {error && room && <p role="alert" className="mt-4 text-sm text-primary">{error}</p>}
+    {loading&&!room?<div className="mt-6"><PageSkeleton layout="history" header={false} label="Đang tải kết quả phòng thi" /></div>
+    :error&&!room?<Card className="mt-6 border-[#e0cbc8] bg-white shadow-none"><CardContent className="pt-6"><div role="alert"><CircleAlert className="size-5 text-[#a53a3d]" /><h3 className="mt-3 font-semibold">Chưa tải được kết quả</h3><p className="mt-2 text-sm text-[#746f69]">{error}</p><Button variant="outline" className="mt-4" onClick={()=>void reload()}>Thử lại</Button></div></CardContent></Card>
     :room?.status!=="finished"?<Card className="mt-6 border-[#dfdbd4] bg-white shadow-none"><CardContent className="py-10 text-center"><h3 className="text-lg font-semibold">Kết quả chưa được công bố</h3><p className="mt-3 text-sm text-[#817b75]">Kết quả toàn phòng chỉ hiển thị sau khi bài thi kết thúc.</p><Button className="mt-5" variant="outline" asChild><Link to={examId.startsWith("preview-") ? "/app/rooms" : `/app/rooms/${examId}`}>Về thông tin phòng</Link></Button></CardContent></Card>
     :<>
       <section aria-label="Tổng quan kết quả phòng" className="mt-6 grid grid-cols-3 gap-4">{[

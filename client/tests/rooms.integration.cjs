@@ -160,7 +160,8 @@ async function run() {
     await button('Đã kết thúc')
     await wait(`document.querySelector('[data-slot="room-results"]')?.getAttribute('aria-busy') === 'true'`)
     assert.equal(await js(`!!document.querySelector('[data-slot="room-results"] [inert]')`), true)
-    await wait(`!!Array.from(document.querySelectorAll('[data-slot="room-results"] [aria-hidden="true"]')).find(node => node.textContent.includes('Đang tải danh sách phòng'))`)
+    assert.equal(await js(`document.querySelector('[data-slot="room-results"]').textContent.includes('Chưa có phòng phù hợp')`), true, 'pending filter keeps the previous result visible')
+    assert.equal(await js(`!!document.querySelector('[data-slot="room-results"] [data-slot="page-skeleton"]')`), false, 'refresh must not replace existing results with an initial skeleton')
     assert.deepEqual(await geometry(), beforeSwitch, 'pending filter must not shift empty panel or pagination')
     listBarrier = null; releaseList()
     await wait(`document.querySelector('[data-slot="room-results"]')?.getAttribute('aria-busy') === 'false'`)
@@ -236,16 +237,18 @@ async function run() {
     let releaseCatalog
     catalogBarrier = new Promise(resolve => { releaseCatalog = resolve })
     await js(`Array.from(document.querySelectorAll('a')).find(node => node.textContent.trim() === 'Tạo phòng').click(); void 0`)
-    await wait(`document.querySelector('[data-slot="room-catalog-status"]')?.getAttribute('data-loading') === 'true'`)
+    await wait(`!!document.querySelector('[data-slot="page-skeleton"][data-layout="form"]')`)
+    assert.equal(await js(`!!document.querySelector('form button[type="submit"]')`), false, 'initial catalog load only shows the form skeleton')
+    const createsBeforeCatalog = server.count('CREATE_ROOM')
     const createGeometry = () => js(`(() => {
       const fieldset = document.querySelector('form fieldset').getBoundingClientRect();
       const summary = document.querySelector('form aside').getBoundingClientRect();
       return {top:fieldset.top, height:fieldset.height, bottom:fieldset.bottom, summaryTop:summary.top, summaryBottom:summary.bottom};
     })()`)
-    const beforeCatalog = await createGeometry()
     catalogBarrier = null; releaseCatalog()
     await wait(`document.querySelector('[data-slot="room-catalog-status"]')?.getAttribute('data-loading') === 'false'`)
-    assert.deepEqual(await createGeometry(), beforeCatalog, 'catalog completion must not shrink the bottom of the creation form')
+    assert.equal(await js(`!!document.querySelector('[data-slot="page-skeleton"]')`), false, 'catalog response replaces the initial skeleton')
+    assert.equal(server.count('CREATE_ROOM'), createsBeforeCatalog, 'loading the catalog must not create a room')
     assert.equal(await js(`document.querySelector('aside[aria-label="Tóm tắt phòng thi"] h3')?.textContent`), 'Xem lại trước khi tạo')
     assert.equal(await js(`document.querySelector('[data-slot="room-summary-total"]').textContent.startsWith('5')`), true)
     await wait(`!!document.getElementById('difficulty-0') && !document.querySelector('form button[type="submit"]')?.disabled`)

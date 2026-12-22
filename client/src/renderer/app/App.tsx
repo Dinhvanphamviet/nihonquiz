@@ -3,6 +3,7 @@ import { lazy, Suspense } from 'react'
 import { AppProviders } from './providers'
 import { PublicLayout } from '@/components/layout/publicLayout'
 import { AppLayout } from '@/components/layout/appLayout'
+import { PageSkeleton } from '@/components/layout/pageSkeleton'
 import { LoginPage } from '@/features/auth/pages/loginPage'
 import { RegisterPage } from '@/features/auth/pages/registerPage'
 import { HomePage } from '@/features/home/pages/homePage'
@@ -33,34 +34,34 @@ const RoomResultsPage = lazy(() => import('@/features/results/pages/roomResultsP
 export default function App() {
   return <AppProviders><HashRouter><Routes>
     <Route element={<PublicLayout />}>
-      <Route index element={<Suspense fallback={<p role="status">Đang tải…</p>}><WelcomePage /></Suspense>} />
+      <Route index element={<Suspense fallback={<PageSkeleton layout="form" />}><WelcomePage /></Suspense>} />
       <Route path="login" element={<LoginPage />} />
       <Route path="register" element={<RegisterPage />} />
     </Route>
     <Route element={<ExamLayout />}>
-      <Route path="/app/practice/:examId/exam" element={<Suspense fallback={<p role="status">Đang tải màn làm bài…</p>}><ExamPage /></Suspense>} />
-      <Route path="/app/rooms/:examId/exam" element={<Suspense fallback={<p role="status">Đang tải màn làm bài…</p>}><ExamPage /></Suspense>} />
+      <Route path="/app/practice/:examId/exam" element={<Suspense fallback={<PageSkeleton layout="exam" />}><ExamPage /></Suspense>} />
+      <Route path="/app/rooms/:examId/exam" element={<Suspense fallback={<PageSkeleton layout="exam" />}><ExamPage /></Suspense>} />
     </Route>
     <Route path="app" element={<AppLayout />}>
       <Route index element={<HomePage />} />
-      <Route path="practice" element={<Suspense fallback={<p role="status">Đang tải luyện tập…</p>}><PracticePage /></Suspense>} />
-      <Route path="practice/:examId/review" element={<Suspense fallback={<p role="status">Đang tải bài làm…</p>}><PracticeReviewPage /></Suspense>} />
-      <Route path="rooms/:examId/review" element={<Suspense fallback={<p role="status">Đang tải bài làm…</p>}><PracticeReviewPage /></Suspense>} />
-      <Route path="practice/:examId/result" element={<Suspense fallback={<p role="status">Đang tải kết quả…</p>}><ExamResultPage /></Suspense>} />
-      <Route path="rooms/:examId/result" element={<Suspense fallback={<p role="status">Đang tải kết quả…</p>}><ExamResultPage /></Suspense>} />
-      <Route path="rooms/:examId/results" element={<Suspense fallback={<p role="status">Đang tải kết quả…</p>}><RoomResultsPage /></Suspense>} />
+      <Route path="practice" element={<Suspense fallback={<PageSkeleton layout="form" />}><PracticePage /></Suspense>} />
+      <Route path="practice/:examId/review" element={<Suspense fallback={<PageSkeleton layout="review" />}><PracticeReviewPage /></Suspense>} />
+      <Route path="rooms/:examId/review" element={<Suspense fallback={<PageSkeleton layout="review" />}><PracticeReviewPage /></Suspense>} />
+      <Route path="practice/:examId/result" element={<Suspense fallback={<PageSkeleton layout="result" />}><ExamResultPage /></Suspense>} />
+      <Route path="rooms/:examId/result" element={<Suspense fallback={<PageSkeleton layout="result" />}><ExamResultPage /></Suspense>} />
+      <Route path="rooms/:examId/results" element={<Suspense fallback={<PageSkeleton layout="history" />}><RoomResultsPage /></Suspense>} />
       <Route path="rooms" element={<RoomsPage />} />
       <Route path="rooms/create" element={<CreateRoomPage />} />
       <Route path="rooms/:examId" element={<RoomLobbyPage />} />
       <Route path="bank" element={<BankLayout />}>
-        <Route index element={<Suspense fallback={<p role="status">Đang tải kho…</p>}><BankPage /></Suspense>} />
+        <Route index element={<Suspense fallback={<PageSkeleton layout="list" />}><BankPage /></Suspense>} />
         <Route path="topics" element={<Navigate to="/app/bank" replace />} />
-        <Route path="assets" element={<Suspense fallback={<p role="status">Đang tải media…</p>}><AssetsPage /></Suspense>} />
-        <Route path="questions/new" element={<Suspense fallback={<p role="status">Đang tải cấu hình…</p>}><GroupEditorPage key="single" initialMode="single" /></Suspense>} />
-        <Route path="groups/new" element={<Suspense fallback={<p role="status">Đang tải cấu hình…</p>}><GroupEditorPage key="group" /></Suspense>} />
-        <Route path="groups/:groupId" element={<Suspense fallback={<p role="status">Đang tải nhóm…</p>}><GroupEditorPage /></Suspense>} />
+        <Route path="assets" element={<Suspense fallback={<PageSkeleton layout="list" />}><AssetsPage /></Suspense>} />
+        <Route path="questions/new" element={<Suspense fallback={<PageSkeleton layout="form" />}><GroupEditorPage key="single" initialMode="single" /></Suspense>} />
+        <Route path="groups/new" element={<Suspense fallback={<PageSkeleton layout="form" />}><GroupEditorPage key="group" /></Suspense>} />
+        <Route path="groups/:groupId" element={<Suspense fallback={<PageSkeleton layout="form" />}><GroupEditorPage /></Suspense>} />
       </Route>
-      <Route path="history" element={<Suspense fallback={<p role="status">Đang tải lịch sử…</p>}><ExamHistoryPage /></Suspense>} />
+      <Route path="history" element={<Suspense fallback={<PageSkeleton layout="history" />}><ExamHistoryPage /></Suspense>} />
     </Route>
     <Route path="*" element={<Navigate to="/" replace />} />
   </Routes></HashRouter></AppProviders>

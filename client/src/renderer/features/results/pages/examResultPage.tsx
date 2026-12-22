@@ -7,6 +7,7 @@ import { formatDuration, formatResultDate } from "@/features/results/model/resul
 import { resultReason } from "@/features/history/lib/format-result";
 import { ReviewExamButton } from '@/features/history/components/reviewExamButton';
 import { PageHeader } from "@/components/layout/pageHeader";
+import { PageSkeleton } from "@/components/layout/pageSkeleton";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -19,7 +20,7 @@ export function ExamResultPage(){
   const [error,setError]=useState("");
   const generation=useRef(0);
   const reload=useCallback(async()=>{
-    const request=++generation.current;setError("");setLoading(true);setSession(null);
+    const request=++generation.current;setError("");setLoading(true);
     try {const next=await api.getExamState(examId);if(request===generation.current)setSession(next);}
     catch(e){if(request===generation.current)setError(e instanceof Error?e.message:"Không thể tải kết quả bài làm.");}
     finally{if(request===generation.current)setLoading(false);}
@@ -35,10 +36,11 @@ export function ExamResultPage(){
   return <>
     <PageHeader title={exam?.mode==="practice"?"Kết quả luyện tập":"Kết quả bài thi"} compact actions={<Button variant="outline" asChild><Link to={backUrl}><ArrowLeft className="size-4" />{room?"Thông tin phòng":"Luyện tập"}</Link></Button>} />
     <PreviewNotice examId={examId} />
-    {loading?<p role="status" className="mt-6 text-sm text-[#817b75]">Đang tải kết quả…</p>
-    :error?<Card className="mt-6 border-[#e0cbc8] bg-white shadow-none"><CardContent role="alert"><h3 className="font-semibold">Chưa tải được kết quả</h3><p className="mt-2 text-sm text-[#746f69]">{error}</p><Button className="mt-4" variant="outline" onClick={()=>void reload()}><RefreshCw className="size-4" />Thử lại</Button></CardContent></Card>
+    {error && result && <p role="alert" className="mt-4 text-sm text-primary">{error}<Button variant="ghost" onClick={()=>void reload()}>Thử lại</Button></p>}
+    {loading&&!session?<div className="mt-6"><PageSkeleton layout="result" header={false} label="Đang tải kết quả" /></div>
+    :error&&!result?<Card className="mt-6 border-[#e0cbc8] bg-white shadow-none"><CardContent role="alert"><h3 className="font-semibold">Chưa tải được kết quả</h3><p className="mt-2 text-sm text-[#746f69]">{error}</p><Button className="mt-4" variant="outline" onClick={()=>void reload()}><RefreshCw className="size-4" />Thử lại</Button></CardContent></Card>
     :!result?<Card className="mt-6 border-[#dfdbd4] bg-white shadow-none"><CardContent><p className="text-sm text-[#746f69]">Bài thi chưa có kết quả.</p><Button className="mt-4" variant="outline" asChild><Link to={backUrl}>Quay lại</Link></Button></CardContent></Card>
-    :<section data-slot="exam-result" aria-label="Kết quả bài làm cá nhân" className="mt-6 w-full pb-6">
+    :<section data-slot="exam-result" aria-label="Kết quả bài làm cá nhân" aria-busy={loading} className="mt-6 w-full pb-6">
       <div className="grid items-stretch gap-5 min-[1200px]:grid-cols-[minmax(0,1.5fr)_minmax(300px,1fr)]">
         <Card className="min-w-0 gap-0 overflow-hidden rounded-2xl border-[#dfdbd4] bg-white py-0 shadow-none">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#eeeae4] px-6 py-5">
@@ -78,7 +80,7 @@ export function ExamResultPage(){
             {room&&exam?.status==="running"?<><Clock3 className="mt-1 size-4 shrink-0" /><span>Phòng vẫn đang thi. Kết quả toàn phòng hiển thị khi kết thúc.</span></>:<><CheckCircle2 className="mt-1 size-4 shrink-0 text-[#627d56]" /><span>Bài làm đã hoàn thành.</span></>}
           </p>
           <div className="flex flex-wrap items-center gap-3"><Button variant="outline" asChild><Link to="/app/history">Lịch sử làm bài</Link></Button>
-            {!examId.startsWith('preview-') && <ReviewExamButton result={result} />}
+            {!examId.startsWith('preview-') && <ReviewExamButton result={result} showUnavailableHint={false} />}
             {room&&exam?.status==="finished"?<Button asChild><Link to={`/app/rooms/${examId}/results`}>Kết quả phòng</Link></Button>:<Button asChild><Link to={backUrl}>{room?"Về phòng thi":"Về luyện tập"}<ArrowRight className="size-4" /></Link></Button>}
           </div>
         </CardContent>

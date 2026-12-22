@@ -11,6 +11,7 @@ type AnswerControlsProps = {
   initialChoice: number | null;
   savedChoice: number | null;
   assets: Record<string, string>;
+  mediaPending?: boolean;
   tiles: boolean;
   disabled: boolean;
   saveError: string;
@@ -21,7 +22,7 @@ type AnswerControlsProps = {
   onSave: () => void;
 };
 
-function QuestionAnswerControls({ question, initialChoice, savedChoice, assets, tiles, disabled, saveError,
+function QuestionAnswerControls({ question, initialChoice, savedChoice, assets, mediaPending, tiles, disabled, saveError,
   marked, markDisabled, onToggleMark, onDraftChange, onSave }: AnswerControlsProps) {
   const [draft, setDraft] = useState({ source: initialChoice, selected: initialChoice });
   if (draft.source !== initialChoice) setDraft({ source: initialChoice, selected: initialChoice });
@@ -33,7 +34,7 @@ function QuestionAnswerControls({ question, initialChoice, savedChoice, assets, 
 
   return <>
     <AnswerOptions question={question} selected={draft.selected ?? undefined} disabled={disabled} assets={assets}
-      tiles={tiles} onChoose={choose} />
+      tiles={tiles} mediaPending={mediaPending} onChoose={choose} />
     <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
       {saveError ? <p role="alert" className="text-xs text-[#a53a3d]">{saveError}</p>
         : <p role="status" className="flex items-center gap-2 text-xs text-[#627d56]">
@@ -54,7 +55,8 @@ function QuestionAnswerControls({ question, initialChoice, savedChoice, assets, 
   </>;
 }
 
-export function QuestionWorkspace({ group, question, answers, draftChoice, assets, disabled, onDraftChange, onSave, saveError, marked, markDisabled, onToggleMark, onNavigate, embedded = false }: {
+export function QuestionWorkspace({ group, question, answers, draftChoice, assets, mediaPending, disabled, onDraftChange, onSave, saveError, marked, markDisabled, onToggleMark, onNavigate, embedded = false }: {
+  mediaPending?: boolean;
   embedded?: boolean; group: ExamGroup; question: ExamQuestion; answers: Record<number, number>; assets: Record<string, string>; disabled: boolean;
   marked: boolean; markDisabled: boolean; onToggleMark: () => void;
   saveError: string; onSave: () => void;
@@ -87,18 +89,18 @@ export function QuestionWorkspace({ group, question, answers, draftChoice, asset
         <div data-slot="question-stimuli" className={`max-h-[60dvh] space-y-4 overflow-y-auto overscroll-contain text-base leading-8 ${listening ? "" : "pr-2"}`} lang="ja">
           {group.stimuli.map(stimulus => <div key={stimulus.position} className={listening ? "min-w-0" : "rounded-lg border border-[#e8e3dd] bg-white p-4"}>
             {stimulus.label && !(listening && stimulus.label === "音声") && <p className="mb-3 text-xs font-semibold text-[#8b8176]">{stimulus.label}</p>}
-            <ContentDocumentView document={stimulus.content} assets={assets} activeTarget={question.target_ref_id} fills={fills} />
+            <ContentDocumentView document={stimulus.content} assets={assets} mediaPending={mediaPending} activeTarget={question.target_ref_id} fills={fills} />
           </div>)}
         </div>
       </section>}
       <div className="min-w-0 p-6 max-[1100px]:p-4">
-        {instructions.blocks.length > 0 && <div className="text-base leading-7 text-[#57524e]" lang="ja"><ContentDocumentView document={instructions} assets={assets} /></div>}
+        {instructions.blocks.length > 0 && <div className="text-base leading-7 text-[#57524e]" lang="ja"><ContentDocumentView document={instructions} assets={assets} mediaPending={mediaPending} /></div>}
         <h4 className="mt-4 text-sm font-bold text-[#a53a3d]">Câu {question.position}</h4>
         <div className={`mt-3 font-semibold leading-relaxed text-[#292725] ${presentation.layout === "composition" ? "rounded-xl bg-[#fcfbf8] p-4 text-lg leading-[2.5]" : "text-xl"}`} lang="ja">
-          <ContentDocumentView document={question.prompt} assets={assets} activeTarget={question.target_ref_id} fills={fills} />
+          <ContentDocumentView document={question.prompt} assets={assets} mediaPending={mediaPending} activeTarget={question.target_ref_id} fills={fills} />
         </div>
         <QuestionAnswerControls question={question} initialChoice={draftChoice} savedChoice={answers[question.position] ?? null}
-          assets={assets} tiles={presentation.layout === "composition"} disabled={disabled} saveError={saveError}
+          assets={assets} mediaPending={mediaPending} tiles={presentation.layout === "composition"} disabled={disabled} saveError={saveError}
           marked={marked} markDisabled={markDisabled} onToggleMark={onToggleMark}
           onDraftChange={onDraftChange} onSave={onSave} />
       </div>

@@ -1,7 +1,6 @@
 import {
   ArrowLeft,
   ArrowRight,
-  LoaderCircle,
   LockKeyhole,
   Flag,
 } from "lucide-react";
@@ -13,6 +12,7 @@ import { QuestionWorkspace } from "@/features/exam/components/questionWorkspace"
 import { useQuestionMarks } from "@/features/exam/model/marks";
 import { SubmitExamButton } from "@/features/exam/components/submitExamButton";
 import { PageHeader } from "@/components/layout/pageHeader";
+import { PageSkeleton } from "@/components/layout/pageSkeleton";
 import { Button } from "@/components/ui/button";
 import { ExitExamButton } from "../components/exitExamButton";
 import { useExamMedia } from "../model/useExamMedia";
@@ -112,15 +112,7 @@ export function ExamPage() {
           </Button>
         </div>
       )}
-      {!data && loading && (
-        <p
-          role="status"
-          className="mt-8 flex items-center gap-2 text-sm text-[#746f69]"
-        >
-          <LoaderCircle className="size-4 animate-spin" />
-          Đang tải bài thi…
-        </p>
-      )}
+      {!data && loading && <div className="mt-5 flex flex-1 flex-col"><PageSkeleton layout="exam" header={false} label="Đang tải bài thi" /></div>}
       {data && exam && !result && (
         <>
           {exam.sections.length > 1 && (
@@ -151,7 +143,6 @@ export function ExamPage() {
           <div data-slot="exam-desktop-grid" className="mt-5 grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_220px] grid-rows-[minmax(0,1fr)] items-stretch gap-4 min-[1200px]:grid-cols-[minmax(0,1fr)_240px] min-[1600px]:grid-cols-[minmax(0,1fr)_280px] max-[900px]:grid-cols-[minmax(0,1fr)_200px]">
             <div data-slot="exam-workspace-card" className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-2xl border border-[#dfdbd4] bg-white">
               {entry ? (<>
-                {media.pending && <p role="status">Đang tải ảnh và âm thanh…</p>}
                 {media.failed && <div role="status">
                   Một số tệp ảnh hoặc âm thanh chưa tải được.{" "}
                   <Button variant="outline" size="sm" onClick={media.reload}>Tải lại tệp</Button>
@@ -163,6 +154,7 @@ export function ExamPage() {
                   question={entry.question}
                   answers={data.answers}
                   assets={examId.startsWith("preview-") ? data.assets : media.assets}
+                  mediaPending={media.pending}
                   disabled={disabled || saving}
                   marked={marked.includes(entry.question.position)}
                   markDisabled={closed || loading || submitting}

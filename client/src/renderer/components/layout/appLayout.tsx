@@ -7,11 +7,12 @@ import { AppHeader } from './appHeader'
 import { Sidebar } from './sidebar'
 import { AppContent } from './appContent'
 import { AuthNotice } from './authNotice'
+import { AppShellSkeleton } from './pageSkeleton'
 
 export function AppLayout() {
   const auth = useAuth(), { openConnectionSettings } = useConnection()
   const [accountOpen, setAccountOpen] = useState(false)
-  if (auth.loading || auth.state.status === 'restoring') return <div className="flex h-dvh flex-col bg-background"><AuthNotice /></div>
+  if (auth.loading || auth.state.status === 'restoring') return <AppShellSkeleton />
   if (auth.state.status !== 'authenticated' || !auth.state.user) return <Navigate to="/login" replace />
   return <div data-slot="app-layout" className="flex h-dvh min-h-0 min-w-0 overflow-hidden bg-[#f7f5f1] text-[#292725]">
     <Sidebar onOpenConnection={openConnectionSettings} />

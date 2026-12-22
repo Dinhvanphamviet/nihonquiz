@@ -3,6 +3,7 @@ import { Link, useParams } from "react-router";
 import { ArrowLeft } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/layout/pageHeader";
+import { PageSkeleton } from "@/components/layout/pageSkeleton";
 import { ContentDocumentView, contentText } from "@/features/questions";
 import { learnerInstructions } from "@/features/questions/model/learnerInstructions";
 import { useExamMedia } from "@/features/exam/model/useExamMedia";
@@ -42,7 +43,7 @@ function PracticeReview({ examId }: { examId: string }) {
     {error ? <div role="alert" className="mt-6 rounded-xl border bg-card p-5">
       <p>{error}</p>
       <Button variant="outline" className="mt-3" onClick={() => { setError(""); setRetry(value => value + 1); }}>Thử lại</Button>
-    </div> : !data || !entry ? <p role="status" className="mt-6">Đang tải bài làm…</p> : <>
+    </div> : !data || !entry ? <div className="mt-6"><PageSkeleton layout="review" header={false} label="Đang tải bài làm" /></div> : <>
       <p className="mt-5 font-semibold">{data.result.correct_count} / {data.result.question_count} câu đúng</p>
       <nav aria-label="Chọn câu để xem lại" className="my-4 flex flex-wrap gap-2">
         {data.questions.map(({ question }, position) => <Button key={question.position} size="sm"
@@ -52,7 +53,6 @@ function PracticeReview({ examId }: { examId: string }) {
 
       <section aria-label={"Xem lại câu " + entry.question.position} data-slot="practice-review-question" className="min-w-0 flex-1 space-y-4 rounded-2xl border bg-card p-5 sm:p-6">
         <h2 className="text-lg font-bold">Câu {entry.question.position}</h2>
-        {media.pending && <p role="status">Đang tải ảnh và âm thanh…</p>}
         {media.failed && <p role="status">Chưa tải được một số tệp. <Button variant="outline" size="sm" onClick={media.reload}>Tải lại tệp</Button></p>}
         <ContentDocumentView document={learnerInstructions(entry.group.instructions)} assets={media.assets} mediaPending={media.pending} />
         {entry.group.stimuli.map(stimulus => <div key={stimulus.position} className="rounded-lg bg-muted p-4">
