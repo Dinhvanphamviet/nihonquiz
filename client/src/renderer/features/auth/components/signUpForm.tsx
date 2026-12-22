@@ -3,6 +3,7 @@ import { CircleAlert, LoaderCircle } from "lucide-react";
 import { AuthField } from "@/features/auth/components/authField";
 import { Button } from "@/components/ui/button";
 import { useSignUp } from "../hooks/useSignUp";
+import { REGISTRATION_PASSWORD_HINT } from '@shared/passwordPolicy';
 
 export interface SignUpFormProps {
   onSuccess: () => void;
@@ -75,6 +76,7 @@ export function SignUpForm({ onSuccess }: SignUpFormProps) {
           disabled={submitting}
           autoComplete="new-password"
           placeholder="Tạo mật khẩu"
+          hint={REGISTRATION_PASSWORD_HINT}
         />
         <AuthField
           id="register-confirm-password"

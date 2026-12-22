@@ -205,6 +205,27 @@ class NetworkTests(unittest.TestCase):
                          ("event", "SESSION_ENDED", {"reason": reason}))
         self.assert_closed(peer)
 
+    def test_registration_password_policy_on_tls(self):
+        with self.ready_client() as peer:
+            with closing(sqlite3.connect(self.database)) as db:
+                before = db.execute("SELECT count(*) FROM users").fetchone()[0]
+            for index, password in enumerate(("abcdef1!", "abcdefgh!", "abcdefgh1", "abcdefg1 ", "あいうえおか1!")):
+                with self.subTest(password_case=index):
+                    self.request(peer, f"weak-{index}", "REGISTER", {
+                        "username": "weak_policy", "display_name": "Policy", "password": password,
+                    }, failure="INVALID_PAYLOAD")
+            with closing(sqlite3.connect(self.database)) as db:
+                self.assertEqual(db.execute("SELECT count(*) FROM users").fetchone()[0], before)
+            for index, password in enumerate(("abcdefg1!", " abcdef1! ", "あいうえおかき1!")):
+                username = f"policy_socket_{index}"
+                registered = self.request(peer, f"strong-{index}", "REGISTER", {
+                    "username": username, "display_name": "Policy", "password": password,
+                })
+                self.request(peer, f"no-session-{index}", "GET_PROFILE", failure="AUTH_REQUIRED")
+                logged = self.request(peer, f"login-{index}", "LOGIN", {"username": username, "password": password})
+                self.assertEqual(logged["user"], registered["user"])
+                self.request(peer, f"logout-{index}", "LOGOUT")
+
     def test_auth_resume_replaces_connection_and_logout_revokes_only_that_session(self):
         username = "tls_resume"
         with self.ready_client() as old:

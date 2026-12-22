@@ -1,5 +1,15 @@
 # Môi trường phát triển T00
 
+## Chính sách mật khẩu đăng ký
+
+Đăng ký yêu cầu ít nhất 9 ký tự Unicode, có số `0–9` và ký hiệu ASCII như `!`, `@`, `#`, `_`; tối đa 128 byte UTF-8, không trim. Form hiển thị hướng dẫn cạnh ô mật khẩu và lỗi theo điều kiện còn thiếu. `shared/passwordPolicy.ts` dùng chung cho Renderer và Main/IPC; server kiểm tra tại protocol và trực tiếp tại `auth_register` trước khi băm hoặc mở transaction. API băm/xác minh và kiểm tra `LOGIN` giữ quy tắc cũ 8–128 byte để tài khoản đã có tiếp tục đăng nhập; không sửa DB runtime, schema hoặc cấu trúc wire.
+
+Hai phía dùng chung `server/tests/registration_password_cases.json` để kiểm tra biên 8/9 ký tự, Unicode nhiều byte/non-BMP, thiếu số/ký hiệu, khoảng trắng, NUL. Test bổ sung biên 128/129 byte, IPC bỏ qua UI, service từ chối không ghi DB và đăng nhập bằng hash tài khoản cũ. Chạy `npm run build`, `npm run test:contracts`, `npm run test:auth`, `npm run test:auth:ui`, `npm run test:protocol`, `npm run test:ipc`; WSL chạy `make -C server test-auth test-network`; sau build chạy `npm run test:auth:ui:electron`, `npm run test:auth:electron`, `npm run test:rooms:electron`. Các fixture đăng ký trước đây chưa có ký hiệu đã được cập nhật. Test dùng DB/userData tạm; tài khoản demo đang chạy không tự đổi mật khẩu.
+
+Đã xác nhận build/TypeScript, contract, protocol và 98 test Node auth/UI/IPC/network PASS. Build server riêng bằng `make -C server BUILD_DIR=build/password-policy -j2 all test-auth test-network`: 16 nhóm test auth C và 25 ca TCP/TLS PASS, bao gồm chính sách đăng ký mới, không ghi DB khi mật khẩu yếu và đăng nhập tài khoản cũ. Electron `test:auth:electron` (IPC/Main/Preload, fake network) PASS.
+
+Đã sửa hai giả định cũ của Electron fixture: chỉ đếm log `kind=request` để không tính trùng sự kiện phiên thành request; chờ hộp cài đặt tự đóng sau kết nối thay vì bấm nút đóng đã biến mất. `test:auth:ui:electron` và `test:rooms:electron` hỗ trợ biến `NIHONQUIZ_TEST_SERVER` là đường dẫn native/đường dẫn tương đối từ gốc repo, mặc định giữ binary cũ. Để dùng build riêng trên PowerShell tại `client`: `$env:NIHONQUIZ_TEST_SERVER='server/build/password-policy/nihonquiz-server'`, rồi chạy hai suite. Lượt chạy lại sau sửa fixture bị hết thời gian duyệt quyền ngoài sandbox, nên hai suite này vẫn cần xác nhận trước khi nghiệm thu Electron/TLS toàn luồng. Không ghi đè binary server demo hoặc dùng DB runtime.
+
 ## Skeleton khi tải giao diện và dữ liệu
 
 `PageSkeleton` dùng chung cho các bố cục danh sách, form, làm bài, xem lại, kết quả, lịch sử và sảnh phòng. Khởi động/khôi phục đăng nhập dùng `AppShellSkeleton`; lazy route và dữ liệu lần đầu dùng skeleton tương ứng. Không có thời gian chờ tối thiểu hoặc timer trì hoãn hiển thị: nguồn tải xong thì hiển thị ngay. Skeleton tắt animation khi người dùng chọn giảm chuyển động.

@@ -1,4 +1,5 @@
 #include "protocol.h"
+#include "password.h"
 #include "validation_internal.h"
 #include <math.h>
 #include <string.h>
@@ -369,7 +370,8 @@ AppErrorCode protocol_validate_request_payload(ProtocolAction action, const json
         const json_t *username = FIELD("username");
         valid = text(username, 3, 32) && protocol_identifier_valid(json_string_value(username), json_string_length(username), false)
             && text(FIELD("password"), 8, 128)
-            && (action != ACTION_REGISTER || text(FIELD("display_name"), 1, NQ_MAX_FRAME_BYTES));
+            && (action != ACTION_REGISTER || (text(FIELD("display_name"), 1, NQ_MAX_FRAME_BYTES)
+                && password_registration_valid((StringView){json_string_value(FIELD("password")), json_string_length(FIELD("password"))})));
         break;
     }
     case ACTION_RESUME_SESSION: valid = hex_token(FIELD("resume_token")); break;

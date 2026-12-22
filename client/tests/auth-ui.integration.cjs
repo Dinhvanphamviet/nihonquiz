@@ -45,8 +45,9 @@ async function fixture() {
   const port = probe.address().port
   await new Promise(resolve => probe.close(resolve))
   const folder = linuxPath(directory), workspace = linuxPath(root)
+  const serverBinary = linuxPath(path.resolve(root, process.env.NIHONQUIZ_TEST_SERVER ?? 'server/build/nihonquiz-server'))
   shell(`set -e; openssl req -x509 -newkey rsa:2048 -nodes -keyout ${quote(`${folder}/key.pem`)} -out ${quote(`${folder}/cert.pem`)} -days 1 -subj '/CN=localhost' -addext 'subjectAltName=DNS:localhost,IP:127.0.0.1' 2>/dev/null; sqlite3 ${quote(`${folder}/test.sqlite`)} < ${quote(`${workspace}/server/sql/schema.sql`)}`)
-  const command = `echo NQ_PID:$$; cd ${quote(workspace)}; exec ./server/build/nihonquiz-server --host 127.0.0.1 --port ${port} --db ${quote(`${folder}/test.sqlite`)} --tls-cert ${quote(`${folder}/cert.pem`)} --tls-key ${quote(`${folder}/key.pem`)}`
+  const command = `echo NQ_PID:$$; cd ${quote(workspace)}; exec ${quote(serverBinary)} --host 127.0.0.1 --port ${port} --db ${quote(`${folder}/test.sqlite`)} --tls-cert ${quote(`${folder}/cert.pem`)} --tls-key ${quote(`${folder}/key.pem`)}`
   const child = process.platform === 'win32'
     ? spawn('wsl.exe', ['-d', process.env.NIHONQUIZ_TEST_WSL ?? 'Ubuntu', '--', 'bash', '-lc', command], { windowsHide: true })
     : spawn('bash', ['-lc', command])
@@ -64,7 +65,7 @@ async function fixture() {
   try {
     await waitFor(() => { if (processError) throw processError; if (child.exitCode !== null) throw new Error('Test C server exited before listening'); return output.includes('server_listening') }, 'C TLS server readiness')
     return { config: { host: '127.0.0.1', port, serverName: 'localhost', ca: fs.readFileSync(path.join(directory, 'cert.pem')) },
-      stop, count: action => output.split('\n').filter(line => line.includes(`"action":"${action}"`)).length,
+      stop, count: action => output.split('\n').filter(line => line.includes('"kind":"request"') && line.includes(`"action":"${action}"`)).length,
       sql: sql => shell(`sqlite3 ${quote(`${folder}/test.sqlite`)} ${quote(sql)}`).trim() }
   } catch (error) { await stop(); throw error }
 }
@@ -98,7 +99,7 @@ async function run() {
   const submit = () => js(`document.querySelector('form').requestSubmit(); void 0`)
   const route = pathname => js(`location.hash = ${JSON.stringify(pathname)}; void 0`)
   const painted = () => js('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))')
-  const password = ' password123 '
+  const password = ' password123! '
   let foreign
   try {
     await window.loadURL(rendererUrl)
@@ -134,11 +135,11 @@ async function run() {
     assert.equal(fs.existsSync(settingsFile), false)
     await fill('connection-host', server.config.host); await fill('connection-port', String(server.config.port))
     await button('Lưu và kết nối')
-    await wait(`document.querySelector('[role="dialog"] [role="status"]')?.textContent.includes('Đã kết nối')`)
+    await waitFor(() => connection.getConnectionStatus().state === 'connected', 'connection completed')
+    await wait(`!document.querySelector('[role="dialog"]')`, 'successful connection closes settings')
     await waitFor(() => auth.getAuthState().status === 'unauthenticated', 'restore check completed')
     assert.deepEqual(new ConnectionSettingsStore(settingsFile, envFile, {}).get(), { host: server.config.host, port: server.config.port })
     assert.deepEqual(await js('window.desktop.getConnectionSettings()'), { ok: true, data: { host: server.config.host, port: server.config.port } })
-    await click('[data-slot="dialog-close"]')
 
     await button('Đăng ký'); await wait(`!!document.getElementById('register-name')`)
     window.setContentSize(900, 650); await painted()
@@ -150,6 +151,16 @@ async function run() {
     assert.match(await js(`document.getElementById('register-password-error').textContent`), /Mật khẩu quá dài/)
     assert.doesNotMatch(await js('document.body.textContent'), /byte|UTF-8|TLS|\.env|Hàng đợi/)
     assert.equal(server.count('REGISTER'), 0)
+    assert.match(await js(`document.getElementById('register-password-hint').textContent`), /Ít nhất 9 ký tự/)
+    assert.ok((await js(`document.getElementById('register-password').getAttribute('aria-describedby')`)).includes('register-password-hint'))
+    for (const [weakPassword, message] of [['abcdef1!', 'ít nhất 9 ký tự'], ['abcdefgh!', 'chữ số'], ['abcdefgh1', 'ký tự đặc biệt'], ['あいうえおか1!', 'ít nhất 9 ký tự']]) {
+      await fill('register-password', weakPassword); await fill('register-confirm-password', weakPassword); await submit()
+      await wait(`document.getElementById('register-password-error')?.textContent.includes(${JSON.stringify(message)})`)
+      assert.equal(server.count('REGISTER'), 0, 'weak registration is blocked before reaching the server')
+    }
+    const bypassForm = await js(`window.desktop.register({username:'viet_ui',display_name:'Việt',password:'abcdefgh1'})`)
+    assert.equal(bypassForm.error.code, 'INVALID_PAYLOAD')
+    assert.equal(server.count('REGISTER'), 0, 'IPC also rejects an attempt that skips the form')
     await fill('register-password', password); await fill('register-confirm-password', password); await submit()
     await wait(`!!document.getElementById('login-username') && document.body.textContent.includes('Đăng ký thành công')`)
     assert.equal(auth.getAuthState().status, 'unauthenticated')
@@ -197,7 +208,7 @@ async function run() {
     await waitFor(() => auth.getAuthState().status === 'authenticated', 'switch back resumes only the original server session')
     assert.equal(server.count('LOGIN'), logins)
     assert.equal(settings.get().port, server.config.port)
-    await click('[data-slot="dialog-close"]')
+    await wait(`!document.querySelector('[role="dialog"]')`, 'restored connection closes settings')
     const generation = network.connectionGeneration
     network.handleTransportFailure(new Error('test network interruption'))
     await waitFor(() => network.connectionGeneration > generation && auth.getAuthState().status === 'authenticated', 'TLS reconnect and resume')

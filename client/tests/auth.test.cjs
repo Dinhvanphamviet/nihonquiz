@@ -283,7 +283,11 @@ test('Main/Preload register, login and profile expose User only, validate IPC an
   const env = setup(t), observed = []
   assert.equal((await env.open()).ok, true)
   const off = env.api.onAuthState(state => observed.push(state))
-  assert.equal((await env.api.register({ ...loginInput, display_name: 'Việt' })).ok, true)
+  for (const password of ['abcdef1!', 'abcdefgh!', 'abcdefgh1', 'あいうえおか1!']) {
+    assert.equal((await env.api.register({ username: 'viet', display_name: 'Việt', password })).error.code, 'INVALID_PAYLOAD')
+  }
+  assert.equal(env.requests.filter(request => request.action === 'REGISTER').length, 0)
+  assert.equal((await env.api.register({ ...loginInput, password: 'abcdefg1!', display_name: 'Việt' })).ok, true)
   assert.equal(env.auth.getAuthState().status, 'unauthenticated')
   assert.equal(await env.store.loadSessionCredentials(env.identity), null)
   env.queue('LOGIN', { user: { ...user, extra: 'secret-in-user' }, session: credentials, unknown: 'secret' })
