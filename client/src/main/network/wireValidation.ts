@@ -1,26 +1,105 @@
+/**
+ * @file wireValidation.ts
+ * @brief Kiểm tra kiểu, giới hạn và quan hệ dữ liệu của request, response, event.
+ */
 import type { Action, EventName } from '../../shared/protocol'
 import type { ExamState } from '../../shared/models'
 import { isRegistrationPassword } from '../../shared/passwordPolicy'
 
 type Check = (value: unknown) => boolean
 type RecordValue = Record<string, unknown>
-export const record = (v: unknown): v is RecordValue => v !== null && typeof v === 'object' && !Array.isArray(v)
-const has = (v: RecordValue, key: string): boolean => Object.hasOwn(v, key)
-const shape = (fields: Record<string, Check>, optional: Record<string, Check> = {}): Check => v =>
+/**
+ * @brief Nhận diện đối tượng dữ liệu khác null và không phải mảng.
+ * @param v Giá trị chưa tin cậy cần kiểm tra.
+ * @return true nếu giá trị có thể được kiểm tra như Record.
+ */
+export const record = (v: unknown): v is RecordValue => /* Bước 1: Nhận diện đối tượng dữ liệu khác null và không phải mảng. */ v !== null && typeof v === 'object' && !Array.isArray(v)
+/**
+ * @brief Kiểm tra thuộc tính riêng, không lấy trường từ prototype.
+ * @param v Giá trị chưa tin cậy cần kiểm tra.
+ * @param key Tên thuộc tính cần kiểm tra trực tiếp trên đối tượng.
+ * @return true nếu record trực tiếp có key.
+ */
+const has = (v: RecordValue, key: string): boolean => /* Bước 1: Kiểm tra thuộc tính riêng, không lấy trường từ prototype. */ Object.hasOwn(v, key)
+/**
+ * @brief Tạo bộ kiểm tra các trường bắt buộc và tùy chọn của đối tượng.
+ * @param fields Schema trường bắt buộc.
+ * @param optional Schema trường chỉ kiểm tra khi xuất hiện.
+ * @return Hàm kiểm tra object; không tự từ chối các trường dư.
+ */
+const shape = (fields: Record<string, Check>, optional: Record<string, Check> = {}): Check => /* Bước 1: Tạo bộ kiểm tra các trường bắt buộc và tùy chọn của đối tượng. */ v =>
   record(v) && Object.entries(fields).every(([key, check]) => has(v, key) && check(v[key]))
   && Object.entries(optional).every(([key, check]) => !has(v, key) || check(v[key]))
-const all = (...checks: Check[]): Check => v => checks.every(check => check(v))
-const either = (...checks: Check[]): Check => v => checks.some(check => check(v))
-const literal = (...values: unknown[]): Check => v => values.includes(v)
-const absent = (...keys: string[]): Check => v => record(v) && keys.every(key => !has(v, key))
-const array = (check: Check, minimum = 0): Check => v => Array.isArray(v) && v.length >= minimum && v.every(check)
-const integer = (min = 0, max = Number.MAX_SAFE_INTEGER): Check => v => typeof v === 'number' && Number.isSafeInteger(v) && v >= min && v <= max
+/**
+ * @brief Kết hợp các bộ kiểm tra theo điều kiện đồng thời.
+ * @param checks Danh sách bộ kiểm tra thành phần.
+ * @return Hàm trả true khi tất cả checks đều đạt.
+ */
+const all = (...checks: Check[]): Check => /* Bước 1: Kết hợp các bộ kiểm tra theo điều kiện đồng thời. */ v => checks.every(check => check(v))
+/**
+ * @brief Kết hợp các bộ kiểm tra theo điều kiện lựa chọn.
+ * @param checks Danh sách bộ kiểm tra thành phần.
+ * @return Hàm trả true khi có ít nhất một check đạt.
+ */
+const either = (...checks: Check[]): Check => /* Bước 1: Kết hợp các bộ kiểm tra theo điều kiện lựa chọn. */ v => checks.some(check => check(v))
+/**
+ * @brief Tạo bộ kiểm tra giá trị thuộc tập literal cho phép.
+ * @param values Các giá trị literal cho phép.
+ * @return Hàm dùng includes để kiểm tra giá trị.
+ */
+const literal = (...values: unknown[]): Check => /* Bước 1: Tạo bộ kiểm tra giá trị thuộc tập literal cho phép. */ v => values.includes(v)
+/**
+ * @brief Yêu cầu một đối tượng không có các khóa được chỉ định.
+ * @param keys Các khóa không được có mặt.
+ * @return Hàm kiểm tra record và sự vắng mặt của từng khóa.
+ */
+const absent = (...keys: string[]): Check => /* Bước 1: Yêu cầu một đối tượng không có các khóa được chỉ định. */ v => record(v) && keys.every(key => !has(v, key))
+/**
+ * @brief Tạo bộ kiểm tra mảng và phần tử với độ dài tối thiểu.
+ * @param check Bộ kiểm tra cho giá trị hoặc phần tử.
+ * @param minimum Số phần tử tối thiểu của mảng.
+ * @return Hàm trả true khi là mảng đủ dài và mọi phần tử đạt check.
+ */
+const array = (check: Check, minimum = 0): Check => /* Bước 1: Tạo bộ kiểm tra mảng và phần tử với độ dài tối thiểu. */ v => Array.isArray(v) && v.length >= minimum && v.every(check)
+/**
+ * @brief Tạo bộ kiểm tra số nguyên an toàn trong miền đóng.
+ * @param min Cận dưới bao gồm giá trị biên.
+ * @param max Cận trên bao gồm giá trị biên.
+ * @return Hàm kiểm tra number, safe integer và min/max.
+ */
+const integer = (min = 0, max = Number.MAX_SAFE_INTEGER): Check => /* Bước 1: Tạo bộ kiểm tra số nguyên an toàn trong miền đóng. */ v => typeof v === 'number' && Number.isSafeInteger(v) && v >= min && v <= max
 const positive = integer(1), nonnegative = integer(), difficulty = integer(1, 5)
-const nullable = (check: Check): Check => either(literal(null), check)
-const string: Check = v => typeof v === 'string'
-const text = (min = 1, max = 1048576): Check => v => typeof v === 'string' && Buffer.byteLength(v, 'utf8') >= min && Buffer.byteLength(v, 'utf8') <= max
-const bool: Check = v => typeof v === 'boolean'
-const pattern = (expression: RegExp): Check => v => typeof v === 'string' && expression.test(v)
+/**
+ * @brief Cho phép null hoặc giá trị đạt một bộ kiểm tra.
+ * @param check Bộ kiểm tra cho giá trị hoặc phần tử.
+ * @return Bộ kiểm tra hợp của null và check.
+ */
+const nullable = (check: Check): Check => /* Bước 1: Cho phép null hoặc giá trị đạt một bộ kiểm tra. */ either(literal(null), check)
+/**
+ * @brief Kiểm tra kiểu chuỗi, cho phép chuỗi rỗng.
+ * @param v Giá trị chưa tin cậy cần kiểm tra.
+ * @return true nếu typeof giá trị là string.
+ */
+const string: Check = v => /* Bước 1: Kiểm tra kiểu chuỗi, cho phép chuỗi rỗng. */ typeof v === 'string'
+/**
+ * @brief Tạo bộ kiểm tra độ dài chuỗi theo byte UTF-8.
+ * @param min Cận dưới bao gồm giá trị biên.
+ * @param max Cận trên bao gồm giá trị biên.
+ * @return Hàm trả true khi chuỗi có số byte nằm trong min/max.
+ */
+const text = (min = 1, max = 1048576): Check => /* Bước 1: Tạo bộ kiểm tra độ dài chuỗi theo byte UTF-8. */ v => typeof v === 'string' && Buffer.byteLength(v, 'utf8') >= min && Buffer.byteLength(v, 'utf8') <= max
+/**
+ * @brief Kiểm tra giá trị boolean thuần.
+ * @param v Giá trị chưa tin cậy cần kiểm tra.
+ * @return true nếu giá trị là boolean.
+ */
+const bool: Check = v => /* Bước 1: Kiểm tra giá trị boolean thuần. */ typeof v === 'boolean'
+/**
+ * @brief Tạo bộ kiểm tra chuỗi theo biểu thức chính quy.
+ * @param expression Biểu thức chính quy cho chuỗi đầu vào.
+ * @return Hàm kiểm tra kiểu string trước khi áp dụng biểu thức.
+ */
+const pattern = (expression: RegExp): Check => /* Bước 1: Tạo bộ kiểm tra chuỗi theo biểu thức chính quy. */ v => typeof v === 'string' && expression.test(v)
 const empty = shape({})
 const level = literal('N1', 'N2', 'N3', 'N4', 'N5')
 const questionType = literal('kanji_reading', 'orthography', 'word_formation', 'contextual_expression',
@@ -32,7 +111,12 @@ const status = literal('waiting', 'running', 'finished'), mode = literal('room',
 const reason = literal('manual', 'timeout', 'room_closed')
 const hex = pattern(/^[0-9a-f]{64}$/)
 const pageInput = shape({}, { limit: integer(1, 100), offset: nonnegative })
-const page = (item: Check): Check => shape({ items: array(item), limit: integer(1, 100), offset: nonnegative, has_more: bool })
+/**
+ * @brief Tạo schema trang dữ liệu offset/limit.
+ * @param item Bộ kiểm tra một mục trong trang.
+ * @return Bộ kiểm tra items, limit, offset và has_more.
+ */
+const page = (item: Check): Check => /* Bước 1: Tạo schema trang dữ liệu offset/limit. */ shape({ items: array(item), limit: integer(1, 100), offset: nonnegative, has_more: bool })
 const examId = shape({ exam_id: positive })
 const quota = shape({ question_type: questionType, difficulty: nullable(difficulty), quantity: positive })
 const difficultyQuotas = all(shape({ '1': nonnegative, '2': nonnegative, '3': nonnegative, '4': nonnegative, '5': nonnegative }), v => {
@@ -44,20 +128,34 @@ const typeQuotas = all(array(quota, 1), v => {
   const sum = (v as RecordValue[]).reduce<number>((n, q) => n + (q.quantity as number), 0)
   return Number.isSafeInteger(sum)
 })
-const config = (request: boolean): Check => all(shape({
+/**
+ * @brief Tạo schema cấu hình đề theo chiều request hoặc response.
+ * @param request true với cấu hình gửi lên; false với cấu hình đầy đủ server trả về.
+ * @return Bộ kiểm tra định dạng đề, thời lượng, chế độ chọn và chỉ tiêu câu hỏi.
+ */
+const config = (request: boolean): Check => /* Bước 1: Tạo schema cấu hình đề theo chiều request hoặc response. */ all(shape({
   exam_format: literal('custom', 'jlpt'), selection_mode: literal('total', 'by_type'), topic_id: nullable(positive), jlpt_level: nullable(level)
 }), v => {
+  // Bước 1: Sau schema trường cơ bản, kiểm tra quan hệ định dạng đề và thời lượng.
   const p = v as RecordValue
   if (p.exam_format === 'jlpt') {
     if (!level(p.jlpt_level) || p.selection_mode !== 'total') return false
     if (request ? has(p, 'duration_seconds') : !positive(p.duration_seconds)) return false
   } else if (!positive(p.duration_seconds)) return false
+  // Bước 2: Chỉ nhận đúng loại chỉ tiêu của selection_mode, tránh trộn quota độ khó và dạng bài.
   return p.selection_mode === 'total'
     ? !has(p, 'type_quotas') && difficultyQuotas(p.difficulty_quotas)
     : p.exam_format === 'custom' && level(p.jlpt_level) && !has(p, 'difficulty_quotas') && typeQuotas(p.type_quotas)
 })
+/**
+ * @brief Kiểm tra đệ quy một nút nội dung câu hỏi.
+ * @param v Giá trị chưa tin cậy cần kiểm tra.
+ * @return true nếu loại nút và các trường tương ứng hợp lệ.
+ */
 const node: Check = v => {
+  // Bước 1: Yêu cầu đầu vào là record trước khi đọc loại nút.
   if (!record(v)) return false
+  // Bước 2: Chọn schema theo type; kiểm tra children đệ quy, tham chiếu media hoặc nội dung văn bản.
   switch (v.type) {
     case 'paragraph': case 'table': case 'table_row': case 'table_cell': return shape({ children: array(node) })(v)
     case 'text': return shape({ text: string })(v)
@@ -94,9 +192,11 @@ const attempt = shape({ joined_at: nonnegative, submitted_at: nullable(nonnegati
 const exam = all(shape({ exam_id: positive, mode, status, config: config(false), question_count: nullable(positive), created_at: nonnegative,
   started_at: nullable(nonnegative), deadline_at: nullable(nonnegative), closed_at: nullable(nonnegative), sections: array(section),
   current_section_position: nullable(positive), attempt, result: nullable(result) }), v => {
+  // Bước 1: Đối chiếu trạng thái nộp với lý do nộp và sự có mặt của result.
   const p = v as ExamState
   const submitted = p.attempt.submitted_at !== null
   if (submitted !== (p.attempt.submit_reason !== null) || submitted !== (p.result !== null)) return false
+  // Bước 2: Kiểm tra tổng số câu theo cấu hình và số đáp án không vượt số câu của đề.
   if (p.config.selection_mode === 'total') {
     const quotas = p.config.difficulty_quotas
     const total = (['1', '2', '3', '4', '5'] as const).reduce((sum, key) => sum + quotas[key], 0)
@@ -104,10 +204,12 @@ const exam = all(shape({ exam_id: positive, mode, status, config: config(false),
   } else if ((p.status === 'waiting') !== (p.question_count === null)) return false
   if (p.question_count !== null && p.attempt.answer_count > p.question_count) return false
 
+  // Bước 3: Với waiting, chưa được có mốc bắt đầu/kết thúc, phần thi hoặc dữ liệu đã nộp.
   if (p.status === 'waiting') {
     return p.started_at === null && p.deadline_at === null && p.closed_at === null
       && p.current_section_position === null && p.sections.length === 0 && !submitted && p.attempt.answer_count === 0
   }
+  // Bước 4: Với bài đã bắt đầu, kiểm tra deadline, phần đang thi và điều kiện running/finished.
   if (p.started_at === null || p.deadline_at === null || p.started_at < p.created_at || p.sections.length === 0) return false
   const deadline = p.started_at + p.config.duration_seconds
   if (!Number.isSafeInteger(deadline) || p.deadline_at !== deadline) return false
@@ -116,6 +218,7 @@ const exam = all(shape({ exam_id: positive, mode, status, config: config(false),
     if (p.mode === 'practice' && submitted) return false
   } else if (p.closed_at === null || p.closed_at < p.started_at || p.current_section_position !== null || !submitted) return false
 
+  // Bước 5: Nếu có result, các ID, chế độ, số câu và mốc nộp phải khớp bài/attempt.
   if (p.result !== null) {
     return p.result.exam_id === p.exam_id && p.result.mode === p.mode
       && p.result.started_at === p.started_at && p.result.question_count === p.question_count
@@ -124,7 +227,12 @@ const exam = all(shape({ exam_id: positive, mode, status, config: config(false),
   }
   return true
 })
-const startedExam = (examMode: ExamState['mode']): Check => all(exam, shape({ mode: literal(examMode), status: literal('running') }))
+/**
+ * @brief Tạo bộ kiểm tra bài đã bắt đầu theo chế độ.
+ * @param examMode Chế độ room hoặc practice cần có trong phản hồi bắt đầu bài.
+ * @return Bộ kiểm tra exam hợp lệ, đúng mode và status running.
+ */
+const startedExam = (examMode: ExamState['mode']): Check => /* Bước 1: Tạo bộ kiểm tra bài đã bắt đầu theo chế độ. */ all(exam, shape({ mode: literal(examMode), status: literal('running') }))
 const room = shape({ exam_id: positive, room_code: text(), owner_id: positive, owner_name: string, status,
   member_count: positive, question_count: nullable(positive), duration_seconds: positive, deadline_at: nullable(nonnegative),
   exam_format: literal('custom', 'jlpt'), jlpt_level: nullable(level), selection_mode: literal('total', 'by_type') })
@@ -135,9 +243,16 @@ const savedAnswer = shape({ position: positive, selected_option_position: positi
 const examQuestion = shape({ position: positive, position_in_group: positive, jlpt_level: nullable(level), question_type: nullable(questionType),
   prompt: document, target_ref_id: nullable(string), options: array(option) }, { correct_option_position: positive, explanation: string })
 const group = shape({ group_position: positive, instructions: document, stimuli: array(stimulus), questions: array(examQuestion), assets: array(asset) })
+/**
+ * @brief Kiểm tra chunk base64 có giới hạn và biểu diễn chuẩn.
+ * @param v Giá trị chưa tin cậy cần kiểm tra.
+ * @return true nếu cú pháp, kích thước và chuyển đổi round-trip đều hợp lệ.
+ */
 const base64: Check = v => {
+  // Bước 1: Kiểm tra kiểu chuỗi, độ dài tối đa 65536 ký tự, bội số bốn và padding.
   if (typeof v !== 'string' || v.length > 65536 || v.length % 4 !== 0
     || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(v)) return false
+  // Bước 2: Giải mã rồi mã hóa lại để từ chối biểu diễn base64 không chuẩn.
   return Buffer.from(v, 'base64').toString('base64') === v
 }
 const chunk = shape({ asset_id: text(), offset: nonnegative, byte_size: positive, data_base64: base64, eof: bool })
