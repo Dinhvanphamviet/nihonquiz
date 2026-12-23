@@ -3,7 +3,7 @@ import type { BankGroupDetail, BankGroupInput, BankGroupSummary, BankType, Page 
 export type BankEntryKind = 'single' | 'group' | 'unknown'
 export type ClassifiedBankEntry = BankGroupSummary & { entryKind: BankEntryKind }
 
-/** Catalog selection_unit is authoritative for typed questions, including singleton groups. */
+/** Với câu có dạng xác định, lấy selection_unit từ danh mục, kể cả nhóm chỉ có một câu. */
 export function classifyBankEntry(group: Pick<BankGroupInput, 'questions' | 'stimuli'>, types: readonly BankType[]): BankEntryKind {
   if (group.questions.length !== 1) return 'group'
   const question = group.questions[0]
@@ -16,15 +16,15 @@ export function classifyBankEntry(group: Pick<BankGroupInput, 'questions' | 'sti
 
 export const bankEntryLabel = (id: number, kind: BankEntryKind) => `${kind === 'single' ? 'Câu đơn' : kind === 'group' ? 'Nhóm' : 'Nội dung'} #${id}`
 
-/** Enrich only this page using existing detail APIs. No global cache or client-side filtering. */
+/** Dùng API chi tiết để bổ sung dữ liệu của trang hiện tại, không lưu cache chung hay lọc ở client. */
 export async function classifyBankPage(
   page: Page<BankGroupSummary>, types: readonly BankType[],
   read: (id: number) => Promise<BankGroupDetail>, signal: AbortSignal,
   entryKind?: 'single' | 'group',
 ): Promise<Page<ClassifiedBankEntry> & { types: readonly BankType[] }> {
   if (signal.aborted) throw new Error('Bank page read cancelled')
-  // BANK_LIST_GROUPS applies entry_kind on the server before pagination.
-  // Its filtered results already have a known kind; avoid an N+1 detail round trip.
+  // BANK_LIST_GROUPS lọc entry_kind ở server trước khi chia trang.
+  // Kết quả đã lọc có loại xác định, nên không cần gọi API chi tiết riêng cho từng dòng.
   if (entryKind) return { ...page, items: page.items.map(item => ({ ...item, entryKind })), types }
   const items = page.items.map(item => ({ ...item, entryKind: (item.question_count === 1 ? 'unknown' : 'group') as BankEntryKind }))
   let next = 0, stopped = false
@@ -39,7 +39,7 @@ export async function classifyBankPage(
         if (!signal.aborted && detail.id === item.id && detail.questions.length === item.question_count)
           item.entryKind = classifyBankEntry(detail, types)
       } catch (error) {
-        // A readable summary can have an oversized detail, or disappear between requests.
+        // Dòng tóm tắt có thể đọc được dù nội dung chi tiết vượt giới hạn, hoặc có thể bị xóa trước lượt gọi tiếp.
         const code = error && typeof error === 'object' && 'code' in error ? error.code : null
         if (code !== 'PAYLOAD_TOO_LARGE' && code !== 'QUESTION_NOT_FOUND') { stopped = true; throw error }
       }

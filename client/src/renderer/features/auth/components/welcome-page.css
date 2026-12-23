@@ -1,5 +1,5 @@
-/* Desktop expansion is scoped to the welcome screen; small windows keep existing sizes.
-   Breakpoints use CSS pixels, including the effect of Windows display scaling. */
+/* Chỉ mở rộng màn hình chào trên cửa sổ desktop đủ lớn.
+   Các ngưỡng dùng pixel CSS, có tính đến tỷ lệ hiển thị của Windows. */
 @media (min-width: 1440px) and (min-height: 720px) {
   .welcome-page .welcome-content { max-width: 1280px; }
   .welcome-page .welcome-grid { gap: 64px; }
@@ -41,7 +41,7 @@
   .welcome-page .answer-marker { width: 32px; height: 32px; }
   .welcome-page .question-actions button { height: 48px; font-size: 17px; }
 }
-/* Keep breathing room on short desktop windows; long content scrolls in PublicLayout. */
+/* Giữ khoảng trống trên cửa sổ thấp. Nội dung dài cuộn trong PublicLayout. */
 @media (max-height: 720px) {
   .welcome-page .welcome-content { padding-block: 24px; }
 }

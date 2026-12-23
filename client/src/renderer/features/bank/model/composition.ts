@@ -2,7 +2,7 @@ import type { BankQuestionInput, ContentDocument, ContentNode } from '@shared/mo
 import { addCompositionSlots, compositionSlots, documentNodes } from './authoring'
 import { prepareTextQuestion } from './simpleText'
 
-/** Add only missing pieces. Malformed legacy slots and surplus choices remain untouched. */
+/** Chỉ thêm phần còn thiếu. Giữ nguyên ô cũ sai định dạng và các phương án dư. */
 export function prepareCompositionQuestion(question: BankQuestionInput, makeIds: () => readonly string[], expected = 4): BankQuestionInput {
   const next = prepareTextQuestion(question, expected)
   if (documentNodes(next.prompt).some(node => node.type === 'blank' || node.type === 'star')) return next
@@ -10,7 +10,7 @@ export function prepareCompositionQuestion(question: BankQuestionInput, makeIds:
   return { ...next, prompt: addCompositionSlots(next.prompt, ids), target_ref_id: ids[2] }
 }
 
-/** Only split layouts whose before/after fields can be reassembled without losing structure. */
+/** Chỉ tách bố cục khi có thể ghép lại các phần trước và sau mà vẫn đủ cấu trúc. */
 export function compositionParts(prompt: ContentDocument) {
   const slots = compositionSlots(prompt)
   if (slots.length !== 4) return null
@@ -24,7 +24,7 @@ export function compositionParts(prompt: ContentDocument) {
   if (root) return root
   for (const [index, block] of prompt.blocks.entries()) {
     if (block.type !== 'paragraph') continue
-    // Original editor appended a paragraph containing just the slots after the prefix.
+    // Trình soạn cũ thêm sau phần mở đầu một đoạn chỉ chứa các ô.
     if (block.children.length === 4 && slots.every((slot, i) => block.children[i] === slot)) return {
       before: { blocks: prompt.blocks.slice(0, index) }, after: { blocks: prompt.blocks.slice(index + 1) },
       update: (before: ContentDocument, after: ContentDocument): ContentDocument => ({ ...prompt, blocks: [...before.blocks, block, ...after.blocks] }),
@@ -34,5 +34,5 @@ export function compositionParts(prompt: ContentDocument) {
   return null
 }
 
-/** Structural save normalization, not editor state: allocating IDs never changes existing slots. */
+/** Chuẩn hóa cấu trúc lúc lưu. Việc cấp ID giữ nguyên các ô đã có trên trình soạn. */
 export const newCompositionIds = () => Array.from({ length: 4 }, () => `ref-${crypto.randomUUID()}`)

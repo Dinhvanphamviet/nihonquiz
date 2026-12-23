@@ -11,7 +11,7 @@ export function questionTypeChoices(types: readonly BankType[], level: JlptLevel
   const category = topicCategory(topic?.name)
   return types.filter(type => !!level && type.levels.includes(level) && !!category && type.category === category)
 }
-/** Clear incompatible catalog metadata, preserving all authored content and references. */
+/** Xóa metadata danh mục không còn phù hợp, giữ nội dung đã soạn và các tham chiếu. */
 export function changeQuestionSelection(question: BankQuestionInput, patch: Partial<Pick<BankQuestionInput, 'jlpt_level' | 'topic_id'>>, types: readonly BankType[], topics: readonly BankTopic[]): BankQuestionInput {
   const next = { ...question, ...patch }
   const retained = questionTypeChoices(types, next.jlpt_level, topics.find(topic => topic.id === next.topic_id)).find(type => type.code === question.question_type)

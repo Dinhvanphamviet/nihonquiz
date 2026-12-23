@@ -8,7 +8,7 @@ export interface JlptRoomTemplate {
 }
 export interface UiCatalog { topics: Topic[] }
 export interface RoomDetails { room: RoomSummary }
-/** Renderer-only integration seam. Implement with existing DesktopAPI; never expose credentials here. */
+/** Điểm tích hợp riêng của Renderer. Dùng DesktopAPI hiện có và giữ thông tin xác thực ở Main. */
 export interface ExamUiAdapter {
   getRoomCreationCatalog(): Promise<UiCatalog>
   getAvailableRoomTypes(level: JlptLevel, topicId: number | null): Promise<AvailableQuestionType[]>

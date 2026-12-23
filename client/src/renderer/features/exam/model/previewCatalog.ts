@@ -1,4 +1,4 @@
-// Catalog snapshot from NihonQuiz-FE-Prototype; preview inventory only.
+// Bản chụp danh mục từ NihonQuiz-FE-Prototype, chỉ dùng khi xem trước.
 import type { BankType, Topic, JlptLevel, SectionCode } from '@shared/models'
 export const MOCK_TOPICS: Topic[] = [
   {

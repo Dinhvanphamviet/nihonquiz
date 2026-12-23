@@ -4,7 +4,7 @@ import { ContentEditor, ContentView, type PickMedia } from '../contentEditor'
 import { field } from '../common'
 import { editSimpleText, simpleText } from '../../model/simpleText'
 
-/** Rich legacy content stays intact; plain/annotated text can be edited directly. */
+/** Giữ nguyên nội dung có định dạng cũ. Có thể sửa trực tiếp văn bản thường hoặc có chú giải. */
 export function SimpleContentInput({ value, onChange, label, rows, onPick, inputRef, placeholder, invalid, errorId }: {
   value: ContentDocument; onChange: (value: ContentDocument) => void; label: string; rows: number
   onPick: PickMedia; inputRef?: Ref<HTMLTextAreaElement>; placeholder?: string; invalid?: boolean; errorId?: string

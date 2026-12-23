@@ -7,7 +7,7 @@ type HistoryAPI = Pick<DesktopAPI, 'getHistory' | 'getAuthState' | 'onAuthState'
 export interface HistorySnapshot { results: Result[]; loading: boolean; error: string; loaded: number }
 const changed = 'Lịch sử vừa thay đổi trong lúc tải. Vui lòng tải lại để cập nhật đầy đủ.'
 
-/** Load every server page before publishing statistics; never expose a partial total. */
+/** Tải hết các trang của server rồi mới hiển thị số liệu tổng hợp. */
 export class HistoryStore {
   private value: HistorySnapshot = { results: [], loading: true, error: '', loaded: 0 }
   private listeners = new Set<() => void>()
@@ -43,7 +43,7 @@ export class HistoryStore {
     const revision = ++this.revision
     const current = (): boolean => this.active && revision === this.revision
     if (!current()) return
-    // Invalidate rows/dialogs immediately, including while auth/connection snapshots are pending.
+    // Xóa trạng thái cũ của các dòng và hộp thoại ngay cả khi đang chờ cập nhật phiên hoặc kết nối.
     this.set({ results: [], loading: true, error: '', loaded: 0 })
     const authRevision = this.authRevision, connectionRevision = this.connectionRevision
     try {
@@ -75,8 +75,8 @@ export class HistoryStore {
         if (!page.has_more) break
         paged = true
       }
-      // Offset pages have independent snapshots. Detect a new leading row while paging,
-      // rather than silently showing duplicates or calling an incomplete set the whole history.
+      // Mỗi trang theo offset được đọc ở một thời điểm riêng. Phát hiện dòng mới chen vào đầu
+      // danh sách để tránh trùng dòng hoặc hiển thị lịch sử thiếu.
       if (paged) {
         const response = await this.api.getHistory({ limit: 100, offset: 0 })
         if (!current()) return

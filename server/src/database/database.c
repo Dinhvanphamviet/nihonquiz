@@ -57,10 +57,10 @@ sqlite3 *database_open(const char *path)
         return NULL;
     }
 
-    /* JSON publication views build temporary indexes and revisit bank pages.
-     * Keep those in RAM, especially when WSL accesses a database on /mnt/c.
-     * Negative cache_size is a KiB budget (32 MiB), not a page count.
-     * These settings are connection-local; durability and schema are unchanged. */
+    /* Các view JSON tạo chỉ mục tạm và đọc lại các trang dữ liệu kho.
+     * Giữ chúng trong RAM, nhất là khi WSL mở DB ở /mnt/c.
+     * cache_size âm đặt giới hạn theo KiB, ở đây là 32 MiB.
+     * Cấu hình chỉ áp dụng cho kết nối này và giữ nguyên schema cùng cơ chế ghi bền vững. */
     if (sqlite3_exec(db, "PRAGMA cache_size=-32768; PRAGMA temp_store=MEMORY",
                      NULL, NULL, NULL) != SQLITE_OK) {
         fprintf(stderr, "Cannot configure SQLite working memory for '%s'.\n", path);

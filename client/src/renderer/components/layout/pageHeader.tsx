@@ -10,7 +10,7 @@ interface PageHeaderProps {
   actions?: ReactNode;
 }
 
-/** Page headings share alignment and typography; pages supply only content/actions. */
+/** Các tiêu đề trang dùng chung căn lề và kiểu chữ. Từng trang cung cấp nội dung và nút thao tác. */
 export function PageHeader({ title, titleId, description, eyebrow, badge, actions, compact = false }: PageHeaderProps) {
   return (
     <header data-slot="page-header" className={`flex flex-wrap justify-between gap-5 ${compact ? "items-center" : "items-start"}`}>

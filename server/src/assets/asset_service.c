@@ -29,7 +29,7 @@ static int open_asset(StringView root, const OwnedString *key)
      * mục.
      */
     fd = open(directory.data, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    /* Walk from the trusted root descriptor, rejecting links and dot components. */
+    /* Duyệt từ descriptor của thư mục gốc tin cậy, bỏ các đoạn là liên kết tượng trưng hoặc dấu chấm. */
     for (char *part = relative.data; fd >= 0;) {
         char *separator = strchr(part, '/');
         if (separator) *separator = '\0';

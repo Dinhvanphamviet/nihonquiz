@@ -5,7 +5,7 @@ CREATE TABLE users (
     id INTEGER PRIMARY KEY,
     username TEXT NOT NULL COLLATE NOCASE UNIQUE CHECK (length(trim(username)) > 0),
     display_name TEXT NOT NULL CHECK (length(trim(display_name)) > 0),
-    -- Store an encoded password hash containing its algorithm, parameters and salt.
+    -- Lưu chuỗi băm mật khẩu đã mã hóa, gồm thuật toán, tham số và salt.
     password_hash TEXT NOT NULL CHECK (length(password_hash) > 0),
     role TEXT NOT NULL DEFAULT 'user' CHECK (role IN ('user', 'admin'))
 ) STRICT;
@@ -39,7 +39,7 @@ CREATE TABLE topics (
     name TEXT NOT NULL UNIQUE CHECK (length(trim(name)) > 0)
 ) STRICT;
 
--- Categories describe item types. Section codes describe separately timed parts of the test.
+-- Nhóm phân loại mô tả dạng câu. Mã phần xác định từng phần thi có thời lượng riêng.
 CREATE TABLE jlpt_question_types (
     code TEXT PRIMARY KEY,
     category TEXT NOT NULL CHECK (category IN ('vocabulary', 'grammar', 'reading', 'listening')),
@@ -105,7 +105,7 @@ WITH timings(jlpt_level, position, section_code, minutes) AS (
 )
 INSERT INTO jlpt_test_sections SELECT jlpt_level, position, section_code, minutes * 60 FROM timings;
 
--- IDs and storage keys identify immutable versions, including after publication.
+-- ID và khóa lưu trữ nhận diện từng phiên bản tệp cố định cả sau khi công bố.
 CREATE TABLE assets (
     id TEXT PRIMARY KEY CHECK (length(trim(id)) > 0),
     kind TEXT NOT NULL CHECK (kind IN ('image', 'audio')),
@@ -193,7 +193,7 @@ UNION ALL SELECT q.group_id, 'option', q.id, o.content_json
           FROM question_options AS o JOIN questions AS q ON q.id = o.question_id
           WHERE o.content_json IS NOT NULL;
 
--- Expand document objects for reference and media checks during publication.
+-- Tách các nút tài liệu để kiểm tra tham chiếu và media khi công bố.
 CREATE VIEW bank_group_nodes AS
 WITH nodes AS (
     SELECT d.group_id, d.source, d.question_id, j.path AS parent_path,
@@ -309,7 +309,7 @@ WHERE g.is_active = 1
       SELECT count(*) FROM stimuli AS s WHERE s.group_id = c.group_id
   ) >= CASE c.question_type WHEN 'reading_integrated' THEN 2 ELSE 1 END);
 
--- Canonical server-side snapshot. Public views below select fields explicitly.
+-- Bản chụp chuẩn phía server. Các view công khai bên dưới chỉ lấy những trường được liệt kê.
 -- Gom nội dung nhóm, câu, phương án và media thành JSON. C chép JSON này vào snapshot để bài đã
 -- phát không phụ thuộc chỉnh sửa về sau trong kho.
 CREATE VIEW bank_group_payloads AS
@@ -398,7 +398,7 @@ CREATE TABLE exams (
 CREATE INDEX exams_due ON exams(deadline_at)
     WHERE started_at IS NOT NULL AND closed_at IS NULL;
 
--- NULL means any difficulty. A type's unit comes from the catalog.
+-- NULL chấp nhận mọi độ khó. Đơn vị chọn của mỗi dạng lấy từ danh mục.
 -- Mỗi dòng là số lượng của một dạng câu và độ khó tùy chọn. Ví dụ difficulty NULL nghĩa là có thể
 -- lấy từ bất kỳ độ khó nào còn phù hợp.
 CREATE TABLE exam_type_quotas (
@@ -411,7 +411,7 @@ CREATE TABLE exam_type_quotas (
 CREATE UNIQUE INDEX exam_type_quotas_key
     ON exam_type_quotas(exam_id, question_type, coalesce(difficulty, 0));
 
--- Eligible stock before any room quotas are applied. One row is one selectable question or group.
+-- Kho đủ điều kiện trước khi áp dụng số lượng phòng yêu cầu. Mỗi dòng đại diện cho một đơn vị có thể chọn.
 CREATE VIEW exam_available_units AS
 SELECT e.id AS exam_id, g.*
 FROM exams AS e JOIN bank_ready_groups AS g ON g.jlpt_level = e.jlpt_level
@@ -430,7 +430,7 @@ SELECT exam_id, question_type, selection_unit, count(*) AS available_count,
 FROM exam_available_units
 GROUP BY exam_id, question_type, selection_unit;
 
--- A wildcard quota can use only stock left after the fixed quotas for that type.
+-- Yêu cầu không giới hạn độ khó chỉ dùng phần kho còn lại sau khi dành đủ cho yêu cầu có độ khó cụ thể của cùng dạng.
 -- Bảo toàn phần kho cho quota khó chọn trước. Ví dụ có 5 đơn vị, trong đó đã dành 2 cho quota độ
 -- khó cố định, quota bất kỳ chỉ còn tối đa 3 đơn vị.
 CREATE VIEW exam_type_quota_shortages AS
@@ -465,7 +465,7 @@ CREATE TABLE exam_sections (
     UNIQUE (exam_id, section_code)
 ) STRICT;
 
--- A group is copied as a unit and appears at most once per exam.
+-- Chép nguyên nhóm. Mỗi nhóm xuất hiện tối đa một lần trong một đề.
 -- Snapshot gốc được dùng cho chủ phòng và thành viên không có đề riêng. Lưu cả JSON nội dung,
 -- không chỉ ID nhóm từ kho.
 CREATE TABLE exam_groups (
@@ -517,13 +517,13 @@ WHERE s.section_code = 'custom' AND EXISTS (
       AND (q.difficulty IS NULL OR q.difficulty = g.selection_difficulty)
 );
 
--- Used during the transition to started. Bank edits after publication do not affect scoring.
+-- Dùng khi chuyển bài sang trạng thái đang thi. Điểm dựa trên đề đã công bố, nên lần sửa kho sau đó không làm đổi điểm.
 CREATE VIEW exam_selected_units AS
 SELECT g.exam_id, b.question_type, b.selection_difficulty AS difficulty
 FROM exam_groups AS g JOIN bank_ready_groups AS b ON b.group_id = g.group_id
 WHERE b.selection_unit = 'group' OR (b.selection_unit = 'question' AND b.question_count = 1);
 
--- For each timed section, offsets are relative to the start of the exam.
+-- Độ lệch đầu mỗi phần được tính từ giờ bắt đầu bài thi.
 CREATE VIEW exam_section_payload AS
 SELECT s.exam_id, s.position, s.section_code, s.duration_seconds,
        coalesce(sum(s.duration_seconds) OVER (
@@ -547,7 +547,7 @@ SELECT g.exam_id, g.section_position, g.position AS group_position, g.group_id,
        json_extract(q.value, '$.correct_option_position') AS correct_option_position
 FROM exam_groups AS g, json_each(g.payload_json, '$.questions') AS q;
 
--- Check membership in C before using any of the public payload views.
+-- Kiểm tra tư cách thành viên ở C trước khi đọc các view dữ liệu công khai.
 CREATE VIEW exam_payload AS
 SELECT q.exam_id, q.position, q.section_position, q.group_position, q.position_in_group,
        q.jlpt_level, q.question_type, q.prompt_json, q.target_ref_id, q.options_json
@@ -562,18 +562,18 @@ SELECT g.exam_id, g.section_position, g.position AS group_position,
 FROM exam_groups AS g JOIN exams AS e ON e.id = g.exam_id
 WHERE e.started_at IS NOT NULL;
 
--- Only query after checking that review is available for this user.
+-- Chỉ truy vấn sau khi xác nhận người dùng được phép xem lại bài.
 CREATE VIEW exam_group_review AS
 SELECT g.exam_id, g.section_position, g.position AS group_position,
        json_extract(g.payload_json, '$.transcript') AS transcript
 FROM exam_groups AS g JOIN exams AS e ON e.id = g.exam_id
 WHERE e.closed_at IS NOT NULL;
 
--- In room mode, an unstarted attempt also represents waiting-room membership.
+-- Trong phòng chưa bắt đầu, lượt làm đồng thời là bản ghi thành viên phòng chờ.
 -- Cặp exam_id và user_id chỉ có một dòng. Khi phòng còn chờ, dòng này là thành viên phòng. Khi
 -- thi, nó giữ thời điểm nộp và phiên bản đáp án.
 CREATE TABLE attempts (
-    -- The owner attempt also prevents REPLACE from deleting the exam.
+    -- Lượt của chủ bài còn ngăn REPLACE xóa dòng đề thi đang được tham chiếu.
     exam_id INTEGER NOT NULL REFERENCES exams(id) ON DELETE RESTRICT,
     user_id INTEGER NOT NULL REFERENCES users(id),
     joined_at INTEGER NOT NULL DEFAULT (unixepoch()),
@@ -586,7 +586,7 @@ CREATE TABLE attempts (
 
 CREATE INDEX attempts_user_history ON attempts(user_id, submitted_at);
 
--- Only room members who receive a different version need a private snapshot.
+-- Chỉ lưu bản chụp riêng cho thành viên nhận bộ đề khác bản gốc.
 -- Bản đề riêng gắn cả mã phòng và người làm. Hai người trong một phòng có thể dùng nhóm khác nhau
 -- ở cùng vị trí.
 CREATE TABLE room_attempt_groups (
@@ -626,7 +626,7 @@ BEGIN
     SELECT RAISE(ABORT, 'Room attempt snapshot is locked');
 END;
 
--- Practice, legacy rooms, and members sharing the base draw use exam_groups.
+-- Lượt luyện tập, phòng cũ và thành viên dùng đề gốc đều đọc từ exam_groups.
 -- Bước 1: Dùng toàn bộ snapshot riêng nếu người làm có đề riêng.
 -- Bước 2: Nếu không có snapshot riêng thì dùng snapshot gốc. Điều kiện NOT EXISTS tránh trộn hai
 -- đề vào một lượt.
@@ -697,7 +697,7 @@ SELECT a.exam_id, a.user_id, e.mode, e.room_code, e.started_at,
        a.submitted_at, a.submit_reason, e.question_count,
        (SELECT count(*)
         FROM (
-            -- Filter to this exam before numbering its snapshot questions in exam_questions order.
+            -- Lọc đúng bài này rồi đánh số câu từ bản chụp theo cùng thứ tự với exam_questions.
             SELECT row_number() OVER (
                        ORDER BY g.section_position, g.position, json_extract(item.value, '$.position')
                    ) AS position,
@@ -845,7 +845,7 @@ BEGIN
 
     SELECT RAISE(ABORT, 'Group snapshot does not match per-type quotas')
     WHERE NEW.selection_mode = 'by_type' AND (
-        -- Freshness above proves these units match the bank; materialize only this exam.
+        -- Phần kiểm tra phía trên đã đối chiếu với kho. Chỉ tạo tập dữ liệu trung gian cho bài này.
         WITH selected AS MATERIALIZED (
             SELECT t.code AS question_type,
                    CASE WHEN t.selection_unit = 'group'
@@ -880,7 +880,7 @@ BEGIN
 -- Bước 5: Với đề JLPT, kiểm thêm số phương án, kiểu hiển thị và thứ tự dạng câu trong từng phần.
     SELECT RAISE(ABORT, 'Option count or presentation does not match JLPT question type')
     WHERE NEW.exam_format = 'jlpt' AND EXISTS (
-        -- Snapshots were matched to the current bank above; do not rescan the bank.
+        -- Đã đối chiếu bản chụp với kho ở trên, nên bước này dùng ngay bản chụp để khỏi quét kho lần nữa.
         SELECT 1 FROM exam_groups AS g, json_each(g.payload_json, '$.questions') AS q
         LEFT JOIN jlpt_question_types AS t ON t.code = json_extract(q.value, '$.question_type')
         WHERE g.exam_id = OLD.id AND (
@@ -998,7 +998,7 @@ BEGIN
     SELECT RAISE(ABORT, 'Group snapshot is locked');
 END;
 
--- The active section is determined from the frozen exam layout.
+-- Phần đang thi được xác định theo bố cục đã chốt của bài.
 CREATE VIEW open_exam_questions AS
 SELECT q.exam_id, q.position, q.options_json
 FROM exam_questions AS q

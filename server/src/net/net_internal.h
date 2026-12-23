@@ -64,7 +64,7 @@ struct NetServer {
     NetConnection *clients[NQ_MAX_CLIENTS];
 };
 
-/* Run due maintenance between requests as well as at the end of select. */
+/* Quét phiên và bài tới hạn giữa các yêu cầu và cuối mỗi lượt select. */
 void net_run_timers(NetServer *, int64_t monotonic_ms);
 
 NetConnection *connection_find(NetServer *, ConnectionKey);

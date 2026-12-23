@@ -2,7 +2,7 @@ import type { Result } from "@shared/models";
 export const resultPercent = (result: Result) => result.question_count > 0 ? result.correct_count / result.question_count * 100 : 0;
 export const resultName = (result: Result) => result.mode === "room" ? `Phòng ${result.room_code}` : `Luyện tập #${result.exam_id}`;
 export const resultReason = (result: Result) => ({manual:"Chủ động nộp",timeout:"Hết giờ",room_closed:"Phòng kết thúc"})[result.submit_reason];
-/** The wire timestamp range is wider than Date's; keep this a display concern. */
+/** Mốc thời gian theo giao thức có thể vượt miền của Date. Xử lý giới hạn này ở bước hiển thị. */
 export function resultDate(seconds: number): Date | null {
   const date = new Date(seconds * 1000);
   return Number.isFinite(date.getTime()) ? date : null;

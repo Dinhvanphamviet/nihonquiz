@@ -68,7 +68,7 @@ export function MediaPreview({ assetId, autoLoad=false, presentation='inline' }:
     if(!revision) return
     let active=true, url=''
     setState({url:'',kind:'image',error:'',loading:true})
-    // StrictMode immediately cleans up the first setup. Do not start its IPC download.
+    // StrictMode dọn lượt khởi tạo đầu ngay lập tức. Bỏ qua lượt tải qua IPC ở lần đó.
     void Promise.resolve().then(()=>active?bankData(window.desktop.previewBankAsset({asset_id:assetId})):undefined).then(result=>{
       if(!result) return
       if(!active) return

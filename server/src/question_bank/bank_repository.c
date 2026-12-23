@@ -399,8 +399,8 @@ AppErrorCode bank_groups_page_tx(sqlite3 *db, const BankFilter *filter, BankGrou
         "AND (?4=0 OR EXISTS(SELECT 1 FROM questions q WHERE q.group_id=g.id "
         "AND (?5 IS NULL OR q.topic_id=?5) AND (?6=0 OR q.jlpt_level IS ?7) "
         "AND (?8=0 OR q.question_type IS ?9) AND (?10 IS NULL OR q.difficulty=?10))) "
-        /* Classify the aggregate before LIMIT, independent of the question-level EXISTS above.
-         * Catalog owns typed selection units. Custom singletons with shared stimuli stay groups. */
+        /* Phân loại theo nhóm trước LIMIT, tách khỏi điều kiện EXISTS ở cấp câu phía trên.
+         * Danh mục quy định đơn vị chọn. Nội dung tùy chỉnh có một câu nhưng có ngữ liệu chung vẫn là nhóm. */
         "AND (?13=0 OR CASE WHEN (SELECT count(*) FROM questions q WHERE q.group_id=g.id)<>1 THEN 2 "
         "ELSE coalesce((SELECT CASE WHEN q.question_type IS NULL AND q.jlpt_level IS NULL "
         "THEN CASE WHEN EXISTS(SELECT 1 FROM stimuli s WHERE s.group_id=g.id) THEN 2 ELSE 1 END "
@@ -481,9 +481,8 @@ static AppErrorCode group_status(sqlite3 *db, int64_t id, bool referenced, bool 
     AppErrorCode code = rc == SQLITE_ROW ? APP_OK : rc == SQLITE_DONE ? APP_QUESTION_NOT_FOUND : db_result(db, rc, false);
     if (code == APP_OK) {
         if (referenced) *out_reference = sqlite3_column_int(stmt, 0) != 0;
-        /* The view emits a non-NULL boolean for every ready group. A missing row
-         * yields SQL NULL, so one scalar read supplies both readiness fields.
-         * Two separate subqueries repeat costly document checks for star questions. */
+        /* View trả về giá trị đúng hoặc sai cho mỗi nhóm đủ điều kiện, và SQL NULL nếu không có dòng.
+         * Một lần đọc lấy được cả hai trường trạng thái, tránh lặp bước kiểm tra tài liệu của câu có dấu sao. */
         else *out_ready = (BankReadiness){.eligible_now = sqlite3_column_type(stmt, 0) != SQLITE_NULL,
             .jlpt_options_valid = {sqlite3_column_type(stmt, 0) != SQLITE_NULL, sqlite3_column_int(stmt, 0) != 0}};
     }

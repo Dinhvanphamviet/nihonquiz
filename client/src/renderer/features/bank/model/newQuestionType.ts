@@ -10,7 +10,7 @@ export function hasUnsavedTypeContent(group: BankGroupInput, index: number): boo
     || group.questions.length === 1 && (hasDocumentContent(group.instructions) || group.stimuli.length > 0 || !!group.transcript))
 }
 
-/** New, uncommitted question only. Saved groups use the existing non-destructive edit flow. */
+/** Chỉ áp dụng cho câu mới chưa lưu. Nhóm đã lưu đi theo luồng chỉnh sửa giữ nội dung hiện có. */
 export function resetUnsavedQuestionType(group: BankGroupInput, index: number, selection: BankQuestionInput, type?: BankType): BankGroupInput {
   const fresh = setQuestionType({ ...newQuestion(selection.topic_id), position: selection.position, difficulty: selection.difficulty, is_active: selection.is_active }, selection.jlpt_level, type)
   return { ...group,

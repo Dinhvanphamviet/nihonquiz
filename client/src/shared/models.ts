@@ -249,7 +249,7 @@ export interface BankGroupSummary extends BankReadiness {
   id: PositiveInt
   question_count: NonNegativeInt
   difficulty: Difficulty | null
-  /** Sole question's difficulty; omitted by older servers, null for empty/multi-question groups. */
+  /** Độ khó của câu duy nhất trong nhóm. Server cũ có thể bỏ trường này; nhóm rỗng hoặc nhiều câu trả null. */
   question_difficulty?: Difficulty | null
   is_active: boolean
   is_referenced: boolean

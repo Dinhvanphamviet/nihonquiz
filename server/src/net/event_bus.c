@@ -25,7 +25,7 @@ static bool room_recipient(ServiceContext *services, const DomainEvent *event, i
     return code == APP_OK;
 }
 
-/* Log committed lifecycle metadata once per event, independent of its recipient count. */
+/* Ghi metadata của sự kiện đã commit đúng một lần, dù sự kiện có bao nhiêu người nhận. */
 /**
  * @brief Ghi log cho <code>lifecycle</code>.
  * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần

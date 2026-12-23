@@ -13,7 +13,7 @@ const text = (variant: 'marked' | 'blank' | 'usage'): AuthoringPolicy => ({ fami
 const reading = (variant: 'passage' | 'comparison' | 'information'): AuthoringPolicy => ({ family: 'reading', variant, defaultPresentation: 'content', promptImage: true, promptAudio: false, choiceImage: true })
 const listening = (family: 'listening-choice' | 'listening-numbered', variant: 'task' | 'points' | 'integrated' | 'outline' | 'picture' | 'quick'): AuthoringPolicy => ({ family, variant, defaultPresentation: family === 'listening-numbered' ? 'number_only' : 'content', promptImage: variant !== 'quick' && variant !== 'outline', promptAudio: true, choiceImage: family === 'listening-choice' })
 
-/** UI policy only. Catalog remains authoritative for levels, count and selection unit. */
+/** Quy tắc này dùng cho giao diện. Cấp độ, số lượng và đơn vị chọn lấy từ danh mục. */
 export const authoringPolicies = {
   kanji_reading: text('marked'), orthography: text('marked'), word_formation: text('blank'),
   contextual_expression: text('blank'), paraphrase: text('marked'), usage: text('usage'), grammar_form: text('blank'),

@@ -11,7 +11,7 @@ export function documentMedia(document: ContentDocument): MediaLocation[] {
   }
   return result
 }
-/** Edit one nested attachment; retain all surrounding nodes, IDs, order and metadata. */
+/** Sửa một tệp đính kèm lồng nhau, giữ nguyên các nút xung quanh, ID, thứ tự và metadata. */
 export function updateDocumentMedia(document: ContentDocument, path: readonly number[], replacement: MediaNode | null): ContentDocument {
   if (!path.length) return document
   function update(nodes: ContentNode[], depth: number): ContentNode[] {

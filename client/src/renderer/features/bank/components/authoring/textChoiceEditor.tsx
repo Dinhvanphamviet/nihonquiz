@@ -13,7 +13,7 @@ import type { QuestionEditorProps } from './types'
 
 const letter = (index: number) => index < 26 ? String.fromCharCode(65 + index) : String(index + 1)
 
-/** Guided text form; the other five editor families keep their own controls. */
+/** Form nhập văn bản có hướng dẫn. Năm nhóm trình soạn còn lại giữ điều khiển riêng. */
 export function TextChoiceEditor({ group, index, type, policy, issues, onChange, onPick }: QuestionEditorProps) {
   const q = prepareTextQuestion(group.questions[index], type?.option_count), prefix = `q-${index}`
   const [hint, setHint] = useState('')

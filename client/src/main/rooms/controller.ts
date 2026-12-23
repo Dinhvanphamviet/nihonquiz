@@ -95,8 +95,8 @@ export class RoomsController {
         return fail(writing ? 'OUTCOME_UNKNOWN' : 'CONNECTION_CLOSED')
       // Bước 4: Với ghi bài thi chưa rõ kết quả, đóng transport cũ để đọc đối chiếu sau khi khôi phục.
       if (examWrites.has(action) && error instanceof RequestError && error.outcomeUnknown) {
-        // Close the old transport before reconciliation. Auth resumes on a fresh socket;
-        // reads can then settle the outcome without sending the original write again.
+        // Đóng kết nối cũ trước khi kiểm tra lại kết quả. Phiên được khôi phục trên socket mới,
+        // rồi client đọc trạng thái để biết kết quả mà không gửi lại yêu cầu ghi.
         this.network.handleTransportFailure(new RequestError('REQUEST_TIMEOUT', 'Exam write outcome unknown'))
         return fail('OUTCOME_UNKNOWN')
       }

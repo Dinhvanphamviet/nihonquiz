@@ -68,7 +68,7 @@ export function RoomLobbyPage() {
   useEffect(() => {
     if (room?.status !== 'running' || userId === undefined || auth.status !== 'authenticated') return
     let active = true
-    // The current user can be outside the visible member page.
+    // Người đang dùng ứng dụng có thể nằm ngoài trang thành viên đang hiển thị.
     if (!self) void unwrap(store.api.getExam({ exam_id: id })).then(({ exam }) => {
       if (active && store.isCurrentRoom(id)) setPersonalAttempt({ examId: id, userId, submitted: exam.attempt.submitted_at !== null })
     }).catch(() => {})

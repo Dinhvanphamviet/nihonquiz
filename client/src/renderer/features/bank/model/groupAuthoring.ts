@@ -21,7 +21,7 @@ export function groupMaterialIssues(group: BankGroupInput, type?: BankType) {
   return [...issues, ...(count < required ? [{ field: 'shared', message: required === 2 ? 'Hãy nhập đủ hai ngữ liệu A/B.' : 'Hãy nhập đoạn đọc hoặc thêm tài liệu.' }] : [])]
 }
 
-/** Edit only a contiguous text run. Attachments retain their exact nodes and positions. */
+/** Chỉ sửa một đoạn văn bản liền nhau. Giữ nguyên nút và vị trí tệp đính kèm. */
 export function managedText(document: ContentDocument) {
   const attachment = (node: ContentNode) => node.type === 'image' || node.type === 'audio' || node.type === 'table'
   const indices = document.blocks.flatMap((node, index) => attachment(node) ? [] : [index])

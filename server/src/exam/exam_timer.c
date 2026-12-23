@@ -320,7 +320,7 @@ AppErrorCode exam_finalize_overdue_tx(ServiceContext *services, int64_t now, boo
 {
     if (!exam_has_tx(services)) return APP_INVALID_STATE;
     AppErrorCode code = APP_OK;
-    /* Reset the cursor before modifying exams in the same transaction. */
+    /* Đặt lại con trỏ truy vấn trước khi sửa bảng exams trong cùng giao dịch. */
     sqlite3_stmt *stmt = NULL;
     /* Bước 1: Chuẩn bị câu lệnh SQL. Bước gắn tham số và chạy câu lệnh chỉ tiếp tục khi SQLite
      * trả trạng thái phù hợp.

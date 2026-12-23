@@ -148,7 +148,7 @@ void net_server_destroy(NetServer **value)
  */
 AppErrorCode net_accept_clients(NetServer *server, AppError *error)
 {
-    /* Cap accepts per tick so new connections cannot monopolize the loop. */
+    /* Giới hạn số lần accept trong một lượt để các kết nối đang mở vẫn được phục vụ. */
     for (size_t attempt = 0; attempt < NQ_MAX_CLIENTS; ++attempt) {
         /* Bước 1: accept trả descriptor mới cho một client. Hai đối số NULL vì vòng lặp không lưu
          * IP và cổng của client tại đây.

@@ -80,7 +80,7 @@
   --sidebar-ring: hsl(217.2 91.2% 59.8%);
 }
 
-/* Figma Make prototype layout. System fonts keep the desktop preview offline. */
+/* Bố cục mẫu từ Figma Make. Dùng phông hệ thống để xem trước trên máy khi ngoại tuyến. */
 
 @layer base {
   html {
@@ -98,7 +98,7 @@
     font-family: "Noto Sans", "Noto Sans JP", "Segoe UI", "Yu Gothic UI", sans-serif;
   }
 
-  /* App shells size to the real viewport; their main region owns vertical scrolling. */
+  /* Khung ứng dụng bám kích thước cửa sổ. Vùng nội dung chính xử lý cuộn dọc. */
   html:has([data-slot="auth-page"]),
   body:has([data-slot="auth-page"]),
   html:has(.welcome-page),

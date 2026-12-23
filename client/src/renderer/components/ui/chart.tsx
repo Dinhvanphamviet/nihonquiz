@@ -326,7 +326,7 @@ function ChartLegendContent({
   )
 }
 
-// Helper to extract item config from a payload.
+// Lấy cấu hình của mục từ payload.
 function getPayloadConfigFromPayload(
   config: ChartConfig,
   payload: unknown,

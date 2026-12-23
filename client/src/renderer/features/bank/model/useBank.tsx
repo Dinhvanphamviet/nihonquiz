@@ -59,7 +59,7 @@ export function useBank() {
     return alive.current?result:undefined
   }}
 }
-/** Keep data only for an explicit refresh of the same query, never across filter/page changes. */
+/** Chỉ giữ dữ liệu khi người dùng tải lại cùng truy vấn. Đổi bộ lọc hoặc trang thì lấy dữ liệu mới. */
 export function useBankRead<T>(load: (signal: AbortSignal) => Promise<T>, deps: DependencyList) {
   const [revision, refresh] = useState(0)
   const [state, setState] = useState<{ deps: DependencyList; data: T | null; loading: boolean; error: string }>({ deps: [...deps], data: null, loading: true, error: '' })
@@ -73,6 +73,6 @@ export function useBankRead<T>(load: (signal: AbortSignal) => Promise<T>, deps: 
     })
     return () => { active = false; controller.abort() }
   }, [...deps, revision])
-  // Also hide the old query on the render before the effect above runs.
+  // Ẩn kết quả truy vấn cũ ngay ở lượt hiển thị trước khi effect phía trên chạy.
   return { ...(sameQuery(state.deps) ? state : { data: null, loading: true, error: '' }), reload: () => refresh(value=>value+1) }
 }

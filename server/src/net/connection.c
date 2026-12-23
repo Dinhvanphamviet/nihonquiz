@@ -85,7 +85,7 @@ void connection_close(NetServer *server, ConnectionKey key, DisconnectReason rea
     }
     if (connection->secure && (reason == DISCONNECT_EOF || reason == DISCONNECT_SHUTDOWN ||
         (connection->close_after_write && connection->head == NULL))) {
-        /* Best effort: notify the peer without waiting for its close alert. */
+        /* Thử báo đóng cho đầu bên kia rồi dọn kết nối mà không chờ báo đóng đáp lại. */
         SSL_shutdown(connection->ssl);
     }
     /* Bước 2: Ghi lý do đóng trước khi giải phóng descriptor và bộ nhớ của client. */
@@ -306,7 +306,7 @@ static AppErrorCode respond(const unsigned char *bytes, size_t length, void *con
                                      connection->received_ms);
     /* Thử xếp response trước; event của giao dịch đã commit vẫn cần phát nếu peer gọi bị lỗi. */
     if (events.count != 0) event_bus_publish(server, &events, now, NULL);
-    /* A burst of expensive requests must not defer deadline maintenance to its end. */
+    /* Quét hạn xen giữa các yêu cầu để một loạt thao tác nặng không làm chậm việc chốt bài. */
     const int64_t tick = clock_monotonic_ms();
     if (tick >= 0) net_run_timers(server, tick);
 
@@ -320,8 +320,8 @@ done:
     return code;
 }
 
-/* Keep business work outside the all-socket read pass. Each connection has
-   a bounded FIFO, including subsequent PINGs, so wire order cannot overtake work. */
+/* Tách xử lý nghiệp vụ khỏi lượt đọc toàn bộ socket. Mỗi kết nối có FIFO giới hạn;
+   PING đến sau cũng xếp hàng để giữ đúng thứ tự yêu cầu. */
 /**
  * @brief Nhận payload từ decoder và xử lý HELLO/PING ngay khi hàng đợi trước đó trống.
  * @param[in] bytes Địa chỉ dãy byte đã nhận; chỉ đọc đúng số byte do tham số độ dài cho biết.
@@ -336,8 +336,8 @@ static AppErrorCode enqueue_or_respond(const unsigned char *bytes, size_t length
 {
     NetConnection *connection = context;
     if (connection->close_after_write) return APP_INVALID_STATE;
-    /* Completion belongs to reception, not deferred dispatch: preserve the next
-       partial frame's original deadline while earlier requests are processed. */
+    /* Đánh dấu hoàn tất ngay khi nhận đủ frame. Nếu frame kế tiếp còn dở, giữ hạn tính
+       từ byte đầu của nó trong lúc xử lý các yêu cầu đã xếp hàng. */
     connection->last_request_ms = connection->received_ms;
     connection->frame_started_ms = -1;
     /* Bước 1: Chỉ xử lý HELLO hoặc PING ngay khi không có request cũ đang chờ. Nếu đã có request,
@@ -372,8 +372,8 @@ static AppErrorCode enqueue_or_respond(const unsigned char *bytes, size_t length
     return APP_OK;
 }
 
-/* One completed request per round; DB/session state stays on the select thread.
-   No cancellation/transaction boundaries are introduced inside a handler. */
+/* Mỗi lượt xử lý xong một yêu cầu. DB và phiên vẫn chạy trên luồng select;
+   vòng lặp không hủy thao tác hoặc chia giao dịch giữa chừng trong handler. */
 /**
  * @brief Xoay vòng giữa các client và lấy một yêu cầu đang chờ để xử lý trong lượt này.
  * @param[in,out] server Server chứa socket nghe, bảng kết nối và các dịch vụ đang dùng do bên

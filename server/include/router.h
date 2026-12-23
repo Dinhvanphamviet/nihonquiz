@@ -13,7 +13,7 @@
 /** Kiểm tra action có cần phiên đang hoạt động hay không. */
 bool router_requires_session(ProtocolAction action);
 
-/* Apply handshake/action/auth precedence before payload errors are reported. */
+/* Kiểm theo thứ tự bắt tay giao thức, action và phiên trước khi báo lỗi nội dung yêu cầu. */
 AppErrorCode router_rejection(const RequestContext *, const ProtocolRequest *);
 AppErrorCode router_dispatch(ServiceContext *, const RequestContext *, const ProtocolRequest *,
                               int64_t now, ProtocolResponse *out, EventBatch *events, AppError *);

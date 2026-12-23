@@ -329,7 +329,7 @@ static json_t *project_array(json_t *source, json_t *(*project)(json_t *))
 }
 
 /**
- * @brief Check a stored group against the same public frame budget as a newly assembled plan.
+ * @brief Kiểm nhóm đã lưu theo cùng giới hạn kích thước khung phản hồi như nhóm mới ghép.
  * @param[in] source Chuỗi mượn gồm địa chỉ và số byte nội dung do bên gọi cung cấp.
  * @param[in] position Vị trí của mục cần xử lý trong dữ liệu đang xét.
  * @param[in] section Vị trí, mã và thời lượng của một phần thi do bên gọi cung cấp.
@@ -704,7 +704,7 @@ AppErrorCode exam_room_versions_store_tx(ServiceContext *services, int64_t exam_
             draw = draw_room_version(config, &candidates, base, used, used_count, &selection, &version);
             if (draw != APP_OK) group_selection_free(&selection);
         }
-        /* For a one-group exam, exhaust the alternatives before falling back. */
+        /* Với đề chỉ có một nhóm, thử hết ứng viên trước khi quay về đề gốc. */
         if (draw == APP_INSUFFICIENT_QUESTIONS && base->group_count == 1) {
             for (size_t i = 0; i < candidates.count && draw == APP_INSUFFICIENT_QUESTIONS; ++i) {
                 CandidateList single = {&candidates.items[i], 1};
@@ -712,8 +712,8 @@ AppErrorCode exam_room_versions_store_tx(ServiceContext *services, int64_t exam_
                 if (draw != APP_OK) group_selection_free(&selection);
             }
         }
-        /* A rare second draw may be missed by random retries. Try omitting each
-         * group in the base draw: every genuinely different set omits at least one. */
+        /* Bốc ngẫu nhiên có thể bỏ sót bộ khác. Thử lần lượt bỏ từng nhóm của đề gốc,
+         * vì bất kỳ bộ khác nào cũng phải thiếu ít nhất một nhóm trong bộ gốc. */
         if (draw == APP_INSUFFICIENT_QUESTIONS && used_count == 1 && base->group_count > 1) {
             CandidateList filtered = {malloc(candidates.count * sizeof *filtered.items), 0};
             if (!filtered.items) draw = APP_INTERNAL_ERROR;
@@ -744,7 +744,7 @@ AppErrorCode exam_room_versions_store_tx(ServiceContext *services, int64_t exam_
             if (code == APP_OK) used[used_count++] = version;
             else free(version.ids);
         } else if (draw != APP_INSUFFICIENT_QUESTIONS) code = draw;
-        /* No separate snapshot means this member uses the frozen base version. */
+        /* Thành viên không có bản chụp riêng sẽ dùng đề gốc đã chốt. */
         /* Nếu không tìm được bộ khác, thành viên không có snapshot riêng và sẽ dùng bản gốc. Lỗi
          * thật như hết bộ nhớ thì truyền lên để hủy giao dịch.
          */

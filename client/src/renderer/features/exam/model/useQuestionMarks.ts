@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-/** Personal review marks for the current exam screen; never change saved answers. */
+/** Dấu đánh dấu để xem lại trên màn hình thi hiện tại. Đáp án đã lưu giữ nguyên. */
 export function useQuestionMarks(examId:string){
   const [state,setState]=useState<{examId:string;positions:number[]}>({examId,positions:[]});
   const marked=state.examId===examId?state.positions:[];

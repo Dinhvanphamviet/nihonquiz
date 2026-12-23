@@ -254,7 +254,7 @@ static AppErrorCode lookup_room(sqlite3 *db, StringView input, int64_t *id)
     while (input.length && space(input.data[0])) { ++input.data; --input.length; }
     while (input.length && space(input.data[input.length - 1])) --input.length;
     if (!input.length) return APP_INVALID_PAYLOAD;
-    /* The DB's NOCASE room code handles ASCII uppercase and legacy values such as JP-102. */
+    /* SQLite so mã phòng theo NOCASE, bỏ qua hoa thường ASCII và vẫn tra được mã cũ như JP-102. */
     return room_find_by_code_tx(db, input, id, NULL);
 }
 

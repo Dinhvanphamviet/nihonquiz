@@ -47,7 +47,7 @@ export function useExam(examId: string) {
           if (selected === (next.answers[position] ?? null)) draftAnswers.current.delete(position);
         }
       }
-      // A live section is an immutable snapshot. Keep its media mounted on answer refresh.
+      // Phần đang thi dùng bản chụp cố định. Giữ media trên giao diện khi tải lại đáp án.
       const sameSection = !preview && previous?.session.exam.exam_id === next.session.exam.exam_id
         && previous.session.exam.current_section_position === next.session.exam.current_section_position
         && previous.groups.length > 0 && next.groups.length > 0;
@@ -122,7 +122,7 @@ export function useExam(examId: string) {
   }, []);
 
   const exam = data?.session.exam;
-  // Wait for any local write to settle. Its own event can arrive before its IPC reply.
+  // Chờ thao tác ghi trên máy hoàn tất. Sự kiện của thao tác đó có thể đến trước phản hồi IPC.
   useEffect(() => {
     if (online && !loading && !saving && !submitting && !error && exam?.status === "running"
       && exam.attempt.submitted_at === null && notifiedRevision > exam.attempt.answers_revision) void reload();
@@ -194,7 +194,7 @@ export function useExam(examId: string) {
       await api.submitExam(examId);
       await reload();
     } catch (error) {
-      // A lost reply can follow a committed submission. Read state instead of repeating the write.
+      // Có thể bài đã nộp dù phản hồi bị mất. Đọc lại trạng thái để tránh gửi yêu cầu nộp lần nữa.
       await reload();
       throw error;
     }

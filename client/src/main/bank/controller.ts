@@ -34,7 +34,7 @@ const messages: Record<string, string> = {
  */
 const failure = (code: string): IpcResult<never> => /* Bước 1: Tạo kết quả IPC lỗi cho thao tác quản trị kho. */ ({ ok: false, error: { code, message: messages[code] ?? messages.INTERNAL_ERROR, details: {} } })
 
-/** Fixed admin APIs; tokens, upload IDs, file paths and raw transport remain in Main. */
+/** Các API quản trị cố định. Token, ID tải lên, đường dẫn tệp và kết nối gốc nằm trong Main. */
 export class BankController {
   private epoch = 0
   private disposed = false
@@ -200,8 +200,8 @@ export class BankController {
           throw new RequestError('OUTCOME_UNKNOWN', '')
         return asset
       } catch (error) {
-        // Never replay BEGIN/CHUNK/FINISH; only best-effort cleanup on the same live identity.
-        // Bước 7: Khi lỗi, chỉ thử ABORT trên cùng phiên; không phát lại BEGIN/CHUNK/FINISH.
+        // Bước 7: Khi lỗi, chỉ thử ABORT nếu kết nối vẫn thuộc cùng phiên.
+        // Giữ nguyên kết quả phía server bằng cách không gửi lại BEGIN/CHUNK/FINISH.
         if (state.id && current()) { try { await send('BANK_UPLOAD_ABORT', { upload_id: state.id }) } catch {} }
         throw error
       }

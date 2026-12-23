@@ -14,7 +14,7 @@ export function documentNodes(document: ContentDocument): ContentNode[] {
 }
 export function setQuestionType(question: BankQuestionInput, level: JlptLevel | null, type: BankType | undefined): BankQuestionInput {
   const next = { ...question, ...(level && type ? { jlpt_level: level, question_type: type.code } : { jlpt_level: null, question_type: null }) } as BankQuestionInput
-  // Only empty new choices may be normalized automatically. Existing answers/rich content stay intact.
+  // Chỉ chuẩn hóa tự động phương án mới còn rỗng. Giữ nguyên đáp án và nội dung có định dạng đã có.
   if (type && question.options.every(option => option.presentation === 'content' && plainTextContent(option.content) === '')) {
     next.options = Array.from({ length: type.option_count }, (_, index) => authoringPolicy(type).defaultPresentation === 'number_only'
       ? { position: index + 1, presentation: 'number_only' as const, content: null }
@@ -38,7 +38,7 @@ export function addCompositionSlots(prompt: ContentDocument, ids: readonly strin
 }
 export function compositionSlots(prompt: ContentDocument) {
   const nodes = documentNodes(prompt).filter((node): node is Extract<ContentNode, { type: 'blank' | 'star' }> => node.type === 'blank' || node.type === 'star')
-  // A visual selector is safe only when the canonical four slots share the same parent.
+  // Chỉ dùng bộ chọn trực quan khi bốn ô chuẩn cùng thuộc một nút cha.
   const containers = [prompt.blocks, ...documentNodes(prompt).filter(node => 'children' in node).map(node => 'children' in node ? node.children : [])]
   return nodes.length === 4 && containers.some(children => nodes.every(node => children.includes(node))) ? nodes : []
 }
@@ -62,8 +62,8 @@ export function authoringIssues(group: BankGroupInput, types: readonly BankType[
   const add = (field: string, message: string) => issues.push({ field, message })
   if (group.is_active && !group.questions.length) add('shared', 'Thêm ít nhất một câu hỏi trước khi dùng cho đề mới.')
   const documents = [group.instructions, ...group.stimuli.map(s => s.content), ...group.questions.flatMap(q => [q.prompt, ...q.options.flatMap(o => o.presentation === 'content' ? [o.content] : [])])]
-  // Match the canonical view: primary media may be in any prompt or shared stimulus,
-  // including legacy groups with the common recording attached to the first question.
+  // Theo view chuẩn, media chính có thể nằm trong đề bài hoặc ngữ liệu chung,
+  // kể cả ở nhóm cũ gắn đoạn ghi âm chung vào câu đầu tiên.
   const primaryNodes = [...group.stimuli.flatMap(s => documentNodes(s.content)), ...group.questions.flatMap(q => documentNodes(q.prompt))]
   for (const document of documents) for (const node of documentNodes(document)) if ('id' in node) {
     if (!node.id.trim() || seen.has(node.id)) add('shared', 'Có vị trí đánh dấu trùng hoặc chưa có mã. Kiểm tra nội dung được đánh dấu.')

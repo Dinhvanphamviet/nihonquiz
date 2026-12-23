@@ -1,5 +1,5 @@
-/* Fit both default account forms above the fold on short desktop windows.
-   Validation messages can grow the card; PublicLayout owns that vertical scroll. */
+/* Giữ hai form tài khoản mặc định trong vùng nhìn thấy trên cửa sổ thấp.
+   Thông báo lỗi có thể làm form cao hơn. PublicLayout xử lý cuộn dọc. */
 @media (max-height: 900px) {
   [data-slot="auth-card"] { padding: 20px; }
   [data-slot="auth-eyebrow"] { display: none; }

@@ -1,5 +1,5 @@
 import type { AssetMetadata } from "@shared/models";
-// Local Japanese TTS recordings generated with Microsoft Haruka Desktop.
+// Tệp đọc tiếng Nhật được tạo bằng Microsoft Haruka Desktop.
 export const SCENARIO_ASSETS: AssetMetadata[] = [
   {
     "sha256": "d0250d79204d0474bb619961d06db12919818e83e7160606cc9ebcc972196146",

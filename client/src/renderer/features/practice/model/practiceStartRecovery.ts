@@ -39,8 +39,8 @@ export class PracticeStartRecovery {
     if (this.busy.has(scope)) throw new Error('Đang chuẩn bị bài luyện tập.');
     this.busy.add(scope);
     try {
-      // LIST_MY_EXAMS is ordered by descending exam ID. One row is enough
-      // to mark the boundary; do not download the user's entire history here.
+      // LIST_MY_EXAMS sắp xếp theo ID bài giảm dần. Chỉ cần dòng đầu làm mốc,
+      // nên bước này không tải toàn bộ lịch sử của người dùng.
       const before = await unwrap(this.api.listMyExams({ offset: 0, limit: 1 }));
       await this.assertScope(scope);
       this.pending.set(scope, Math.max(0, ...before.items.map(exam => exam.exam_id)));

@@ -1,6 +1,6 @@
 import type { BankFilter } from '@shared/models'
 
-/** Hidden difficulty fields must never affect a request or reappear with an old value. */
+/** Trường độ khó bị ẩn không được đi vào yêu cầu. Khi mở lại, không dùng giá trị cũ. */
 export function updateBankFilter(previous: BankFilter, patch: Partial<BankFilter> = {}): BankFilter {
   const next = { ...previous, ...patch }
   for (const key of Object.keys(next) as (keyof BankFilter)[])

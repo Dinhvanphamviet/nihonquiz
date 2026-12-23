@@ -49,7 +49,7 @@ export class RoomAccess {
         let interrupted = false
         try {
           const result = await this.api.getRoom({ exam_id: room.exam_id })
-          // GET_ROOM is restricted to members; only an explicit denial proves nonmembership.
+          // GET_ROOM chỉ dành cho thành viên. Chỉ khi server trả lỗi từ chối quyền mới xác định người dùng chưa vào phòng.
           access = result.ok ? 'member' : result.error.code === 'FORBIDDEN' ? 'nonmember' : 'unavailable'
           interrupted = !result.ok && !['FORBIDDEN', 'ROOM_NOT_FOUND'].includes(result.error.code)
         } catch { interrupted = true }

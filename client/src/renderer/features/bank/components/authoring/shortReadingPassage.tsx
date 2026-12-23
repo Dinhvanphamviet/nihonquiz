@@ -5,7 +5,7 @@ import type { PickMedia } from '../contentEditor'
 import { FieldFeedback } from './feedback'
 import { PassageEditor } from './passageEditor'
 
-/** The passage belongs to this one question; keep its existing stimulus payload. */
+/** Đoạn văn thuộc riêng câu này. Giữ dữ liệu ngữ liệu đi kèm đã có. */
 export function ShortReadingPassage({ group, issues, onChange, onPick }: {
   group: BankGroupInput; issues: AuthoringIssue[]; onChange: (group: BankGroupInput) => void; onPick: PickMedia
 }) {

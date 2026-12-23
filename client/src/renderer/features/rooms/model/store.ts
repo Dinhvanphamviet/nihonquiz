@@ -111,7 +111,7 @@ export class RoomsStore {
   getFilter(): string { return this.filter.status ?? 'all' }
   page(offset: number): void { this.filter = { ...this.filter, offset }; this.list.setInput(this.filter) }
   scheduleRoomListRefresh(): void {
-    // Keep the deadline of the first event, including while a request is pending.
+    // Giữ hạn xử lý của sự kiện đầu tiên, kể cả khi đang chờ phản hồi.
     this.filter = { ...this.filter, offset: 0 }
     this.list.invalidate(300, this.filter)
   }

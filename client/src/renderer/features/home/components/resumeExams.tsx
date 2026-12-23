@@ -48,7 +48,7 @@ export function ResumeExams({ userId }: { userId: number }) {
     setOpening(id)
     setError('')
     try {
-      // The attempt may have been submitted or closed after the list was loaded.
+      // Lượt thi có thể đã nộp hoặc đã đóng sau khi danh sách được tải.
       const { exam } = await unwrap(window.desktop.getExam({ exam_id: id }))
       if (ticket !== scope.current) return
       if (exam.exam_id !== id) throw new Error('Không tìm thấy bài thi cần mở.')

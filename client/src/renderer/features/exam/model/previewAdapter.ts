@@ -12,7 +12,7 @@ const failure = (message: string, code: string = 'PREVIEW_ERROR') => Object.assi
 export const isPreviewExam = (id: string) => /^preview-[a-z0-9-]+$/.test(id)
 interface Paper { state: ExamState; groups: Map<number, ExamGroup[]>; answers: Record<number, number>; solutions: Record<number, number>; room: string | null }
 
-/** Disposable, per-user UI fixtures. No DesktopAPI, storage, server writes or real exam IDs. */
+/** Dữ liệu giao diện tạm theo người dùng. Dữ liệu này tách khỏi DesktopAPI, bộ lưu trữ, server và ID bài thật. */
 export function createPreviewAdapter(userId: number, clock = () => Math.floor(Date.now() / 1000)): ExamUiAdapter {
   const papers = new Map<string, Paper>()
   let sequence = 0, disposed = false

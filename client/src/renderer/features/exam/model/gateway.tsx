@@ -29,7 +29,7 @@ export function createExamUiGateway(preview: ExamUiAdapter, live?: ExamUiAdapter
 }
 function ScopedChildren({ children }: { children: ReactNode }) { return <>{children}</> }
 const Context = createContext<ReturnType<typeof createExamUiGateway> | null>(null)
-/** The integration owner supplies liveAdapter after Main/IPC and recovery are connected. */
+/** Cấu hình liveAdapter sau khi đã nối Main/IPC và phần khôi phục. */
 export function ExamUiProvider({ children, liveAdapter }: { children: ReactNode; liveAdapter?: ExamUiAdapter }) {
   const { state } = useAuth()
   const api = useMemo(() => createExamUiGateway(createPreviewAdapter(state.user?.id ?? 0), liveAdapter), [state.user?.id, liveAdapter])

@@ -389,7 +389,7 @@ AppErrorCode question_candidates_load_tx(ServiceContext *services, const ExamCon
     if (rc == SQLITE_OK) rc = bind_topic(stmt, 2, config->topic_id);
     if (rc == SQLITE_OK) rc = sqlite3_bind_int(stmt, 3, config->exam_format == FORMAT_JLPT);
     if (rc == SQLITE_OK) rc = sqlite3_bind_int(stmt, 4, config->selection_mode == SELECT_BY_TYPE);
-    /* A group exceeding any quota can never belong to an exact-quota selection. */
+    /* Loại nhóm vượt số câu ở bất kỳ mức độ khó nào, vì bộ đề phải khớp từng mức. */
     for (int i = 0; rc == SQLITE_OK && i < 5; ++i)
         rc = sqlite3_bind_int64(stmt, 5 + i, config->difficulty_quotas[i]);
     CandidateList result = {0};

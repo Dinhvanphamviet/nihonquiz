@@ -7,7 +7,7 @@ export const newQuestion = (topic = 0): BankQuestionInput => ({ position: 1, top
   options: [1, 2].map(position => ({ position, presentation: 'content' as const, content: textDocument() })) })
 export const newGroup = (topic = 0): BankGroupInput => ({ instructions: emptyDocument(), transcript: null,
   difficulty: null, is_active: false, stimuli: [], questions: [newQuestion(topic)] })
-/** Only legacy stimuli are normalized on read → edit. Keep IDs in document nodes and other positions. */
+/** Chỉ chuẩn hóa ngữ liệu mẫu cũ lúc chuyển từ đọc sang sửa. Giữ ID của các nút tài liệu và những vị trí còn lại. */
 export function prepareGroupEdit(detail: BankGroupDetail): BankGroupInput {
   return structuredClone({ instructions: detail.instructions, transcript: detail.transcript, difficulty: detail.difficulty,
     is_active: detail.is_active, stimuli: [...detail.stimuli].sort((a, b) => a.position - b.position).map((item, index) => ({ ...item, position: index + 1 })),
@@ -28,7 +28,7 @@ export const uploadMime = (file: { name: string; type: string }): string => file
   wav: 'audio/wav', mp3: 'audio/mpeg', ogg: 'audio/ogg', opus: 'audio/ogg', flac: 'audio/flac',
 } as Record<string, string>)[file.name.split('.').pop()?.toLowerCase() ?? ''] || ''
 
-/** Form hints only; Main and server validate the full authoritative contract. */
+/** Form dùng thông tin này để gợi ý. Main và server thực hiện kiểm tra đầy đủ. */
 export function validEditorInput(group: BankGroupInput): boolean {
   return group.stimuli.every((item,index)=>item.position===index+1) && group.questions.every((question,index)=>
     question.position===index+1 && Number.isSafeInteger(question.topic_id) && question.topic_id>0
@@ -64,7 +64,7 @@ export { bankEntryLabel } from './classification'
 /** Show existing shared content instead of silently hiding it in a compact editor. */
 export const hasSharedContent = (group:BankGroupInput) => group.difficulty!==null || group.instructions.blocks.length>0
   || group.transcript!==null || group.stimuli.length>0
-/** Complex documents stay in the full editor; never flatten rich content into plain text. */
+/** Giữ tài liệu phức tạp trong trình soạn đầy đủ để bảo toàn định dạng. */
 export function plainTextContent(document:ContentDocument):string|null {
   return document.blocks.length===1 && document.blocks[0].type==='text' ? document.blocks[0].text : null
 }

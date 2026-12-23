@@ -12,7 +12,7 @@ function compact(nodes: SimpleNode[]): SimpleNode[] {
   }
   return result.length ? result : [{ type: 'text', text: '' }]
 }
-/** Only edit structures that can round-trip without flattening rich documents. */
+/** Chỉ chỉnh cấu trúc có thể lưu và mở lại mà vẫn giữ nguyên định dạng tài liệu. */
 export function simpleText(document: ContentDocument) {
   const container = document.blocks.length === 1 && document.blocks[0].type === 'paragraph' ? document.blocks[0] : null
   const nodes = container ? container.children : document.blocks
@@ -38,7 +38,7 @@ function slice(projected: NonNullable<ReturnType<typeof simpleText>>, start: num
 function plainNodes(text: string): SimpleNode[] {
   return text.split('\n').flatMap((line, index) => [...(index ? [{ type: 'line_break' as const }] : []), ...(line ? [{ type: 'text' as const, text: line }] : [])])
 }
-/** Apply a textarea edit while keeping reference IDs, ruby readings and paragraph structure. */
+/** Áp dụng phần sửa văn bản nhưng giữ ID tham chiếu, cách đọc ruby và cấu trúc đoạn. */
 export function editSimpleText(document: ContentDocument, next: string): ContentDocument | null {
   const projected = simpleText(document)
   if (!projected) return null
@@ -54,7 +54,7 @@ export function editSimpleText(document: ContentDocument, next: string): Content
     const replacement: SimpleNode[] = !text ? [] : node.type === 'ruby' ? [{ ...node, base: text }] : node.type === 'marked_text' ? [{ ...node, text }] : []
     return projected.wrap([...slice(projected, 0, containing.start), ...replacement, ...slice(projected, containing.end, before.length)])
   }
-  // A blank/star acts as a single token even when a textarea edit touches part of its label.
+  // Ô trống hoặc dấu sao là một phần tử nguyên vẹn, kể cả khi thao tác sửa chạm vào một phần nhãn.
   for (const span of projected.spans) if ((span.node.type === 'blank' || span.node.type === 'star') && (start < span.end && end > span.start || start === end && start > span.start && start < span.end)) {
     start = Math.min(start, span.start); end = Math.max(end, span.end)
   }
@@ -77,7 +77,7 @@ export function removeSimpleAnnotation(document: ContentDocument, id: string): C
   return projected ? projected.wrap(projected.spans.flatMap(({ node }) => 'id' in node && node.id === id ? node.type === 'marked_text' ? [{ type: 'text' as const, text: node.text }] : [] : [node])) : null
 }
 
-/** Add missing fields only. Never discard answers or reinterpret spoken choices. */
+/** Chỉ thêm trường còn thiếu. Giữ nguyên đáp án và cách biểu diễn phương án đọc bằng lời. */
 export function prepareTextQuestion(question: BankQuestionInput, expected?: number): BankQuestionInput {
   if (!expected || question.options.length >= expected || !question.options.every(option => option.presentation === 'content')) return question
   return { ...question, options: [...question.options, ...Array.from({ length: expected - question.options.length }, (_, index) => ({ position: question.options.length + index + 1, presentation: 'content' as const, content: { blocks: [{ type: 'text' as const, text: '' }] } }))] }
