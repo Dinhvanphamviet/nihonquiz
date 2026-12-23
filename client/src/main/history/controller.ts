@@ -1,3 +1,7 @@
+/**
+ * @file controller.ts
+ * @brief Đọc lượt thi và lịch sử cá nhân, loại dữ liệu trả về thuộc phiên cũ.
+ */
 import type { AuthController } from '../auth/controller'
 import type { TcpClient } from '../network/tcp-client'
 import { RequestError } from '../network/request'
@@ -24,26 +28,59 @@ export class HistoryController {
   private epoch = 0
   private disposed = false
   private readonly unsubscribe: () => void
+  /**
+   * @brief Theo dõi thay đổi tài khoản cho các yêu cầu lịch sử.
+   * @param network TCP client dùng chung do Main khởi tạo.
+   * @param auth Controller quản lý trạng thái đăng nhập.
+   */
   constructor(private readonly network: TcpClient, private readonly auth: AuthController) {
+    // Bước 1: Tăng epoch khi auth đổi để loại dữ liệu lịch sử trả về trễ.
     this.unsubscribe = auth.onAuthState(() => { ++this.epoch })
   }
+  /**
+   * @brief Đọc lịch sử hoặc lượt thi qua API đã giới hạn.
+   * @param action Tên thao tác được phép gửi theo giao thức.
+   * @param input Dữ liệu đầu vào theo hợp đồng API của thao tác.
+   * @return Promise kết quả IPC; từ chối dữ liệu trả về sau khi phiên/kết nối thay đổi.
+   */
   async call<A extends HistoryAction>(action: A, input: RequestPayloads[A]): Promise<IpcResult<ResponsePayloads[A]>> {
+    // Bước 1: Chụp generation/epoch và tạo hàm kiểm tra ngữ cảnh.
     const generation = this.network.connectionGeneration, epoch = this.epoch
-    const current = () => !this.disposed && epoch === this.epoch && generation === this.network.connectionGeneration
+    /**
+     * @brief Kiểm tra yêu cầu lịch sử vẫn thuộc phiên đăng nhập hiện tại.
+     * @return true khi controller chưa đóng, epoch/generation khớp và còn authenticated.
+     */
+    const current = () => /* Bước 1: Kiểm tra yêu cầu lịch sử vẫn thuộc phiên đăng nhập hiện tại. */ !this.disposed && epoch === this.epoch && generation === this.network.connectionGeneration
       && this.auth.getAuthState().status === 'authenticated'
-    const fail = (code: string): IpcResult<never> => ({ ok: false, error: { code, message: messages[code], details: {} } })
+    /**
+     * @brief Tạo kết quả IPC lỗi cho yêu cầu lịch sử.
+     * @param code Mã lỗi cố định dùng phân loại ở tầng gọi.
+     * @return Kết quả ok=false theo bảng thông báo lịch sử.
+     */
+    const fail = (code: string): IpcResult<never> => /* Bước 1: Tạo kết quả IPC lỗi cho yêu cầu lịch sử. */ ({ ok: false, error: { code, message: messages[code], details: {} } })
+    // Bước 2: Kiểm tra controller, kết nối, đăng nhập và payload.
     if (this.disposed || this.network.state !== 'connected') return fail('CONNECTION_CLOSED')
     if (this.auth.getAuthState().status !== 'authenticated') return fail('AUTH_REQUIRED')
     if (!requestChecks[action](input)) return fail('INVALID_PAYLOAD')
     try {
+      // Bước 3: Gửi request, chỉ trả dữ liệu nếu current vẫn đúng.
       const data = await this.network.sendRequest(action, input)
       return current() ? { ok: true, data } : fail('CONNECTION_CLOSED')
     } catch (error) {
+      // Bước 4: Bỏ lỗi thuộc ngữ cảnh cũ; chuyển lỗi phiên cho AuthController và chuẩn hóa thông báo.
       if (!current()) return fail('CONNECTION_CLOSED')
       this.auth.handleAuthenticatedRequestFailure(error, generation)
       const code = error instanceof RequestError && Object.hasOwn(messages, error.code) ? error.code : 'INTERNAL_ERROR'
       return fail(code)
     }
   }
-  dispose(): void { this.disposed = true; ++this.epoch; this.unsubscribe() }
+  /**
+   * @brief Ngừng đọc lịch sử và gỡ theo dõi auth.
+   */
+  dispose(): void {
+    // Bước 1: Đánh dấu đã dọn và tăng epoch để vô hiệu hóa phản hồi đang chờ.
+    this.disposed = true; ++this.epoch;
+    // Bước 2: Gỡ listener trạng thái tài khoản.
+    this.unsubscribe()
+  }
 }
