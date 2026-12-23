@@ -11,6 +11,10 @@
  */
 static AppErrorCode write_result(int rc)
 {
+    /*
+     * Bước 1: Coi SQLITE_DONE và SQLITE_OK là thao tác thành công.
+     * Bước 2: Đổi lỗi constraint thành APP_INVALID_PAYLOAD; lỗi SQLite khác dùng bộ ánh xạ DB chung.
+     */
     if (rc == SQLITE_DONE || rc == SQLITE_OK) return APP_OK;
     return (rc & 0xff) == SQLITE_CONSTRAINT ? APP_INVALID_PAYLOAD : database_sqlite_error_code(rc);
 }
@@ -27,6 +31,10 @@ static AppErrorCode write_result(int rc)
  */
 static int bind_view(sqlite3_stmt *stmt, int index, StringView text)
 {
+    /*
+     * Bước 1: Nếu data NULL, bind SQL NULL khi length=0, còn length khác 0 thì báo SQLITE_MISMATCH.
+     * Bước 2: Nếu có data, bind đúng số byte UTF-8 với SQLITE_TRANSIENT để SQLite sao chép dữ liệu.
+     */
     if (!text.data) return text.length ? SQLITE_MISMATCH : sqlite3_bind_null(stmt, index);
     return sqlite3_bind_text64(stmt, index, text.data, text.length, SQLITE_TRANSIENT, SQLITE_UTF8);
 }
@@ -150,6 +158,12 @@ static AppErrorCode metadata(sqlite3 *db, int64_t id, const BankGroupInput *inpu
  */
 static AppErrorCode insert_stimuli(sqlite3 *db, int64_t id, const BankGroupInput *input)
 {
+    /*
+     * Bước 1: Prepare INSERT stimulus dùng lại cho mọi phần tử của input.
+     * Bước 2: Bind group_id, position, label, document rồi step; reset statement sau mỗi dòng thành
+     * công.
+     * Bước 3: Dừng ở lỗi đầu tiên, finalize statement và ánh xạ mã ghi DB qua write_result.
+     */
     sqlite3_stmt *stmt = NULL;
     int rc = sqlite3_prepare_v2(db, "INSERT INTO stimuli(group_id,position,label,content_json) VALUES(?1,?2,?3,?4)", -1, &stmt, NULL);
     for (size_t i = 0; rc == SQLITE_OK && i < input->stimulus_count; ++i) {
@@ -218,6 +232,10 @@ static AppErrorCode insert_question(sqlite3 *db, int64_t id, const BankQuestionI
  */
 static AppErrorCode insert_children(sqlite3 *db, int64_t id, const BankGroupInput *input)
 {
+    /*
+     * Bước 1: Ghi toàn bộ stimuli của nhóm trước.
+     * Bước 2: Nếu chưa lỗi, lần lượt insert_question cho từng câu; trả mã lỗi đầu tiên hoặc APP_OK.
+     */
     AppErrorCode code = insert_stimuli(db, id, input);
     for (size_t i = 0; code == APP_OK && i < input->question_count; ++i) code = insert_question(db, id, &input->questions[i]);
     return code;
@@ -237,6 +255,11 @@ static AppErrorCode insert_children(sqlite3 *db, int64_t id, const BankGroupInpu
  */
 AppErrorCode bank_group_insert_tx(sqlite3 *db, const BankGroupInput *input, int64_t *out, AppError *error)
 {
+    /*
+     * Bước 1: Kiểm tra giao dịch và out, validate input rồi dọn danh sách issues tạm.
+     * Bước 2: Tạo metadata để nhận ID nhóm, sau đó ghi stimuli/câu hỏi qua insert_children.
+     * Bước 3: Chỉ ghi ID ra out khi mọi thao tác thành công; caller quyết định commit hoặc rollback.
+     */
     if (!bank_tx(db)) return bank_error(error, APP_INVALID_STATE);
     if (!out) return bank_error(error, APP_INVALID_PAYLOAD);
     BankValidation issues = {0};
@@ -259,6 +282,10 @@ AppErrorCode bank_group_insert_tx(sqlite3 *db, const BankGroupInput *input, int6
  */
 static AppErrorCode editable(sqlite3 *db, int64_t id, const BankGroupInput *input)
 {
+    /*
+     * Bước 1: Kiểm tra nhóm đã được tham chiếu hay chưa; nhóm có tham chiếu trả APP_INVALID_STATE.
+     * Bước 2: Nếu có thể sửa, validate input và luôn dọn issues tạm trước khi trả.
+     */
     bool referenced = false;
     AppErrorCode code = bank_group_is_referenced_tx(db, id, &referenced, NULL);
     if (code == APP_OK && referenced) return APP_INVALID_STATE;
@@ -279,6 +306,10 @@ static AppErrorCode editable(sqlite3 *db, int64_t id, const BankGroupInput *inpu
  */
 AppErrorCode bank_group_update_metadata_tx(sqlite3 *db, int64_t id, const BankGroupInput *input, AppError *error)
 {
+    /*
+     * Bước 1: Yêu cầu giao dịch đang mở và kiểm tra editable cho nhóm/input.
+     * Bước 2: Chỉ cập nhật metadata khi hợp lệ, sau đó cập nhật AppError và trả mã xử lý.
+     */
     if (!bank_tx(db)) return bank_error(error, APP_INVALID_STATE);
     AppErrorCode code = editable(db, id, input);
     if (code == APP_OK) code = metadata(db, id, input, NULL);

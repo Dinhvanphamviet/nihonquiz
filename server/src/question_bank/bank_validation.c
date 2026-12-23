@@ -14,6 +14,12 @@ const char *const bank_levels[6] = {NULL, "N1", "N2", "N3", "N4", "N5"};
  */
 static bool codepoint(StringView text, size_t *offset, uint32_t *out)
 {
+    /*
+     * Bước 1: Đọc byte đầu, từ chối NUL; ASCII được trả ngay, byte đầu UTF-8 nhiều byte quyết định số
+     * byte còn lại.
+     * Bước 2: Kiểm tra độ dài và từng continuation byte, ghép các bit thành code point.
+     * Bước 3: Loại mã hóa dư byte, surrogate và giá trị vượt U+10FFFF; chỉ ghi out khi hợp lệ.
+     */
     unsigned char first = (unsigned char)text.data[(*offset)++];
     if (!first) return false;
     if (first < 0x80) { *out = first; return true; }
@@ -40,6 +46,11 @@ static bool codepoint(StringView text, size_t *offset, uint32_t *out)
  */
 bool bank_text_valid(StringView input)
 {
+    /*
+     * Bước 1: Nếu data NULL, chỉ chấp nhận length=0.
+     * Bước 2: Duyệt hết chuỗi bằng codepoint; trả false khi gặp UTF-8 sai hoặc NUL, true khi toàn bộ
+     * hợp lệ.
+     */
     if (!input.data) return input.length == 0;
     for (size_t offset = 0; offset < input.length;) {
         uint32_t point;
@@ -56,6 +67,11 @@ bool bank_text_valid(StringView input)
  */
 static bool whitespace(uint32_t value)
 {
+    /*
+     * Bước 1: Đối chiếu code point với khoảng trắng ASCII và các code point/range Unicode được liệt
+     * kê.
+     * Bước 2: Trả true nếu có một điều kiện khớp, false cho các giá trị còn lại.
+     */
     return (value >= 9 && value <= 13) || value == 32 || value == 0xa0 || value == 0x1680
         || (value >= 0x2000 && value <= 0x200a) || value == 0x2028 || value == 0x2029
         || value == 0x202f || value == 0x205f || value == 0x3000 || value == 0xfeff;
@@ -72,6 +88,11 @@ static bool whitespace(uint32_t value)
  */
 AppErrorCode bank_name_normalize(StringView input, StringView *out)
 {
+    /*
+     * Bước 1: Kiểm tra out, dữ liệu không rỗng và giới hạn frame.
+     * Bước 2: Duyệt UTF-8 hợp lệ, tìm biên đầu/cuối của phần không phải khoảng trắng Unicode.
+     * Bước 3: Từ chối tên chỉ có khoảng trắng; trả StringView mượn phần tên đã cắt biên.
+     */
     if (!out || !input.data || !input.length) return APP_INVALID_PAYLOAD;
     if (input.length > NQ_MAX_FRAME_BYTES) return APP_PAYLOAD_TOO_LARGE;
     size_t start = input.length, end = 0;
@@ -93,6 +114,11 @@ AppErrorCode bank_name_normalize(StringView input, StringView *out)
  */
 static size_t quoted_size(const OwnedString *text)
 {
+    /*
+     * Bước 1: Khởi tạo kích thước bằng 2 cho cặp dấu nháy JSON.
+     * Bước 2: Duyệt từng byte và cộng số byte sau escape JSON; dừng sớm khi tổng đã vượt giới hạn
+     * frame.
+     */
     size_t size = 2;
     for (size_t i = 0; i < text->length; ++i) {
         unsigned char value = (unsigned char)text->data[i];
@@ -109,7 +135,13 @@ static size_t quoted_size(const OwnedString *text)
  * @return Kích thước hoặc số byte đã tính cho <code>digits</code>.
  */
 static size_t digits(int64_t value)
-{ size_t count = 1; while (value >= 10) { ++count; value /= 10; } return count; }
+{
+    /*
+     * Bước 1: Khởi tạo một chữ số để cả giá trị dưới 10 có độ dài đúng.
+     * Bước 2: Chia lần lượt cho 10 và tăng bộ đếm cho đến khi không còn chữ số cao hơn.
+     */
+    size_t count = 1; while (value >= 10) { ++count; value /= 10; } return count;
+}
 
 /**
  * @brief Kích thước object id/name của một Topic, chưa gồm envelope.
@@ -117,7 +149,13 @@ static size_t digits(int64_t value)
  * @return Kích thước hoặc số byte đã tính cho chủ đề kích thước.
  */
 static size_t topic_size(const Topic *topic)
-{ return sizeof("{\"id\":,\"name\":}") - 1 + digits(topic->id) + quoted_size(&topic->name); }
+{
+    /*
+     * Bước 1: Tính số byte cố định của object id/name và độ dài thập phân của ID.
+     * Bước 2: Cộng kích thước tên đã escape JSON qua quoted_size, trả tổng byte của một topic.
+     */
+    return sizeof("{\"id\":,\"name\":}") - 1 + digits(topic->id) + quoted_size(&topic->name);
+}
 
 /**
  * @brief Dự trù envelope với request ID/action dài nhất và server_time lớn nhất của V1.
@@ -125,6 +163,10 @@ static size_t topic_size(const Topic *topic)
  */
 static size_t envelope_size(void)
 {
+    /*
+     * Bước 1: Lấy số byte cố định của envelope thành công với timestamp lớn nhất.
+     * Bước 2: Cộng độ dài tối đa request ID và action để dự phòng phần header JSON.
+     */
     return sizeof("{\"version\":1,\"type\":\"response\",\"request_id\":\"\",\"action\":\"\",\"ok\":true,\"server_time\":9007199254740991,\"payload\":}") - 1
         + NQ_MAX_REQUEST_ID_BYTES + NQ_MAX_ACTION_BYTES;
 }
@@ -137,6 +179,10 @@ static size_t envelope_size(void)
  */
 AppErrorCode bank_topic_fits(const Topic *topic)
 {
+    /*
+     * Bước 1: Cộng envelope dự phòng, wrapper topic và kích thước topic sau escape.
+     * Bước 2: So tổng với NQ_MAX_FRAME_BYTES, trả APP_OK hoặc APP_PAYLOAD_TOO_LARGE.
+     */
     return envelope_size() + sizeof("{\"topic\":}") - 1 + topic_size(topic) <= NQ_MAX_FRAME_BYTES
         ? APP_OK : APP_PAYLOAD_TOO_LARGE;
 }
@@ -149,6 +195,11 @@ AppErrorCode bank_topic_fits(const Topic *topic)
  */
 AppErrorCode bank_topics_payload_fits(const TopicPage *page)
 {
+    /*
+     * Bước 1: Tính byte khung payload phân trang, số chữ số limit/offset và độ dài boolean has_more.
+     * Bước 2: Cộng lần lượt topic đã escape cùng dấu phẩy giữa item; vượt giới hạn frame thì trả lỗi
+     * ngay.
+     */
     size_t size = sizeof("{\"items\":[],\"limit\":,\"offset\":,\"has_more\":}") - 1
         + digits(page->page.limit) + digits(page->page.offset) + (page->has_more ? 4 : 5);
     for (size_t i = 0; i < page->count; ++i) {
@@ -166,6 +217,11 @@ AppErrorCode bank_topics_payload_fits(const TopicPage *page)
  */
 AppErrorCode bank_filter_validate(const BankFilter *filter)
 {
+    /*
+     * Bước 1: Kiểm tra filter, phân trang, entry_kind, topic ID và các miền độ khó nếu có.
+     * Bước 2: Kiểm tra miền enum JLPT/question_type theo cờ hiện diện; mọi điều kiện hợp lệ thì trả
+     * APP_OK.
+     */
     if (!filter || !bank_page_valid(&filter->page)
         || filter->entry_kind < BANK_ENTRY_ANY || filter->entry_kind > BANK_ENTRY_GROUP
         || (filter->topic_id.has_value && !bank_id(filter->topic_id.value))

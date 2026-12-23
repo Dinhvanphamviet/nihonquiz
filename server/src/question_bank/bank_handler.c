@@ -22,6 +22,11 @@
 static AppErrorCode prepare(const ProtocolRequest *request, ProtocolAction action, int64_t now,
                            ProtocolResponse *out, EventBatch *events, AppError *error)
 {
+    /*
+     * Bước 1: Kiểm tra request/out/events, action, version, action_name và payload object.
+     * Bước 2: Dựng thử response với payload rỗng để kiểm tra envelope/thời gian; dọn probe và JSON tạm
+     * trước khi trả.
+     */
     if (!request || !out || !events || request->action != action || request->version != NQ_PROTOCOL_VERSION
         || strcmp(request->action_name, protocol_action_string(action)) || !json_is_object(request->payload))
         return bank_error(error, APP_INVALID_PAYLOAD);
@@ -42,6 +47,10 @@ static AppErrorCode prepare(const ProtocolRequest *request, ProtocolAction actio
  */
 static json_t *topic_json(const Topic *topic)
 {
+    /*
+     * Bước 1: Lấy ID và chuỗi tên kèm độ dài từ Topic.
+     * Bước 2: Đóng gói đối tượng JSON id/name, trả NULL nếu tạo JSON thất bại.
+     */
     return json_pack("{s:I,s:s%}", "id", (json_int_t)topic->id,
                      "name", topic->name.data, topic->name.length);
 }
@@ -61,6 +70,11 @@ static json_t *topic_json(const Topic *topic)
 static AppErrorCode respond(const ProtocolRequest *request, int64_t now, json_t *payload,
                            ProtocolResponse *out, AppError *error)
 {
+    /*
+     * Bước 1: Yêu cầu payload được cấp phát, dựng response tạm rồi giảm tham chiếu payload.
+     * Bước 2: Encode thử response để kiểm tra khả năng gửi và kích thước, sau đó dọn buffer encode.
+     * Bước 3: Chỉ chuyển response sang out khi thành công; lỗi thì giải phóng response tạm.
+     */
     if (!payload) return bank_error(error, APP_INTERNAL_ERROR);
     ProtocolResponse response = {0};
     AppErrorCode code = protocol_build_success(request, payload, now, &response, error);
@@ -83,6 +97,11 @@ static AppErrorCode respond(const ProtocolRequest *request, int64_t now, json_t 
  */
 static AppErrorCode read_page(const json_t *payload, Pagination *out)
 {
+    /*
+     * Bước 1: Đọc limit/offset và từ chối trường có mặt nhưng không phải số nguyên.
+     * Bước 2: Gắn cờ hiện diện vào PaginationInput, gọi validate_pagination để áp dụng mặc định và
+     * kiểm tra miền.
+     */
     const json_t *limit = json_object_get(payload, "limit"), *offset = json_object_get(payload, "offset");
     if ((limit && !json_is_integer(limit)) || (offset && !json_is_integer(offset))) return APP_INVALID_PAYLOAD;
     const PaginationInput input = {.has_limit = limit != NULL, .has_offset = offset != NULL,
@@ -107,6 +126,12 @@ static AppErrorCode read_page(const json_t *payload, Pagination *out)
 AppErrorCode handle_bank_list_topics(ServiceContext *services, const RequestContext *context,
     const ProtocolRequest *request, int64_t now, ProtocolResponse *out, EventBatch *events, AppError *error)
 {
+    /*
+     * Bước 1: Kiểm tra envelope, đọc phân trang và gọi service lấy trang chủ đề dành cho admin.
+     * Bước 2: Dựng mảng topic JSON và response chứa limit/offset/has_more khi các bước trước thành
+     * công.
+     * Bước 3: Giảm tham chiếu items, dọn TopicPage rồi trả mã lỗi đã cập nhật.
+     */
     AppErrorCode code = prepare(request, ACTION_BANK_LIST_TOPICS, now, out, events, error);
     Pagination page = {0}; TopicPage result = {0};
     if (code == APP_OK) code = read_page(request->payload, &page);
@@ -181,7 +206,13 @@ AppErrorCode handle_bank_get_type_catalog(ServiceContext *services, const Reques
  *   quyền sở hữu hoặc giảm tham chiếu theo nơi sử dụng.
  */
 static json_t *nullable_number(NullableInt value)
-{ return value.has_value ? json_integer(value.value) : json_null(); }
+{
+    /*
+     * Bước 1: Kiểm tra cờ has_value của NullableInt.
+     * Bước 2: Đổi thành JSON integer khi có số, nếu không thành JSON null.
+     */
+    return value.has_value ? json_integer(value.value) : json_null();
+}
 
 /**
  * @brief Chuỗi rỗng khác SQL NULL; json_stringn cũng xác minh UTF-8 từ DB.
@@ -190,7 +221,13 @@ static json_t *nullable_number(NullableInt value)
  *   quyền sở hữu hoặc giảm tham chiếu theo nơi sử dụng.
  */
 static json_t *nullable_text(const OwnedString *text)
-{ return text->data ? json_stringn(text->data, text->length) : json_null(); }
+{
+    /*
+     * Bước 1: Kiểm tra OwnedString có con trỏ dữ liệu hay không.
+     * Bước 2: Tạo JSON string theo đúng độ dài hoặc JSON null khi không có dữ liệu.
+     */
+    return text->data ? json_stringn(text->data, text->length) : json_null();
+}
 
 /**
  * @brief Chỉ parse JSON document đã được repository sao chép độc lập khỏi statement.
@@ -199,7 +236,13 @@ static json_t *nullable_text(const OwnedString *text)
  *   quyền sở hữu hoặc giảm tham chiếu theo nơi sử dụng.
  */
 static json_t *document_json(const ContentDocument *document)
-{ return json_loadb(document->json.data, document->json.length, JSON_REJECT_DUPLICATES, NULL); }
+{
+    /*
+     * Bước 1: Parse đúng số byte document đã lưu bằng json_loadb với JSON_REJECT_DUPLICATES.
+     * Bước 2: Trả cây JSON mới hoặc NULL để caller nhận biết lỗi parse/cấp phát.
+     */
+    return json_loadb(document->json.data, document->json.length, JSON_REJECT_DUPLICATES, NULL);
+}
 
 /**
  * @brief Dựng summary admin; readiness không có dòng tương ứng phải trả null.
@@ -209,6 +252,11 @@ static json_t *document_json(const ContentDocument *document)
  */
 static json_t *group_summary_json(const BankGroupSummary *group)
 {
+    /*
+     * Bước 1: Đổi các giá trị tùy chọn difficulty/question_difficulty và readiness sang JSON tương
+     * ứng.
+     * Bước 2: Đóng gói ID, số câu, trạng thái active/referenced và các cờ đủ điều kiện vào summary.
+     */
     return json_pack("{s:I,s:I,s:o,s:o,s:b,s:b,s:b,s:o}", "id", (json_int_t)group->id,
         "question_count", (json_int_t)group->question_count, "difficulty", nullable_number(group->difficulty),
         "question_difficulty", nullable_number(group->question_difficulty),
@@ -226,6 +274,12 @@ static json_t *group_summary_json(const BankGroupSummary *group)
  */
 static AppErrorCode read_filter(const json_t *payload, BankFilter *out)
 {
+    /*
+     * Bước 1: Đọc phân trang và entry_kind; kiểm tra kiểu/các giá trị single hoặc group.
+     * Bước 2: Đọc active, topic và độ khó, giữ riêng cờ hiện diện với trường được phép null.
+     * Bước 3: Ánh xạ JLPT/question_type sang enum, từ chối chuỗi lạ hoặc NUL ẩn rồi gọi
+     * bank_filter_validate.
+     */
     AppErrorCode code = read_page(payload, &out->page);
     const json_t *kind = json_object_get(payload, "entry_kind");
     if (kind) {
@@ -306,6 +360,11 @@ AppErrorCode handle_bank_list_groups(ServiceContext *services, const RequestCont
  */
 static json_t *options_json(const BankQuestion *question)
 {
+    /*
+     * Bước 1: Tạo mảng và duyệt từng lựa chọn của câu hỏi.
+     * Bước 2: Dựng position/presentation và document hoặc null theo kiểu lựa chọn, rồi thêm vào mảng.
+     * Bước 3: Dọn mảng nếu dựng hoặc thêm item lỗi; chỉ bàn giao mảng hoàn tất.
+     */
     json_t *items = json_array();
     if (!items) return NULL;
     for (size_t i = 0; i < question->option_count; ++i) {
@@ -326,6 +385,11 @@ static json_t *options_json(const BankQuestion *question)
  */
 static json_t *questions_json(const BankGroupDetail *group)
 {
+    /*
+     * Bước 1: Tạo mảng JSON và duyệt các câu hỏi trong nhóm.
+     * Bước 2: Dựng metadata, prompt, target_ref_id, đáp án đúng và mảng options cho từng câu quản trị.
+     * Bước 3: Thêm item vào mảng; nếu lỗi thì giảm tham chiếu mảng và trả NULL.
+     */
     json_t *items = json_array();
     if (!items) return NULL;
     for (size_t i = 0; i < group->question_count; ++i) {
@@ -352,6 +416,10 @@ static json_t *questions_json(const BankGroupDetail *group)
  */
 static json_t *stimuli_json(const BankGroupDetail *group)
 {
+    /*
+     * Bước 1: Tạo mảng JSON và duyệt từng stimulus của nhóm.
+     * Bước 2: Dựng position, label nullable và content document; dọn mảng nếu dựng/thêm item lỗi.
+     */
     json_t *items = json_array();
     if (!items) return NULL;
     for (size_t i = 0; i < group->stimulus_count; ++i) {
@@ -371,6 +439,11 @@ static json_t *stimuli_json(const BankGroupDetail *group)
  */
 static json_t *assets_json(const BankGroupDetail *group)
 {
+    /*
+     * Bước 1: Tạo mảng JSON, duyệt metadata các asset của nhóm.
+     * Bước 2: Đổi kind sang image/audio, đóng gói ID, MIME, hash, kích thước và thêm vào mảng; lỗi thì
+     * dọn mảng.
+     */
     json_t *items = json_array();
     if (!items) return NULL;
     for (size_t i = 0; i < group->asset_count; ++i) {
@@ -391,6 +464,11 @@ static json_t *assets_json(const BankGroupDetail *group)
  */
 json_t *bank_group_detail_json(const BankGroupDetail *value)
 {
+    /*
+     * Bước 1: Lấy bản sao cấu trúc nông và dựng các trường metadata/readiness của nhóm.
+     * Bước 2: Ghép instructions/transcript với các mảng stimuli, questions, assets thành JSON chi tiết
+     * quản trị.
+     */
     const BankGroupDetail result = *value;
     return json_pack("{s:I,s:o,s:o,s:o,s:b,s:b,s:b,s:o,s:o,s:o,s:o}",
         "id", (json_int_t)result.id, "instructions", document_json(&result.instructions),
@@ -409,6 +487,11 @@ json_t *bank_group_detail_json(const BankGroupDetail *value)
  */
 AppErrorCode bank_group_readback_fits(const BankGroupDetail *group)
 {
+    /*
+     * Bước 1: Dựng response BANK_GET_GROUP với request ID dài tối đa và server_time lớn nhất.
+     * Bước 2: Encode để kiểm tra giới hạn frame; lỗi payload của DTO server được đổi thành lỗi nội bộ.
+     * Bước 3: Dọn buffer encode và response tạm, trả kết quả kiểm tra kích thước.
+     */
     ProtocolResponse response = {.ok=true, .server_time=NQ_MAX_SAFE_INTEGER};
     memset(response.request_id, 'x', NQ_MAX_REQUEST_ID_BYTES);
     strcpy(response.action_name, "BANK_GET_GROUP");
@@ -465,7 +548,13 @@ typedef struct { BankGroupEdit edit; json_t *documents; } WireGroup;
  * @return Giá trị kiểu <code>StringView</code> tương ứng với kết quả xử lý.
  */
 static StringView wire_text(const json_t *value)
-{ return (StringView){json_string_value(value),json_string_length(value)}; }
+{
+    /*
+     * Bước 1: Lấy con trỏ chuỗi JSON và độ dài byte tương ứng.
+     * Bước 2: Trả StringView mượn từ JSON; vòng đời dữ liệu do JSON gốc quản lý.
+     */
+    return (StringView){json_string_value(value),json_string_length(value)};
+}
 
 /**
  * @brief Giữ document đã serialize trong pool sở hữu để mọi StringView sống đến hết service.
@@ -479,6 +568,12 @@ static StringView wire_text(const json_t *value)
  */
 static AppErrorCode wire_document(json_t *pool,const json_t *document,StringView *out)
 {
+    /*
+     * Bước 1: Serialize document dạng compact rồi tạo JSON string sở hữu bản sao; free buffer
+     * serialize.
+     * Bước 2: Gán StringView từ chuỗi vừa tạo và chuyển quyền giữ chuỗi cho pool qua append_new; trả
+     * lỗi nếu thêm thất bại.
+     */
     char *encoded=json_dumps(document,JSON_COMPACT);
     if (!encoded) return APP_INTERNAL_ERROR;
     json_t *text=json_string(encoded); free(encoded);
@@ -562,6 +657,11 @@ static AppErrorCode wire_group(const json_t *value,WireGroup *out)
 static AppErrorCode write_group(ServiceContext *services,const RequestContext *context,const ProtocolRequest *request,
     int64_t now,ProtocolAction action,ProtocolResponse *out,EventBatch *events,AppError *error)
 {
+    /*
+     * Bước 1: Kiểm tra envelope/payload, parse group thành WireGroup cùng pool document.
+     * Bước 2: Chọn bank_create_group hoặc bank_update_group theo action, chuyển group_id khi cập nhật.
+     * Bước 3: Nếu thành công, dựng kết quả phiên bản; luôn dọn edit và pool JSON trước khi trả.
+     */
     AppErrorCode code=prepare(request,action,now,out,events,error);
     if (code==APP_OK) code=protocol_validate_request_payload(action,request->payload);
     WireGroup parsed={0}; BankWriteResult result={0};
@@ -592,7 +692,13 @@ static AppErrorCode write_group(ServiceContext *services,const RequestContext *c
  *   bước đó thất bại.
  */
 AppErrorCode handle_bank_create_group(ServiceContext *s,const RequestContext *c,const ProtocolRequest *r,int64_t n,ProtocolResponse *o,EventBatch *e,AppError *x)
-{ return write_group(s,c,r,n,ACTION_BANK_CREATE_GROUP,o,e,x); }
+{
+    /*
+     * Bước 1: Chọn ACTION_BANK_CREATE_GROUP cho luồng ghi nhóm dùng chung.
+     * Bước 2: Chuyển toàn bộ context/request/đầu ra cho write_group và trả mã xử lý.
+     */
+    return write_group(s,c,r,n,ACTION_BANK_CREATE_GROUP,o,e,x);
+}
 /**
  * @brief Adapter sửa nhóm; service giữ nguyên snapshot và tạo phiên bản khi đã tham chiếu.
  * @param[in,out] s Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần server do
@@ -610,7 +716,13 @@ AppErrorCode handle_bank_create_group(ServiceContext *s,const RequestContext *c,
  *   bước đó thất bại.
  */
 AppErrorCode handle_bank_update_group(ServiceContext *s,const RequestContext *c,const ProtocolRequest *r,int64_t n,ProtocolResponse *o,EventBatch *e,AppError *x)
-{ return write_group(s,c,r,n,ACTION_BANK_UPDATE_GROUP,o,e,x); }
+{
+    /*
+     * Bước 1: Chọn ACTION_BANK_UPDATE_GROUP cho luồng ghi nhóm dùng chung.
+     * Bước 2: Chuyển toàn bộ context/request/đầu ra cho write_group và trả mã xử lý.
+     */
+    return write_group(s,c,r,n,ACTION_BANK_UPDATE_GROUP,o,e,x);
+}
 
 /**
  * @brief Đổi cờ qua service readiness/frame hiện có, không áp lại quy tắc biên tập lên nhóm
@@ -631,6 +743,11 @@ AppErrorCode handle_bank_update_group(ServiceContext *s,const RequestContext *c,
  */
 AppErrorCode handle_bank_set_group_active(ServiceContext *s,const RequestContext *c,const ProtocolRequest *r,int64_t n,ProtocolResponse *o,EventBatch *e,AppError *x)
 {
+    /*
+     * Bước 1: Kiểm tra envelope và payload, đọc group_id cùng is_active.
+     * Bước 2: Gọi bank_set_group_active; thành công thì trả group summary trong response, sau đó trả
+     * mã lỗi.
+     */
     AppErrorCode code=prepare(r,ACTION_BANK_SET_GROUP_ACTIVE,n,o,e,x); BankGroupSummary result={0};
     if (code==APP_OK) code=protocol_validate_request_payload(r->action,r->payload);
     if (code==APP_OK) code=bank_set_group_active(s,c,json_integer_value(json_object_get(r->payload,"group_id")),json_is_true(json_object_get(r->payload,"is_active")),n,&result,x);
@@ -645,8 +762,14 @@ AppErrorCode handle_bank_set_group_active(ServiceContext *s,const RequestContext
  *   quyền sở hữu hoặc giảm tham chiếu theo nơi sử dụng.
  */
 static json_t *asset_json(const AssetMetadata *asset)
-{ return json_pack("{s:s%,s:s,s:s%,s:s,s:I}","id",asset->id.data,asset->id.length,"kind",asset->kind==ASSET_IMAGE?"image":"audio",
-    "media_type",asset->media_type.data,asset->media_type.length,"sha256",asset->sha256,"byte_size",(json_int_t)asset->byte_size); }
+{
+    /*
+     * Bước 1: Đổi kind của AssetMetadata sang image/audio và lấy các chuỗi theo độ dài.
+     * Bước 2: Dựng JSON gồm ID, MIME, SHA-256 và byte_size cho phản hồi quản trị.
+     */
+    return json_pack("{s:s%,s:s,s:s%,s:s,s:I}","id",asset->id.data,asset->id.length,"kind",asset->kind==ASSET_IMAGE?"image":"audio",
+    "media_type",asset->media_type.data,asset->media_type.length,"sha256",asset->sha256,"byte_size",(json_int_t)asset->byte_size);
+}
 
 /**
  * @brief Danh sách media có thể ngắn hơn limit để vừa frame; giữ has_more của service.
@@ -666,6 +789,11 @@ static json_t *asset_json(const AssetMetadata *asset)
  */
 AppErrorCode handle_bank_list_assets(ServiceContext *s,const RequestContext *c,const ProtocolRequest *r,int64_t n,ProtocolResponse *o,EventBatch *e,AppError *x)
 {
+    /*
+     * Bước 1: Kiểm tra request/payload, đọc phân trang rồi gọi bank_list_assets.
+     * Bước 2: Chuyển từng metadata sang JSON và dựng response items/limit/offset/has_more.
+     * Bước 3: Dọn mảng JSON và BankAssetPage ở mọi đường trả kết quả.
+     */
     AppErrorCode code=prepare(r,ACTION_BANK_LIST_ASSETS,n,o,e,x); Pagination page={0}; BankAssetPage result={0}; json_t *items=NULL;
     if (code==APP_OK) code=protocol_validate_request_payload(r->action,r->payload);
     if (code==APP_OK) code=read_page(r->payload,&page);
@@ -697,6 +825,11 @@ AppErrorCode handle_bank_list_assets(ServiceContext *s,const RequestContext *c,c
  */
 AppErrorCode handle_bank_get_asset_chunk(ServiceContext *s,const RequestContext *c,const ProtocolRequest *r,int64_t n,ProtocolResponse *o,EventBatch *e,AppError *x)
 {
+    /*
+     * Bước 1: Kiểm tra envelope/payload, đọc asset_id, offset và length mặc định nếu vắng.
+     * Bước 2: Gọi service đọc chunk, dựng response có Base64, kích thước và eof khi thành công.
+     * Bước 3: Dọn BankAssetChunk tạm và trả mã xử lý.
+     */
     AppErrorCode code=prepare(r,ACTION_BANK_GET_ASSET_CHUNK,n,o,e,x); BankAssetChunk result={0};
     if (code==APP_OK) code=protocol_validate_request_payload(r->action,r->payload);
     if (code==APP_OK) {
@@ -731,6 +864,13 @@ AppErrorCode handle_bank_get_asset_chunk(ServiceContext *s,const RequestContext 
 static AppErrorCode upload_handler(ServiceContext *s,const RequestContext *c,const ProtocolRequest *r,int64_t n,
     ProtocolAction action,ProtocolResponse *o,EventBatch *e,AppError *x)
 {
+    /*
+     * Bước 1: Kiểm tra envelope và payload theo action upload.
+     * Bước 2: BEGIN đọc metadata để mở upload; FINISH/ABORT dùng upload_id; CHUNK giải mã Base64 rồi
+     * chuyển offset/byte cho service.
+     * Bước 3: Dựng payload trạng thái upload, metadata asset hoặc object rỗng theo action đã xử lý.
+     * Bước 4: Luôn dọn BankUploadState và AssetMetadata tạm trước khi trả mã lỗi.
+     */
     AppErrorCode code=prepare(r,action,n,o,e,x); BankUploadState state={0}; AssetMetadata asset={0};
     if (code==APP_OK) code=protocol_validate_request_payload(action,r->payload);
     if (code==APP_OK && action==ACTION_BANK_UPLOAD_BEGIN) {
@@ -772,7 +912,13 @@ static AppErrorCode upload_handler(ServiceContext *s,const RequestContext *c,con
  *   bước đó thất bại.
  */
 AppErrorCode handle_bank_upload_begin(ServiceContext *s,const RequestContext *c,const ProtocolRequest *r,int64_t n,ProtocolResponse *o,EventBatch *e,AppError *x)
-{ return upload_handler(s,c,r,n,ACTION_BANK_UPLOAD_BEGIN,o,e,x); }
+{
+    /*
+     * Bước 1: Chọn ACTION_BANK_UPLOAD_BEGIN để mở lượt tải lên.
+     * Bước 2: Ủy quyền parse, service và dựng response cho upload_handler, trả nguyên kết quả.
+     */
+    return upload_handler(s,c,r,n,ACTION_BANK_UPLOAD_BEGIN,o,e,x);
+}
 /**
  * @brief Adapter CHUNK upload admin.
  * @param[in,out] s Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần server do
@@ -790,7 +936,13 @@ AppErrorCode handle_bank_upload_begin(ServiceContext *s,const RequestContext *c,
  *   bước đó thất bại.
  */
 AppErrorCode handle_bank_upload_chunk(ServiceContext *s,const RequestContext *c,const ProtocolRequest *r,int64_t n,ProtocolResponse *o,EventBatch *e,AppError *x)
-{ return upload_handler(s,c,r,n,ACTION_BANK_UPLOAD_CHUNK,o,e,x); }
+{
+    /*
+     * Bước 1: Chọn ACTION_BANK_UPLOAD_CHUNK để ghi tiếp dữ liệu tải lên.
+     * Bước 2: Ủy quyền parse, service và dựng response cho upload_handler, trả nguyên kết quả.
+     */
+    return upload_handler(s,c,r,n,ACTION_BANK_UPLOAD_CHUNK,o,e,x);
+}
 /**
  * @brief Adapter FINISH upload admin.
  * @param[in,out] s Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần server do
@@ -808,7 +960,13 @@ AppErrorCode handle_bank_upload_chunk(ServiceContext *s,const RequestContext *c,
  *   bước đó thất bại.
  */
 AppErrorCode handle_bank_upload_finish(ServiceContext *s,const RequestContext *c,const ProtocolRequest *r,int64_t n,ProtocolResponse *o,EventBatch *e,AppError *x)
-{ return upload_handler(s,c,r,n,ACTION_BANK_UPLOAD_FINISH,o,e,x); }
+{
+    /*
+     * Bước 1: Chọn ACTION_BANK_UPLOAD_FINISH để hoàn tất tệp và metadata.
+     * Bước 2: Ủy quyền parse, service và dựng response cho upload_handler, trả nguyên kết quả.
+     */
+    return upload_handler(s,c,r,n,ACTION_BANK_UPLOAD_FINISH,o,e,x);
+}
 /**
  * @brief Adapter ABORT upload admin.
  * @param[in,out] s Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần server do
@@ -826,4 +984,10 @@ AppErrorCode handle_bank_upload_finish(ServiceContext *s,const RequestContext *c
  *   bước đó thất bại.
  */
 AppErrorCode handle_bank_upload_abort(ServiceContext *s,const RequestContext *c,const ProtocolRequest *r,int64_t n,ProtocolResponse *o,EventBatch *e,AppError *x)
-{ return upload_handler(s,c,r,n,ACTION_BANK_UPLOAD_ABORT,o,e,x); }
+{
+    /*
+     * Bước 1: Chọn ACTION_BANK_UPLOAD_ABORT để hủy lượt tải lên.
+     * Bước 2: Ủy quyền parse, service và dựng response cho upload_handler, trả nguyên kết quả.
+     */
+    return upload_handler(s,c,r,n,ACTION_BANK_UPLOAD_ABORT,o,e,x);
+}

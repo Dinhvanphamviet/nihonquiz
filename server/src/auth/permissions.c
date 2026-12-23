@@ -13,6 +13,13 @@
 AppErrorCode require_authenticated_tx(ServiceContext *services, const RequestContext *context,
     int64_t now, User *out, AppError *error)
 {
+    /*
+     * Bước 1: Kiểm tra services, registry, HELLO và giao dịch đang mở.
+     * Bước 2: Tra binding, phân biệt chưa đăng nhập với phiên mất hiệu lực; kiểm tra lại phiên trong
+     * DB.
+     * Bước 3: Đọc User hiện tại theo session.user_id; tài khoản không còn tồn tại được xem là phiên
+     * không hợp lệ.
+     */
     if (!services || !context || !out || !services->sessions) return auth_error(error, APP_INVALID_STATE);
     if (!context->hello_complete) return auth_error(error, APP_HANDSHAKE_REQUIRED);
     if (!auth_tx(services->db)) return auth_error(error, APP_INVALID_STATE);
@@ -38,6 +45,11 @@ AppErrorCode require_authenticated_tx(ServiceContext *services, const RequestCon
 AppErrorCode require_authenticated(ServiceContext *services, const RequestContext *context,
     int64_t now, User *out, AppError *error)
 {
+    /*
+     * Bước 1: Mở giao dịch đọc sau khi kiểm tra services và out.
+     * Bước 2: Gọi require_authenticated_tx và commit khi thành công; lỗi thì rollback và dọn User đầu
+     * ra.
+     */
     if (!services || !out) return auth_error(error, APP_INVALID_STATE);
     AppErrorCode code = database_begin_read(services->db);
     if (code != APP_OK) return auth_error(error, code);
@@ -59,6 +71,11 @@ AppErrorCode require_authenticated(ServiceContext *services, const RequestContex
 AppErrorCode require_admin_tx(ServiceContext *services, const RequestContext *context,
     int64_t now, User *out, AppError *error)
 {
+    /*
+     * Bước 1: Xác minh phiên và đọc User hiện tại trong giao dịch của caller.
+     * Bước 2: Nếu role khác admin, giải phóng User và trả APP_FORBIDDEN; nếu không, giữ kết quả xác
+     * thực.
+     */
     AppErrorCode code = require_authenticated_tx(services, context, now, out, error);
     if (code == APP_OK && out->role != ROLE_ADMIN) { user_free(out); code = APP_FORBIDDEN; }
     return auth_error(error, code);
@@ -115,7 +132,13 @@ static AppErrorCode require_resource(sqlite3 *db, int64_t user_id, int64_t exam_
  * @return ROOM_NOT_FOUND nếu thiếu/sai mode; FORBIDDEN nếu chưa là thành viên.
  */
 AppErrorCode require_room_member_tx(sqlite3 *db, int64_t user_id, int64_t exam_id, AppError *error)
-{ return require_resource(db, user_id, exam_id, 0, error); }
+{
+    /*
+     * Bước 1: Chọn chế độ kiểm tra thành viên phòng bằng giá trị 0 của require_resource.
+     * Bước 2: Chuyển DB, user_id, exam_id và trả nguyên kết quả kiểm tra quyền.
+     */
+    return require_resource(db, user_id, exam_id, 0, error);
+}
 /**
  * @brief Kiểm tra chủ phòng theo owner_id, không yêu cầu role admin.
  * @param[in] db DB trong transaction bên gọi.
@@ -125,7 +148,13 @@ AppErrorCode require_room_member_tx(sqlite3 *db, int64_t user_id, int64_t exam_i
  * @return APP_OK, ROOM_NOT_FOUND, FORBIDDEN hoặc lỗi DB.
  */
 AppErrorCode require_room_owner_tx(sqlite3 *db, int64_t user_id, int64_t exam_id, AppError *error)
-{ return require_resource(db, user_id, exam_id, 1, error); }
+{
+    /*
+     * Bước 1: Chọn chế độ kiểm tra chủ phòng bằng giá trị 1 của require_resource.
+     * Bước 2: Chuyển DB, user_id, exam_id và trả nguyên kết quả kiểm tra quyền.
+     */
+    return require_resource(db, user_id, exam_id, 1, error);
+}
 /**
  * @brief Kiểm tra user có attempt của bài, áp dụng cả room/practice.
  * @param[in] db DB trong transaction bên gọi.
@@ -135,4 +164,10 @@ AppErrorCode require_room_owner_tx(sqlite3 *db, int64_t user_id, int64_t exam_id
  * @return APP_OK, EXAM_NOT_FOUND, FORBIDDEN hoặc lỗi DB.
  */
 AppErrorCode require_attempt_owner_tx(sqlite3 *db, int64_t user_id, int64_t exam_id, AppError *error)
-{ return require_resource(db, user_id, exam_id, 2, error); }
+{
+    /*
+     * Bước 1: Chọn chế độ kiểm tra chủ lượt làm bài bằng giá trị 2 của require_resource.
+     * Bước 2: Chuyển DB, user_id, exam_id và trả nguyên kết quả kiểm tra quyền.
+     */
+    return require_resource(db, user_id, exam_id, 2, error);
+}

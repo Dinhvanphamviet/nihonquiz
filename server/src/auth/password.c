@@ -9,6 +9,11 @@
  */
 bool password_registration_valid(StringView password)
 {
+    /*
+     * Bước 1: Kiểm tra chuỗi và giới hạn byte trước khi duyệt mật khẩu UTF-8.
+     * Bước 2: Đếm ký tự qua byte đầu code point, đồng thời ghi nhận chữ số và ký tự đặc biệt ASCII.
+     * Bước 3: Chấp nhận khi đủ số ký tự tối thiểu và có cả chữ số lẫn ký tự đặc biệt.
+     */
     if (password.length > NQ_PASSWORD_MAX_BYTES || !auth_text(password)) return false;
     size_t characters = 0;
     bool number = false, special = false;
@@ -32,6 +37,12 @@ bool password_registration_valid(StringView password)
  */
 AppErrorCode password_hash(StringView password, OwnedString *out, AppError *error)
 {
+    /*
+     * Bước 1: Kiểm tra đầu ra, độ dài mật khẩu, chuỗi hợp lệ và khởi tạo libsodium.
+     * Bước 2: Gọi API Argon2id của libsodium với mức tài nguyên INTERACTIVE; sao chép chuỗi hash khi
+     * thành công.
+     * Bước 3: Xóa buffer hash tạm bằng sodium_memzero, trả lỗi nếu băm hoặc cấp phát thất bại.
+     */
     if (!out || password.length < NQ_PASSWORD_MIN_BYTES || password.length > NQ_PASSWORD_MAX_BYTES || !auth_text(password))
         return auth_error(error, APP_INVALID_PAYLOAD);
     if (sodium_init() < 0) return auth_error(error, APP_INTERNAL_ERROR);
@@ -57,6 +68,13 @@ AppErrorCode password_hash(StringView password, OwnedString *out, AppError *erro
  */
 AppErrorCode password_verify(StringView password, StringView encoded, bool *out_matches, AppError *error)
 {
+    /*
+     * Bước 1: Đặt matches=false; kiểm tra mật khẩu, định dạng buffer hash và khởi tạo libsodium.
+     * Bước 2: Sao chép hash vào buffer kết thúc bằng NUL, dùng API libsodium kiểm tra rồi xác minh mật
+     * khẩu.
+     * Bước 3: Xóa buffer tạm; hash không hợp lệ trả lỗi nội bộ, còn không khớp mật khẩu vẫn trả APP_OK
+     * với matches=false.
+     */
     if (out_matches) *out_matches = false;
     if (!out_matches || password.length < NQ_PASSWORD_MIN_BYTES || password.length > NQ_PASSWORD_MAX_BYTES || !auth_text(password))
         return auth_error(error, APP_INVALID_PAYLOAD);

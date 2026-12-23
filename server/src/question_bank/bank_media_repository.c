@@ -14,7 +14,13 @@
  * @return true khi điều kiện kiểm tra trong hàm được thỏa; false khi điều kiện không đúng.
  */
 bool bank_media_text(StringView text)
-{ return text.data && text.length && text.length <= NQ_MAX_FRAME_BYTES && bank_text_valid(text); }
+{
+    /*
+     * Bước 1: Yêu cầu chuỗi có dữ liệu, không rỗng và không quá giới hạn frame.
+     * Bước 2: Kiểm tra UTF-8/NUL qua bank_text_valid rồi trả kết quả kết hợp.
+     */
+    return text.data && text.length && text.length <= NQ_MAX_FRAME_BYTES && bank_text_valid(text);
+}
 
 /**
  * @brief Sao chép chuỗi mượn; output chỉ thay khi cấp phát thành công.
@@ -26,6 +32,11 @@ bool bank_media_text(StringView text)
  */
 AppErrorCode bank_media_copy(StringView text, OwnedString *out)
 {
+    /*
+     * Bước 1: Kiểm tra data và giới hạn byte, cấp phát length+1 byte cho bản sao.
+     * Bước 2: Sao chép đúng length byte, thêm NUL và bàn giao OwnedString; lỗi cấp phát trả lỗi nội
+     * bộ.
+     */
     if (!text.data || text.length > NQ_MAX_FRAME_BYTES) return APP_INTERNAL_ERROR;
     char *copy = malloc(text.length + 1);
     if (!copy) return APP_INTERNAL_ERROR;
@@ -42,6 +53,10 @@ AppErrorCode bank_media_copy(StringView text, OwnedString *out)
  */
 static json_t *metadata_json(const AssetMetadata *value)
 {
+    /*
+     * Bước 1: Lấy ID/MIME theo độ dài và chuyển kind sang chuỗi image/audio.
+     * Bước 2: Dựng JSON metadata cùng sha256 và byte_size, trả đối tượng mới hoặc NULL.
+     */
     return json_pack("{s:s%,s:s,s:s%,s:s,s:I}", "id", value->id.data, value->id.length,
         "kind", value->kind == ASSET_IMAGE ? "image" : "audio",
         "media_type", value->media_type.data, value->media_type.length,
@@ -59,6 +74,12 @@ static json_t *metadata_json(const AssetMetadata *value)
  */
 static AppErrorCode payload_fits(json_t *payload, const char *action)
 {
+    /*
+     * Bước 1: Yêu cầu payload tồn tại và dựng envelope mẫu với request ID dài tối đa, thời gian lớn
+     * nhất.
+     * Bước 2: Đo số byte JSON compact rồi dọn envelope; phân biệt lỗi serialize với vượt
+     * NQ_MAX_FRAME_BYTES.
+     */
     if (!payload) return APP_INTERNAL_ERROR;
     char request_id[NQ_MAX_REQUEST_ID_BYTES + 1];
     memset(request_id, 'x', sizeof request_id - 1); request_id[sizeof request_id - 1] = 0;
@@ -79,6 +100,11 @@ static AppErrorCode payload_fits(json_t *payload, const char *action)
  */
 AppErrorCode bank_media_chunk_fits(const BankAssetChunk *value)
 {
+    /*
+     * Bước 1: Dựng payload chunk có asset_id, offset, byte_size, Base64 và eof.
+     * Bước 2: Kiểm tra payload trong envelope BANK_GET_ASSET_CHUNK bằng payload_fits, dọn JSON tạm và
+     * trả mã.
+     */
     json_t *payload = json_pack("{s:s%,s:I,s:I,s:s%,s:b}", "asset_id", value->asset_id.data, value->asset_id.length,
         "offset", (json_int_t)value->offset, "byte_size", (json_int_t)value->byte_size,
         "data_base64", value->data_base64.data, value->data_base64.length, "eof", value->eof);
@@ -95,6 +121,11 @@ AppErrorCode bank_media_chunk_fits(const BankAssetChunk *value)
  */
 AppErrorCode bank_media_metadata_fits(const AssetMetadata *value)
 {
+    /*
+     * Bước 1: Dựng metadata và hai dạng payload: upload hoàn tất, trang asset chứa một item.
+     * Bước 2: Lần lượt kiểm tra hai envelope tương ứng, dừng kiểm tra sau lỗi đầu tiên.
+     * Bước 3: Giảm tham chiếu toàn bộ JSON tạm rồi trả mã kiểm tra.
+     */
     json_t *item = metadata_json(value);
     if (!item) return APP_INTERNAL_ERROR;
     json_t *finish = json_pack("{s:O}", "asset", item);
@@ -119,6 +150,10 @@ AppErrorCode bank_media_metadata_fits(const AssetMetadata *value)
  */
 static AppErrorCode text_column(sqlite3_stmt *stmt, int column, OwnedString *out)
 {
+    /*
+     * Bước 1: Đọc con trỏ và số byte của cột SQLite thành StringView.
+     * Bước 2: Kiểm tra nội dung/kích thước rồi tạo bản sao độc lập; dữ liệu quá lớn được trả mã riêng.
+     */
     const char *text = (const char *)sqlite3_column_text(stmt, column);
     StringView view = {text, (size_t)sqlite3_column_bytes(stmt, column)};
     if (!bank_media_text(view)) return view.length > NQ_MAX_FRAME_BYTES ? APP_PAYLOAD_TOO_LARGE : APP_INTERNAL_ERROR;
@@ -133,6 +168,12 @@ static AppErrorCode text_column(sqlite3_stmt *stmt, int column, OwnedString *out
  */
 static bool valid_metadata(const AssetMetadata *value)
 {
+    /*
+     * Bước 1: Kiểm tra metadata tồn tại, ID/MIME hợp lệ, kind hợp lệ, byte_size dương trong miền an
+     * toàn và hash kết thúc ở byte 64.
+     * Bước 2: Kiểm tra 64 ký tự hash đều là hex thường và MIME bắt đầu bằng image/ hoặc audio/ đúng
+     * kind.
+     */
     if (!value || !bank_media_text((StringView){value->id.data, value->id.length})
         || !bank_media_text((StringView){value->media_type.data, value->media_type.length})
         || (value->kind != ASSET_IMAGE && value->kind != ASSET_AUDIO)
@@ -154,6 +195,11 @@ static bool valid_metadata(const AssetMetadata *value)
  */
 static AppErrorCode read_metadata(sqlite3_stmt *stmt, AssetMetadata *out)
 {
+    /*
+     * Bước 1: Đọc kind/hash từ dòng SQLite và từ chối loại lạ hoặc hash không đủ 64 byte.
+     * Bước 2: Đọc kích thước, sao chép ID/MIME, kiểm tra toàn bộ metadata qua valid_metadata.
+     * Bước 3: Chỉ bàn giao result khi hợp lệ; nếu lỗi thì dọn AssetMetadata đã tạo một phần.
+     */
     AssetMetadata result = {0};
     const char *kind = (const char *)sqlite3_column_text(stmt, 1);
     const char *hash = (const char *)sqlite3_column_text(stmt, 3);

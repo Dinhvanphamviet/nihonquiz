@@ -12,6 +12,11 @@
  */
 static AppErrorCode read_user(sqlite3_stmt *stmt, User *out)
 {
+    /*
+     * Bước 1: Đọc ID và role từ dòng SQLite; từ chối ID ngoài miền hoặc role lạ.
+     * Bước 2: Sao chép username và display_name vào User nếu các bước trước thành công.
+     * Bước 3: Nếu đọc lỗi, dọn User đã tạo một phần; trả mã đọc dữ liệu.
+     */
     out->id = sqlite3_column_int64(stmt, 0);
     const char *role = (const char *)sqlite3_column_text(stmt, 3);
     AppErrorCode code = out->id > 0 && out->id <= NQ_MAX_SAFE_INTEGER && role
@@ -111,6 +116,11 @@ AppErrorCode user_find_by_username_tx(sqlite3 *db, StringView username, bool *fo
  */
 AppErrorCode user_find_by_id_tx(sqlite3 *db, int64_t id, bool *found, User *out, AppError *error)
 {
+    /*
+     * Bước 1: Đặt found=false; kiểm tra giao dịch đang mở, ID và các con trỏ đầu ra.
+     * Bước 2: Prepare SELECT theo ID, bind tham số rồi step; có dòng thì đọc User và đặt found.
+     * Bước 3: Phân biệt không có dòng với lỗi SQLite, finalize statement rồi trả mã tương ứng.
+     */
     if (found) *found = false;
     if (!auth_tx(db)) return auth_error(error, APP_INVALID_STATE);
     if (!out || !found || id <= 0 || id > NQ_MAX_SAFE_INTEGER) return auth_error(error, APP_INVALID_PAYLOAD);
@@ -137,6 +147,11 @@ AppErrorCode user_find_by_id_tx(sqlite3 *db, int64_t id, bool *found, User *out,
  */
 AppErrorCode user_update_display_name_tx(sqlite3 *db, int64_t id, StringView name, bool *found, User *out, AppError *error)
 {
+    /*
+     * Bước 1: Kiểm tra giao dịch, ID, tên hiển thị và đầu ra; khởi tạo found=false.
+     * Bước 2: Prepare UPDATE, bind tên và ID rồi thực thi; finalize cả khi SQLite báo lỗi.
+     * Bước 3: Nếu UPDATE hoàn tất, đọc lại User theo ID để trả dữ liệu và trạng thái found.
+     */
     if (found) *found = false;
     if (!auth_tx(db)) return auth_error(error, APP_INVALID_STATE);
     if (!found || !out || id <= 0 || id > NQ_MAX_SAFE_INTEGER || name.length > NQ_DISPLAY_NAME_MAX_BYTES || !auth_text(name))

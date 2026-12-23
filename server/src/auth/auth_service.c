@@ -12,6 +12,12 @@
  */
 static AppErrorCode username_normalize(StringView input, char out[NQ_USERNAME_MAX_BYTES + 1])
 {
+    /*
+     * Bước 1: Kiểm tra con trỏ và giới hạn byte của username.
+     * Bước 2: Duyệt từng byte, đổi chữ hoa ASCII sang thường và từ chối ký tự ngoài chữ, số, gạch
+     * dưới, gạch ngang.
+     * Bước 3: Ghi ký tự kết thúc chuỗi vào buffer đầu ra rồi trả APP_OK.
+     */
     if (!input.data || input.length < NQ_USERNAME_MIN_BYTES || input.length > NQ_USERNAME_MAX_BYTES) return APP_INVALID_PAYLOAD;
     for (size_t i = 0; i < input.length; ++i) {
         unsigned char c = (unsigned char)input.data[i];
@@ -29,6 +35,10 @@ static AppErrorCode username_normalize(StringView input, char out[NQ_USERNAME_MA
  */
 static bool whitespace(uint32_t c)
 {
+    /*
+     * Bước 1: Đối chiếu code point với các khoảng trắng ASCII và Unicode được liệt kê.
+     * Bước 2: Trả true nếu thuộc một trong các khoảng đó, false cho code point còn lại.
+     */
     return (c >= 9 && c <= 13) || c == 32 || c == 0xa0 || c == 0x1680 || (c >= 0x2000 && c <= 0x200a)
         || c == 0x2028 || c == 0x2029 || c == 0x202f || c == 0x205f || c == 0x3000 || c == 0xfeff;
 }
@@ -43,6 +53,11 @@ static bool whitespace(uint32_t c)
  */
 static AppErrorCode name_normalize(StringView input, StringView *out)
 {
+    /*
+     * Bước 1: Kiểm tra giới hạn frame và tính hợp lệ của chuỗi đầu vào.
+     * Bước 2: Giải mã từng code point UTF-8, ghi nhận biên byte đầu và cuối không phải khoảng trắng.
+     * Bước 3: Từ chối tên rỗng hoặc quá dài sau cắt biên; trả StringView mượn phần tên còn lại.
+     */
     if (input.length > NQ_MAX_FRAME_BYTES || !auth_text(input)) return APP_INVALID_PAYLOAD;
     size_t start = input.length, end = 0;
     for (size_t i = 0; i < input.length;) {
@@ -103,6 +118,7 @@ AppErrorCode auth_require_unauthenticated(ServiceContext *services, const Reques
 AppErrorCode auth_register(ServiceContext *services, const RequestContext *context,
     const RegisterInput *input, User *out, AppError *error)
 {
+    /* Bước 1: Yêu cầu kết nối chưa đăng nhập, chuẩn hóa username/tên và kiểm tra mật khẩu. */
     AppErrorCode code = auth_require_unauthenticated(services, context, NULL, error);
     if (code != APP_OK) return code;
     if (!input || !out) return auth_error(error, APP_INVALID_PAYLOAD);
@@ -110,8 +126,9 @@ AppErrorCode auth_register(ServiceContext *services, const RequestContext *conte
     code = username_normalize(input->username, username);
     if (code == APP_OK) code = name_normalize(input->display_name, &name);
     if (code == APP_OK && !password_registration_valid(input->password)) code = APP_INVALID_PAYLOAD;
-    /* Bước 1: băm ngoài transaction để không giữ khóa ghi trong lúc tính Argon2id. */
+    /* Bước 2: Băm ngoài transaction để không giữ khóa ghi trong lúc tính Argon2id. */
     if (code == APP_OK) code = password_hash(input->password, &hash, error);
+    /* Bước 3: Mở giao dịch ghi, INSERT User rồi commit; lỗi thì rollback và dọn User đầu ra. */
     if (code == APP_OK) code = database_begin_immediate(services->db);
     if (code == APP_OK) {
         code = user_insert_tx(services->db, (StringView){username, input->username.length}, name,
@@ -119,6 +136,7 @@ AppErrorCode auth_register(ServiceContext *services, const RequestContext *conte
         if (code == APP_OK) code = database_commit(services->db);
         if (code != APP_OK) { database_rollback(services->db); user_free(out); }
     }
+    /* Bước 4: Xóa hash tạm ở mọi kết quả và trả mã xử lý đăng ký. */
     password_hash_clear(&hash);
     return auth_error(error, code);
 }
@@ -137,6 +155,13 @@ AppErrorCode auth_register(ServiceContext *services, const RequestContext *conte
  */
 static AppErrorCode verify_credentials(StringView password, const UserAuthRecord *record, bool found, bool *matches, AppError *error)
 {
+    /*
+     * Bước 1: Xác định tài khoản có tồn tại và có bị đánh dấu disabled-demo-account hay không.
+     * Bước 2: Với tài khoản không thể đăng nhập, tạo hash giả dùng lại để vẫn thực hiện bước xác minh
+     * mật khẩu.
+     * Bước 3: Chọn hash thật hoặc giả, gọi password_verify; ép matches=false cho tài khoản không thể
+     * đăng nhập.
+     */
     const char disabled_marker[] = "disabled-demo-account";
     const bool disabled = found && record->password_hash.length == sizeof disabled_marker - 1
         && memcmp(record->password_hash.data, disabled_marker, sizeof disabled_marker - 1) == 0;
@@ -171,6 +196,11 @@ static AppErrorCode verify_credentials(StringView password, const UserAuthRecord
 static AppErrorCode finish_binding(ServiceContext *services, const RequestContext *context, const SessionRecord *record,
     EventBatch *events, DomainEvent *event, AppError *error)
 {
+    /*
+     * Bước 1: Gắn SessionRecord vào kết nối hiện tại và nhận thông tin binding bị thay thế.
+     * Bước 2: Nếu có kết nối cũ, bàn giao SESSION_REPLACED vào EventBatch; nếu không cần sự kiện hoặc
+     * có lỗi thì free vùng event đã cấp.
+     */
     SessionBindingChange change = {0};
     AppErrorCode code = session_bind_connection(services->sessions, record, context->connection, &change, error);
     if (code == APP_OK && change.had_previous) {
@@ -279,6 +309,11 @@ AppErrorCode auth_resume(ServiceContext *services, const RequestContext *context
  */
 AppErrorCode auth_logout(ServiceContext *services, const RequestContext *context, int64_t now, AppError *error)
 {
+    /*
+     * Bước 1: Mở giao dịch ghi; xác minh danh tính và phiên thực sự gắn với kết nối.
+     * Bước 2: Thu hồi phiên trong DB rồi commit; lỗi ở bất kỳ bước nào thì rollback.
+     * Bước 3: Chỉ detach registry sau commit thành công, dọn User tạm và trả mã lỗi.
+     */
     if (!services || !context) return auth_error(error, APP_INVALID_STATE);
     AppErrorCode code = database_begin_immediate(services->db);
     if (code != APP_OK) return auth_error(error, code);
@@ -303,7 +338,13 @@ AppErrorCode auth_logout(ServiceContext *services, const RequestContext *context
  * @return APP_OK hoặc lỗi xác thực/DB.
  */
 AppErrorCode auth_get_profile(ServiceContext *services, const RequestContext *context, int64_t now, User *out, AppError *error)
-{ return require_authenticated(services, context, now, out, error); }
+{
+    /*
+     * Bước 1: Chuyển services, context và thời gian kiểm tra cho require_authenticated.
+     * Bước 2: Trả nguyên kết quả xác minh phiên và User do helper điền vào out.
+     */
+    return require_authenticated(services, context, now, out, error);
+}
 
 /**
  * @brief Chỉ đổi tên chính mình; nếu đổi tên chủ phòng, tạo invalidation sau commit.

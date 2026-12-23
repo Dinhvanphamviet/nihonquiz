@@ -11,6 +11,11 @@
  */
 static AppErrorCode read_page(const json_t *payload, Pagination *out)
 {
+    /*
+     * Bước 1: Đọc limit/offset từ payload, từ chối trường có mặt nhưng sai kiểu số nguyên.
+     * Bước 2: Tạo PaginationInput với cờ hiện diện rồi gọi validate_pagination để chuẩn hóa và kiểm
+     * tra miền.
+     */
     const json_t *limit = json_object_get(payload, "limit");
     const json_t *offset = json_object_get(payload, "offset");
     if ((limit && !json_is_integer(limit)) || (offset && !json_is_integer(offset)))
@@ -38,6 +43,11 @@ static AppErrorCode read_page(const json_t *payload, Pagination *out)
 static AppErrorCode page_response(const ProtocolRequest *request, int64_t now, Pagination page,
                                   bool more, json_t *items, ProtocolResponse *out, AppError *error)
 {
+    /*
+     * Bước 1: Dựng payload items/limit/offset/has_more, trả lỗi nội bộ nếu cấp phát thất bại.
+     * Bước 2: Dựng response thành công từ request và now, giảm tham chiếu payload tạm rồi trả mã xử
+     * lý.
+     */
     json_t *payload = json_pack("{s:O,s:I,s:I,s:b}", "items", items,
         "limit", (json_int_t)page.limit, "offset", (json_int_t)page.offset, "has_more", (int)more);
     if (!payload) return questions_result(error, APP_INTERNAL_ERROR);
@@ -66,6 +76,11 @@ AppErrorCode handle_list_topics(ServiceContext *services, const RequestContext *
                                const ProtocolRequest *request, int64_t now, ProtocolResponse *out,
                                EventBatch *events, AppError *error)
 {
+    /*
+     * Bước 1: Đọc phân trang và gọi topic_list để lấy các chủ đề người dùng được xem.
+     * Bước 2: Chuyển mỗi Topic sang JSON, thêm vào items rồi dựng response phân trang khi chưa lỗi.
+     * Bước 3: Giảm tham chiếu items và dọn TopicPage ở cả nhánh thành công lẫn lỗi.
+     */
     (void)events;
     Pagination page = {0};
     AppErrorCode code = read_page(request->payload, &page);
@@ -94,6 +109,10 @@ AppErrorCode handle_list_topics(ServiceContext *services, const RequestContext *
  */
 static AppErrorCode read_catalog_filter(const json_t *payload, CatalogFilter *filter)
 {
+    /*
+     * Bước 1: Kiểm tra jlpt_level đúng chuỗi N1..N5, chuyển sang enum tương ứng.
+     * Bước 2: Đọc topic_id dạng null hoặc integer, đặt NullableInt và chuyển tiếp bước đọc phân trang.
+     */
     const json_t *level = json_object_get(payload, "jlpt_level");
     const char *text = json_string_value(level);
     if (!text || json_string_length(level) != 2 || text[0] != 'N' || text[1] < '1' || text[1] > '5')
@@ -125,6 +144,12 @@ AppErrorCode handle_list_question_types(ServiceContext *services, const RequestC
                                         const ProtocolRequest *request, int64_t now, ProtocolResponse *out,
                                         EventBatch *events, AppError *error)
 {
+    /*
+     * Bước 1: Đọc bộ lọc catalog và gọi question_type_list_available.
+     * Bước 2: Dựng từng item gồm loại câu, nhóm kỹ năng, đơn vị chọn, tổng số và số lượng theo độ khó.
+     * Bước 3: Dựng response phân trang khi thành công, luôn dọn items và QuestionTypePage trước khi
+     * trả.
+     */
     (void)events;
     CatalogFilter filter = {0};
     AppErrorCode code = read_catalog_filter(request->payload, &filter);

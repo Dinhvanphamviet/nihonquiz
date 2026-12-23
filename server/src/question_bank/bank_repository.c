@@ -14,6 +14,11 @@
  */
 static AppErrorCode db_result(sqlite3 *db, int rc, bool input)
 {
+    /*
+     * Bước 1: Coi SQLITE_DONE/SQLITE_OK là thành công, còn lại đọc mã lỗi mở rộng của DB.
+     * Bước 2: Với thao tác nhận input, đổi UNIQUE/CHECK/NOTNULL constraint thành lỗi payload; lỗi khác
+     * dùng ánh xạ SQLite chung.
+     */
     if (rc == SQLITE_DONE || rc == SQLITE_OK) return APP_OK;
     int extended = sqlite3_extended_errcode(db);
     if (input && (rc & 0xff) == SQLITE_CONSTRAINT && (extended == SQLITE_CONSTRAINT_UNIQUE || extended == SQLITE_CONSTRAINT_CHECK
@@ -32,6 +37,10 @@ static AppErrorCode db_result(sqlite3 *db, int rc, bool input)
  */
 static AppErrorCode read_topic(sqlite3_stmt *stmt, Topic *out)
 {
+    /*
+     * Bước 1: Đọc ID/tên từ dòng SQLite, kiểm tra ID, tên không rỗng/NUL ẩn và giới hạn frame.
+     * Bước 2: Cấp phát bản sao tên có NUL kết thúc, điền độ dài và trả Topic thuộc caller.
+     */
     out->id = sqlite3_column_int64(stmt, 0);
     const char *name = (const char *)sqlite3_column_text(stmt, 1);
     int bytes = sqlite3_column_bytes(stmt, 1);
@@ -134,7 +143,13 @@ static AppErrorCode topic_write(sqlite3 *db, int64_t id, StringView input, Topic
  * @return APP_OK; INVALID_PAYLOAD khi tên rỗng/sai/trùng; hoặc lỗi DB/trạng thái.
  */
 AppErrorCode bank_topic_insert_tx(sqlite3 *db, StringView name, Topic *out, AppError *error)
-{ return topic_write(db, 0, name, out, error); }
+{
+    /*
+     * Bước 1: Chọn nhánh tạo chủ đề bằng ID=0 cho topic_write.
+     * Bước 2: Chuyển tên và đầu ra cho helper ghi trong giao dịch, trả Topic hoặc mã lỗi.
+     */
+    return topic_write(db, 0, name, out, error);
+}
 
 /**
  * @brief Đổi tên chủ đề, giữ nguyên ID và các tham chiếu trong câu hỏi/đề.
@@ -147,6 +162,10 @@ AppErrorCode bank_topic_insert_tx(sqlite3 *db, StringView name, Topic *out, AppE
  */
 AppErrorCode bank_topic_update_tx(sqlite3 *db, int64_t id, StringView name, Topic *out, AppError *error)
 {
+    /*
+     * Bước 1: Kiểm tra ID chủ đề trong miền hợp lệ.
+     * Bước 2: Chuyển ID/tên cho topic_write để cập nhật và đọc lại Topic trong giao dịch.
+     */
     if (!bank_id(id)) return bank_error(error, APP_INVALID_PAYLOAD);
     return topic_write(db, id, name, out, error);
 }
@@ -160,6 +179,10 @@ AppErrorCode bank_topic_update_tx(sqlite3 *db, int64_t id, StringView name, Topi
  */
 static int lookup(const char *text, const char *const *names, size_t count)
 {
+    /*
+     * Bước 1: Nếu có chuỗi, duyệt danh sách tên và so sánh nội dung.
+     * Bước 2: Trả chỉ số tên khớp, hoặc -1 nếu chuỗi NULL hay không có trong danh sách.
+     */
     if (text) for (size_t i = 0; i < count; ++i) if (!strcmp(text, names[i])) return (int)i;
     return -1;
 }
@@ -171,6 +194,10 @@ static int lookup(const char *text, const char *const *names, size_t count)
  */
 static QuestionType type_code(const char *text)
 {
+    /*
+     * Bước 1: Duyệt các QuestionType được hỗ trợ và so sánh tên giao thức với text nếu có.
+     * Bước 2: Trả enum khớp hoặc QUESTION_TYPE_NONE khi không nhận diện được.
+     */
     if (text) for (QuestionType type = QUESTION_KANJI_READING; type <= QUESTION_LISTENING_INTEGRATED; ++type)
         if (!strcmp(text, question_type_string(type))) return type;
     return QUESTION_TYPE_NONE;
@@ -235,6 +262,12 @@ AppErrorCode bank_type_catalog_tx(sqlite3 *db, BankTypeCatalog *out, AppError *e
  */
 static AppErrorCode read_summary(sqlite3_stmt *stmt, BankGroupSummary *out)
 {
+    /*
+     * Bước 1: Đọc các cột ID, số câu, độ khó nullable và các cờ active/referenced/readiness vào
+     * summary.
+     * Bước 2: Kiểm tra ID/số câu, miền độ khó và quy tắc question_difficulty chỉ có cho nhóm một câu;
+     * lỗi DB trả lỗi nội bộ.
+     */
     *out = (BankGroupSummary){.id = sqlite3_column_int64(stmt, 0), .question_count = sqlite3_column_int64(stmt, 1),
         .difficulty = {sqlite3_column_type(stmt, 2) != SQLITE_NULL, sqlite3_column_int64(stmt, 2)},
         .question_difficulty = {sqlite3_column_type(stmt, 7) != SQLITE_NULL, sqlite3_column_int64(stmt, 7)},
@@ -339,6 +372,11 @@ AppErrorCode bank_group_public_fits_tx(sqlite3 *db, int64_t id, AppError *error)
  */
 AppErrorCode bank_group_set_active_tx(sqlite3 *db, int64_t id, bool active, AppError *error)
 {
+    /*
+     * Bước 1: Kiểm tra giao dịch đang mở và ID nhóm hợp lệ.
+     * Bước 2: Prepare UPDATE, bind ID/cờ active, step và ánh xạ lỗi DB.
+     * Bước 3: Nếu không dòng nào được cập nhật, trả APP_QUESTION_NOT_FOUND; luôn finalize statement.
+     */
     if (!bank_tx(db)) return bank_error(error, APP_INVALID_STATE);
     if (!bank_id(id)) return bank_error(error, APP_INVALID_PAYLOAD);
     sqlite3_stmt *stmt = NULL;
@@ -362,6 +400,11 @@ AppErrorCode bank_group_set_active_tx(sqlite3 *db, int64_t id, bool active, AppE
  */
 static AppErrorCode filter_topic_exists(sqlite3 *db, NullableInt topic)
 {
+    /*
+     * Bước 1: Nếu không lọc theo topic thì trả APP_OK ngay.
+     * Bước 2: Nếu có ID, SELECT kiểm tra tồn tại; không có topic trả lỗi payload, lỗi DB được giữ
+     * riêng; finalize trước khi trả.
+     */
     if (!topic.has_value) return APP_OK;
     sqlite3_stmt *stmt = NULL;
     int rc = sqlite3_prepare_v2(db, "SELECT 1 FROM topics WHERE id=?1", -1, &stmt, NULL);
@@ -501,7 +544,13 @@ static AppErrorCode group_status(sqlite3 *db, int64_t id, bool referenced, bool 
  * @return APP_OK, QUESTION_NOT_FOUND hoặc lỗi nhập/trạng thái/DB.
  */
 AppErrorCode bank_group_is_referenced_tx(sqlite3 *db, int64_t id, bool *out, AppError *error)
-{ return group_status(db, id, true, out, NULL, error); }
+{
+    /*
+     * Bước 1: Chọn nhánh kiểm tra tham chiếu của group_status bằng cờ true.
+     * Bước 2: Truyền out cho kết quả referenced và trả mã helper trong giao dịch hiện tại.
+     */
+    return group_status(db, id, true, out, NULL, error);
+}
 
 /**
  * @brief Đọc readiness từ view; không có dòng trả false/null, không tự kiểm tra quy tắc ghép.
@@ -513,7 +562,13 @@ AppErrorCode bank_group_is_referenced_tx(sqlite3 *db, int64_t id, bool *out, App
  * @return APP_OK, QUESTION_NOT_FOUND hoặc lỗi nhập/trạng thái/DB.
  */
 AppErrorCode bank_group_readiness_tx(sqlite3 *db, int64_t id, BankReadiness *out, AppError *error)
-{ return group_status(db, id, false, NULL, out, error); }
+{
+    /*
+     * Bước 1: Chọn nhánh đọc readiness của group_status bằng cờ false.
+     * Bước 2: Truyền out cho kết quả readiness và trả mã helper trong giao dịch hiện tại.
+     */
+    return group_status(db, id, false, NULL, out, error);
+}
 
 /**
  * @brief Chỉ cộng cận dưới của wire; không dùng dự trù envelope để từ chối nhầm nhóm vừa
@@ -525,6 +580,10 @@ AppErrorCode bank_group_readiness_tx(sqlite3 *db, int64_t id, BankReadiness *out
  */
 static AppErrorCode read_budget(size_t *used, size_t bytes)
 {
+    /*
+     * Bước 1: So sánh số byte sắp đọc với phần ngân sách frame còn lại.
+     * Bước 2: Nếu vừa ngân sách thì tăng used; nếu vượt trả APP_PAYLOAD_TOO_LARGE và giữ nguyên used.
+     */
     if (bytes > NQ_MAX_FRAME_BYTES - *used) return APP_PAYLOAD_TOO_LARGE;
     *used += bytes;
     return APP_OK;
@@ -544,6 +603,11 @@ static AppErrorCode read_budget(size_t *used, size_t bytes)
  */
 static AppErrorCode copy_column(sqlite3_stmt *stmt, int column, bool nullable, OwnedString *out, size_t *used)
 {
+    /*
+     * Bước 1: Xử lý SQL NULL theo cờ nullable, kiểm tra chuỗi không chứa NUL ẩn.
+     * Bước 2: Trừ ngân sách byte và tạo thử JSON string để xác nhận văn bản hợp lệ.
+     * Bước 3: Cấp phát bản sao có NUL kết thúc, chỉ ghi OwnedString khi cấp phát thành công.
+     */
     if (sqlite3_column_type(stmt, column) == SQLITE_NULL) return nullable ? APP_OK : APP_INTERNAL_ERROR;
     const char *text = (const char *)sqlite3_column_text(stmt, column);
     size_t length = (size_t)sqlite3_column_bytes(stmt, column);
@@ -572,6 +636,11 @@ static AppErrorCode copy_column(sqlite3_stmt *stmt, int column, bool nullable, O
  */
 static AppErrorCode copy_document(sqlite3_stmt *stmt, int column, ContentDocument *out, size_t *used)
 {
+    /*
+     * Bước 1: Parse cột JSON theo đúng số byte, cấm khóa trùng và yêu cầu object chứa mảng blocks.
+     * Bước 2: Đo dạng compact, kiểm tra ngân sách rồi cấp phát buffer và serialize tài liệu.
+     * Bước 3: Dọn cây JSON; thành công bàn giao document kết thúc NUL, lỗi thì free buffer tạm.
+     */
     const char *text = (const char *)sqlite3_column_text(stmt, column);
     size_t length = (size_t)sqlite3_column_bytes(stmt, column);
     json_error_t error;
@@ -602,6 +671,12 @@ static AppErrorCode copy_document(sqlite3_stmt *stmt, int column, ContentDocumen
  */
 static void *grow_items(void *items, size_t count, size_t *capacity, size_t item_size)
 {
+    /*
+     * Bước 1: Trả mảng cũ nếu count còn nhỏ hơn capacity; nếu đầy, chọn gấp đôi dung lượng hoặc bắt
+     * đầu từ 4.
+     * Bước 2: Kiểm tra tràn phép nhân và realloc bằng biến tạm; lỗi thì trả NULL.
+     * Bước 3: Điền 0 phần dung lượng mới, cập nhật capacity và trả con trỏ mở rộng.
+     */
     if (count < *capacity) return items;
     size_t next = *capacity ? *capacity * 2 : 4;
     if (next > SIZE_MAX / item_size) return NULL;
@@ -665,6 +740,11 @@ static AppErrorCode load_stimuli(sqlite3 *db, int64_t id, BankGroupDetail *group
  */
 static AppErrorCode read_question(sqlite3_stmt *stmt, BankQuestion *out, size_t *used)
 {
+    /*
+     * Bước 1: Đọc ID, vị trí, chủ đề, độ khó, đáp án đúng và cờ active; kiểm tra các miền bắt buộc.
+     * Bước 2: Ánh xạ JLPT/question_type và yêu cầu cả hai cùng có hoặc cùng không có theo dữ liệu DB.
+     * Bước 3: Sao chép prompt document và target_ref_id nullable, cùng theo ngân sách byte của nhóm.
+     */
     out->id = sqlite3_column_int64(stmt, 0); out->position = sqlite3_column_int64(stmt, 1);
     out->topic_id = sqlite3_column_int64(stmt, 2); out->difficulty = sqlite3_column_int64(stmt, 5);
     out->correct_option_position = sqlite3_column_int64(stmt, 8); out->is_active = sqlite3_column_int(stmt, 9) != 0;

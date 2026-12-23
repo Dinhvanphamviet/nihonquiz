@@ -25,6 +25,11 @@
 AppErrorCode bank_media_authorize(ServiceContext *services, const RequestContext *context, int64_t now,
                                  bool write, SessionRecord *out, AppError *error)
 {
+    /*
+     * Bước 1: Kiểm tra services/context/thời gian, mở giao dịch ghi hoặc đọc theo cờ write.
+     * Bước 2: Xác minh quyền admin trong giao dịch, dọn User; nếu cần thì đọc phiên đang gắn vào out.
+     * Bước 3: Rollback khi xác thực/đọc phiên lỗi; khi thành công giữ giao dịch mở cho caller.
+     */
     if (!services || !services->db || !services->sessions || !context) return bank_error(error, APP_INVALID_STATE);
     if (now < 0 || now > NQ_MAX_SAFE_INTEGER) return bank_error(error, APP_INVALID_PAYLOAD);
     AppErrorCode code = write ? database_begin_immediate(services->db) : database_begin_read(services->db);
@@ -48,6 +53,10 @@ AppErrorCode bank_media_authorize(ServiceContext *services, const RequestContext
  */
 AppErrorCode bank_media_end(sqlite3 *db, AppErrorCode code, AppError *error)
 {
+    /*
+     * Bước 1: Commit giao dịch nếu các thao tác trước đều thành công.
+     * Bước 2: Rollback khi nghiệp vụ hoặc commit lỗi, cập nhật AppError và trả mã cuối cùng.
+     */
     if (code == APP_OK) code = database_commit(db);
     if (code != APP_OK) database_rollback(db);
     return bank_error(error, code);
@@ -70,6 +79,11 @@ AppErrorCode bank_media_end(sqlite3 *db, AppErrorCode code, AppError *error)
 AppErrorCode bank_list_assets(ServiceContext *services, const RequestContext *context, const Pagination *page,
                              int64_t now, BankAssetPage *out, AppError *error)
 {
+    /*
+     * Bước 1: Kiểm tra out, mở giao dịch đọc và xác minh quyền admin qua bank_media_authorize.
+     * Bước 2: Đọc trang metadata rồi kết thúc giao dịch; chỉ bàn giao result sau thành công, nếu lỗi
+     * dọn trang tạm.
+     */
     if (!out) return bank_error(error, APP_INVALID_PAYLOAD);
     AppErrorCode code = bank_media_authorize(services, context, now, false, NULL, error);
     if (code != APP_OK) return code;
@@ -100,6 +114,11 @@ AppErrorCode bank_list_assets(ServiceContext *services, const RequestContext *co
 AppErrorCode bank_get_asset_chunk(ServiceContext *services, const RequestContext *context,
     const BankAssetChunkInput *input, int64_t now, BankAssetChunk *out, AppError *error)
 {
+    /*
+     * Bước 1: Kiểm tra out, xác minh admin, kiểm tra ID, offset, length và cấu hình media root.
+     * Bước 2: Tra metadata/quyền truy cập asset, đọc chunk từ tệp rồi kiểm tra kích thước response.
+     * Bước 3: Dọn AssetAccess, kết thúc giao dịch; thành công bàn giao chunk, lỗi thì dọn chunk tạm.
+     */
     if (!out) return bank_error(error, APP_INVALID_PAYLOAD);
     AppErrorCode code = bank_media_authorize(services, context, now, false, NULL, error);
     if (code != APP_OK) return code;

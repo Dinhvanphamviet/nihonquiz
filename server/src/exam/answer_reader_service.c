@@ -24,6 +24,11 @@
 static AppErrorCode authorize_tx(ServiceContext *services, const RequestContext *context,
                                 const AnswerPageInput *input, int64_t now, int64_t *user_id, AppError *error)
 {
+    /*
+     * Bước 1: Xác minh phiên, kiểm tra cấu trúc yêu cầu đọc đáp án và quyền sở hữu attempt trong cùng
+     * giao dịch.
+     * Bước 2: Chỉ ghi user_id khi tất cả kiểm tra thành công; luôn dọn User tạm trước khi trả.
+     */
     User user = {0};
     AppErrorCode code = require_authenticated_tx(services, context, now, &user, error);
     if (code == APP_OK && !answer_reader_input_valid(input)) code = answer_reader_error(error, APP_INVALID_PAYLOAD);
@@ -43,6 +48,10 @@ static AppErrorCode authorize_tx(ServiceContext *services, const RequestContext 
  */
 static AppErrorCode finish(sqlite3 *db, AppErrorCode code, AppError *error)
 {
+    /*
+     * Bước 1: Nếu xử lý thành công, commit giao dịch và cập nhật error khi commit lỗi.
+     * Bước 2: Rollback với mọi mã lỗi, sau đó trả kết quả xử lý hoặc lỗi commit.
+     */
     if (code == APP_OK) {
         code = database_commit(db);
         if (code != APP_OK) answer_reader_error(error, code);
@@ -60,7 +69,14 @@ static AppErrorCode finish(sqlite3 *db, AppErrorCode code, AppError *error)
  *   bước đó thất bại.
  */
 static AppErrorCode begin_read(sqlite3 *db, AppError *error)
-{ return answer_reader_error(error, database_begin_read(db)); }
+{
+    /*
+     * Bước 1: Yêu cầu database_begin_read mở snapshot đọc trên DB.
+     * Bước 2: Chuyển mã mở giao dịch qua answer_reader_error để cập nhật cả AppError và giá trị trả
+     * về.
+     */
+    return answer_reader_error(error, database_begin_read(db));
+}
 
 /**
  * @brief Đọc trang lựa chọn đã lưu của chủ lượt thi với kiểm tra phiên bản đáp án.

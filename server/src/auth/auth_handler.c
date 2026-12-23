@@ -9,6 +9,10 @@
  */
 static StringView text_field(const ProtocolRequest *request, const char *key)
 {
+    /*
+     * Bước 1: Lấy trường theo key từ payload; request rỗng cho giá trị NULL.
+     * Bước 2: Trả StringView mượn con trỏ và độ dài chuỗi JSON, không cấp phát bản sao.
+     */
     const json_t *value = request ? json_object_get(request->payload, key) : NULL;
     return (StringView){json_string_value(value), json_string_length(value)};
 }
@@ -21,6 +25,10 @@ static StringView text_field(const ProtocolRequest *request, const char *key)
  */
 static json_t *user_json(const User *user)
 {
+    /*
+     * Bước 1: Chọn các trường công khai id, username, display_name và đổi role sang chuỗi.
+     * Bước 2: Dùng json_pack tạo đối tượng User; trả NULL nếu không cấp phát được JSON.
+     */
     return json_pack("{s:I,s:s%,s:s%,s:s}", "id", (json_int_t)user->id,
         "username", user->username.data, user->username.length,
         "display_name", user->display_name.data, user->display_name.length,
@@ -42,6 +50,10 @@ static json_t *user_json(const User *user)
 static AppErrorCode respond(const ProtocolRequest *request, int64_t now, json_t *payload,
     ProtocolResponse *out, AppError *error)
 {
+    /*
+     * Bước 1: Từ chối payload NULL, rồi dựng response thành công với request và thời gian server.
+     * Bước 2: Giảm tham chiếu payload tạm và trả mã dựng response cho caller.
+     */
     if (!payload) return auth_error(error, APP_INTERNAL_ERROR);
     AppErrorCode code = protocol_build_success(request, payload, now, out, error);
     json_decref(payload);
@@ -63,6 +75,11 @@ static AppErrorCode respond(const ProtocolRequest *request, int64_t now, json_t 
 AppErrorCode handle_register(ServiceContext *services, const RequestContext *context, const ProtocolRequest *request,
     int64_t now, ProtocolResponse *out, EventBatch *events, AppError *error)
 {
+    /*
+     * Bước 1: Đọc username, display_name, password thành RegisterInput mượn từ request.
+     * Bước 2: Gọi auth_register; chỉ dựng payload User khi service thành công.
+     * Bước 3: Giải phóng User tạm ở cả đường thành công và lỗi rồi trả mã xử lý.
+     */
     (void)events;
     const RegisterInput input = {text_field(request, "username"), text_field(request, "display_name"), text_field(request, "password")};
     User user = {0};
@@ -87,6 +104,11 @@ AppErrorCode handle_register(ServiceContext *services, const RequestContext *con
 AppErrorCode handle_login(ServiceContext *services, const RequestContext *context, const ProtocolRequest *request,
     int64_t now, ProtocolResponse *out, EventBatch *events, AppError *error)
 {
+    /*
+     * Bước 1: Đọc thông tin đăng nhập, khởi tạo LoginResult rỗng và gọi auth_login.
+     * Bước 2: Nếu thành công, đóng gói User cùng resume_token và expires_at vào response.
+     * Bước 3: Dọn LoginResult sau khi response đã sao chép dữ liệu và trả mã lỗi hoặc thành công.
+     */
     const LoginInput input = {text_field(request, "username"), text_field(request, "password")};
     LoginResult result = {0};
     AppErrorCode code = auth_login(services, context, &input, now, &result, events, error);
@@ -112,6 +134,11 @@ AppErrorCode handle_login(ServiceContext *services, const RequestContext *contex
 AppErrorCode handle_resume_session(ServiceContext *services, const RequestContext *context, const ProtocolRequest *request,
     int64_t now, ProtocolResponse *out, EventBatch *events, AppError *error)
 {
+    /*
+     * Bước 1: Đọc resume_token và gọi auth_resume để xác minh, gắn lại phiên và thu nhận sự kiện.
+     * Bước 2: Khi thành công, trả User và expires_at; response này không chứa lại token.
+     * Bước 3: Giải phóng ResumeResult tạm và trả mã xử lý cuối cùng.
+     */
     ResumeResult result = {0};
     AppErrorCode code = auth_resume(services, context, text_field(request, "resume_token"), now, &result, events, error);
     if (code == APP_OK) code = respond(request, now, json_pack("{s:o,s:{s:I}}", "user", user_json(&result.user),
@@ -135,6 +162,10 @@ AppErrorCode handle_resume_session(ServiceContext *services, const RequestContex
 AppErrorCode handle_logout(ServiceContext *services, const RequestContext *context, const ProtocolRequest *request,
     int64_t now, ProtocolResponse *out, EventBatch *events, AppError *error)
 {
+    /*
+     * Bước 1: Gọi auth_logout để thu hồi phiên và gỡ liên kết kết nối theo kết quả giao dịch.
+     * Bước 2: Chỉ dựng response với payload rỗng khi service thành công; còn lại trả nguyên lỗi.
+     */
     (void)events;
     AppErrorCode code = auth_logout(services, context, now, error);
     return code == APP_OK ? respond(request, now, json_object(), out, error) : code;
@@ -155,6 +186,10 @@ AppErrorCode handle_logout(ServiceContext *services, const RequestContext *conte
 AppErrorCode handle_get_profile(ServiceContext *services, const RequestContext *context, const ProtocolRequest *request,
     int64_t now, ProtocolResponse *out, EventBatch *events, AppError *error)
 {
+    /*
+     * Bước 1: Gọi auth_get_profile để lấy User theo phiên hiện tại.
+     * Bước 2: Khi thành công, dựng response User; luôn dọn User tạm trước khi trả mã xử lý.
+     */
     (void)events;
     User user = {0};
     AppErrorCode code = auth_get_profile(services, context, now, &user, error);
@@ -178,6 +213,10 @@ AppErrorCode handle_get_profile(ServiceContext *services, const RequestContext *
 AppErrorCode handle_update_profile(ServiceContext *services, const RequestContext *context, const ProtocolRequest *request,
     int64_t now, ProtocolResponse *out, EventBatch *events, AppError *error)
 {
+    /*
+     * Bước 1: Đọc display_name và gọi auth_update_profile, nhận User cùng sự kiện liên quan.
+     * Bước 2: Dựng response khi cập nhật thành công, rồi giải phóng User tạm và trả mã xử lý.
+     */
     User user = {0};
     AppErrorCode code = auth_update_profile(services, context, text_field(request, "display_name"), now, &user, events, error);
     if (code == APP_OK) code = respond(request, now, json_pack("{s:o}", "user", user_json(&user)), out, error);

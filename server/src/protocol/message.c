@@ -8,13 +8,25 @@
  * @param[in] n Giá trị <code>n</code> do bên gọi truyền vào.
  * @return true khi hợp lệ.
  */
-static bool safe_nonnegative(int64_t n) { return n >= 0 && n <= NQ_MAX_SAFE_INTEGER; }
+static bool safe_nonnegative(int64_t n) {
+    /*
+     * Bước 1: Kiểm tra số không âm.
+     * Bước 2: Kết hợp với trần NQ_MAX_SAFE_INTEGER để trả kết quả hợp lệ trên wire.
+     */
+    return n >= 0 && n <= NQ_MAX_SAFE_INTEGER;
+}
 /**
  * @brief Kiểm tra số nguyên dương an toàn cho JavaScript.
  * @param[in] n Giá trị <code>n</code> do bên gọi truyền vào.
  * @return true khi hợp lệ.
  */
-static bool safe_positive(int64_t n) { return n > 0 && n <= NQ_MAX_SAFE_INTEGER; }
+static bool safe_positive(int64_t n) {
+    /*
+     * Bước 1: Kiểm tra số lớn hơn 0.
+     * Bước 2: Kết hợp với trần NQ_MAX_SAFE_INTEGER để trả kết quả hợp lệ trên wire.
+     */
+    return n > 0 && n <= NQ_MAX_SAFE_INTEGER;
+}
 
 /**
  * @brief Kiểm tra ID/action trong các buffer cố định của envelope, gồm NUL kết thúc.
@@ -24,6 +36,10 @@ static bool safe_positive(int64_t n) { return n > 0 && n <= NQ_MAX_SAFE_INTEGER;
  */
 static bool identifiers(const char *id, const char *action)
 {
+    /*
+     * Bước 1: Tìm NUL trong giới hạn riêng của request_id và action để tránh đọc quá buffer.
+     * Bước 2: Nếu cả hai kết thúc hợp lệ, kiểm tra tập ký tự của ID và action theo quy tắc giao thức.
+     */
     const char *id_end = memchr(id, 0, NQ_MAX_REQUEST_ID_BYTES + 1);
     const char *action_end = memchr(action, 0, NQ_MAX_ACTION_BYTES + 1);
     return id_end != NULL && action_end != NULL
@@ -104,6 +120,13 @@ done:
 AppErrorCode protocol_build_success(const ProtocolRequest *request, const json_t *payload,
                                     int64_t now, ProtocolResponse *out, AppError *error)
 {
+    /*
+     * Bước 1: Kiểm tra request/out, thời gian, định danh, action đã biết và payload object hợp lệ trên
+     * wire.
+     * Bước 2: Deep copy payload để response sở hữu dữ liệu riêng; gán ok, server_time và sao chép
+     * ID/action.
+     * Bước 3: Cập nhật AppError ở nhãn done và trả mã kiểm tra hoặc cấp phát tương ứng.
+     */
     AppErrorCode code = APP_INVALID_PAYLOAD;
     if (request == NULL || out == NULL || !safe_nonnegative(now)
         || !identifiers(request->request_id, request->action_name)
@@ -166,6 +189,12 @@ done:
  */
 static AppErrorCode dump_json(const json_t *root, OwnedBytes *out)
 {
+    /*
+     * Bước 1: Kiểm tra object đầu vào và đo số byte JSON compact; từ chối rỗng hoặc vượt giới hạn
+     * frame.
+     * Bước 2: Cấp phát đúng số byte, serialize lại vào buffer và free nếu số byte ghi không khớp.
+     * Bước 3: Chỉ bàn giao OwnedBytes khi hoàn tất, trả APP_OK để caller tiếp tục đóng frame.
+     */
     if (out == NULL || !json_is_object(root) || !protocol_json_wire_valid(root)) return APP_INVALID_PAYLOAD;
     size_t length = json_dumpb(root, NULL, 0, JSON_COMPACT);
     if (length == 0) return APP_INTERNAL_ERROR;

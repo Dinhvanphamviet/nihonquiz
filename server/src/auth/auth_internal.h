@@ -21,19 +21,37 @@
  *   bước đó thất bại.
  */
 static inline AppErrorCode auth_error(AppError *error, AppErrorCode code)
-{ app_error_set(error, code); return code; }
+{
+    /*
+     * Bước 1: Gán mã lỗi và thông báo tĩnh vào AppError qua app_error_set.
+     * Bước 2: Trả cùng mã code để caller tiếp tục điều phối luồng lỗi.
+     */
+    app_error_set(error, code); return code;
+}
 /**
  * @brief Kiểm tra miền thời gian an toàn của protocol.
  * @param[in] now Thời gian UTC theo giây, server dùng để kiểm hạn phiên hoặc hạn bài.
  * @return true khi điều kiện kiểm tra trong hàm được thỏa; false khi điều kiện không đúng.
  */
-static inline bool auth_time(int64_t now) { return now >= 0 && now <= NQ_MAX_SAFE_INTEGER; }
+static inline bool auth_time(int64_t now) {
+    /*
+     * Bước 1: Kiểm tra thời gian now không âm.
+     * Bước 2: Yêu cầu now không vượt NQ_MAX_SAFE_INTEGER rồi trả kết quả kết hợp.
+     */
+    return now >= 0 && now <= NQ_MAX_SAFE_INTEGER;
+}
 /**
  * @brief Kiểm tra bên gọi đã mở transaction cho helper _tx.
  * @param[in] db Kết nối SQLite do tầng trên mở, dùng để thực hiện truy vấn của thao tác này.
  * @return true khi điều kiện kiểm tra trong hàm được thỏa; false khi điều kiện không đúng.
  */
-static inline bool auth_tx(sqlite3 *db) { return db && !sqlite3_get_autocommit(db); }
+static inline bool auth_tx(sqlite3 *db) {
+    /*
+     * Bước 1: Kiểm tra con trỏ DB tồn tại trước khi gọi SQLite.
+     * Bước 2: Trả true khi autocommit đang tắt, nghĩa là đã có giao dịch mở.
+     */
+    return db && !sqlite3_get_autocommit(db);
+}
 /**
  * @brief Kiểm tra chuỗi mượn UTF-8 và cấm NUL ẩn.
  * @param[in] text Chuỗi mượn gồm địa chỉ và số byte nội dung do bên gọi cung cấp.
@@ -41,6 +59,10 @@ static inline bool auth_tx(sqlite3 *db) { return db && !sqlite3_get_autocommit(d
  */
 static inline bool auth_text(StringView text)
 {
+    /*
+     * Bước 1: Từ chối con trỏ NULL hoặc byte NUL nằm trong độ dài chuỗi.
+     * Bước 2: Tạo thử JSON string để kiểm tra UTF-8, giảm tham chiếu khi hợp lệ và trả kết quả.
+     */
     if (!text.data || memchr(text.data, 0, text.length)) return false;
     json_t *value = json_stringn(text.data, text.length);
     if (!value) return false;
@@ -58,6 +80,11 @@ static inline bool auth_text(StringView text)
  */
 static inline AppErrorCode auth_column(sqlite3_stmt *stmt, int index, OwnedString *out)
 {
+    /*
+     * Bước 1: Đọc con trỏ văn bản và số byte từ cột SQLite, từ chối cột không đọc được.
+     * Bước 2: Cấp phát size+1 byte, sao chép văn bản, thêm NUL và ghi độ dài vào OwnedString của
+     * caller.
+     */
     const unsigned char *text = sqlite3_column_text(stmt, index);
     int size = sqlite3_column_bytes(stmt, index);
     if (!text || size < 0) return APP_INTERNAL_ERROR;

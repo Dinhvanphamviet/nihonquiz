@@ -14,6 +14,10 @@
  */
 static json_t *allocated(json_t *value, AppErrorCode *code)
 {
+    /*
+     * Bước 1: Kiểm tra con trỏ kết quả cấp phát và mã lỗi hiện có.
+     * Bước 2: Nếu con trỏ NULL mà chưa có lỗi, đặt APP_INTERNAL_ERROR; luôn trả lại con trỏ ban đầu.
+     */
     if (!value && *code == APP_OK) *code = APP_INTERNAL_ERROR;
     return value;
 }
@@ -28,6 +32,10 @@ static json_t *allocated(json_t *value, AppErrorCode *code)
  */
 static json_t *text_view(StringView value, AppErrorCode *code)
 {
+    /*
+     * Bước 1: Dừng nếu bước trước đã lỗi; kiểm tra StringView là văn bản hợp lệ.
+     * Bước 2: Tạo JSON string hoặc null tùy con trỏ data, dùng allocated để ghi nhận lỗi cấp phát.
+     */
     if (*code != APP_OK) return NULL;
     if (!bank_text_valid(value)) { *code = APP_INVALID_PAYLOAD; return NULL; }
     return allocated(value.data ? json_stringn(value.data, value.length) : json_null(), code);
@@ -43,6 +51,11 @@ static json_t *text_view(StringView value, AppErrorCode *code)
  */
 static json_t *document_view(StringView value, AppErrorCode *code)
 {
+    /*
+     * Bước 1: Dừng khi đã lỗi; từ chối dữ liệu thiếu hoặc chứa NUL ẩn.
+     * Bước 2: Lưu errno, parse đúng số byte JSON với cấm khóa trùng rồi phục hồi errno của caller.
+     * Bước 3: Nếu parse lỗi, phân biệt lỗi bộ nhớ/nội bộ với dữ liệu sai qua errno và json_error_code.
+     */
     if (*code != APP_OK) return NULL;
     if (!value.data || memchr(value.data, 0, value.length)) { *code = APP_INVALID_PAYLOAD; return NULL; }
     json_error_t error = {0};
@@ -71,6 +84,12 @@ static json_t *document_view(StringView value, AppErrorCode *code)
  */
 static json_t *input_options(const BankQuestionInput *question, AppErrorCode *code)
 {
+    /*
+     * Bước 1: Kiểm tra trạng thái lỗi, mảng options và số phần tử trước khi tạo mảng JSON.
+     * Bước 2: Duyệt lựa chọn, kiểm tra presentation và quy tắc number_only không mang content, rồi
+     * dựng JSON.
+     * Bước 3: Thêm từng item; nếu lỗi, dọn mảng đang tạo và giữ mã lỗi cho caller.
+     */
     if (*code != APP_OK) return NULL;
     if ((question->option_count && !question->options) || question->option_count > NQ_MAX_FRAME_BYTES) {
         *code = APP_INVALID_PAYLOAD; return NULL;
@@ -150,6 +169,11 @@ done:
  */
 static AppErrorCode positions(const json_t *items)
 {
+    /*
+     * Bước 1: Cấp phát mảng seen theo số phần tử để theo dõi position.
+     * Bước 2: Yêu cầu mọi position thuộc 1..count và không trùng; ghi nhận từng vị trí đã gặp.
+     * Bước 3: Free seen rồi trả lỗi đầu vào hoặc APP_OK.
+     */
     size_t count = json_array_size(items);
     bool *seen = calloc(count ? count : 1, sizeof *seen);
     if (!seen) return APP_INTERNAL_ERROR;
@@ -174,6 +198,12 @@ static AppErrorCode positions(const json_t *items)
  */
 static AppErrorCode collect_refs(const json_t *nodes, json_t *refs, int64_t source)
 {
+    /*
+     * Bước 1: Duyệt các node, lấy ID của marked_text/blank/star và từ chối ID rỗng sau chuẩn hóa hoặc
+     * bị trùng.
+     * Bước 2: Ghi source/type vào bảng refs theo ID; lỗi cấp phát trả lỗi nội bộ.
+     * Bước 3: Với node chứa children, gọi đệ quy và dừng ngay nếu nhánh con báo lỗi.
+     */
     size_t i; json_t *node;
     json_array_foreach(nodes, i, node) {
         const char *type = json_string_value(json_object_get(node, "type"));
@@ -260,6 +290,11 @@ static AppErrorCode structure(const json_t *group)
  */
 static bool no_nul(const json_t *value)
 {
+    /*
+     * Bước 1: Nếu là chuỗi, kiểm tra không có byte NUL trong độ dài JSON.
+     * Bước 2: Nếu là mảng hoặc object, kiểm tra đệ quy từng giá trị; trả false ngay khi gặp chuỗi chứa
+     * NUL.
+     */
     if (json_is_string(value)) return !memchr(json_string_value(value), 0, json_string_length(value));
     if (json_is_array(value)) {
         size_t i; json_t *item;
@@ -312,6 +347,13 @@ AppErrorCode bank_group_input_prepare(const BankGroupInput *input, json_t **out)
  */
 static AppErrorCode issue(BankValidation *out, AppErrorCode code, const char *field)
 {
+    /*
+     * Bước 1: Giữ nguyên APP_OK, lỗi nội bộ hoặc server bận; các lỗi nhập liệu khác được gắn thông báo
+     * theo mã.
+     * Bước 2: Cấp phát một BankIssue cùng bản sao field/message, gắn vào out.
+     * Bước 3: Nếu cấp phát thiếu, dọn BankValidation và trả lỗi nội bộ; nếu đủ, giữ nguyên mã lỗi nhập
+     * liệu.
+     */
     if (code == APP_OK || code == APP_INTERNAL_ERROR || code == APP_SERVER_BUSY) return code;
     const char *message = code == APP_ASSET_NOT_FOUND ? "Media version does not exist" : "Invalid question bank input";
     BankIssue *item = calloc(1, sizeof *item);
@@ -335,6 +377,10 @@ static AppErrorCode issue(BankValidation *out, AppErrorCode code, const char *fi
  */
 AppErrorCode bank_group_validate_input(const BankGroupInput *input, BankValidation *out, AppError *error)
 {
+    /*
+     * Bước 1: Yêu cầu đầu ra BankValidation rỗng, rồi chuẩn bị/kiểm tra group từ input.
+     * Bước 2: Giảm tham chiếu JSON tạm, chuyển lỗi thành issue ở trường group và cập nhật AppError.
+     */
     if (!out || out->items || out->count) return bank_error(error, APP_INVALID_PAYLOAD);
     json_t *group = NULL;
     AppErrorCode code = bank_group_input_prepare(input, &group);
@@ -355,6 +401,10 @@ AppErrorCode bank_group_validate_input(const BankGroupInput *input, BankValidati
  */
 static AppErrorCode exists(sqlite3 *db, const char *query, int64_t id, const char *first, const char *second, AppErrorCode missing)
 {
+    /*
+     * Bước 1: Prepare truy vấn, bind tham số đầu dạng chuỗi hoặc ID và bind chuỗi thứ hai nếu có.
+     * Bước 2: Step và phân biệt có dòng, không có dòng với mã missing, hoặc lỗi SQLite; luôn finalize.
+     */
     sqlite3_stmt *stmt = NULL;
     int rc = sqlite3_prepare_v2(db, query, -1, &stmt, NULL);
     if (rc == SQLITE_OK) rc = first ? sqlite3_bind_text(stmt, 1, first, -1, SQLITE_TRANSIENT) : sqlite3_bind_int64(stmt, 1, id);
@@ -374,6 +424,11 @@ static AppErrorCode exists(sqlite3 *db, const char *query, int64_t id, const cha
  */
 static AppErrorCode media_links(sqlite3 *db, const json_t *nodes)
 {
+    /*
+     * Bước 1: Duyệt node image/audio, kiểm tra asset_version_id tồn tại rồi đối chiếu kind với type.
+     * Bước 2: Với node chứa children, kiểm tra đệ quy; dừng ngay khi tham chiếu media sai hoặc truy
+     * vấn lỗi.
+     */
     size_t i; json_t *node;
     json_array_foreach(nodes, i, node) {
         const char *type = json_string_value(json_object_get(node, "type"));

@@ -14,6 +14,10 @@
  */
 AppErrorCode validate_safe_integer(int64_t value, int64_t min, int64_t max)
 {
+    /*
+     * Bước 1: Kiểm tra hai cận thuộc miền số an toàn và min không lớn hơn max.
+     * Bước 2: Trả APP_INVALID_PAYLOAD nếu value ngoài khoảng, nếu không trả APP_OK.
+     */
     if (min < -NQ_MAX_SAFE_INTEGER || max > NQ_MAX_SAFE_INTEGER || min > max ||
         value < min || value > max) return APP_INVALID_PAYLOAD;
     return APP_OK;
@@ -34,6 +38,12 @@ AppErrorCode validate_safe_integer(int64_t value, int64_t min, int64_t max)
 AppErrorCode protocol_read_integer(const json_t *object, const char *field, bool required,
                                    int64_t min, int64_t max, bool *present, int64_t *out)
 {
+    /*
+     * Bước 1: Xóa present/out và kiểm tra object, tên trường cùng các con trỏ đầu ra.
+     * Bước 2: Đọc trường; phân biệt trường bắt buộc bị thiếu với trường tùy chọn, yêu cầu kiểu
+     * INTEGER.
+     * Bước 3: Kiểm tra miền giá trị rồi mới đặt present=true và ghi số vào out.
+     */
     if (present != NULL) *present = false;
     if (out != NULL) *out = 0;
     if (!json_is_object(object) || field == NULL || present == NULL || out == NULL)
@@ -59,6 +69,10 @@ AppErrorCode protocol_read_integer(const json_t *object, const char *field, bool
  */
 AppErrorCode validate_pagination(const PaginationInput *input, Pagination *out)
 {
+    /*
+     * Bước 1: Xóa đầu ra, kiểm tra con trỏ và chọn mặc định limit=20, offset=0 cho trường vắng.
+     * Bước 2: Kiểm tra limit 1..100 và offset trong miền an toàn; chỉ ghi Pagination khi hợp lệ.
+     */
     if (out != NULL) *out = (Pagination){0};
     if (input == NULL || out == NULL) return APP_INVALID_PAYLOAD;
     int64_t limit = input->has_limit ? input->limit : 20;
@@ -86,6 +100,11 @@ AppErrorCode validate_cursor_page(bool has_cursor, int64_t cursor, bool has_limi
                                   int64_t default_limit, int64_t maximum_limit,
                                   int64_t *out_cursor, int64_t *out_limit)
 {
+    /*
+     * Bước 1: Xóa đầu ra và kiểm tra các con trỏ cùng quan hệ default_limit/maximum_limit.
+     * Bước 2: Chọn cursor=0 và limit mặc định nếu caller không cung cấp, kiểm tra miền của cả hai.
+     * Bước 3: Chỉ bàn giao cursor/limit khi tất cả kiểm tra thành công.
+     */
     if (out_cursor != NULL) *out_cursor = 0;
     if (out_limit != NULL) *out_limit = 0;
     if (out_cursor == NULL || out_limit == NULL ||
@@ -109,6 +128,10 @@ AppErrorCode validate_cursor_page(bool has_cursor, int64_t cursor, bool has_limi
  */
 bool protocol_identifier_valid(const char *text, size_t length, bool action)
 {
+    /*
+     * Bước 1: Kiểm tra con trỏ, độ dài 1..64; action phải bắt đầu bằng chữ hoa ASCII.
+     * Bước 2: Duyệt từng byte theo tập ký tự cho ID hoặc action, trả false ngay khi gặp ký tự cấm.
+     */
     if (text == NULL || length == 0 || length > 64) return false;
     if (action && (text[0] < 'A' || text[0] > 'Z')) return false;
     for (size_t i = 0; i < length; ++i) {
@@ -165,6 +188,10 @@ bool protocol_json_wire_valid(const json_t *value)
  */
 static bool integer(const json_t *value, int64_t minimum, int64_t maximum)
 {
+    /*
+     * Bước 1: Yêu cầu giá trị JSON là số nguyên trước khi đọc.
+     * Bước 2: Chấp nhận khi số nằm trong khoảng minimum..maximum.
+     */
     return json_is_integer(value) && json_integer_value(value) >= minimum
         && json_integer_value(value) <= maximum;
 }
@@ -178,6 +205,10 @@ static bool integer(const json_t *value, int64_t minimum, int64_t maximum)
  */
 static bool text(const json_t *value, size_t minimum, size_t maximum)
 {
+    /*
+     * Bước 1: Yêu cầu giá trị JSON là chuỗi trước khi lấy độ dài.
+     * Bước 2: So sánh số byte chuỗi với minimum và maximum, trả kết quả kiểm tra.
+     */
     return json_is_string(value) && json_string_length(value) >= minimum
         && json_string_length(value) <= maximum;
 }
@@ -190,6 +221,10 @@ static bool text(const json_t *value, size_t minimum, size_t maximum)
  */
 static bool equals(const json_t *value, const char *expected)
 {
+    /*
+     * Bước 1: Yêu cầu giá trị có kiểu chuỗi JSON.
+     * Bước 2: So sánh nội dung với expected và trả true khi bằng nhau.
+     */
     return json_is_string(value) && strcmp(json_string_value(value), expected) == 0;
 }
 
@@ -198,25 +233,49 @@ static bool equals(const json_t *value, const char *expected)
  * @param[in] value Nút dữ liệu JSON gồm object, mảng hoặc một giá trị do bên gọi cung cấp.
  * @return true khi hợp lệ.
  */
-static bool positive(const json_t *value) { return integer(value, 1, NQ_MAX_SAFE_INTEGER); }
+static bool positive(const json_t *value) {
+    /*
+     * Bước 1: Chọn miền số nguyên dương từ 1 đến NQ_MAX_SAFE_INTEGER.
+     * Bước 2: Ủy quyền kiểm tra kiểu JSON và khoảng giá trị cho integer.
+     */
+    return integer(value, 1, NQ_MAX_SAFE_INTEGER);
+}
 /**
  * @brief Kiểm tra số nguyên JSON không âm an toàn.
  * @param[in] value Nút dữ liệu JSON gồm object, mảng hoặc một giá trị do bên gọi cung cấp.
  * @return true khi hợp lệ.
  */
-static bool nonnegative(const json_t *value) { return integer(value, 0, NQ_MAX_SAFE_INTEGER); }
+static bool nonnegative(const json_t *value) {
+    /*
+     * Bước 1: Chọn miền số nguyên từ 0 đến NQ_MAX_SAFE_INTEGER.
+     * Bước 2: Ủy quyền kiểm tra kiểu JSON và khoảng giá trị cho integer.
+     */
+    return integer(value, 0, NQ_MAX_SAFE_INTEGER);
+}
 /**
  * @brief Kiểm tra ID nullable.
  * @param[in] value Nút dữ liệu JSON gồm object, mảng hoặc một giá trị do bên gọi cung cấp.
  * @return true khi là null hoặc số nguyên dương an toàn.
  */
-static bool nullable_id(const json_t *value) { return json_is_null(value) || positive(value); }
+static bool nullable_id(const json_t *value) {
+    /*
+     * Bước 1: Chấp nhận ngay JSON null cho trường ID tùy chọn.
+     * Bước 2: Với giá trị còn lại, yêu cầu ID là số nguyên dương qua positive.
+     */
+    return json_is_null(value) || positive(value);
+}
 /**
  * @brief Kiểm tra chuỗi nullable.
  * @param[in] value Nút dữ liệu JSON gồm object, mảng hoặc một giá trị do bên gọi cung cấp.
  * @return true khi là null hoặc chuỗi JSON.
  */
-static bool nullable_text(const json_t *value) { return json_is_null(value) || json_is_string(value); }
+static bool nullable_text(const json_t *value) {
+    /*
+     * Bước 1: Chấp nhận JSON null cho trường chuỗi tùy chọn.
+     * Bước 2: Nếu không null, yêu cầu kiểu JSON string và trả kết quả.
+     */
+    return json_is_null(value) || json_is_string(value);
+}
 /**
  * @brief Kiểm tra cấp JLPT.
  * @param[in] value Nút dữ liệu JSON gồm object, mảng hoặc một giá trị do bên gọi cung cấp.
@@ -224,6 +283,10 @@ static bool nullable_text(const json_t *value) { return json_is_null(value) || j
  */
 static bool level(const json_t *value)
 {
+    /*
+     * Bước 1: Lấy chuỗi JSON và yêu cầu đúng hai byte.
+     * Bước 2: Kiểm tra ký tự đầu là N, ký tự sau từ 1 đến 5 để nhận cấp JLPT.
+     */
     const char *s = json_string_value(value);
     return s != NULL && json_string_length(value) == 2 && s[0] == 'N' && s[1] >= '1' && s[1] <= '5';
 }
@@ -234,6 +297,10 @@ static bool level(const json_t *value)
  */
 static bool question_type(const json_t *value)
 {
+    /*
+     * Bước 1: Từ chối giá trị không phải chuỗi JSON.
+     * Bước 2: Đối chiếu từng tên wire trong NQ_QUESTION_TYPES; trả false nếu không tên nào khớp.
+     */
     if (!json_is_string(value)) return false;
 #define MATCH_TYPE(symbol, wire) if (equals(value, #wire)) return true;
     NQ_QUESTION_TYPES(MATCH_TYPE)
@@ -247,6 +314,10 @@ static bool question_type(const json_t *value)
  */
 static bool status(const json_t *value)
 {
+    /*
+     * Bước 1: Đối chiếu chuỗi trạng thái với waiting và running.
+     * Bước 2: Chấp nhận thêm finished; trả false nếu không khớp cả ba giá trị.
+     */
     return equals(value, "waiting") || equals(value, "running") || equals(value, "finished");
 }
 /**
@@ -259,6 +330,10 @@ static bool status(const json_t *value)
  */
 static bool optional_integer(const json_t *object, const char *key, int64_t min, int64_t max)
 {
+    /*
+     * Bước 1: Lấy giá trị của key từ object.
+     * Bước 2: Cho phép trường vắng; nếu có thì kiểm tra kiểu và khoảng số nguyên bằng integer.
+     */
     const json_t *v = json_object_get(object, key);
     return v == NULL || integer(v, min, max);
 }
@@ -269,6 +344,10 @@ static bool optional_integer(const json_t *object, const char *key, int64_t min,
  */
 static bool paging(const json_t *p)
 {
+    /*
+     * Bước 1: Kiểm tra trường limit tùy chọn trong khoảng 1..100.
+     * Bước 2: Kiểm tra offset tùy chọn trong khoảng 0..NQ_MAX_SAFE_INTEGER và kết hợp hai kết quả.
+     */
     return optional_integer(p, "limit", 1, 100)
         && optional_integer(p, "offset", 0, NQ_MAX_SAFE_INTEGER);
 }
@@ -279,6 +358,10 @@ static bool paging(const json_t *p)
  */
 static bool hex_token(const json_t *value)
 {
+    /*
+     * Bước 1: Yêu cầu token là chuỗi JSON có đúng 64 byte.
+     * Bước 2: Kiểm tra toàn bộ 64 ký tự thuộc chữ số hex thường 0..9, a..f.
+     */
     if (!text(value, 64, 64)) return false;
     const char *s = json_string_value(value);
     return strspn(s, "0123456789abcdef") == 64;
@@ -342,6 +425,10 @@ static bool content_node(const json_t *p);
  */
 static bool nodes(const json_t *array)
 {
+    /*
+     * Bước 1: Yêu cầu đầu vào là mảng JSON.
+     * Bước 2: Duyệt và kiểm tra từng phần tử bằng content_node; dừng ngay khi có node không hợp lệ.
+     */
     if (!json_is_array(array)) return false;
     size_t i; json_t *item;
     json_array_foreach(array, i, item) if (!content_node(item)) return false;
@@ -352,7 +439,13 @@ static bool nodes(const json_t *array)
  * @param[in] p Nút dữ liệu JSON gồm object, mảng hoặc một giá trị do bên gọi cung cấp.
  * @return true khi cấu trúc hợp lệ.
  */
-static bool document(const json_t *p) { return json_is_object(p) && nodes(json_object_get(p, "blocks")); }
+static bool document(const json_t *p) {
+    /*
+     * Bước 1: Yêu cầu tài liệu là JSON object.
+     * Bước 2: Lấy blocks và kiểm tra toàn bộ mảng node bằng nodes.
+     */
+    return json_is_object(p) && nodes(json_object_get(p, "blocks"));
+}
 /**
  * @brief Kiểm tra nội dung <code>node</code>.
  * @param[in] p Nút dữ liệu JSON gồm object, mảng hoặc một giá trị do bên gọi cung cấp.
@@ -360,6 +453,13 @@ static bool document(const json_t *p) { return json_is_object(p) && nodes(json_o
  */
 static bool content_node(const json_t *p)
 {
+    /*
+     * Bước 1: Yêu cầu object và đọc type; các node chứa children được kiểm tra đệ quy qua nodes.
+     * Bước 2: Kiểm tra label tùy chọn và các trường bắt buộc của text, marked_text, blank, star hoặc
+     * ruby.
+     * Bước 3: Với image/audio, kiểm tra asset_version_id và alt; loại còn lại chỉ chấp nhận
+     * line_break.
+     */
     if (!json_is_object(p)) return false;
     const json_t *type = json_object_get(p, "type");
     if (equals(type, "paragraph") || equals(type, "table") || equals(type, "table_row") || equals(type, "table_cell"))
@@ -390,6 +490,10 @@ static bool content_node(const json_t *p)
  */
 static bool stimulus(const json_t *p)
 {
+    /*
+     * Bước 1: Kiểm tra position là số nguyên dương và label là chuỗi hoặc JSON null.
+     * Bước 2: Kiểm tra content là tài liệu có blocks hợp lệ rồi trả kết quả kết hợp.
+     */
     return positive(json_object_get(p, "position")) && nullable_text(json_object_get(p, "label"))
         && document(json_object_get(p, "content"));
 }

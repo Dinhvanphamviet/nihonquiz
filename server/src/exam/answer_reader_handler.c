@@ -13,6 +13,10 @@
  */
 static json_t *page_json(const AnswerPage *page)
 {
+    /*
+     * Bước 1: Tạo mảng items và thêm từng cặp vị trí câu hỏi/lựa chọn đã lưu; dọn mảng nếu thêm lỗi.
+     * Bước 2: Đổi cursor tùy chọn sang số hoặc null, đóng gói cùng exam_id, revision và tổng đáp án.
+     */
     json_t *items = json_array();
     if (!items) return NULL;
     for (size_t i = 0; i < page->count; ++i) {

@@ -8,7 +8,13 @@
  * @return Giá trị kiểu <code>StringView</code> tương ứng với kết quả xử lý.
  */
 static StringView borrowed(const OwnedString *text)
-{ return (StringView){text->data,text->length}; }
+{
+    /*
+     * Bước 1: Lấy con trỏ và số byte từ OwnedString hiện tại.
+     * Bước 2: Trả StringView mượn dữ liệu; quyền sở hữu vẫn thuộc OwnedString gốc.
+     */
+    return (StringView){text->data,text->length};
+}
 
 /**
  * @brief So sánh vị trí không dùng phép trừ để tránh tràn số.
@@ -18,6 +24,10 @@ static StringView borrowed(const OwnedString *text)
  */
 static int stimulus_order(const void *first, const void *second)
 {
+    /*
+     * Bước 1: Đọc position của hai BankStimulusInput được bộ sắp xếp truyền vào.
+     * Bước 2: Trả -1, 0 hoặc 1 theo quan hệ thứ tự, tránh lấy hiệu hai số int64.
+     */
     int64_t a = ((const BankStimulusInput *)first)->position, b = ((const BankStimulusInput *)second)->position;
     return (a > b) - (a < b);
 }
@@ -28,6 +38,10 @@ static int stimulus_order(const void *first, const void *second)
  */
 void bank_group_edit_free(BankGroupEdit *edit)
 {
+    /*
+     * Bước 1: Bỏ qua edit NULL, free các mảng stimuli, questions và options được edit sở hữu.
+     * Bước 2: Đặt BankGroupEdit về 0 để xóa các con trỏ và trạng thái cũ.
+     */
     if (!edit) return;
     free(edit->stimuli); free(edit->questions); free(edit->options);
     *edit = (BankGroupEdit){0};
@@ -116,6 +130,11 @@ AppErrorCode bank_group_prepare_edit(const BankGroupDetail *group, BankGroupEdit
  */
 static AppErrorCode begin(ServiceContext *services, const RequestContext *context, int64_t now, bool write, AppError *error)
 {
+    /*
+     * Bước 1: Kiểm tra services, DB, registry, context và thời gian; chọn giao dịch đọc hoặc ghi.
+     * Bước 2: Mở giao dịch rồi xác minh role admin trong snapshot đó và dọn User tạm.
+     * Bước 3: Nếu xác thực lỗi thì rollback; thành công giữ giao dịch mở cho nghiệp vụ tiếp theo.
+     */
     if (!services || !services->db || !services->sessions || !context) return bank_error(error, APP_INVALID_STATE);
     if (now < 0 || now > NQ_MAX_SAFE_INTEGER) return bank_error(error, APP_INVALID_PAYLOAD);
     AppErrorCode code = write ? database_begin_immediate(services->db) : database_begin_read(services->db);
@@ -138,6 +157,10 @@ static AppErrorCode begin(ServiceContext *services, const RequestContext *contex
  */
 static AppErrorCode finish(sqlite3 *db, AppErrorCode code, AppError *error)
 {
+    /*
+     * Bước 1: Commit khi nghiệp vụ trả APP_OK.
+     * Bước 2: Rollback khi còn lỗi hoặc commit thất bại, rồi cập nhật AppError và trả mã cuối.
+     */
     if (code == APP_OK) code = database_commit(db);
     if (code != APP_OK) database_rollback(db);
     return bank_error(error, code);
@@ -157,6 +180,11 @@ static AppErrorCode finish(sqlite3 *db, AppErrorCode code, AppError *error)
 AppErrorCode bank_list_topics(ServiceContext *services, const RequestContext *context, const Pagination *page,
                              int64_t now, TopicPage *out, AppError *error)
 {
+    /*
+     * Bước 1: Kiểm tra out, mở giao dịch đọc và xác minh admin.
+     * Bước 2: Đọc trang chủ đề, kiểm tra kích thước payload rồi kết thúc giao dịch.
+     * Bước 3: Chỉ chuyển result sang out khi thành công; lỗi thì dọn TopicPage tạm.
+     */
     if (!out) return bank_error(error, APP_INVALID_PAYLOAD);
     AppErrorCode code = begin(services, context, now, false, error);
     if (code != APP_OK) return code;
@@ -181,6 +209,11 @@ AppErrorCode bank_list_topics(ServiceContext *services, const RequestContext *co
 AppErrorCode bank_get_type_catalog(ServiceContext *services, const RequestContext *context, int64_t now,
                                  BankTypeCatalog *out, AppError *error)
 {
+    /*
+     * Bước 1: Kiểm tra out, mở giao dịch đọc có quyền admin.
+     * Bước 2: Đọc catalog rồi kết thúc giao dịch; thành công bàn giao dữ liệu, lỗi thì dọn catalog
+     * tạm.
+     */
     if (!out) return bank_error(error, APP_INVALID_PAYLOAD);
     AppErrorCode code = begin(services, context, now, false, error);
     if (code != APP_OK) return code;
@@ -239,6 +272,11 @@ AppErrorCode bank_list_groups(ServiceContext *services, const RequestContext *co
 AppErrorCode bank_get_group(ServiceContext *services, const RequestContext *context, int64_t id,
                            int64_t now, BankGroupDetail *out, AppError *error)
 {
+    /*
+     * Bước 1: Kiểm tra out và mở giao dịch đọc đã xác minh admin.
+     * Bước 2: Load chi tiết nhóm theo ID, kết thúc giao dịch rồi bàn giao kết quả hoặc dọn dữ liệu tạm
+     * khi lỗi.
+     */
     if (!out) return bank_error(error, APP_INVALID_PAYLOAD);
     AppErrorCode code = begin(services, context, now, false, error);
     if (code != APP_OK) return code;
@@ -328,7 +366,14 @@ static AppErrorCode write_group(ServiceContext *services, const RequestContext *
  */
 AppErrorCode bank_create_group(ServiceContext *services, const RequestContext *context, const BankGroupInput *input,
     int64_t now, BankWriteResult *out, AppError *error)
-{ return write_group(services, context, false, 0, input, now, out, error); }
+{
+    /*
+     * Bước 1: Chọn chế độ tạo mới cho write_group bằng cờ false và ID=0.
+     * Bước 2: Chuyển input/context/thời gian cho helper điều phối giao dịch và trả BankWriteResult
+     * hoặc lỗi.
+     */
+    return write_group(services, context, false, 0, input, now, out, error);
+}
 
 /**
  * @brief Sửa hoặc tạo phiên bản mới trong cùng transaction, bảo toàn mọi snapshot/bài làm
@@ -348,7 +393,14 @@ AppErrorCode bank_create_group(ServiceContext *services, const RequestContext *c
  */
 AppErrorCode bank_update_group(ServiceContext *services, const RequestContext *context, int64_t id,
     const BankGroupInput *input, int64_t now, BankWriteResult *out, AppError *error)
-{ return write_group(services, context, true, id, input, now, out, error); }
+{
+    /*
+     * Bước 1: Chọn chế độ cập nhật cho write_group bằng cờ true và ID nhóm cần sửa.
+     * Bước 2: Chuyển input/context/thời gian cho helper xử lý phiên bản/giao dịch và trả kết quả hoặc
+     * lỗi.
+     */
+    return write_group(services, context, true, id, input, now, out, error);
+}
 
 /**
  * @brief Bật/tắt nhóm nguyên tử và trả summary sau COMMIT; contract đầy đủ tại

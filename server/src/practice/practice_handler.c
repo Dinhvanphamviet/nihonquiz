@@ -21,6 +21,11 @@ AppErrorCode handle_start_practice(ServiceContext *services, const RequestContex
                                    const ProtocolRequest *request, int64_t now,
                                    ProtocolResponse *out, EventBatch *events, AppError *error)
 {
+    /*
+     * Bước 1: Kiểm tra request/out/action, rồi dùng validator giao thức kiểm tra payload.
+     * Bước 2: Parse cấu hình đề và gọi practice_start để tạo, chọn đề và bắt đầu lượt luyện tập.
+     * Bước 3: Dựng response trạng thái khi thành công; luôn dọn config/state tạm rồi trả mã xử lý.
+     */
     if (!request || !out || request->action != ACTION_START_PRACTICE)
         return exam_error(error, APP_INVALID_PAYLOAD);
     /* Dùng lại validator T03 cho kiểu dữ liệu, miền giá trị và trường mở rộng, kể cả khi gọi ngoài tầng mạng. */

@@ -16,7 +16,13 @@
  *   bước đó thất bại.
  */
 static inline AppErrorCode answer_reader_error(AppError *error, AppErrorCode code)
-{ app_error_set(error, code); return code; }
+{
+    /*
+     * Bước 1: Chuyển code cho app_error_set để điền AppError.
+     * Bước 2: Trả nguyên code để caller phân biệt thành công và lỗi đọc đáp án.
+     */
+    app_error_set(error, code); return code;
+}
 
 bool answer_reader_input_valid(const AnswerPageInput *input);
 #endif

@@ -13,7 +13,13 @@
  *   quyền sở hữu hoặc giảm tham chiếu theo nơi sử dụng.
  */
 static json_t *nullable_json(NullableInt value)
-{ return value.has_value ? json_integer(value.value) : json_null(); }
+{
+    /*
+     * Bước 1: Kiểm tra has_value của trường số tùy chọn.
+     * Bước 2: Trả JSON integer nếu có giá trị, nếu không trả JSON null.
+     */
+    return value.has_value ? json_integer(value.value) : json_null();
+}
 
 /**
  * @brief Chỉ đưa các trường MyExamSummary của V1 ra wire.
@@ -23,6 +29,10 @@ static json_t *nullable_json(NullableInt value)
  */
 static json_t *exam_json(const MyExamSummary *item)
 {
+    /*
+     * Bước 1: Đổi mode/status sang chuỗi, mã phòng và các mốc thời gian sang JSON nullable.
+     * Bước 2: Đóng gói các trường công khai của lượt thi thành đối tượng JSON và trả kết quả cấp phát.
+     */
     return json_pack("{s:I,s:s,s:o,s:s,s:o,s:o,s:o}", "exam_id", (json_int_t)item->exam_id,
         "mode", history_modes[item->mode], "room_code", item->room_code.data ? json_stringn(item->room_code.data, item->room_code.length) : json_null(),
         "status", history_statuses[item->status], "started_at", nullable_json(item->started_at),
@@ -38,6 +48,10 @@ static json_t *exam_json(const MyExamSummary *item)
  */
 static json_t *result_json(const Result *item)
 {
+    /*
+     * Bước 1: Chuyển ResultSummary của lịch sử cho bộ dựng JSON kết quả dùng chung.
+     * Bước 2: Trả đối tượng hoặc NULL từ protocol_result_json để caller xử lý lỗi cấp phát.
+     */
     return protocol_result_json(item);
 }
 
@@ -50,6 +64,11 @@ static json_t *result_json(const Result *item)
  */
 static json_t *page_json(const MyExamPage *exams, const HistoryPage *history)
 {
+    /*
+     * Bước 1: Tạo mảng JSON và chọn nguồn trang lịch sử hoặc danh sách bài thi theo tham số history.
+     * Bước 2: Duyệt dữ liệu, dựng mỗi item đúng loại và thêm vào mảng; lỗi thì giảm tham chiếu mảng.
+     * Bước 3: Đóng gói items cùng limit, offset và has_more của nguồn đã chọn.
+     */
     json_t *items = json_array(); if (!items) return NULL;
     size_t count = history ? history->count : exams->count;
     for (size_t i = 0; i < count; ++i) {
@@ -139,7 +158,13 @@ static AppErrorCode handle_page(ServiceContext *services, const RequestContext *
  */
 AppErrorCode handle_list_my_exams(ServiceContext *services, const RequestContext *context, const ProtocolRequest *request,
                                  int64_t now, ProtocolResponse *out, EventBatch *events, AppError *error)
-{ return handle_page(services, context, request, now, false, out, events, error); }
+{
+    /*
+     * Bước 1: Chọn nhánh danh sách bài thi cá nhân bằng cờ history=false.
+     * Bước 2: Gọi handle_page với request/context hiện tại và trả response, events, mã lỗi từ helper.
+     */
+    return handle_page(services, context, request, now, false, out, events, error);
+}
 
 /**
  * @brief Nhận GET_HISTORY đã parse; không phát event hoặc thao tác socket.
@@ -160,4 +185,10 @@ AppErrorCode handle_list_my_exams(ServiceContext *services, const RequestContext
  */
 AppErrorCode handle_get_history(ServiceContext *services, const RequestContext *context, const ProtocolRequest *request,
                                  int64_t now, ProtocolResponse *out, EventBatch *events, AppError *error)
-{ return handle_page(services, context, request, now, true, out, events, error); }
+{
+    /*
+     * Bước 1: Chọn nhánh lịch sử kết quả bằng cờ history=true.
+     * Bước 2: Gọi handle_page với request/context hiện tại và trả response, events, mã lỗi từ helper.
+     */
+    return handle_page(services, context, request, now, true, out, events, error);
+}

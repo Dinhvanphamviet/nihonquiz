@@ -19,6 +19,12 @@
 AppErrorCode practice_exam_insert_tx(sqlite3 *db, int64_t user, const ExamConfig *config,
                                       int64_t *out, AppError *error)
 {
+    /*
+     * Bước 1: Chuẩn bị lời gọi tạo bản nháp ở MODE_PRACTICE, mã phòng rỗng và không chỉ định thời
+     * gian.
+     * Bước 2: Ủy quyền INSERT cho exam_draft_insert_tx; trigger thêm chủ sở hữu và helper trả ID hoặc
+     * lỗi.
+     */
     /* Trigger của exams tự thêm chủ sở hữu đúng một lần; không tạo mã phòng hoặc INSERT attempt riêng. */
     return exam_draft_insert_tx(db, MODE_PRACTICE, user, (StringView){0}, config, (NullableInt){0}, out, error);
 }
@@ -39,6 +45,10 @@ AppErrorCode practice_exam_insert_tx(sqlite3 *db, int64_t user, const ExamConfig
 AppErrorCode practice_exam_insert_at_tx(sqlite3 *db, int64_t user, const ExamConfig *config,
                                         int64_t now, int64_t *out, AppError *error)
 {
+    /*
+     * Bước 1: Chọn MODE_PRACTICE, mã phòng rỗng và NullableInt chứa now làm thời gian tạo.
+     * Bước 2: Gọi exam_draft_insert_tx trong giao dịch hiện tại và trả ID hoặc lỗi cho caller.
+     */
     return exam_draft_insert_tx(db, MODE_PRACTICE, user, (StringView){0}, config,
                                (NullableInt){true,now}, out, error);
 }
