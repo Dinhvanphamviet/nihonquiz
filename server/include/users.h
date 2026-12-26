@@ -22,7 +22,7 @@ typedef struct { User user; OwnedString password_hash; } UserAuthRecord;
  * @param error Lỗi tĩnh, có thể NULL.
  * @return APP_OK, USERNAME_TAKEN, INVALID_STATE hoặc lỗi DB/cấp phát.
  */
-AppErrorCode user_insert_tx(sqlite3 *db, StringView username, StringView display_name,
+AppErrorCode repo_register_user_tx(sqlite3 *db, StringView username, StringView display_name,
                              StringView encoded_password, User *out, AppError *error);
 /**
  * Tra tài khoản và hash nội bộ trong snapshot caller.
@@ -33,7 +33,7 @@ AppErrorCode user_insert_tx(sqlite3 *db, StringView username, StringView display
  * @param error Lỗi tĩnh, có thể NULL.
  * @return APP_OK hoặc lỗi DB/cấp phát/đầu vào.
  */
-AppErrorCode user_find_by_username_tx(sqlite3 *db, StringView username, bool *found,
+AppErrorCode repo_find_user_by_username_tx(sqlite3 *db, StringView username, bool *found,
                                        UserAuthRecord *out, AppError *error);
 /**
  * Đọc profile và role hiện tại từ DB, không lấy role từ registry.
@@ -44,7 +44,7 @@ AppErrorCode user_find_by_username_tx(sqlite3 *db, StringView username, bool *fo
  * @param error Lỗi tĩnh, có thể NULL.
  * @return APP_OK hoặc lỗi DB/cấp phát/đầu vào.
  */
-AppErrorCode user_find_by_id_tx(sqlite3 *db, int64_t user_id, bool *found, User *out, AppError *error);
+AppErrorCode repo_find_user_by_id_tx(sqlite3 *db, int64_t user_id, bool *found, User *out, AppError *error);
 /**
  * Chỉ cập nhật display_name trong transaction ghi của caller.
  * @param db DB đang có transaction ghi.
@@ -55,7 +55,7 @@ AppErrorCode user_find_by_id_tx(sqlite3 *db, int64_t user_id, bool *found, User 
  * @param error Lỗi tĩnh, có thể NULL.
  * @return APP_OK hoặc lỗi DB/cấp phát/đầu vào.
  */
-AppErrorCode user_update_display_name_tx(sqlite3 *db, int64_t user_id, StringView name,
+AppErrorCode repo_update_profile_tx(sqlite3 *db, int64_t user_id, StringView name,
                                          bool *found, User *out, AppError *error);
 /** Xóa hash và giải phóng profile. @param value Record sở hữu hoặc NULL; gọi lặp an toàn. */
 void user_auth_record_free(UserAuthRecord *value);

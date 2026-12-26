@@ -59,6 +59,11 @@ AppErrorCode handle_ping(ServiceContext *services, const RequestContext *context
                          const ProtocolRequest *request, int64_t now,
                          ProtocolResponse *out, EventBatch *events, AppError *error)
 {
+    /*
+     * Bước 1: Tạo payload JSON rỗng; lỗi cấp phát thì đặt AppError và trả lỗi nội bộ.
+     * Bước 2: Dựng response mang request ID/action và thời gian server, giảm tham chiếu payload tạm
+     * rồi trả mã kết quả.
+     */
     (void)services;
     (void)context;
     (void)events;

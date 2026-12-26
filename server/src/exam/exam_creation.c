@@ -46,6 +46,7 @@ AppErrorCode exam_config_parse(const json_t *source, ExamConfig *out)
 
     const json_t *quotas = json_object_get(source, "type_quotas");
     size_t count = json_array_size(quotas);
+    /* Giới hạn số chỉ tiêu trước khi cấp phát để cấu hình sai không làm tăng bộ nhớ tùy ý. */
     if (!count || count > QUESTION_LISTENING_INTEGRATED * 6u) return APP_INVALID_PAYLOAD;
     /* Cấu hình kết quả sở hữu mảng này. Sau khi gọi nghiệp vụ, handler dùng exam_config_free để
      * dọn.
@@ -107,6 +108,11 @@ static AppErrorCode insert_quotas(sqlite3 *db, int64_t id, const ExamConfig *con
 
 /**
  * @brief Ghi đề nháp và quota trong giao dịch của bên gọi.
+ *
+ * @par Luồng Client → Server — startPractice() → sendTimedExamRequest() → sendExamRequest() → START_PRACTICE → handle_start_practice() → service_start_practice() → repo_start_practice_insert_exam_tx() → repo_insert_exam_draft_tx()
+ *
+ * CREATE_ROOM cũng dùng hàm này qua room_insert_tx().
+ *
  * @param[in] db Kết nối SQLite do tầng trên mở, dùng để thực hiện truy vấn của thao tác này.
  * @param[in] mode Giá trị <code>mode</code> do bên gọi truyền vào.
  * @param[in] owner Giá trị chủ phòng do bên gọi truyền vào.
@@ -122,9 +128,10 @@ static AppErrorCode insert_quotas(sqlite3 *db, int64_t id, const ExamConfig *con
  *   cho phép; APP_INVALID_PAYLOAD khi tham số hoặc dữ liệu sai; mã từ bước được gọi nếu lỗi
  *   phát sinh ở đó.
  */
-AppErrorCode exam_draft_insert_tx(sqlite3 *db, ExamMode mode, int64_t owner, StringView code, const ExamConfig *config,
+AppErrorCode repo_insert_exam_draft_tx(sqlite3 *db, ExamMode mode, int64_t owner, StringView code, const ExamConfig *config,
                             NullableInt created_at, int64_t *out, AppError *error)
 {
+    /* Việc tạo đề và ghi chỉ tiêu phải nằm trong cùng giao dịch để có thể hủy cả hai khi lỗi. */
     if (!db || sqlite3_get_autocommit(db)) return exam_error(error, APP_INVALID_STATE);
     if (!out || !config || (created_at.has_value && (created_at.value < 0 || created_at.value > NQ_MAX_SAFE_INTEGER)) ||
         (mode != MODE_ROOM && mode != MODE_PRACTICE) || owner < 1 || owner > NQ_MAX_SAFE_INTEGER ||
@@ -159,6 +166,7 @@ AppErrorCode exam_draft_insert_tx(sqlite3 *db, ExamMode mode, int64_t owner, Str
     const bool collision = (rc & 0xff) == SQLITE_CONSTRAINT && sqlite3_extended_errcode(db) == SQLITE_CONSTRAINT_UNIQUE;
     /* Bước 4: Giải phóng câu lệnh SQLite khi không còn đọc hoặc ghi thêm qua câu lệnh này. */
     sqlite3_finalize(stmt);
+    /* Tách lỗi trùng khóa để bên tạo phòng có thể thử mã khác. Các lỗi SQL khác phải truyền lên. */
     if (rc != SQLITE_DONE) return exam_error(error, collision ? APP_INVALID_STATE : exam_sql(rc));
     /* Lấy ID đề vừa ghi để gắn quota theo dạng câu. Trigger SQL đã tự tạo lượt cho chủ bài. Nếu
      * ghi quota lỗi, tầng gọi hủy cả giao dịch.

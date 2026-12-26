@@ -24,7 +24,7 @@ typedef struct { int64_t exam_id, answers_revision, after_position, limit; } Ans
  * @return APP_OK, EXAM_NOT_FOUND, FORBIDDEN, ANSWERS_CHANGED hoặc lỗi phiên/input/DB/cấp phát.
  * Không giữ transaction giữa hai trang; lỗi BEGIN lồng không rollback transaction caller.
  */
-AppErrorCode exam_get_answers(ServiceContext *services, const RequestContext *context, const AnswerPageInput *input,
+AppErrorCode service_get_exam_answers(ServiceContext *services, const RequestContext *context, const AnswerPageInput *input,
                               int64_t now, AnswerPage *out, EventBatch *events, AppError *error);
 /**
  * Kiểm revision, đếm và đọc trang trong cùng snapshot caller; không tự BEGIN/COMMIT/ROLLBACK.
@@ -34,6 +34,6 @@ AppErrorCode exam_get_answers(ServiceContext *services, const RequestContext *co
  * @return APP_OK, INVALID_STATE, INVALID_PAYLOAD, EXAM_NOT_FOUND, FORBIDDEN, ANSWERS_CHANGED hoặc lỗi DB.
  * Cursor qua cuối/không có lựa chọn trả items rỗng, next_after_position không có giá trị.
  */
-AppErrorCode answers_page_tx(sqlite3 *db, int64_t trusted_user_id, const AnswerPageInput *input,
+AppErrorCode repo_get_exam_answers_tx(sqlite3 *db, int64_t trusted_user_id, const AnswerPageInput *input,
                              AnswerPage *out, AppError *error);
 #endif

@@ -62,7 +62,7 @@ static void bind_user(int64_t id, RequestContext *context)
 {
     SessionRecord record = {0}; SessionCredentials credentials = {0}; SessionBindingChange change = {0};
     OK(database_begin_immediate(services.db));
-    OK(session_create_tx(services.db, id, now, &record, &credentials, NULL));
+    OK(repo_create_session_tx(services.db, id, now, &record, &credentials, NULL));
     OK(database_commit(services.db));
     OK(session_bind_connection(services.sessions, &record, context->connection, &change, NULL));
     session_credentials_clear(&credentials);
@@ -143,17 +143,17 @@ static void encoded(const ProtocolResponse *response)
 static void test_repository(void)
 {
     Topic topic = {0}; TopicPage page = {0}; BankTypeCatalog catalog = {0}; Pagination filter = {20, 0};
-    EXPECT(bank_topic_insert_tx(services.db, VIEW("x"), &topic, NULL), APP_INVALID_STATE);
-    EXPECT(bank_topics_page_tx(services.db, &filter, &page, NULL), APP_INVALID_STATE);
-    EXPECT(bank_type_catalog_tx(services.db, &catalog, NULL), APP_INVALID_STATE);
+    EXPECT(repo_bank_create_topic_tx(services.db, VIEW("x"), &topic, NULL), APP_INVALID_STATE);
+    EXPECT(repo_bank_list_topics_tx(services.db, &filter, &page, NULL), APP_INVALID_STATE);
+    EXPECT(repo_bank_get_type_catalog_tx(services.db, &catalog, NULL), APP_INVALID_STATE);
     OK(database_begin_immediate(services.db));
     char input[] = "  original  ";
-    OK(bank_topic_insert_tx(services.db, (StringView){input, strlen(input)}, &topic, NULL));
+    OK(repo_bank_create_topic_tx(services.db, (StringView){input, strlen(input)}, &topic, NULL));
     memset(input, 'x', sizeof input - 1);
     assert(!strcmp(topic.name.data, "original") && topic.name.length == 8);
     const int64_t id = topic.id; topic_free(&topic);
-    OK(bank_topic_update_tx(services.db, id, VIEW("changed"), &topic, NULL));
-    OK(bank_topics_page_tx(services.db, &filter, &page, NULL));
+    OK(repo_bank_update_topic_tx(services.db, id, VIEW("changed"), &topic, NULL));
+    OK(repo_bank_list_topics_tx(services.db, &filter, &page, NULL));
     assert(page.count == 1 && page.items[0].id == id && !page.has_more);
     OK(database_rollback(services.db));
     assert(!strcmp(topic.name.data, "changed") && scalar("SELECT count(*) FROM topics") == 0);
@@ -167,18 +167,18 @@ static void test_pagination(void)
 {
     sql("INSERT INTO topics(id,name) VALUES(1,'one'),(5,'five'),(9,'nine');");
     TopicPage result = {0}; Pagination filter = {2, 0};
-    OK(bank_list_topics(&services, &admin, &filter, now, &result, NULL));
+    OK(service_bank_list_topics(&services, &admin, &filter, now, &result, NULL));
     assert(result.count == 2 && result.has_more && result.items[0].id == 9 && result.items[1].id == 5);
     assert(result.page.limit == 2 && result.page.offset == 0); topic_page_free(&result);
     filter.offset = 2;
-    OK(bank_list_topics(&services, &admin, &filter, now, &result, NULL));
+    OK(service_bank_list_topics(&services, &admin, &filter, now, &result, NULL));
     assert(result.count == 1 && result.items[0].id == 1 && !result.has_more); topic_page_free(&result);
     filter.offset = NQ_MAX_SAFE_INTEGER;
-    OK(bank_list_topics(&services, &admin, &filter, now, &result, NULL));
+    OK(service_bank_list_topics(&services, &admin, &filter, now, &result, NULL));
     assert(result.count == 0 && !result.has_more); topic_page_free(&result);
     const Pagination invalid[] = {{0,0}, {101,0}, {20,-1}, {20,NQ_MAX_SAFE_INTEGER + 1}};
     for (size_t i = 0; i < sizeof invalid / sizeof *invalid; ++i) {
-        EXPECT(bank_list_topics(&services, &admin, &invalid[i], now, &result, NULL), APP_INVALID_PAYLOAD);
+        EXPECT(service_bank_list_topics(&services, &admin, &invalid[i], now, &result, NULL), APP_INVALID_PAYLOAD);
         assert(!result.items && !result.count && sqlite3_get_autocommit(services.db));
     }
 }
@@ -190,7 +190,7 @@ static void test_catalog(void)
 {
     assert(scalar("SELECT count(*) FROM questions") == 0);
     BankTypeCatalog catalog = {0};
-    OK(bank_get_type_catalog(&services, &admin, now, &catalog, NULL));
+    OK(service_bank_get_type_catalog(&services, &admin, now, &catalog, NULL));
     assert(catalog.count == 21);
     size_t level_count = 0;
     for (size_t i = 0; i < catalog.count; ++i) {
@@ -220,21 +220,21 @@ static void test_catalog(void)
 static void test_permissions(void)
 {
     BankTypeCatalog catalog = {0};
-    EXPECT(bank_get_type_catalog(&services, &anonymous, now, &catalog, NULL), APP_AUTH_REQUIRED);
-    EXPECT(bank_get_type_catalog(&services, &user, now, &catalog, NULL), APP_FORBIDDEN);
+    EXPECT(service_bank_get_type_catalog(&services, &anonymous, now, &catalog, NULL), APP_AUTH_REQUIRED);
+    EXPECT(service_bank_get_type_catalog(&services, &user, now, &catalog, NULL), APP_FORBIDDEN);
     RequestContext spoof = user; spoof.user_id = 1;
-    EXPECT(bank_get_type_catalog(&services, &spoof, now, &catalog, NULL), APP_FORBIDDEN);
+    EXPECT(service_bank_get_type_catalog(&services, &spoof, now, &catalog, NULL), APP_FORBIDDEN);
     spoof = anonymous; spoof.has_session = true;
-    EXPECT(bank_get_type_catalog(&services, &spoof, now, &catalog, NULL), APP_INVALID_SESSION);
+    EXPECT(service_bank_get_type_catalog(&services, &spoof, now, &catalog, NULL), APP_INVALID_SESSION);
     spoof = admin; spoof.hello_complete = false;
-    EXPECT(bank_get_type_catalog(&services, &spoof, now, &catalog, NULL), APP_HANDSHAKE_REQUIRED);
+    EXPECT(service_bank_get_type_catalog(&services, &spoof, now, &catalog, NULL), APP_HANDSHAKE_REQUIRED);
     spoof = admin; ++spoof.connection.generation;
-    EXPECT(bank_get_type_catalog(&services, &spoof, now, &catalog, NULL), APP_INVALID_SESSION);
-    EXPECT(bank_get_type_catalog(&services, &admin, now + 86400, &catalog, NULL), APP_INVALID_SESSION);
+    EXPECT(service_bank_get_type_catalog(&services, &spoof, now, &catalog, NULL), APP_INVALID_SESSION);
+    EXPECT(service_bank_get_type_catalog(&services, &admin, now + 86400, &catalog, NULL), APP_INVALID_SESSION);
     sql("UPDATE users SET role='user' WHERE id=1;");
-    EXPECT(bank_get_type_catalog(&services, &admin, now, &catalog, NULL), APP_FORBIDDEN);
+    EXPECT(service_bank_get_type_catalog(&services, &admin, now, &catalog, NULL), APP_FORBIDDEN);
     sql("UPDATE users SET role='admin' WHERE id=1; UPDATE user_sessions SET revoked_at=1001 WHERE user_id=1;");
-    EXPECT(bank_get_type_catalog(&services, &admin, now + 2, &catalog, NULL), APP_INVALID_SESSION);
+    EXPECT(service_bank_get_type_catalog(&services, &admin, now + 2, &catalog, NULL), APP_INVALID_SESSION);
     assert(!catalog.items && scalar("SELECT count(*) FROM topics") == 0);
 }
 
@@ -290,7 +290,7 @@ static void test_created_topic_readable_at_frame_boundary(void)
         memset(name, values[i], length); name[length] = 0;
         Topic created_topic = {0};
         OK(database_begin_immediate(services.db));
-        OK(bank_topic_insert_tx(services.db, (StringView){name,length}, &created_topic, NULL));
+        OK(repo_bank_create_topic_tx(services.db, (StringView){name,length}, &created_topic, NULL));
         OK(database_commit(services.db));
         const int64_t id = created_topic.id;
         topic_free(&created_topic);
@@ -325,7 +325,7 @@ static void test_actual_page_envelope_overflow(void)
     char *name = malloc(length); assert(name); memset(name, 'x', length);
     Topic topic = {0};
     OK(database_begin_immediate(services.db));
-    OK(bank_topic_insert_tx(services.db, (StringView){name,length}, &topic, NULL));
+    OK(repo_bank_create_topic_tx(services.db, (StringView){name,length}, &topic, NULL));
     OK(database_commit(services.db)); topic_free(&topic); free(name);
     ProtocolRequest req = request(ACTION_BANK_LIST_TOPICS, "{\"limit\":1}");
     ProtocolResponse response = {0}; EventBatch events = {0}; AppError error = {0};
@@ -351,7 +351,7 @@ static void test_busy(void)
     ServiceContext target = services; target.db = file;
     TopicPage page = {0}; Pagination filter = {20,0};
     sql_db(blocker, "BEGIN EXCLUSIVE;");
-    EXPECT(bank_list_topics(&target, &admin, &filter, now, &page, NULL), APP_SERVER_BUSY);
+    EXPECT(service_bank_list_topics(&target, &admin, &filter, now, &page, NULL), APP_SERVER_BUSY);
     assert(sqlite3_get_autocommit(file) && !page.items);
     sql_db(blocker, "ROLLBACK;");
     sql_db(file, "BEGIN; SELECT count(*) FROM topics; ROLLBACK;");
@@ -365,7 +365,7 @@ static void test_db_errors(void)
 {
     sql("DROP TABLE topics;");
     TopicPage page = {0}; Pagination filter = {20,0}; AppError error = {0};
-    EXPECT(bank_list_topics(&services, &admin, &filter, now, &page, &error), APP_INTERNAL_ERROR);
+    EXPECT(service_bank_list_topics(&services, &admin, &filter, now, &page, &error), APP_INTERNAL_ERROR);
     assert(error.code == APP_INTERNAL_ERROR && error.message && !strstr(error.message, "topics"));
     assert(!page.items && sqlite3_get_autocommit(services.db));
 }

@@ -1,12 +1,12 @@
 /**
- * @file connection.ts
+ * @file connection-controller.ts
  * @brief Quản lý trạng thái kết nối công khai và định danh server đang được sử dụng.
  */
 import type { ConnectionConfig } from '../config'
 import type { ConnectionStatus, IpcResult, Unsubscribe } from '../../shared/ipc'
 import type { AppError } from '../../shared/errors'
 import type { TcpClient } from './tcp-client'
-import { RequestError } from './request'
+import { RequestError } from './request-broker'
 import { serverIdentity } from '../auth/session-store'
 
 const messages: Record<string, string> = {
@@ -130,6 +130,7 @@ export class ConnectionController {
     const operation = ++this.operation
     const pending = Promise.resolve().then(async (): Promise<IpcResult<ConnectionStatus>> => {
       try {
+        // Một yêu cầu kết nối mới hoặc thao tác hủy đã thay thế lần này, không mở thêm socket.
         if (operation !== this.operation) throw new RequestError('CONNECTION_CLOSED', '')
         // Bước 3: Nạp/chụp cấu hình rồi chờ transport hoàn tất TLS và HELLO.
         const config = this.loadConfig()
@@ -137,9 +138,11 @@ export class ConnectionController {
         this.activeConfig = { ...config, ca: config.ca && Buffer.from(config.ca) }
         await this.network.connectTransport(config)
         // Bước 4: Chỉ trả thành công nếu lượt mở còn hiện hành; chuẩn hóa lỗi và gỡ Promise của đúng lượt.
+        // Chỉ công bố thành công nếu vẫn là lần kết nối hiện tại và transport còn hoạt động.
         if (operation !== this.operation || this.status.state !== 'connected') throw new RequestError('CONNECTION_CLOSED', '')
         return { ok: true, data: this.getConnectionStatus() }
       } catch (error) {
+        // Chỉ lần kết nối hiện hành được đổi trạng thái giao diện. Lần cũ vẫn nhận lỗi đã lọc.
         const safe = publicError(error)
         if (operation === this.operation && !this.disposed) this.publish({ state: 'disconnected', message: safe.message })
         return { ok: false, error: safe }

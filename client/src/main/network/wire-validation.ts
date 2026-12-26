@@ -1,5 +1,5 @@
 /**
- * @file wireValidation.ts
+ * @file wire-validation.ts
  * @brief Kiểm tra kiểu, giới hạn và quan hệ dữ liệu của request, response, event.
  */
 import type { Action, EventName } from '../../shared/protocol'
@@ -48,12 +48,6 @@ const either = (...checks: Check[]): Check => /* Bước 1: Kết hợp các b�
  * @return Hàm dùng includes để kiểm tra giá trị.
  */
 const literal = (...values: unknown[]): Check => /* Bước 1: Tạo bộ kiểm tra giá trị thuộc tập literal cho phép. */ v => values.includes(v)
-/**
- * @brief Yêu cầu một đối tượng không có các khóa được chỉ định.
- * @param keys Các khóa không được có mặt.
- * @return Hàm kiểm tra record và sự vắng mặt của từng khóa.
- */
-const absent = (...keys: string[]): Check => /* Bước 1: Yêu cầu một đối tượng không có các khóa được chỉ định. */ v => record(v) && keys.every(key => !has(v, key))
 /**
  * @brief Tạo bộ kiểm tra mảng và phần tử với độ dài tối thiểu.
  * @param check Bộ kiểm tra cho giá trị hoặc phần tử.
@@ -297,7 +291,7 @@ export const requestChecks: Record<Action, Check> = {
 export const responseChecks: Record<Action, Check> = {
   HELLO: shape({ protocol_version: literal(1), max_frame_bytes: literal(1048576), heartbeat_interval_seconds: literal(20), idle_timeout_seconds: literal(60) }),
   PING: empty, REGISTER: shape({ user }), LOGIN: shape({ user, session: shape({ resume_token: hex, expires_at: nonnegative }) }),
-  RESUME_SESSION: all(shape({ user, session: all(shape({ expires_at: nonnegative }), absent('resume_token')) })),
+  RESUME_SESSION: all(shape({ user, session: all(shape({ expires_at: nonnegative }), v => record(v) && !has(v, 'resume_token')) })),
   LOGOUT: empty, GET_PROFILE: shape({ user }), UPDATE_PROFILE: shape({ user }), LIST_TOPICS: page(topic),
   LIST_QUESTION_TYPES: page(availableType), CREATE_ROOM: shape({ room, config: config(false) }), LIST_ROOMS: page(room),
   JOIN_ROOM: shape({ room }), GET_ROOM: shape({ room, config: config(false) }), LIST_ROOM_MEMBERS: page(member),

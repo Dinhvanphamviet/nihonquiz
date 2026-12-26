@@ -25,10 +25,10 @@ function load(file) {
 }
 
 async function run() {
-  const { AuthController } = load('main/auth/controller.ts')
+  const { AuthController } = load('main/auth/auth-controller.ts')
   const { SessionStore, serverIdentity } = load('main/auth/session-store.ts')
-  const { ConnectionController } = load('main/network/connection.ts')
-  const { registerIpcHandlers } = load('main/ipc/handlers.ts')
+  const { ConnectionController } = load('main/network/connection-controller.ts')
+  const { registerIpcHandlers } = load('main/ipc/ipc-handlers.ts')
   const config = { host: 'localhost', port: 8443, serverName: 'localhost', ca: Buffer.from(rootCertificates[0]) }
   const credentials = { resume_token: 'b'.repeat(64), expires_at: 87400 }
   const user = { id: 1, username: 'viet', display_name: 'Việt', role: 'user' }

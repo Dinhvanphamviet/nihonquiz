@@ -42,6 +42,10 @@ typedef struct {
  */
 static int compare_ids(const void *a, const void *b)
 {
+    /*
+     * Bước 1: Lấy GroupCandidate từ hai RankedGroup.
+     * Bước 2: So group_id và trả -1/0/1 để các nhóm trùng ID nằm cạnh nhau khi sắp xếp.
+     */
     const RankedGroup *left = a, *right = b;
     return (left->group->group_id > right->group->group_id) -
            (left->group->group_id < right->group->group_id);
@@ -57,6 +61,10 @@ static int compare_ids(const void *a, const void *b)
  */
 static int compare_order(const void *a, const void *b)
 {
+    /*
+     * Bước 1: Đọc giá trị order của hai RankedGroup.
+     * Bước 2: Trả dấu so sánh để sắp theo thứ tự ngẫu nhiên đã gán.
+     */
     const RankedGroup *left = a, *right = b;
     return (left->order > right->order) - (left->order < right->order);
 }
@@ -71,6 +79,11 @@ static int compare_order(const void *a, const void *b)
  */
 static int compare_buckets(const void *a, const void *b)
 {
+    /*
+     * Bước 1: So section_position trước để tách ứng viên theo phần thi.
+     * Bước 2: Nếu cùng section, so lần lượt các lượng câu theo độ khó; trả 0 khi toàn bộ cấu hình
+     * giống nhau.
+     */
     const GroupCandidate *left = ((const RankedGroup *)a)->group;
     const GroupCandidate *right = ((const RankedGroup *)b)->group;
     if (left->section_position != right->section_position)
@@ -92,6 +105,10 @@ static int compare_buckets(const void *a, const void *b)
  */
 static int compare_placement(const void *a, const void *b)
 {
+    /*
+     * Bước 1: So section_position rồi type_position để giữ thứ tự phần/loại câu.
+     * Bước 2: Nếu cả hai bằng nhau, dùng compare_order để thay đổi thứ tự giữa các nhóm cùng loại.
+     */
     const GroupCandidate *left = ((const RankedGroup *)a)->group;
     const GroupCandidate *right = ((const RankedGroup *)b)->group;
     if (left->section_position != right->section_position)
@@ -114,6 +131,13 @@ static int compare_placement(const void *a, const void *b)
  */
 static AppErrorCode rank_groups(const CandidateList *candidates, size_t sections, RankedGroup **out)
 {
+    /*
+     * Bước 1: Kiểm tra ứng viên, số section, danh sách không rỗng, giới hạn cấp phát và libsodium.
+     * Bước 2: Cấp phát RankedGroup; kiểm tra từng nhóm có ID/section hợp lệ, tổng độ khó khớp
+     * question_count rồi gán order ngẫu nhiên.
+     * Bước 3: Sắp theo group_id để phát hiện ID trùng; dọn mảng khi lỗi, chỉ bàn giao mảng đã kiểm tra
+     * đầy đủ.
+     */
     if (!candidates || (candidates->count && !candidates->items) || sections == 0 || sections > MAX_SECTIONS)
         return APP_INVALID_PAYLOAD;
     if (!candidates->count) return APP_INSUFFICIENT_QUESTIONS;
@@ -164,6 +188,12 @@ static AppErrorCode rank_groups(const CandidateList *candidates, size_t sections
  */
 static AppErrorCode make_selection(RankedGroup *picked, size_t count, bool order_types, GroupSelection *out)
 {
+    /*
+     * Bước 1: Gán lại order ngẫu nhiên và sắp các nhóm đã chọn theo placement hoặc order theo cờ
+     * order_types.
+     * Bước 2: Cấp phát SelectedGroup, đánh số position tăng riêng trong từng section.
+     * Bước 3: Bàn giao GroupSelection gồm mảng và count; lỗi cấp phát trả lỗi nội bộ.
+     */
     for (size_t i = 0; i < count; ++i) picked[i].order = randombytes_random();
     qsort(picked, count, sizeof *picked, order_types ? compare_placement : compare_order);
     SelectedGroup *items = malloc(count * sizeof *items);
@@ -195,6 +225,12 @@ static bool reserve_sections(const RankedGroup *first[MAX_SECTIONS][LEVEL_COUNT]
                              size_t section, unsigned covered, int64_t need[LEVEL_COUNT],
                              RankedGroup *picked, size_t *count)
 {
+    /*
+     * Bước 1: Nếu đã xét hết section thì thành công; section đã được covered được bỏ qua.
+     * Bước 2: Với section còn trống, thử một nhóm ở độ khó còn quota, giảm need và thêm vào picked.
+     * Bước 3: Đệ quy sang section tiếp theo; nếu nhánh không khả thi thì phục hồi need/count để thử độ
+     * khó khác.
+     */
     if (section == sections) return true;
     if (covered & (1u << section))
         return reserve_sections(first, sections, section + 1, covered, need, picked, count);
@@ -216,6 +252,10 @@ static bool reserve_sections(const RankedGroup *first[MAX_SECTIONS][LEVEL_COUNT]
  */
 static int singleton_level(const GroupCandidate *group)
 {
+    /*
+     * Bước 1: Duyệt các mức độ khó của nhóm singleton để tìm mức có đúng một câu.
+     * Bước 2: Trả chỉ số mức tìm được, hoặc 0 theo giá trị dự phòng hiện tại nếu không có mức khớp.
+     */
     for (int i = 0; i < LEVEL_COUNT; ++i)
         if (group->difficulty_counts[i] == 1) return i;
     return 0;
@@ -235,6 +275,12 @@ static int singleton_level(const GroupCandidate *group)
 static bool fill_singletons(const RankedGroup *pool, size_t size, size_t sections,
                            const SearchFrame *frame, RankedGroup *picked, size_t *count)
 {
+    /*
+     * Bước 1: Lập bảng ứng viên đầu tiên theo section/độ khó và sao chép quota còn thiếu từ frame.
+     * Bước 2: Gọi reserve_sections để mỗi section chưa covered có ít nhất một nhóm.
+     * Bước 3: Duyệt pool để bù quota còn lại, bỏ qua nhóm đã đặt trước; chỉ thành công khi không độ
+     * khó nào còn thiếu.
+     */
     const RankedGroup *first[MAX_SECTIONS][LEVEL_COUNT] = {{0}};
     for (size_t i = 0; i < size; ++i) {
         const GroupCandidate *group = pool[i].group;
@@ -277,6 +323,11 @@ static bool fill_singletons(const RankedGroup *pool, size_t size, size_t section
  */
 static FailedState *memo_slot(FailedState *memo, size_t depth, const SearchFrame *frame)
 {
+    /*
+     * Bước 1: Khởi tạo hash từ depth và tập section đã covered.
+     * Bước 2: Trộn từng quota need theo cơ số 31, lấy modulo MEMO_SIZE và trả địa chỉ ô nhớ trạng thái
+     * tương ứng.
+     */
     size_t hash = depth * 31 + frame->covered;
     for (int i = 0; i < LEVEL_COUNT; ++i) hash = hash * 31 + (size_t)frame->need[i];
     return &memo[hash % MEMO_SIZE];
@@ -294,6 +345,13 @@ static FailedState *memo_slot(FailedState *memo, size_t depth, const SearchFrame
  */
 static bool set_range(SearchFrame *frame, const Bucket *bucket, const int64_t *suffix)
 {
+    /*
+     * Bước 1: Bắt đầu maximum bằng số nhóm trong bucket, xét từng độ khó với quota còn thiếu và phần
+     * suffix có thể bù.
+     * Bước 2: Thu hẹp maximum theo quota và nâng minimum theo số câu suffix không đáp ứng; trả false
+     * nếu bucket không thể bù thiếu.
+     * Bước 3: Lưu minimum, chọn chiều duyệt ngẫu nhiên và trả khoảng chọn có khả thi hay không.
+     */
     size_t minimum = 0;
     frame->maximum = bucket->count;
     for (int level = 0; level < LEVEL_COUNT; ++level) {

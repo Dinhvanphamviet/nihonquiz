@@ -172,7 +172,7 @@ static void load(const char *path) { size_t size; unsigned char *text=file_bytes
 static void bind_user(int64_t id,RequestContext *context)
 {
     SessionRecord record={0}; SessionCredentials credentials={0}; SessionBindingChange change={0};
-    OK(database_begin_immediate(services.db)); OK(session_create_tx(services.db,id,now,&record,&credentials,NULL));
+    OK(database_begin_immediate(services.db)); OK(repo_create_session_tx(services.db,id,now,&record,&credentials,NULL));
     OK(database_commit(services.db)); OK(session_bind_connection(services.sessions,&record,context->connection,&change,NULL));
     session_credentials_clear(&credentials); context->has_session=true;
 }
@@ -251,7 +251,7 @@ static void teardown(void)
 static BankUploadState begin_upload(AssetKind kind,const char *mime,int64_t size)
 {
     BankUploadInput input={kind,SV(mime),size}; BankUploadState out={0};
-    OK(bank_upload_begin(&services,&admin,registry,&input,now,&out,NULL));
+    OK(service_bank_upload_begin(&services,&admin,registry,&input,now,&out,NULL));
     assert(out.upload_id.length==64 && out.next_offset==0 && out.byte_size==size && out.expires_at==now+120);
     return out;
 }
@@ -266,7 +266,7 @@ static void send_bytes(const BankUploadState *state,const unsigned char *bytes,s
     size_t offset=0;
     while(offset<length) {
         size_t count=length-offset<49152?length-offset:49152;
-        BankUploadState next={0}; OK(bank_upload_write_chunk(&services,&admin,registry,
+        BankUploadState next={0}; OK(service_bank_upload_chunk(&services,&admin,registry,
             (StringView){state->upload_id.data,state->upload_id.length},(int64_t)offset,bytes+offset,count,now,&next,NULL));
         assert(next.next_offset==(int64_t)(offset+count)); bank_upload_state_free(&next); offset+=count;
     }
@@ -282,10 +282,10 @@ static AssetMetadata upload_file(const char *path,AssetKind kind,const char *mim
 {
     size_t length; unsigned char *bytes=file_bytes(path,&length); BankUploadState state=begin_upload(kind,mime,(int64_t)length);
     send_bytes(&state,bytes,length); AssetMetadata out={0};
-    OK(bank_upload_finish(&services,&admin,registry,(StringView){state.upload_id.data,state.upload_id.length},now,&out,NULL));
+    OK(service_bank_upload_finish(&services,&admin,registry,(StringView){state.upload_id.data,state.upload_id.length},now,&out,NULL));
     unsigned char hash[32]; char hex[65]; crypto_hash_sha256(hash,bytes,(unsigned long long)length);
     sodium_bin2hex(hex,sizeof hex,hash,sizeof hash); assert(!strcmp(hex,out.sha256) && out.byte_size==(int64_t)length);
-    AssetMetadata again={0}; EXPECT(bank_upload_finish(&services,&admin,registry,SV(state.upload_id.data),now,&again,NULL),APP_INVALID_STATE);
+    AssetMetadata again={0}; EXPECT(service_bank_upload_finish(&services,&admin,registry,SV(state.upload_id.data),now,&again,NULL),APP_INVALID_STATE);
     bank_upload_state_free(&state); free(bytes); return out;
 }
 
@@ -304,7 +304,7 @@ static void test_roundtrip_and_versions(void)
     unsigned char *combined=calloc(length,1); assert(combined); size_t offset=0;
     do {
         BankAssetChunkInput input={SV(png.id.data),(int64_t)offset,19}; BankAssetChunk chunk={0};
-        OK(bank_get_asset_chunk(&services,&admin,&input,now,&chunk,NULL));
+        OK(service_bank_get_asset_chunk(&services,&admin,&input,now,&chunk,NULL));
         size_t decoded=0; assert(!sodium_base642bin(combined+offset,length-offset,chunk.data_base64.data,chunk.data_base64.length,
             NULL,&decoded,NULL,sodium_base64_VARIANT_ORIGINAL));
         assert(chunk.offset==(int64_t)offset && chunk.byte_size==(int64_t)length); offset+=decoded;
@@ -312,14 +312,14 @@ static void test_roundtrip_and_versions(void)
     } while(offset<length);
     assert(offset==length && !memcmp(original,combined,length)); free(original); free(combined);
     BankAssetChunkInput eof={SV(png.id.data),png.byte_size,49152}; BankAssetChunk chunk={0};
-    OK(bank_get_asset_chunk(&services,&admin,&eof,now,&chunk,NULL)); assert(chunk.eof && chunk.data_base64.length==0); bank_asset_chunk_free(&chunk);
-    ++eof.offset; EXPECT(bank_get_asset_chunk(&services,&admin,&eof,now,&chunk,NULL),APP_INVALID_PAYLOAD);
+    OK(service_bank_get_asset_chunk(&services,&admin,&eof,now,&chunk,NULL)); assert(chunk.eof && chunk.data_base64.length==0); bank_asset_chunk_free(&chunk);
+    ++eof.offset; EXPECT(service_bank_get_asset_chunk(&services,&admin,&eof,now,&chunk,NULL),APP_INVALID_PAYLOAD);
     sql("CREATE TEMP TABLE old_snapshots AS SELECT * FROM exam_groups");
     assert(sqlite3_exec(services.db,"UPDATE assets SET byte_size=1",NULL,NULL,NULL)==SQLITE_CONSTRAINT);
     assert(sqlite3_exec(services.db,"DELETE FROM assets",NULL,NULL,NULL)==SQLITE_CONSTRAINT);
     assert(!scalar("SELECT count(*) FROM (SELECT * FROM exam_groups EXCEPT SELECT * FROM old_snapshots)"));
     bank_upload_registry_destroy(&registry); assert(file_count("bank-assets")==3);
-    eof.offset=0; OK(bank_get_asset_chunk(&services,&admin,&eof,now,&chunk,NULL)); bank_asset_chunk_free(&chunk);
+    eof.offset=0; OK(service_bank_get_asset_chunk(&services,&admin,&eof,now,&chunk,NULL)); bank_asset_chunk_free(&chunk);
     asset_metadata_free(&png); asset_metadata_free(&png2); asset_metadata_free(&wav);
 }
 
@@ -333,7 +333,7 @@ static void test_media_root_sync_failure(void)
     fail_root_sync=1;
     for (int attempt=1; attempt<=3; ++attempt) {
         BankUploadState out={0}; AppError error={0};
-        EXPECT(bank_upload_begin(&services,&admin,registry,&input,now,&out,&error),APP_INTERNAL_ERROR);
+        EXPECT(service_bank_upload_begin(&services,&admin,registry,&input,now,&out,&error),APP_INTERNAL_ERROR);
         assert(error.code==APP_INTERNAL_ERROR && root_sync_calls==attempt);
         assert(!out.upload_id.data && !out.next_offset && !out.byte_size && !out.expires_at);
         assert(!file_count(".bank-upload") && !file_count("bank-assets"));
@@ -356,24 +356,24 @@ static void test_media_root_sync_failure(void)
 static void test_pagination_and_repository(void)
 {
     BankAssetPage page={0}; Pagination one={1,0}; AssetAccess access={0};
-    EXPECT(bank_assets_page_tx(services.db,&one,&page,NULL),APP_INVALID_STATE);
-    OK(bank_list_assets(&services,&admin,&one,now,&page,NULL)); assert(page.count==1 && page.has_more);
+    EXPECT(repo_bank_list_assets_tx(services.db,&one,&page,NULL),APP_INVALID_STATE);
+    OK(service_bank_list_assets(&services,&admin,&one,now,&page,NULL)); assert(page.count==1 && page.has_more);
     OwnedString first=page.items[0].id; page.items[0].id=(OwnedString){0}; bank_asset_page_free(&page);
-    one.offset=1; OK(bank_list_assets(&services,&admin,&one,now,&page,NULL)); assert(page.count==1 && !page.has_more);
+    one.offset=1; OK(service_bank_list_assets(&services,&admin,&one,now,&page,NULL)); assert(page.count==1 && !page.has_more);
     assert(strcmp(first.data,page.items[0].id.data)); bank_asset_page_free(&page); owned_string_free(&first);
-    one.offset=NQ_MAX_SAFE_INTEGER; OK(bank_list_assets(&services,&admin,&one,now,&page,NULL)); assert(!page.count); bank_asset_page_free(&page);
+    one.offset=NQ_MAX_SAFE_INTEGER; OK(service_bank_list_assets(&services,&admin,&one,now,&page,NULL)); assert(!page.count); bank_asset_page_free(&page);
     OK(database_begin_immediate(services.db));
-    OK(bank_asset_find_tx(services.db,SV("demo-quick-v1"),&access,NULL));
-    AssetMetadata duplicate={0}; EXPECT(bank_asset_insert_tx(services.db,&access,&duplicate,NULL),APP_INVALID_PAYLOAD);
+    OK(repo_bank_find_asset_tx(services.db,SV("demo-quick-v1"),&access,NULL));
+    AssetMetadata duplicate={0}; EXPECT(repo_bank_insert_asset_tx(services.db,&access,&duplicate,NULL),APP_INVALID_PAYLOAD);
     asset_access_free(&access);
-    EXPECT(bank_asset_find_tx(services.db,SV("missing"),&access,NULL),APP_ASSET_NOT_FOUND); OK(database_rollback(services.db));
-    one=(Pagination){0,0}; EXPECT(bank_list_assets(&services,&admin,&one,now,&page,NULL),APP_INVALID_PAYLOAD);
-    one=(Pagination){101,0}; EXPECT(bank_list_assets(&services,&admin,&one,now,&page,NULL),APP_INVALID_PAYLOAD);
+    EXPECT(repo_bank_find_asset_tx(services.db,SV("missing"),&access,NULL),APP_ASSET_NOT_FOUND); OK(database_rollback(services.db));
+    one=(Pagination){0,0}; EXPECT(service_bank_list_assets(&services,&admin,&one,now,&page,NULL),APP_INVALID_PAYLOAD);
+    one=(Pagination){101,0}; EXPECT(service_bank_list_assets(&services,&admin,&one,now,&page,NULL),APP_INVALID_PAYLOAD);
     /* Hai ID lớn đều hợp lệ riêng lẻ; trang tự rút gọn và không bỏ mất dòng tiếp theo. */
     sql("INSERT INTO assets SELECT 'a'||replace(hex(zeroblob(300000)),'0','x'),'image','large-a','image/png',sha256,byte_size FROM assets LIMIT 1;"
         "INSERT INTO assets SELECT 'b'||replace(hex(zeroblob(300000)),'0','x'),'image','large-b','image/png',sha256,byte_size FROM assets LIMIT 1;");
-    one=(Pagination){100,0}; OK(bank_list_assets(&services,&admin,&one,now,&page,NULL)); assert(page.count==1 && page.has_more); bank_asset_page_free(&page);
-    one.offset=1; OK(bank_list_assets(&services,&admin,&one,now,&page,NULL)); assert(page.count==3 && !page.has_more); bank_asset_page_free(&page);
+    one=(Pagination){100,0}; OK(service_bank_list_assets(&services,&admin,&one,now,&page,NULL)); assert(page.count==1 && page.has_more); bank_asset_page_free(&page);
+    one.offset=1; OK(service_bank_list_assets(&services,&admin,&one,now,&page,NULL)); assert(page.count==3 && !page.has_more); bank_asset_page_free(&page);
 }
 
 /**
@@ -382,25 +382,25 @@ static void test_pagination_and_repository(void)
 static void test_permissions_and_owner(void)
 {
     BankUploadInput input={ASSET_IMAGE,SV("image/png"),16}; BankUploadState state={0},out={0};
-    EXPECT(bank_upload_begin(&services,&anonymous,registry,&input,now,&out,NULL),APP_AUTH_REQUIRED);
-    EXPECT(bank_upload_begin(&services,&user,registry,&input,now,&out,NULL),APP_FORBIDDEN);
+    EXPECT(service_bank_upload_begin(&services,&anonymous,registry,&input,now,&out,NULL),APP_AUTH_REQUIRED);
+    EXPECT(service_bank_upload_begin(&services,&user,registry,&input,now,&out,NULL),APP_FORBIDDEN);
     BankAssetPage page={0}; Pagination p={10,0};
-    EXPECT(bank_list_assets(&services,&user,&p,now,&page,NULL),APP_FORBIDDEN);
+    EXPECT(service_bank_list_assets(&services,&user,&p,now,&page,NULL),APP_FORBIDDEN);
     BankAssetChunk chunk={0}; BankAssetChunkInput preview={SV("missing"),0,16};
-    EXPECT(bank_get_asset_chunk(&services,&anonymous,&preview,now,&chunk,NULL),APP_AUTH_REQUIRED);
+    EXPECT(service_bank_get_asset_chunk(&services,&anonymous,&preview,now,&chunk,NULL),APP_AUTH_REQUIRED);
     state=begin_upload(ASSET_IMAGE,"image/png",16); StringView id=SV(state.upload_id.data);
     unsigned char data[16]={0}; AssetMetadata metadata={0};
-    EXPECT(bank_upload_write_chunk(&services,&other,registry,id,0,data,16,now,&out,NULL),APP_FORBIDDEN);
-    EXPECT(bank_upload_finish(&services,&other,registry,id,now,&metadata,NULL),APP_FORBIDDEN);
-    EXPECT(bank_upload_abort(&services,&other,registry,id,now,NULL),APP_FORBIDDEN);
+    EXPECT(service_bank_upload_chunk(&services,&other,registry,id,0,data,16,now,&out,NULL),APP_FORBIDDEN);
+    EXPECT(service_bank_upload_finish(&services,&other,registry,id,now,&metadata,NULL),APP_FORBIDDEN);
+    EXPECT(service_bank_upload_abort(&services,&other,registry,id,now,NULL),APP_FORBIDDEN);
     sql("UPDATE users SET role='user' WHERE id=1");
-    EXPECT(bank_upload_abort(&services,&admin,registry,id,now,NULL),APP_FORBIDDEN);
+    EXPECT(service_bank_upload_abort(&services,&admin,registry,id,now,NULL),APP_FORBIDDEN);
     sql("UPDATE users SET role='admin' WHERE id=1");
     RequestContext stale=admin; ++stale.connection.generation;
-    EXPECT(bank_upload_abort(&services,&stale,registry,id,now,NULL),APP_INVALID_SESSION);
-    EXPECT(bank_upload_abort(&services,&admin,registry,id,now+86400,NULL),APP_INVALID_SESSION);
+    EXPECT(service_bank_upload_abort(&services,&stale,registry,id,now,NULL),APP_INVALID_SESSION);
+    EXPECT(service_bank_upload_abort(&services,&admin,registry,id,now+86400,NULL),APP_INVALID_SESSION);
     sql("UPDATE user_sessions SET revoked_at=created_at WHERE user_id=1");
-    EXPECT(bank_upload_write_chunk(&services,&admin,registry,id,0,data,16,now,&out,NULL),APP_INVALID_SESSION);
+    EXPECT(service_bank_upload_chunk(&services,&admin,registry,id,0,data,16,now,&out,NULL),APP_INVALID_SESSION);
     assert(!out.upload_id.data && !metadata.id.data && file_count(".bank-upload")==1);
     bank_upload_expire(registry,now+120); assert(!file_count(".bank-upload")); bank_upload_state_free(&state);
 }
@@ -412,32 +412,32 @@ static void test_permissions_and_owner(void)
 static void test_limits_offsets_and_expiry(void)
 {
     BankUploadInput input={ASSET_AUDIO,SV("audio/wav"),104857601}; BankUploadState out={0};
-    EXPECT(bank_upload_begin(&services,&admin,registry,&input,now,&out,NULL),APP_PAYLOAD_TOO_LARGE);
-    input.byte_size=0; EXPECT(bank_upload_begin(&services,&admin,registry,&input,now,&out,NULL),APP_INVALID_PAYLOAD);
-    input.byte_size=104857600; OK(bank_upload_begin(&services,&admin,registry,&input,now,&out,NULL));
+    EXPECT(service_bank_upload_begin(&services,&admin,registry,&input,now,&out,NULL),APP_PAYLOAD_TOO_LARGE);
+    input.byte_size=0; EXPECT(service_bank_upload_begin(&services,&admin,registry,&input,now,&out,NULL),APP_INVALID_PAYLOAD);
+    input.byte_size=104857600; OK(service_bank_upload_begin(&services,&admin,registry,&input,now,&out,NULL));
     BankUploadState second=begin_upload(ASSET_AUDIO,"audio/wav",12),third={0};
-    EXPECT(bank_upload_begin(&services,&admin,registry,&input,now,&third,NULL),APP_SERVER_BUSY);
-    OK(bank_upload_abort(&services,&admin,registry,SV(out.upload_id.data),now,NULL)); bank_upload_state_free(&out);
-    EXPECT(bank_upload_abort(&services,&admin,registry,SV("missing"),now,NULL),APP_INVALID_STATE);
+    EXPECT(service_bank_upload_begin(&services,&admin,registry,&input,now,&third,NULL),APP_SERVER_BUSY);
+    OK(service_bank_upload_abort(&services,&admin,registry,SV(out.upload_id.data),now,NULL)); bank_upload_state_free(&out);
+    EXPECT(service_bank_upload_abort(&services,&admin,registry,SV("missing"),now,NULL),APP_INVALID_STATE);
     unsigned char data[49153]={0}; StringView id=SV(second.upload_id.data);
-    EXPECT(bank_upload_write_chunk(&services,&admin,registry,id,1,data,1,now,&out,NULL),APP_INVALID_PAYLOAD);
-    EXPECT(bank_upload_write_chunk(&services,&admin,registry,id,0,data,0,now,&out,NULL),APP_INVALID_PAYLOAD);
-    EXPECT(bank_upload_write_chunk(&services,&admin,registry,id,0,data,sizeof data,now,&out,NULL),APP_INVALID_PAYLOAD);
-    EXPECT(bank_upload_write_chunk(&services,&admin,registry,id,0,data,13,now,&out,NULL),APP_INVALID_PAYLOAD);
-    AssetMetadata metadata={0}; EXPECT(bank_upload_finish(&services,&admin,registry,id,now,&metadata,NULL),APP_INVALID_STATE);
-    OK(bank_upload_write_chunk(&services,&admin,registry,id,0,data,6,now+119,&out,NULL));
+    EXPECT(service_bank_upload_chunk(&services,&admin,registry,id,1,data,1,now,&out,NULL),APP_INVALID_PAYLOAD);
+    EXPECT(service_bank_upload_chunk(&services,&admin,registry,id,0,data,0,now,&out,NULL),APP_INVALID_PAYLOAD);
+    EXPECT(service_bank_upload_chunk(&services,&admin,registry,id,0,data,sizeof data,now,&out,NULL),APP_INVALID_PAYLOAD);
+    EXPECT(service_bank_upload_chunk(&services,&admin,registry,id,0,data,13,now,&out,NULL),APP_INVALID_PAYLOAD);
+    AssetMetadata metadata={0}; EXPECT(service_bank_upload_finish(&services,&admin,registry,id,now,&metadata,NULL),APP_INVALID_STATE);
+    OK(service_bank_upload_chunk(&services,&admin,registry,id,0,data,6,now+119,&out,NULL));
     assert(out.expires_at==now+239); bank_upload_state_free(&out);
-    EXPECT(bank_upload_write_chunk(&services,&admin,registry,id,0,data,6,now+120,&out,NULL),APP_INVALID_PAYLOAD);
+    EXPECT(service_bank_upload_chunk(&services,&admin,registry,id,0,data,6,now+120,&out,NULL),APP_INVALID_PAYLOAD);
     bank_upload_expire(registry,now+120); assert(file_count(".bank-upload")==1);
     /* Phiên hợp lệ vẫn không cứu upload hết thời gian chờ. */
-    EXPECT(bank_upload_write_chunk(&services,&admin,registry,id,6,data,6,now+239,&out,NULL),APP_INVALID_STATE);
+    EXPECT(service_bank_upload_chunk(&services,&admin,registry,id,6,data,6,now+239,&out,NULL),APP_INVALID_STATE);
     assert(!file_count(".bank-upload")); bank_upload_state_free(&second);
     input.byte_size=1; input.media_type=SV("image/png");
-    EXPECT(bank_upload_begin(&services,&admin,registry,&input,now,&out,NULL),APP_INVALID_PAYLOAD);
+    EXPECT(service_bank_upload_begin(&services,&admin,registry,&input,now,&out,NULL),APP_INVALID_PAYLOAD);
     input.kind=ASSET_IMAGE; input.media_type=SV("image/svg+xml");
-    EXPECT(bank_upload_begin(&services,&admin,registry,&input,now,&out,NULL),APP_INVALID_PAYLOAD);
+    EXPECT(service_bank_upload_begin(&services,&admin,registry,&input,now,&out,NULL),APP_INVALID_PAYLOAD);
     input.media_type=SV("image/png");
-    EXPECT(bank_upload_begin(&services,&admin,registry,&input,NQ_MAX_SAFE_INTEGER,&out,NULL),APP_INVALID_SESSION);
+    EXPECT(service_bank_upload_begin(&services,&admin,registry,&input,NQ_MAX_SAFE_INTEGER,&out,NULL),APP_INVALID_SESSION);
 }
 
 /**
@@ -447,14 +447,14 @@ static void test_limits_offsets_and_expiry(void)
 static void test_invalid_mime_and_actual_size(void)
 {
     BankUploadState state=begin_upload(ASSET_IMAGE,"image/png",32); unsigned char junk[32]={0}; send_bytes(&state,junk,sizeof junk);
-    AssetMetadata out={0}; EXPECT(bank_upload_finish(&services,&admin,registry,SV(state.upload_id.data),now,&out,NULL),APP_INVALID_PAYLOAD);
+    AssetMetadata out={0}; EXPECT(service_bank_upload_finish(&services,&admin,registry,SV(state.upload_id.data),now,&out,NULL),APP_INVALID_PAYLOAD);
     assert(!out.id.data && !file_count(".bank-upload") && !file_count("bank-assets")); bank_upload_state_free(&state);
     size_t length; unsigned char *bytes=file_bytes("../sql/demo-assets/library-hours-v1.png",&length);
     state=begin_upload(ASSET_AUDIO,"audio/wav",(int64_t)length); send_bytes(&state,bytes,length);
-    EXPECT(bank_upload_finish(&services,&admin,registry,SV(state.upload_id.data),now,&out,NULL),APP_INVALID_PAYLOAD); bank_upload_state_free(&state);
+    EXPECT(service_bank_upload_finish(&services,&admin,registry,SV(state.upload_id.data),now,&out,NULL),APP_INVALID_PAYLOAD); bank_upload_state_free(&state);
     state=begin_upload(ASSET_IMAGE,"image/png",(int64_t)length); send_bytes(&state,bytes,length);
     char path[256]; path_to(path,sizeof path,".bank-upload",state.upload_id.data); assert(!truncate(path,(off_t)length-1));
-    EXPECT(bank_upload_finish(&services,&admin,registry,SV(state.upload_id.data),now,&out,NULL),APP_INVALID_PAYLOAD); bank_upload_state_free(&state);
+    EXPECT(service_bank_upload_finish(&services,&admin,registry,SV(state.upload_id.data),now,&out,NULL),APP_INVALID_PAYLOAD); bank_upload_state_free(&state);
     assert(scalar("SELECT count(*) FROM assets")==2 && !file_count("bank-assets")); free(bytes);
 }
 
@@ -478,7 +478,7 @@ static void test_file_db_failures(void)
         if(mode==3) sqlite3_commit_hook(services.db,veto_commit,NULL);
         if(mode==4) fail_sync=2;
         AssetMetadata out={0}; AppError error={0};
-        EXPECT(bank_upload_finish(&services,&admin,registry,SV(state.upload_id.data),now,&out,&error),APP_INTERNAL_ERROR);
+        EXPECT(service_bank_upload_finish(&services,&admin,registry,SV(state.upload_id.data),now,&out,&error),APP_INTERNAL_ERROR);
         sqlite3_commit_hook(services.db,NULL,NULL); fail_sync=fail_link=0;
         if(mode==2) sql("DROP TRIGGER reject_media");
         assert(!out.id.data && sqlite3_get_autocommit(services.db) && scalar("SELECT count(*) FROM assets")==2
@@ -486,7 +486,7 @@ static void test_file_db_failures(void)
         assert(error.message && !strstr(error.message,"private")); bank_upload_state_free(&state);
     }
     BankUploadState state=begin_upload(ASSET_IMAGE,"image/png",(int64_t)length),out={0}; fail_write=1;
-    EXPECT(bank_upload_write_chunk(&services,&admin,registry,SV(state.upload_id.data),0,bytes,1,now,&out,NULL),APP_INTERNAL_ERROR);
+    EXPECT(service_bank_upload_chunk(&services,&admin,registry,SV(state.upload_id.data),0,bytes,1,now,&out,NULL),APP_INTERNAL_ERROR);
     fail_write=0; assert(!file_count(".bank-upload") && !out.upload_id.data); bank_upload_state_free(&state); free(bytes);
     AssetMetadata good=upload_file("../sql/demo-assets/library-hours-v1.png",ASSET_IMAGE,"image/png"); asset_metadata_free(&good);
 }
@@ -500,19 +500,19 @@ static void test_partial_write_and_abort_failure(void)
     size_t length; unsigned char *bytes=file_bytes("../sql/demo-assets/library-hours-v1.png",&length);
     BankUploadState state=begin_upload(ASSET_IMAGE,"image/png",(int64_t)length),out={0};
     fail_write=2; write_calls=0;
-    EXPECT(bank_upload_write_chunk(&services,&admin,registry,SV(state.upload_id.data),0,bytes,length,now,&out,NULL),APP_INTERNAL_ERROR);
+    EXPECT(service_bank_upload_chunk(&services,&admin,registry,SV(state.upload_id.data),0,bytes,length,now,&out,NULL),APP_INTERNAL_ERROR);
     assert(write_calls==2 && !out.upload_id.data && !file_count(".bank-upload")); bank_upload_state_free(&state);
     fail_write=3; write_calls=0;
     state=begin_upload(ASSET_IMAGE,"image/png",(int64_t)length); send_bytes(&state,bytes,length);
     assert(write_calls>2); fail_write=0;
-    AssetMetadata asset={0}; OK(bank_upload_finish(&services,&admin,registry,SV(state.upload_id.data),now,&asset,NULL));
+    AssetMetadata asset={0}; OK(service_bank_upload_finish(&services,&admin,registry,SV(state.upload_id.data),now,&asset,NULL));
     asset_metadata_free(&asset); bank_upload_state_free(&state); free(bytes);
     state=begin_upload(ASSET_AUDIO,"audio/wav",12); fail_unlink=1;
-    EXPECT(bank_upload_abort(&services,&admin,registry,SV(state.upload_id.data),now,NULL),APP_INTERNAL_ERROR);
+    EXPECT(service_bank_upload_abort(&services,&admin,registry,SV(state.upload_id.data),now,NULL),APP_INTERNAL_ERROR);
     bank_upload_expire(registry,now+120); assert(file_count(".bank-upload")==1);
     unsigned char byte=0;
-    EXPECT(bank_upload_write_chunk(&services,&admin,registry,SV(state.upload_id.data),0,&byte,1,now+120,&out,NULL),APP_INVALID_STATE);
-    fail_unlink=0; OK(bank_upload_abort(&services,&admin,registry,SV(state.upload_id.data),now,NULL));
+    EXPECT(service_bank_upload_chunk(&services,&admin,registry,SV(state.upload_id.data),0,&byte,1,now+120,&out,NULL),APP_INVALID_STATE);
+    fail_unlink=0; OK(service_bank_upload_abort(&services,&admin,registry,SV(state.upload_id.data),now,NULL));
     assert(!file_count(".bank-upload")); bank_upload_state_free(&state);
 }
 
@@ -534,13 +534,13 @@ static void test_supported_headers(void)
     for(size_t i=0;i<sizeof cases/sizeof *cases;++i) {
         BankUploadState state=begin_upload(cases[i].kind,cases[i].mime,(int64_t)cases[i].length);
         send_bytes(&state,cases[i].bytes,cases[i].length); AssetMetadata asset={0};
-        OK(bank_upload_finish(&services,&admin,registry,SV(state.upload_id.data),now,&asset,NULL));
+        OK(service_bank_upload_finish(&services,&admin,registry,SV(state.upload_id.data),now,&asset,NULL));
         assert(asset.kind==cases[i].kind); asset_metadata_free(&asset); bank_upload_state_free(&state);
     }
     /* Ogg video không được chấp nhận như audio chỉ vì có chữ ký container. */
     unsigned char ogg[36]={'O','g','g','S',0,2}; ogg[26]=1; ogg[27]=8; memcpy(ogg+28,"theora  ",8);
     BankUploadState state=begin_upload(ASSET_AUDIO,"audio/ogg",sizeof ogg); send_bytes(&state,ogg,sizeof ogg);
-    AssetMetadata asset={0}; EXPECT(bank_upload_finish(&services,&admin,registry,SV(state.upload_id.data),now,&asset,NULL),APP_INVALID_PAYLOAD);
+    AssetMetadata asset={0}; EXPECT(service_bank_upload_finish(&services,&admin,registry,SV(state.upload_id.data),now,&asset,NULL),APP_INVALID_PAYLOAD);
     bank_upload_state_free(&state);
 }
 
@@ -558,13 +558,13 @@ static void test_multiple_chunks_and_registry_limits(void)
     EXPECT(bank_upload_registry_create(&limits,&invalid,NULL),APP_INVALID_PAYLOAD);
     const size_t length=2*49152+7; unsigned char *bytes=calloc(length,1); assert(bytes); memcpy(bytes,"RIFF",4); memcpy(bytes+8,"WAVE",4);
     BankUploadState state=begin_upload(ASSET_AUDIO,"audio/wav",(int64_t)length); send_bytes(&state,bytes,length);
-    AssetMetadata asset={0}; OK(bank_upload_finish(&services,&admin,registry,SV(state.upload_id.data),now,&asset,NULL));
+    AssetMetadata asset={0}; OK(service_bank_upload_finish(&services,&admin,registry,SV(state.upload_id.data),now,&asset,NULL));
     unsigned char digest[32]; char hex[65]; crypto_hash_sha256(digest,bytes,length); sodium_bin2hex(hex,sizeof hex,digest,sizeof digest);
     assert(!strcmp(hex,asset.sha256) && asset.byte_size==(int64_t)length);
     BankAssetChunkInput input={SV(asset.id.data),0,49152}; BankAssetChunk chunk={0};
-    OK(bank_get_asset_chunk(&services,&admin,&input,now,&chunk,NULL)); assert(chunk.data_base64.length==65536 && !chunk.eof);
+    OK(service_bank_get_asset_chunk(&services,&admin,&input,now,&chunk,NULL)); assert(chunk.data_base64.length==65536 && !chunk.eof);
     bank_asset_chunk_free(&chunk);
-    input.offset=2*49152; OK(bank_get_asset_chunk(&services,&admin,&input,now,&chunk,NULL)); assert(chunk.eof && chunk.data_base64.length==12);
+    input.offset=2*49152; OK(service_bank_get_asset_chunk(&services,&admin,&input,now,&chunk,NULL)); assert(chunk.eof && chunk.data_base64.length==12);
     bank_asset_chunk_free(&chunk); bank_upload_state_free(&state); asset_metadata_free(&asset); free(bytes);
 }
 
@@ -593,18 +593,18 @@ static void test_finish_read_error_classification(void)
         send_bytes(&state,files[index].bytes,files[index].length);
         read_calls=0; fail_read_call=failures[i].read_call; fail_read_mode=failures[i].mode;
         AssetMetadata out={0}; AppError error={0};
-        EXPECT(bank_upload_finish(&services,&admin,registry,SV(state.upload_id.data),now,&out,&error),APP_INTERNAL_ERROR);
+        EXPECT(service_bank_upload_finish(&services,&admin,registry,SV(state.upload_id.data),now,&out,&error),APP_INTERNAL_ERROR);
         assert(read_calls==failures[i].read_call && error.code==APP_INTERNAL_ERROR && !out.id.data);
         fail_read_call=0;
         assert(sqlite3_get_autocommit(services.db) && scalar("SELECT count(*) FROM assets")==2
             && !file_count("bank-assets") && !file_count(".bank-upload"));
-        EXPECT(bank_upload_finish(&services,&admin,registry,SV(state.upload_id.data),now,&out,NULL),APP_INVALID_STATE);
+        EXPECT(service_bank_upload_finish(&services,&admin,registry,SV(state.upload_id.data),now,&out,NULL),APP_INVALID_STATE);
         bank_upload_state_free(&state);
     }
     /* EINTR/đọc một phần phải tiếp tục được ở cả header và lượt băm, không coi là sai MIME. */
     BankUploadState state=begin_upload(ASSET_IMAGE,"image/png",(int64_t)png_length); send_bytes(&state,png,png_length);
     read_calls=0; fail_read_call=1; fail_read_mode=2; short_reads=1;
-    AssetMetadata out={0}; OK(bank_upload_finish(&services,&admin,registry,SV(state.upload_id.data),now,&out,NULL));
+    AssetMetadata out={0}; OK(service_bank_upload_finish(&services,&admin,registry,SV(state.upload_id.data),now,&out,NULL));
     assert(read_calls>2 && out.kind==ASSET_IMAGE && out.byte_size==(int64_t)png_length);
     read_calls=fail_read_call=fail_read_mode=short_reads=0;
     unsigned char hash[32]; char hex[65]; crypto_hash_sha256(hash,png,png_length); sodium_bin2hex(hex,sizeof hex,hash,sizeof hash);
@@ -626,10 +626,10 @@ static void test_db_busy(void)
     BankUploadState state=begin_upload(ASSET_IMAGE,"image/png",(int64_t)length); send_bytes(&state,bytes,length);
     AssetMetadata out={0};
     sql_db(locked,"BEGIN IMMEDIATE");
-    EXPECT(bank_upload_finish(&services,&admin,registry,SV(state.upload_id.data),now,&out,NULL),APP_SERVER_BUSY);
+    EXPECT(service_bank_upload_finish(&services,&admin,registry,SV(state.upload_id.data),now,&out,NULL),APP_SERVER_BUSY);
     assert(file_count(".bank-upload")==1 && !out.id.data && sqlite3_get_autocommit(file));
     sql_db(locked,"ROLLBACK; BEGIN; SELECT * FROM users");
-    EXPECT(bank_upload_finish(&services,&admin,registry,SV(state.upload_id.data),now,&out,NULL),APP_SERVER_BUSY);
+    EXPECT(service_bank_upload_finish(&services,&admin,registry,SV(state.upload_id.data),now,&out,NULL),APP_SERVER_BUSY);
     assert(!file_count(".bank-upload") && !file_count("bank-assets") && !out.id.data && sqlite3_get_autocommit(file));
     sql_db(locked,"ROLLBACK"); assert(scalar("SELECT count(*) FROM assets")==2);
     assert(!sqlite3_close(locked) && !sqlite3_close(file)); services.db=original; assert(!unlink(path));
@@ -644,23 +644,23 @@ static void test_paths_and_preview(void)
 {
     char path[256]; path_to(path,sizeof path,".bank-upload",""); assert(!symlink("/tmp",path));
     BankUploadInput input={ASSET_IMAGE,SV("image/png"),1}; BankUploadState out={0};
-    EXPECT(bank_upload_begin(&services,&admin,registry,&input,now,&out,NULL),APP_INTERNAL_ERROR); assert(!out.upload_id.data);
+    EXPECT(service_bank_upload_begin(&services,&admin,registry,&input,now,&out,NULL),APP_INTERNAL_ERROR); assert(!out.upload_id.data);
     assert(!unlink(path));
     AssetMetadata asset=upload_file("../sql/demo-assets/library-hours-v1.png",ASSET_IMAGE,"image/png");
     BankAssetChunkInput chunk_input={SV(asset.id.data),0,16}; BankAssetChunk chunk={0};
     BankAssetPage page={0}; Pagination p={10,0};
     OK(database_begin_immediate(services.db));
-    EXPECT(bank_list_assets(&services,&admin,&p,now,&page,NULL),APP_INVALID_STATE);
+    EXPECT(service_bank_list_assets(&services,&admin,&p,now,&page,NULL),APP_INVALID_STATE);
     assert(!sqlite3_get_autocommit(services.db)); OK(database_rollback(services.db));
     AssetAccess access={0}; OK(database_begin_read(services.db));
-    OK(bank_asset_find_tx(services.db,SV(asset.id.data),&access,NULL)); OK(database_commit(services.db));
+    OK(repo_bank_find_asset_tx(services.db,SV(asset.id.data),&access,NULL)); OK(database_commit(services.db));
     path_to(path,sizeof path,"","");
     int n=snprintf(path,sizeof path,"%s/%s",root,access.storage_key.data); assert(n>0 && (size_t)n<sizeof path);
     assert(!unlink(path) && !symlink("/etc/passwd",path));
-    EXPECT(bank_get_asset_chunk(&services,&admin,&chunk_input,now,&chunk,NULL),APP_ASSET_NOT_FOUND); assert(!chunk.asset_id.data);
-    chunk_input.length=0; EXPECT(bank_get_asset_chunk(&services,&admin,&chunk_input,now,&chunk,NULL),APP_INVALID_PAYLOAD);
+    EXPECT(service_bank_get_asset_chunk(&services,&admin,&chunk_input,now,&chunk,NULL),APP_ASSET_NOT_FOUND); assert(!chunk.asset_id.data);
+    chunk_input.length=0; EXPECT(service_bank_get_asset_chunk(&services,&admin,&chunk_input,now,&chunk,NULL),APP_INVALID_PAYLOAD);
     asset_access_free(&access); asset_metadata_free(&asset);
-    services.config=NULL; EXPECT(bank_upload_begin(&services,&admin,registry,&input,now,&out,NULL),APP_INVALID_STATE);
+    services.config=NULL; EXPECT(service_bank_upload_begin(&services,&admin,registry,&input,now,&out,NULL),APP_INVALID_STATE);
 }
 
 /**
@@ -672,7 +672,7 @@ static void test_restart_and_destroy(void)
     BankUploadState state=begin_upload(ASSET_AUDIO,"audio/wav",12);
     bank_upload_registry_destroy(&registry); assert(!file_count(".bank-upload"));
     OK(bank_upload_registry_create(&NQ_BANK_UPLOAD_DEFAULT_LIMITS,&registry,NULL));
-    EXPECT(bank_upload_abort(&services,&admin,registry,SV(state.upload_id.data),now,NULL),APP_INVALID_STATE);
+    EXPECT(service_bank_upload_abort(&services,&admin,registry,SV(state.upload_id.data),now,NULL),APP_INVALID_STATE);
     bank_upload_state_free(&state);
     /* Mô phỏng crash sau BEGIN bằng process con: registry mới không xóa file mồ côi không sở hữu. */
     pid_t child=fork(); assert(child>=0);
@@ -684,7 +684,7 @@ static void test_restart_and_destroy(void)
     if(!child) {
         size_t length; unsigned char *bytes=file_bytes("../sql/demo-assets/library-hours-v1.png",&length);
         BankUploadState orphan=begin_upload(ASSET_IMAGE,"image/png",(int64_t)length); send_bytes(&orphan,bytes,length);
-        fail_link=2; AssetMetadata asset={0}; (void)bank_upload_finish(&services,&admin,registry,SV(orphan.upload_id.data),now,&asset,NULL);
+        fail_link=2; AssetMetadata asset={0}; (void)service_bank_upload_finish(&services,&admin,registry,SV(orphan.upload_id.data),now,&asset,NULL);
         _exit(1);
     }
     assert(waitpid(child,&status,0)==child && WIFEXITED(status) && WEXITSTATUS(status)==0);

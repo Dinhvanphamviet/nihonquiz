@@ -15,19 +15,37 @@
  *   bước đó thất bại.
  */
 static inline AppErrorCode bank_error(AppError *error, AppErrorCode code)
-{ app_error_set(error, code); return code; }
+{
+    /*
+     * Bước 1: Ghi code vào AppError bằng bộ gán lỗi chung.
+     * Bước 2: Trả nguyên code để kết quả hàm khớp với chi tiết lỗi đã ghi.
+     */
+    app_error_set(error, code); return code;
+}
 /**
  * @brief Tính hoặc chuyển ngân hàng câu hỏi dùng trong ngân hàng câu hỏi.
  * @param[in] db Kết nối SQLite do tầng trên mở, dùng để thực hiện truy vấn của thao tác này.
  * @return true khi điều kiện kiểm tra trong hàm được thỏa; false khi điều kiện không đúng.
  */
-static inline bool bank_tx(sqlite3 *db) { return db && !sqlite3_get_autocommit(db); }
+static inline bool bank_tx(sqlite3 *db) {
+    /*
+     * Bước 1: Kiểm tra DB khác NULL trước khi truy vấn trạng thái giao dịch.
+     * Bước 2: Trả true khi SQLite đang tắt autocommit, false khi chưa có giao dịch.
+     */
+    return db && !sqlite3_get_autocommit(db);
+}
 /**
  * @brief Tính hoặc chuyển ngân hàng câu hỏi ID dùng trong ngân hàng câu hỏi.
  * @param[in] id ID của đối tượng được xác định bởi thao tác và bảng đang truy vấn.
  * @return true khi điều kiện kiểm tra trong hàm được thỏa; false khi điều kiện không đúng.
  */
-static inline bool bank_id(int64_t id) { return id > 0 && id <= NQ_MAX_SAFE_INTEGER; }
+static inline bool bank_id(int64_t id) {
+    /*
+     * Bước 1: Kiểm tra ID lớn hơn 0.
+     * Bước 2: Kết hợp trần NQ_MAX_SAFE_INTEGER để chỉ chấp nhận ID biểu diễn an toàn trên giao thức.
+     */
+    return id > 0 && id <= NQ_MAX_SAFE_INTEGER;
+}
 /**
  * @brief Tính hoặc chuyển ngân hàng câu hỏi trang dữ liệu hợp lệ dùng trong ngân hàng câu
  *   hỏi.
@@ -35,7 +53,13 @@ static inline bool bank_id(int64_t id) { return id > 0 && id <= NQ_MAX_SAFE_INTE
  * @return true khi dữ liệu đạt các điều kiện của hàm; false khi có điều kiện không đạt.
  */
 static inline bool bank_page_valid(const Pagination *page)
-{ return page && page->limit >= 1 && page->limit <= 100 && page->offset >= 0 && page->offset <= NQ_MAX_SAFE_INTEGER; }
+{
+    /*
+     * Bước 1: Yêu cầu page tồn tại và limit trong khoảng 1..100.
+     * Bước 2: Kiểm tra offset không âm và không vượt miền số an toàn rồi trả kết quả kết hợp.
+     */
+    return page && page->limit >= 1 && page->limit <= 100 && page->offset >= 0 && page->offset <= NQ_MAX_SAFE_INTEGER;
+}
 
 extern const char *const bank_categories[4];
 extern const char *const bank_units[2];
@@ -45,8 +69,8 @@ bool bank_text_valid(StringView input);
 AppErrorCode bank_topic_fits(const Topic *topic);
 AppErrorCode bank_topics_payload_fits(const TopicPage *page);
 AppErrorCode bank_filter_validate(const BankFilter *filter);
-AppErrorCode bank_group_summary_tx(sqlite3 *db, int64_t id, BankGroupSummary *out, AppError *error);
-AppErrorCode bank_group_public_fits_tx(sqlite3 *db, int64_t id, AppError *error);
+AppErrorCode repo_bank_get_group_summary_tx(sqlite3 *db, int64_t id, BankGroupSummary *out, AppError *error);
+AppErrorCode repo_bank_group_public_fits_tx(sqlite3 *db, int64_t id, AppError *error);
 /* JSON tạm đã qua codec T03; caller sở hữu và giải phóng bằng json_decref. */
 AppErrorCode bank_group_input_prepare(const BankGroupInput *input, json_t **out);
 json_t *bank_group_detail_json(const BankGroupDetail *group);

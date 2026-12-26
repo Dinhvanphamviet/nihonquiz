@@ -18,6 +18,10 @@ const char *const category_names[] = { "vocabulary", "grammar", "reading", "list
  */
 AppErrorCode questions_result(AppError *error, AppErrorCode code)
 {
+    /*
+     * Bước 1: Ghi mã code vào AppError qua app_error_set.
+     * Bước 2: Trả lại cùng mã để caller dùng thống nhất cả giá trị trả về và chi tiết lỗi.
+     */
     app_error_set(error, code);
     return code;
 }
@@ -29,6 +33,10 @@ AppErrorCode questions_result(AppError *error, AppErrorCode code)
  */
 AppErrorCode questions_db_result(int rc)
 {
+    /*
+     * Bước 1: Nhận diện SQLITE_DONE là thao tác SQLite hoàn tất thành công.
+     * Bước 2: Các mã còn lại chuyển qua database_sqlite_error_code để dùng mã lỗi ứng dụng.
+     */
     return rc == SQLITE_DONE ? APP_OK : database_sqlite_error_code(rc);
 }
 
@@ -40,6 +48,10 @@ AppErrorCode questions_db_result(int rc)
  */
 const char *jlpt_level_name(JlptLevel level)
 {
+    /*
+     * Bước 1: Tra enum level trong miền LEVEL_N1..LEVEL_N5.
+     * Bước 2: Trả chuỗi tên tĩnh tương ứng, hoặc NULL nếu enum ngoài miền.
+     */
     static const char *const names[] = { NULL, "N1", "N2", "N3", "N4", "N5" };
     return level >= LEVEL_N1 && level <= LEVEL_N5 ? names[level] : NULL;
 }
@@ -53,6 +65,10 @@ const char *jlpt_level_name(JlptLevel level)
  */
 static int lookup(const char *name, const char *const values[], size_t count)
 {
+    /*
+     * Bước 1: Nếu name khác NULL, duyệt các chuỗi values và so sánh nội dung.
+     * Bước 2: Trả chỉ số khớp đầu tiên hoặc -1 khi không tìm thấy.
+     */
     if (name != NULL) {
         for (size_t i = 0; i < count; ++i)
             if (strcmp(name, values[i]) == 0) return (int)i;
@@ -68,6 +84,10 @@ static int lookup(const char *name, const char *const values[], size_t count)
  */
 static QuestionType question_type(const char *name)
 {
+    /*
+     * Bước 1: Nếu có tên, duyệt enum từ sau QUESTION_TYPE_NONE đến khi question_type_string trả NULL.
+     * Bước 2: Trả loại câu có chuỗi khớp, nếu không có thì trả QUESTION_TYPE_NONE.
+     */
     if (name != NULL) {
         for (QuestionType type = QUESTION_TYPE_NONE + 1; question_type_string(type); ++type)
             if (strcmp(name, question_type_string(type)) == 0) return type;
@@ -84,6 +104,10 @@ static QuestionType question_type(const char *name)
  */
 static const char *column(sqlite3_stmt *stmt, int index)
 {
+    /*
+     * Bước 1: Đọc cột index của dòng statement hiện tại qua sqlite3_column_text.
+     * Bước 2: Ép kiểu và trả con trỏ chuỗi mượn, vòng đời vẫn do SQLite quản lý.
+     */
     return (const char *)sqlite3_column_text(stmt, index);
 }
 
@@ -97,6 +121,10 @@ static const char *column(sqlite3_stmt *stmt, int index)
  */
 static int bind_topic(sqlite3_stmt *stmt, int index, NullableInt topic)
 {
+    /*
+     * Bước 1: Kiểm tra cờ has_value của bộ lọc chủ đề.
+     * Bước 2: Bind topic.value dạng int64 khi có, nếu không bind SQL NULL, trả mã SQLite.
+     */
     return topic.has_value ? sqlite3_bind_int64(stmt, index, topic.value) : sqlite3_bind_null(stmt, index);
 }
 
@@ -107,6 +135,10 @@ static int bind_topic(sqlite3_stmt *stmt, int index, NullableInt topic)
  */
 static bool valid_topic(NullableInt topic)
 {
+    /*
+     * Bước 1: Chấp nhận bộ lọc không chỉ định topic.
+     * Bước 2: Nếu có topic, yêu cầu ID dương và không vượt NQ_MAX_SAFE_INTEGER.
+     */
     return !topic.has_value || (topic.value > 0 && topic.value <= NQ_MAX_SAFE_INTEGER);
 }
 
@@ -123,6 +155,11 @@ static bool valid_topic(NullableInt topic)
  */
 static AppErrorCode catalog_begin(ServiceContext *services, const RequestContext *context, const Pagination *page)
 {
+    /*
+     * Bước 1: Kiểm tra services/context/phân trang và lấy thời gian server hợp lệ.
+     * Bước 2: Mở giao dịch đọc rồi xác minh người dùng trong cùng snapshot, dọn User tạm.
+     * Bước 3: Rollback nếu xác thực lỗi; khi thành công giữ giao dịch mở cho truy vấn catalog.
+     */
     if (!services || !services->db || !context || !page || page->limit < 1 || page->limit > 100 ||
         page->offset < 0 || page->offset > NQ_MAX_SAFE_INTEGER) return APP_INVALID_PAYLOAD;
     int64_t now = clock_unix_seconds();
@@ -145,6 +182,10 @@ static AppErrorCode catalog_begin(ServiceContext *services, const RequestContext
  */
 static AppErrorCode catalog_finish(sqlite3 *db, AppErrorCode code)
 {
+    /*
+     * Bước 1: Commit khi truy vấn catalog thành công.
+     * Bước 2: Rollback khi truy vấn hoặc commit lỗi và trả mã cuối cùng.
+     */
     if (code == APP_OK) code = database_commit(db);
     if (code != APP_OK) database_rollback(db);
     return code;

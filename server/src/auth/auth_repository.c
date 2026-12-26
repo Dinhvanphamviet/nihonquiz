@@ -12,6 +12,11 @@
  */
 static AppErrorCode read_user(sqlite3_stmt *stmt, User *out)
 {
+    /*
+     * Bước 1: Đọc ID và role từ dòng SQLite; từ chối ID ngoài miền hoặc role lạ.
+     * Bước 2: Sao chép username và display_name vào User nếu các bước trước thành công.
+     * Bước 3: Nếu đọc lỗi, dọn User đã tạo một phần; trả mã đọc dữ liệu.
+     */
     out->id = sqlite3_column_int64(stmt, 0);
     const char *role = (const char *)sqlite3_column_text(stmt, 3);
     AppErrorCode code = out->id > 0 && out->id <= NQ_MAX_SAFE_INTEGER && role
@@ -19,12 +24,16 @@ static AppErrorCode read_user(sqlite3_stmt *stmt, User *out)
     if (code == APP_OK) out->role = !strcmp(role, "admin") ? ROLE_ADMIN : ROLE_USER;
     if (code == APP_OK) code = auth_column(stmt, 1, &out->username);
     if (code == APP_OK) code = auth_column(stmt, 2, &out->display_name);
+    /* Nếu chỉ sao chép được một phần hồ sơ, trả lại mọi chuỗi đã cấp phát. */
     if (code != APP_OK) user_free(out);
     return code;
 }
 
 /**
  * @brief Tạo user với role user trong transaction bên gọi, không nhận role từ đầu vào.
+ *
+ * @par Luồng Client → Server — register() → sendAccountRequest() → REGISTER → handle_register() → service_register() → repo_register_user_tx() → repo_find_user_by_id_tx()
+ *
  * @param[in] db DB đang có transaction ghi.
  * @param[in] username Username đã chuẩn hóa bởi service.
  * @param[in] name Tên của đối tượng đang đọc hoặc ghi trong thao tác này.
@@ -33,9 +42,10 @@ static AppErrorCode read_user(sqlite3_stmt *stmt, User *out)
  * @param[out] error Lỗi tĩnh, có thể NULL.
  * @return APP_OK, USERNAME_TAKEN, INVALID_STATE hoặc lỗi DB/cấp phát.
  */
-AppErrorCode user_insert_tx(sqlite3 *db, StringView username, StringView name,
+AppErrorCode repo_register_user_tx(sqlite3 *db, StringView username, StringView name,
     StringView hash, User *out, AppError *error)
 {
+    /* Không tự mở giao dịch trong repository vì service còn phải quyết định commit hay rollback. */
     if (!auth_tx(db)) return auth_error(error, APP_INVALID_STATE);
     if (!out || username.length > NQ_USERNAME_MAX_BYTES || name.length > NQ_DISPLAY_NAME_MAX_BYTES || hash.length > 1024
         || !auth_text(username) || !auth_text(name) || !auth_text(hash))
@@ -57,14 +67,19 @@ AppErrorCode user_insert_tx(sqlite3 *db, StringView username, StringView name,
     int extended = sqlite3_extended_errcode(db);
     /* Bước 4: Giải phóng câu lệnh SQLite khi không còn đọc hoặc ghi thêm qua câu lệnh này. */
     sqlite3_finalize(stmt);
+    /* Chỉ vi phạm ràng buộc duy nhất mới báo trùng tên. Lỗi khóa hoặc I/O phải giữ mã SQLite tương ứng. */
     if (rc != SQLITE_DONE) return auth_error(error, extended == SQLITE_CONSTRAINT_UNIQUE ? APP_USERNAME_TAKEN : database_sqlite_error_code(rc));
     bool found = false;
-    AppErrorCode code = user_find_by_id_tx(db, sqlite3_last_insert_rowid(db), &found, out, error);
+    AppErrorCode code = repo_find_user_by_id_tx(db, sqlite3_last_insert_rowid(db), &found, out, error);
+    /* INSERT thành công nhưng không đọc lại được người dùng là lỗi nội bộ, service phải hoàn tác. */
     return auth_error(error, code == APP_OK && !found ? APP_INTERNAL_ERROR : code);
 }
 
 /**
  * @brief Tra tài khoản và hash nội bộ trong snapshot bên gọi.
+ *
+ * @par Luồng Client → Server — login() → sendAccountRequest() → LOGIN → handle_login() → service_login() → repo_find_user_by_username_tx() → verify_credentials() → repo_find_user_by_id_tx() → repo_create_session_tx()
+ *
  * @param[in] db DB đang có transaction.
  * @param[in] username Username đã chuẩn hóa, so khớp NOCASE trong DB.
  * @param[out] found false khi không có, không coi là lỗi.
@@ -72,7 +87,7 @@ AppErrorCode user_insert_tx(sqlite3 *db, StringView username, StringView name,
  * @param[out] error Lỗi tĩnh, có thể NULL.
  * @return APP_OK hoặc lỗi DB/cấp phát/đầu vào.
  */
-AppErrorCode user_find_by_username_tx(sqlite3 *db, StringView username, bool *found, UserAuthRecord *out, AppError *error)
+AppErrorCode repo_find_user_by_username_tx(sqlite3 *db, StringView username, bool *found, UserAuthRecord *out, AppError *error)
 {
     if (found) *found = false;
     if (!auth_tx(db)) return auth_error(error, APP_INVALID_STATE);
@@ -89,6 +104,7 @@ AppErrorCode user_find_by_username_tx(sqlite3 *db, StringView username, bool *fo
      */
     if (rc == SQLITE_OK) rc = sqlite3_step(stmt);
     AppErrorCode code = APP_OK;
+    /* SQLITE_DONE nghĩa là không có tài khoản. Lỗi truy vấn khác phải báo riêng để tránh kết luận sai mật khẩu. */
     if (rc == SQLITE_ROW) {
         code = read_user(stmt, &out->user);
         if (code == APP_OK) code = auth_column(stmt, 4, &out->password_hash);
@@ -96,12 +112,18 @@ AppErrorCode user_find_by_username_tx(sqlite3 *db, StringView username, bool *fo
     } else if (rc != SQLITE_DONE) code = database_sqlite_error_code(rc);
     /* Bước 4: Giải phóng câu lệnh SQLite khi không còn đọc hoặc ghi thêm qua câu lệnh này. */
     sqlite3_finalize(stmt);
+    /* Không để lại bản ghi chứa hash hoặc hồ sơ chưa đọc đủ khi truy vấn thất bại. */
     if (code != APP_OK) user_auth_record_free(out);
     return auth_error(error, code);
 }
 
 /**
  * @brief Đọc profile và role hiện tại từ DB, không lấy role từ registry.
+ *
+ * @par Luồng Client → Server — getProfile() → sendAccountRequest() → GET_PROFILE → handle_get_profile() → service_get_profile() → require_authenticated() → require_authenticated_tx() → repo_find_user_by_id_tx()
+ *
+ * LOGIN và RESUME_SESSION cũng đọc lại người dùng. require_authenticated_tx() dùng hàm này khi kiểm tra phiên.
+ *
  * @param[in] db DB có transaction của bên gọi.
  * @param[in] id ID của đối tượng được xác định bởi thao tác và bảng đang truy vấn.
  * @param[out] found false khi tài khoản không tồn tại.
@@ -109,8 +131,13 @@ AppErrorCode user_find_by_username_tx(sqlite3 *db, StringView username, bool *fo
  * @param[out] error Lỗi tĩnh, có thể NULL.
  * @return APP_OK hoặc lỗi DB/cấp phát/đầu vào.
  */
-AppErrorCode user_find_by_id_tx(sqlite3 *db, int64_t id, bool *found, User *out, AppError *error)
+AppErrorCode repo_find_user_by_id_tx(sqlite3 *db, int64_t id, bool *found, User *out, AppError *error)
 {
+    /*
+     * Bước 1: Đặt found=false; kiểm tra giao dịch đang mở, ID và các con trỏ đầu ra.
+     * Bước 2: Prepare SELECT theo ID, bind tham số rồi step; có dòng thì đọc User và đặt found.
+     * Bước 3: Phân biệt không có dòng với lỗi SQLite, finalize statement rồi trả mã tương ứng.
+     */
     if (found) *found = false;
     if (!auth_tx(db)) return auth_error(error, APP_INVALID_STATE);
     if (!out || !found || id <= 0 || id > NQ_MAX_SAFE_INTEGER) return auth_error(error, APP_INVALID_PAYLOAD);
@@ -119,6 +146,7 @@ AppErrorCode user_find_by_id_tx(sqlite3 *db, int64_t id, bool *found, User *out,
     if (rc == SQLITE_OK) rc = sqlite3_bind_int64(stmt, 1, id);
     if (rc == SQLITE_OK) rc = sqlite3_step(stmt);
     AppErrorCode code = APP_OK;
+    /* Không có dòng thì trả found=false, để service phân biệt tài khoản vắng mặt với phiên không hợp lệ. */
     if (rc == SQLITE_ROW) { code = read_user(stmt, out); if (code == APP_OK) *found = true; }
     else if (rc != SQLITE_DONE) code = database_sqlite_error_code(rc);
     sqlite3_finalize(stmt);
@@ -127,6 +155,9 @@ AppErrorCode user_find_by_id_tx(sqlite3 *db, int64_t id, bool *found, User *out,
 
 /**
  * @brief Chỉ cập nhật display_name trong transaction ghi của bên gọi.
+ *
+ * @par Luồng Client → Server — updateProfile() → sendAccountRequest() → UPDATE_PROFILE → handle_update_profile() → service_update_profile() → repo_update_profile_tx() → repo_find_user_by_id_tx()
+ *
  * @param[in] db DB đang có transaction ghi.
  * @param[in] id ID của đối tượng được xác định bởi thao tác và bảng đang truy vấn.
  * @param[in] name Tên đã chuẩn hóa.
@@ -135,8 +166,13 @@ AppErrorCode user_find_by_id_tx(sqlite3 *db, int64_t id, bool *found, User *out,
  * @param[out] error Lỗi tĩnh, có thể NULL.
  * @return APP_OK hoặc lỗi DB/cấp phát/đầu vào.
  */
-AppErrorCode user_update_display_name_tx(sqlite3 *db, int64_t id, StringView name, bool *found, User *out, AppError *error)
+AppErrorCode repo_update_profile_tx(sqlite3 *db, int64_t id, StringView name, bool *found, User *out, AppError *error)
 {
+    /*
+     * Bước 1: Kiểm tra giao dịch, ID, tên hiển thị và đầu ra; khởi tạo found=false.
+     * Bước 2: Prepare UPDATE, bind tên và ID rồi thực thi; finalize cả khi SQLite báo lỗi.
+     * Bước 3: Nếu UPDATE hoàn tất, đọc lại User theo ID để trả dữ liệu và trạng thái found.
+     */
     if (found) *found = false;
     if (!auth_tx(db)) return auth_error(error, APP_INVALID_STATE);
     if (!found || !out || id <= 0 || id > NQ_MAX_SAFE_INTEGER || name.length > NQ_DISPLAY_NAME_MAX_BYTES || !auth_text(name))
@@ -147,6 +183,7 @@ AppErrorCode user_update_display_name_tx(sqlite3 *db, int64_t id, StringView nam
     if (rc == SQLITE_OK) rc = sqlite3_bind_int64(stmt, 2, id);
     if (rc == SQLITE_OK) rc = sqlite3_step(stmt);
     sqlite3_finalize(stmt);
+    /* Không đọc lại hồ sơ khi UPDATE lỗi vì có thể trả nhầm dữ liệu cũ như thể đã cập nhật. */
     if (rc != SQLITE_DONE) return auth_error(error, database_sqlite_error_code(rc));
-    return user_find_by_id_tx(db, id, found, out, error);
+    return repo_find_user_by_id_tx(db, id, found, out, error);
 }

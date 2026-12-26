@@ -9,11 +9,11 @@ import type { TLSSocket } from 'node:tls'
 import type { ConnectionConfig } from '../config'
 import type { Action, EventName, RequestPayloads, ResponsePayloads } from '../../shared/protocol'
 import { HEARTBEAT_INTERVAL_MS, MAX_SEND_QUEUE_BYTES, REQUEST_TIMEOUT_MS } from '../../shared/protocol'
-import { FrameDecoder, parseServerMessage, ProtocolError } from './codec'
-import { ProtocolEvents } from './events'
-import type { EventListener } from './events'
-import { RequestBroker, RequestError } from './request'
-import type { RequestMetadata } from './request'
+import { FrameDecoder, parseServerMessage, ProtocolError } from './protocol-codec'
+import { ProtocolEvents } from './protocol-events'
+import type { EventListener } from './protocol-events'
+import { RequestBroker, RequestError } from './request-broker'
+import type { RequestMetadata } from './request-broker'
 
 export const MAX_UNCERTAIN_HISTORY = 256
 type TransportState = 'disconnected' | 'connecting' | 'connected'
@@ -155,6 +155,7 @@ export class TcpClient {
           rejectUnauthorized: true, servername: isIP(config.serverName) ? undefined : config.serverName,
           checkServerIdentity: (_hostname, certificate) => checkServerIdentity(config.serverName, certificate) })
       } catch (error) {
+        // Lỗi tạo socket xảy ra trước khi gắn listener nên phải từ chối Promise kết nối ngay tại đây.
         reject(transportError(error))
         return
       }
@@ -172,6 +173,7 @@ export class TcpClient {
       // Bước 4: Khi TLS được xác minh, hủy timeout kết nối và gửi HELLO; chưa công bố ready trước phản hồi.
       socket.once('secureConnect', () => {
         if (!this.isCurrent(connection)) return
+        // Không gửi HELLO khi chứng chỉ của đầu bên kia chưa được xác thực.
         if (!socket.authorized) {
           this.handleTransportFailure(new RequestError('TLS_ERROR', 'Server certificate verification failed'))
           return
@@ -190,11 +192,13 @@ export class TcpClient {
         this.flush(connection)
       })
       socket.on('error', error => {
+        // Sự kiện lỗi có thể đến sau khi đã kết nối lại. Chỉ dọn đúng socket phát sinh lỗi.
         if (this.isCurrent(connection)) this.handleTransportFailure(transportError(error, connection.secure))
       })
       socket.once('end', () => {
         if (!this.isCurrent(connection)) return
         try { connection.decoder.finish() } catch {
+          // EOF khi còn thiếu byte là frame bị cắt. Không chuyển phần dữ liệu dở lên tầng ứng dụng.
           this.handleTransportFailure(new RequestError('CONNECTION_CLOSED', 'Connection ended during a frame'))
           return
         }
@@ -210,6 +214,12 @@ export class TcpClient {
 
   /**
    * @brief Chuyển yêu cầu nghiệp vụ tới broker của socket đã hoàn tất HELLO.
+   *
+   * @par Liên kết nghiệp vụ
+   * Controller → TcpClient.sendRequest() → RequestBroker.sendRequest() → encodeFrame() → queueFrame() → flush().
+   * Server phân phối theo action tại server/src/router.c. Khi nhận phản hồi, receive() chuyển cho
+   * RequestBroker.handleResponse() ghép theo request_id.
+   *
    * @param action Tên thao tác được phép gửi theo giao thức.
    * @param payload Payload tương ứng với action hoặc event.
    * @return Promise payload phản hồi hoặc lỗi trạng thái.
@@ -217,6 +227,7 @@ export class TcpClient {
   sendRequest<A extends Action>(action: A, payload: RequestPayloads[A]): Promise<ResponsePayloads[A]> {
     // Bước 1: Lấy transport và từ chối nếu chưa ready hoặc bên gọi tự gửi HELLO.
     const connection = this.transport
+    // Từ chối lệnh nghiệp vụ trước khi bắt tay xong và chặn gửi HELLO lần hai qua API này.
     if (!connection?.ready || action === 'HELLO') {
       return Promise.reject(new RequestError('INVALID_STATE', 'A completed HELLO is required'))
     }
@@ -339,6 +350,11 @@ export class TcpClient {
 
   /**
    * @brief Gửi HELLO nội bộ và hoàn tất Promise mở kết nối.
+   *
+   * @par Luồng Client → Server — performHello() → HELLO → handle_hello() → protocol_build_success()
+   *
+   * Handler trong system_handler.c trả cấu hình giao thức trực tiếp, không truy vấn SQLite.
+   *
    * @param connection Transport chứa socket, decoder, broker và generation của lượt kết nối.
    */
   private performHello(connection: Transport): void {
@@ -348,6 +364,7 @@ export class TcpClient {
       this.startHeartbeat()
       connection.resolve(hello)
     }, error => {
+      // Nếu HELLO thất bại, đóng đúng kết nối đang bắt tay để không giữ socket chưa sẵn sàng.
       if (this.isCurrent(connection)) this.handleTransportFailure(error)
     })
   }
@@ -361,6 +378,7 @@ export class TcpClient {
     // Bước 1: Bỏ dữ liệu socket cũ, yêu cầu TLS đã được xác minh.
     if (!this.isCurrent(connection)) return
     try {
+      // Không chuyển dữ liệu lên decoder khi TLS chưa được xác minh.
       if (!connection.secure) throw new ProtocolError('Application data received before verified TLS')
       let completed = 0
       // Bước 2: Ghép frame rồi kiểm tra JSON; response đi vào broker và cập nhật giờ server, event đi nhánh riêng.
@@ -377,6 +395,7 @@ export class TcpClient {
             this.notifyStatus()
           }
         } else {
+          // Chỉ phân phối sự kiện nghiệp vụ sau khi hoàn tất HELLO.
           if (!connection.ready) throw new ProtocolError('Event received before HELLO')
           this.events.handleEvent(message)
         }
@@ -388,6 +407,7 @@ export class TcpClient {
         clearTimeout(connection.frameTimer)
         connection.frameTimer = undefined
       }
+      // Giới hạn thời gian giữ frame dở để một bên gửi thiếu dữ liệu không chiếm bộ đệm vô hạn.
       if (connection.decoder.hasPending && !connection.frameTimer) {
         connection.frameTimer = setTimeout(() => {
           if (this.isCurrent(connection)) this.handleTransportFailure(new RequestError('FRAME_TIMEOUT', 'Incomplete frame timed out'))
@@ -411,6 +431,7 @@ export class TcpClient {
     connection.queue = connection.queue.filter(item => connection.broker.isPending(item.requestId))
     connection.queuedBytes = connection.queue.reduce((total, item) => total + item.frame.length, 0)
     // Bước 2: Tính cả writableLength của socket; đóng kết nối nếu vượt giới hạn.
+    // Tính cả byte đang chờ trong socket. Nếu vượt trần, đóng kết nối thay vì bỏ âm thầm một frame.
     if (connection.queuedBytes + connection.socket.writableLength + frame.length > MAX_SEND_QUEUE_BYTES) {
       this.handleTransportFailure(new RequestError('QUEUE_OVERFLOW', 'Connection send queue is full'))
       throw new RequestError('QUEUE_OVERFLOW', 'Connection send queue is full')
@@ -431,17 +452,21 @@ export class TcpClient {
       // Bước 2: Lấy frame đầu hàng đợi, giảm byte chờ và bỏ request đã hết hạn.
       const item = connection.queue.shift()!
       connection.queuedBytes -= item.frame.length
+      // Yêu cầu có thể đã hết hạn khi chờ socket rảnh. Không ghi frame đã bị broker loại bỏ.
       if (!connection.broker.markSent(item.requestId)) continue
       try {
         // Bước 3: Giao frame cho TLSSocket.write, ghi mốc gửi và dừng nếu write trả false.
         const writable = connection.socket.write(item.frame, error => {
+          // Lỗi ghi bất đồng bộ chỉ được phép đóng socket đã nhận frame này.
           if (error && this.isCurrent(connection)) this.handleTransportFailure(new RequestError('CONNECTION_ERROR', 'Cannot write to TLS socket'))
         })
         connection.lastSent = performance.now()
+        // false báo bộ đệm đầy. Đợi drain rồi ghi tiếp, không gửi lại frame vừa được chấp nhận.
         if (!writable) connection.blocked = true
         // Bước 4: Cập nhật heartbeat khi phù hợp; dọn transport nếu ghi lỗi.
         if (connection.ready && connection.heartbeatEnabled && !connection.heartbeatPending) this.armHeartbeat(connection)
       } catch (error) {
+        // Nếu write ném lỗi ngay, dọn kết nối như khi callback báo lỗi để giải quyết các Promise còn chờ.
         this.handleTransportFailure(error)
       }
     }
@@ -449,6 +474,11 @@ export class TcpClient {
 
   /**
    * @brief Lập lịch PING theo thời gian nhàn rỗi sau lần gửi gần nhất.
+   *
+   * @par Luồng Client → Server — armHeartbeat() → PING → handle_ping() → protocol_build_success()
+   *
+   * Handler trong system_handler.c trả phản hồi trực tiếp, không truy vấn SQLite.
+   *
    * @param connection Transport chứa socket, decoder, broker và generation của lượt kết nối.
    */
   private armHeartbeat(connection: Transport): void {
@@ -465,6 +495,7 @@ export class TcpClient {
         connection.heartbeatPending = false
         this.armHeartbeat(connection)
       }, error => {
+        // PING thất bại chỉ làm mất hiệu lực kết nối đã gửi nó, không ảnh hưởng phiên vừa kết nối lại.
         if (this.isCurrent(connection)) this.handleTransportFailure(error)
       })
     }, Math.max(0, HEARTBEAT_INTERVAL_MS - (performance.now() - connection.lastSent)))

@@ -54,7 +54,7 @@ AppErrorCode room_insert_tx(sqlite3 *db, int64_t owner, StringView code, const E
     /* Dùng đường ghi đề nháp chung với luyện tập. MODE_ROOM dùng mã phòng, còn trigger SQL tự
      * thêm lượt của chủ phòng.
      */
-    return exam_draft_insert_tx(db, MODE_ROOM, owner, code, config, (NullableInt){0}, out, error);
+    return repo_insert_exam_draft_tx(db, MODE_ROOM, owner, code, config, (NullableInt){0}, out, error);
 }
 
 /**

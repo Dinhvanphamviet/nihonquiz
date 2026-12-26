@@ -46,7 +46,7 @@ AppErrorCode auth_require_unauthenticated(ServiceContext *services, const Reques
  *       binding hết hạn/thu hồi trả INVALID_SESSION, không tạo user.
  * @return APP_OK, USERNAME_TAKEN, INVALID_PAYLOAD, lỗi trạng thái/DB/mật mã.
  */
-AppErrorCode auth_register(ServiceContext *services, const RequestContext *context, const RegisterInput *input, User *out, AppError *error);
+AppErrorCode service_register(ServiceContext *services, const RequestContext *context, const RegisterInput *input, User *out, AppError *error);
 
 /**
  * Xác thực mật khẩu, lưu phiên rồi bind; không trực tiếp gửi mạng.
@@ -63,7 +63,7 @@ AppErrorCode auth_register(ServiceContext *services, const RequestContext *conte
  *       không coi các hash khác bị hỏng là tài khoản bị vô hiệu hóa.
  * @return APP_OK, INVALID_CREDENTIALS cho sai username/password hoặc marker demo, lỗi trạng thái/DB.
  */
-AppErrorCode auth_login(ServiceContext *services, const RequestContext *context, const LoginInput *input,
+AppErrorCode service_login(ServiceContext *services, const RequestContext *context, const LoginInput *input,
                         int64_t now, LoginResult *out, EventBatch *events, AppError *error);
 
 /**
@@ -79,7 +79,7 @@ AppErrorCode auth_login(ServiceContext *services, const RequestContext *context,
  *       hết hạn/thu hồi trả INVALID_SESSION và giữ nguyên các binding khác.
  * @return APP_OK, INVALID_PAYLOAD, INVALID_SESSION hoặc lỗi trạng thái/DB.
  */
-AppErrorCode auth_resume(ServiceContext *services, const RequestContext *context, StringView resume_token,
+AppErrorCode service_resume_session(ServiceContext *services, const RequestContext *context, StringView resume_token,
                          int64_t now, ResumeResult *out, EventBatch *events, AppError *error);
 
 /**
@@ -90,7 +90,7 @@ AppErrorCode auth_resume(ServiceContext *services, const RequestContext *context
  * @param error Lỗi tĩnh, có thể NULL.
  * @return APP_OK hoặc lỗi xác thực/DB; commit lỗi giữ binding và phiên cũ.
  */
-AppErrorCode auth_logout(ServiceContext *services, const RequestContext *context, int64_t now, AppError *error);
+AppErrorCode service_logout(ServiceContext *services, const RequestContext *context, int64_t now, AppError *error);
 /**
  * Đọc profile/role hiện tại, không trả hash hoặc token.
  * @param services DB/registry mượn, tự mở transaction đọc.
@@ -100,7 +100,7 @@ AppErrorCode auth_logout(ServiceContext *services, const RequestContext *context
  * @param error Lỗi tĩnh, có thể NULL.
  * @return APP_OK hoặc lỗi xác thực/DB.
  */
-AppErrorCode auth_get_profile(ServiceContext *services, const RequestContext *context, int64_t now, User *out, AppError *error);
+AppErrorCode service_get_profile(ServiceContext *services, const RequestContext *context, int64_t now, User *out, AppError *error);
 /**
  * Chỉ đổi tên chính mình; nếu đổi tên chủ phòng, tạo invalidation sau commit.
  * @param services DB/registry mượn, tự mở transaction ghi.
@@ -112,6 +112,6 @@ AppErrorCode auth_get_profile(ServiceContext *services, const RequestContext *co
  * @param error Lỗi tĩnh, có thể NULL.
  * @return APP_OK, INVALID_PAYLOAD hoặc lỗi xác thực/DB; rollback không trả sự kiện.
  */
-AppErrorCode auth_update_profile(ServiceContext *services, const RequestContext *context, StringView display_name,
+AppErrorCode service_update_profile(ServiceContext *services, const RequestContext *context, StringView display_name,
                                  int64_t now, User *out, EventBatch *events, AppError *error);
 #endif

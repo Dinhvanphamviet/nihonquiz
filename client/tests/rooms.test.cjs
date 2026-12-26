@@ -290,33 +290,72 @@ function mainFixture() {
   let state = { status: 'authenticated', user }
   const auth = { getAuthState: () => state, onAuthState: listener => { events.on('auth', listener); return () => events.off('auth', listener) }, handleAuthenticatedRequestFailure: (...args) => failures.push(args) }
   const network = { state: 'connected', connectionGeneration: 1, sendRequest(action, payload) { const result = deferred(); requests.push({ action, payload, ...result }); return result.promise }, subscribeEvent: (name, listener) => { events.on(name, listener); return () => events.off(name, listener) } }
-  const { RoomsController } = load('main/rooms/controller.ts'), { RequestError } = load('main/network/request.ts')
-  return { rooms: new RoomsController(network, auth), auth, network, requests, failures, RequestError, events, load, setAuth(value) { state = value; events.emit('auth', value) } }
+  const { RoomExamRequests } = load('main/rooms/room-exam-requests.ts')
+  const { ExamController } = load('main/exam/exam-controller.ts')
+  const { RoomsController } = load('main/rooms/rooms-controller.ts'), { RequestError } = load('main/network/request-broker.ts')
+  const shared = new RoomExamRequests(network, auth)
+  return { shared, rooms: new RoomsController(shared), exam: new ExamController(shared), auth, network, requests, failures, RequestError, events, load, setAuth(value) { state = value; events.emit('auth', value) } }
 }
 test('Main rejects unauthenticated/malformed calls and serializes writes; stale responses cannot change UI', async () => {
   const e = mainFixture(); e.setAuth({ status: 'unauthenticated', user: null })
-  assert.equal((await e.rooms.call('LIST_ROOMS', {})).error.code, 'AUTH_REQUIRED')
+  assert.equal((await e.rooms.sendRoomRequest('LIST_ROOMS', {})).error.code, 'AUTH_REQUIRED')
   e.setAuth({ status: 'authenticated', user })
-  assert.equal((await e.rooms.call('LIST_ROOMS', { limit: NaN })).error.code, 'INVALID_PAYLOAD')
-  const write = e.rooms.call('JOIN_ROOM', { room_code: 'JP-102' })
-  assert.equal((await e.rooms.call('JOIN_ROOM', { room_code: 'JP-102' })).error.code, 'INVALID_OPERATION')
+  assert.equal((await e.rooms.sendRoomRequest('LIST_ROOMS', { limit: NaN })).error.code, 'INVALID_PAYLOAD')
+  const write = e.rooms.sendRoomRequest('JOIN_ROOM', { room_code: 'JP-102' })
+  assert.equal((await e.rooms.sendRoomRequest('JOIN_ROOM', { room_code: 'JP-102' })).error.code, 'INVALID_OPERATION')
   e.network.connectionGeneration++; e.requests[0].resolve({ room: {} })
   assert.equal((await write).error.code, 'OUTCOME_UNKNOWN')
-  const read = e.rooms.call('LIST_ROOMS', {}); e.setAuth({ status: 'restoring', user: null }); e.requests[1].resolve(page())
-  assert.equal((await read).error.code, 'CONNECTION_CLOSED'); e.rooms.dispose()
+  const read = e.rooms.sendRoomRequest('LIST_ROOMS', {}); e.setAuth({ status: 'restoring', user: null }); e.requests[1].resolve(page())
+  assert.equal((await read).error.code, 'CONNECTION_CLOSED'); e.shared.dispose()
 })
 test('Main reports uncertain writes, forwards session failures and never leaks raw error details', async () => {
   const e = mainFixture()
-  const write = e.rooms.call('START_ROOM', { exam_id: 1 }); e.requests[0].reject(new e.RequestError('REQUEST_TIMEOUT', 'secret', true))
+  const write = e.rooms.sendRoomRequest('START_ROOM', { exam_id: 1 }); e.requests[0].reject(new e.RequestError('REQUEST_TIMEOUT', 'secret', true))
   const result = await write; assert.equal(result.error.code, 'OUTCOME_UNKNOWN'); assert.deepEqual(result.error.details, {}); assert.equal(e.failures.length, 1)
-  const read = e.rooms.call('GET_ROOM', { exam_id: 1 }); e.requests[1].reject(new e.RequestError('INVALID_SESSION', 'token/private'))
-  assert.equal((await read).error.code, 'INVALID_SESSION'); assert.equal(e.failures[1][1], 1); e.rooms.dispose()
+  const read = e.rooms.sendRoomRequest('GET_ROOM', { exam_id: 1 }); e.requests[1].reject(new e.RequestError('INVALID_SESSION', 'token/private'))
+  assert.equal((await read).error.code, 'INVALID_SESSION'); assert.equal(e.failures[1][1], 1); e.shared.dispose()
+})
+
+test('room and exam writes share one lock, while timed reads keep server time', async () => {
+  const e = mainFixture()
+  e.network.serverTime = 1234
+  const roomWrite = e.rooms.sendRoomRequest('START_ROOM', { exam_id: 1 })
+  assert.equal((await e.exam.sendExamRequest('SUBMIT_EXAM', { exam_id: 1 })).error.code, 'INVALID_OPERATION')
+  const read = e.exam.sendTimedExamRequest('GET_EXAM', { exam_id: 1 })
+  e.requests[1].resolve({ exam: { id: 1 } })
+  assert.deepEqual(await read, { ok: true, data: { exam: { id: 1 }, server_time: 1234 } })
+  e.requests[0].resolve({})
+  await roomWrite
+  const examWrite = e.exam.sendExamRequest('SUBMIT_EXAM', { exam_id: 1 })
+  assert.equal((await e.rooms.sendRoomRequest('CLOSE_ROOM', { exam_id: 1 })).error.code, 'INVALID_OPERATION')
+  assert.deepEqual(e.requests.map(r => r.action), ['START_ROOM', 'GET_EXAM', 'SUBMIT_EXAM'])
+  e.requests[2].resolve({})
+  assert.equal((await examWrite).ok, true)
+  e.shared.dispose()
+})
+
+test('exam downloads verify bytes and discard a response after an account change', async () => {
+  const e = mainFixture()
+  const bytes = Buffer.from('abc')
+  const input = { exam_id: 1, asset_id: 'asset', byte_size: bytes.length, review: true,
+    sha256: require('node:crypto').createHash('sha256').update(bytes).digest('hex') }
+  const chunk = { ...input, offset: 0, data_base64: bytes.toString('base64'), eof: true }
+  const pending = e.exam.assets.downloadAsset(input)
+  assert.equal(e.requests[0].action, 'GET_ASSET')
+  assert.equal(e.requests[0].payload.review, true)
+  e.requests[0].resolve(chunk)
+  assert.deepEqual(await pending, { ok: true, data: new Uint8Array(bytes) })
+  const stale = e.exam.assets.downloadAsset(input)
+  e.setAuth({ status: 'restoring', user: null })
+  e.requests[1].resolve(chunk)
+  assert.equal((await stale).error.code, 'CONNECTION_CLOSED')
+  e.shared.dispose()
 })
 
 test('uncertain practice creation closes the old socket before recovery reads', async () => {
   const e = mainFixture(), closed = []
   e.network.handleTransportFailure = error => { closed.push(error.code); e.network.connectionGeneration++ }
-  const pending = e.rooms.callTimed('START_PRACTICE', { config: {
+  const pending = e.exam.sendTimedExamRequest('START_PRACTICE', { config: {
     exam_format: 'custom', selection_mode: 'total', jlpt_level: 'N5', topic_id: null,
     duration_seconds: 60, difficulty_quotas: { 1: 1, 2: 0, 3: 0, 4: 0, 5: 0 },
   } })
@@ -324,7 +363,7 @@ test('uncertain practice creation closes the old socket before recovery reads', 
   assert.equal((await pending).error.code, 'OUTCOME_UNKNOWN')
   assert.deepEqual(closed, ['REQUEST_TIMEOUT'])
   assert.equal(e.requests.length, 1)
-  e.rooms.dispose()
+  e.shared.dispose()
 })
 test('room state errors preserve protocol codes and safe messages instead of becoming internal errors', async () => {
   const e = mainFixture()
@@ -334,14 +373,14 @@ test('room state errors preserve protocol codes and safe messages instead of bec
     ['START_ROOM', { exam_id: 1 }, 'ROOM_NOT_WAITING', /Phòng đã bắt đầu hoặc kết thúc/],
     ['CLOSE_ROOM', { exam_id: 1 }, 'ROOM_NOT_STARTED', /Phòng chưa bắt đầu/],
   ]) {
-    const index = e.requests.length, pending = e.rooms.call(action, input)
+    const index = e.requests.length, pending = e.rooms.sendRoomRequest(action, input)
     e.requests[index].reject(new e.RequestError(code, 'private SQL details'))
     const result = await pending
     assert.equal(result.ok, false); assert.equal(result.error.code, code)
     assert.match(result.error.message, message); assert.equal(result.error.message.includes('private'), false)
     assert.deepEqual(result.error.details, {}); assert.equal(e.requests.length, index + 1)
   }
-  e.rooms.dispose()
+  e.shared.dispose()
 })
 
 test('room state errors refresh visible reads without replaying the failed write', async () => {
@@ -365,16 +404,24 @@ test('Main event bridge filters unauthenticated events and removes subscriptions
   const off = e.rooms.onEvent('ROOM_UPDATED', payload => received.push(payload))
   e.events.emit('ROOM_UPDATED', { exam_id: 1 }); e.setAuth({ status: 'restoring', user: null }); e.events.emit('ROOM_UPDATED', { exam_id: 1 })
   off(); off(); e.setAuth({ status: 'authenticated', user }); e.events.emit('ROOM_UPDATED', { exam_id: 1 })
-  assert.equal(received.length, 1); e.rooms.dispose()
+  assert.equal(received.length, 1); e.shared.dispose()
 })
 test('room IPC validates trusted sender and payload, exposes fixed methods/events only', async () => {
   const handlers = new Map(), ipcRenderer = new EventEmitter(), sends = [], calls = [], roomEvents = new EventEmitter()
   const frame = { url: 'file:///trusted/index.html#/app/rooms' }, webContents = { mainFrame: null, isDestroyed: () => false, send: (...args) => sends.push(args) }; webContents.mainFrame = frame
   const window = { isDestroyed: () => false, webContents }, event = { sender: webContents, senderFrame: frame }
   const load = loader(clock(), { electron: { app: { getVersion: () => '1' }, ipcMain: { handle: (channel, fn) => handlers.set(channel, fn), removeHandler: channel => handlers.delete(channel) } } })
-  const rooms = { call: async (...args) => { calls.push(args); return { ok: true, data: page() } }, onEvent(name, fn) { roomEvents.on(name, fn); return () => roomEvents.off(name, fn) } }
+  const rooms = { sendRoomRequest: async (...args) => { calls.push(args); return { ok: true, data: page() } }, onEvent(name, fn) { roomEvents.on(name, fn); return () => roomEvents.off(name, fn) } }
   const connection = { onConnectionStatus: () => () => {} }
-  const cleanup = load('main/ipc/handlers.ts').registerIpcHandlers(connection, () => window, frame.url, undefined, undefined, rooms)
+  const exam = {
+    sendTimedExamRequest: action => ['timed', action],
+    sendExamRequest: action => ['exam', action],
+    assets: { downloadAsset: input => input.asset_id },
+  }
+  const cleanup = load('main/ipc/ipc-handlers.ts').registerIpcHandlers(connection, () => window, frame.url, undefined, undefined, { rooms, exam })
+  assert.deepEqual(await handlers.get('exam:get')(event, { exam_id: 1 }), ['timed', 'GET_EXAM'])
+  assert.deepEqual(await handlers.get('exam:get-answers')(event, { exam_id: 1, answers_revision: 0 }), ['exam', 'GET_EXAM_ANSWERS'])
+  assert.equal(await handlers.get('exam:download-asset')(event, { asset_id: 'asset' }), 'asset')
   assert.equal((await handlers.get('rooms:list')(event, { limit: 0 })).error.code, 'INVALID_PAYLOAD')
   assert.throws(() => handlers.get('rooms:list')({ ...event, senderFrame: {} }, {}), /Invalid IPC sender/)
   await handlers.get('rooms:list')(event, { limit: 6 }); assert.deepEqual(calls[0], ['LIST_ROOMS', { limit: 6 }])

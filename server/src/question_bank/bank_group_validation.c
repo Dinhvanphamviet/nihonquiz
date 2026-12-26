@@ -14,6 +14,11 @@
  */
 static json_t *allocated(json_t *value, AppErrorCode *code)
 {
+    /*
+     * Bước 1: Kiểm tra con trỏ kết quả cấp phát và mã lỗi hiện có.
+     * Bước 2: Nếu con trỏ NULL mà chưa có lỗi, đặt APP_INTERNAL_ERROR; luôn trả lại con trỏ ban đầu.
+     */
+    /* Giữ lỗi đầu tiên để một lần cấp phát thất bại sau đó không che nguyên nhân làm hỏng tài liệu. */
     if (!value && *code == APP_OK) *code = APP_INTERNAL_ERROR;
     return value;
 }
@@ -28,7 +33,12 @@ static json_t *allocated(json_t *value, AppErrorCode *code)
  */
 static json_t *text_view(StringView value, AppErrorCode *code)
 {
+    /*
+     * Bước 1: Dừng nếu bước trước đã lỗi; kiểm tra StringView là văn bản hợp lệ.
+     * Bước 2: Tạo JSON string hoặc null tùy con trỏ data, dùng allocated để ghi nhận lỗi cấp phát.
+     */
     if (*code != APP_OK) return NULL;
+    /* Dừng trước khi chuyển văn bản không hợp lệ thành nút JSON. */
     if (!bank_text_valid(value)) { *code = APP_INVALID_PAYLOAD; return NULL; }
     return allocated(value.data ? json_stringn(value.data, value.length) : json_null(), code);
 }
@@ -43,6 +53,11 @@ static json_t *text_view(StringView value, AppErrorCode *code)
  */
 static json_t *document_view(StringView value, AppErrorCode *code)
 {
+    /*
+     * Bước 1: Dừng khi đã lỗi; từ chối dữ liệu thiếu hoặc chứa NUL ẩn.
+     * Bước 2: Lưu errno, parse đúng số byte JSON với cấm khóa trùng rồi phục hồi errno của caller.
+     * Bước 3: Nếu parse lỗi, phân biệt lỗi bộ nhớ/nội bộ với dữ liệu sai qua errno và json_error_code.
+     */
     if (*code != APP_OK) return NULL;
     if (!value.data || memchr(value.data, 0, value.length)) { *code = APP_INVALID_PAYLOAD; return NULL; }
     json_error_t error = {0};
@@ -53,6 +68,7 @@ static json_t *document_view(StringView value, AppErrorCode *code)
      */
     json_t *document = json_loadb(value.data, value.length, JSON_REJECT_DUPLICATES, &error);
     int parse_errno = errno; errno = saved_errno;
+    /* Phân biệt lỗi thiếu bộ nhớ của bộ phân tích với tài liệu sai do client gửi. */
     if (!document) {
         enum json_error_code reason = json_error_code(&error);
         *code = parse_errno == ENOMEM || reason == json_error_out_of_memory || reason == json_error_unknown
@@ -71,6 +87,12 @@ static json_t *document_view(StringView value, AppErrorCode *code)
  */
 static json_t *input_options(const BankQuestionInput *question, AppErrorCode *code)
 {
+    /*
+     * Bước 1: Kiểm tra trạng thái lỗi, mảng options và số phần tử trước khi tạo mảng JSON.
+     * Bước 2: Duyệt lựa chọn, kiểm tra presentation và quy tắc number_only không mang content, rồi
+     * dựng JSON.
+     * Bước 3: Thêm từng item; nếu lỗi, dọn mảng đang tạo và giữ mã lỗi cho caller.
+     */
     if (*code != APP_OK) return NULL;
     if ((question->option_count && !question->options) || question->option_count > NQ_MAX_FRAME_BYTES) {
         *code = APP_INVALID_PAYLOAD; return NULL;
@@ -86,6 +108,7 @@ static json_t *input_options(const BankQuestionInput *question, AppErrorCode *co
         json_t *item = allocated(json_pack("{s:I,s:s,s:o}", "position", (json_int_t)option->position,
             "presentation", option->presentation == OPTION_CONTENT ? "content" : "number_only",
             "content", option->presentation == OPTION_CONTENT ? document_view(option->content_json, code) : json_null()), code);
+        /* Nếu một lựa chọn không tạo được, nhánh fail sẽ thu hồi cả mảng đã dựng. */
         if (!item) goto fail;
         if (json_array_append_new(items, item)) { *code = APP_INTERNAL_ERROR; goto fail; }
     }
@@ -108,6 +131,7 @@ static json_t *input_json(const BankGroupInput *input, AppErrorCode *code)
         *code = APP_INVALID_PAYLOAD; return NULL;
     }
     json_t *stimuli = allocated(json_array(), code), *questions = allocated(json_array(), code), *group = NULL;
+    /* Đi tới done để dọn được cả trường hợp chỉ một trong hai mảng được cấp phát. */
     if (!stimuli || !questions) goto done;
     /* Bước 1: sao chép document/view vào cây JSON tạm, giữ null khác chuỗi rỗng. */
     for (size_t i = 0; i < input->stimulus_count; ++i) {
@@ -150,12 +174,18 @@ done:
  */
 static AppErrorCode positions(const json_t *items)
 {
+    /*
+     * Bước 1: Cấp phát mảng seen theo số phần tử để theo dõi position.
+     * Bước 2: Yêu cầu mọi position thuộc 1..count và không trùng; ghi nhận từng vị trí đã gặp.
+     * Bước 3: Free seen rồi trả lỗi đầu vào hoặc APP_OK.
+     */
     size_t count = json_array_size(items);
     bool *seen = calloc(count ? count : 1, sizeof *seen);
     if (!seen) return APP_INTERNAL_ERROR;
     size_t i; json_t *item; AppErrorCode code = APP_OK;
     json_array_foreach(items, i, item) {
         json_int_t position = json_integer_value(json_object_get(item, "position"));
+        /* Kiểm tra biên trước khi dùng vị trí làm chỉ số, rồi từ chối vị trí trùng. */
         if (position < 1 || (uint64_t)position > count || seen[position - 1]) { code = APP_INVALID_PAYLOAD; break; }
         seen[position - 1] = true;
     }
@@ -174,12 +204,19 @@ static AppErrorCode positions(const json_t *items)
  */
 static AppErrorCode collect_refs(const json_t *nodes, json_t *refs, int64_t source)
 {
+    /*
+     * Bước 1: Duyệt các node, lấy ID của marked_text/blank/star và từ chối ID rỗng sau chuẩn hóa hoặc
+     * bị trùng.
+     * Bước 2: Ghi source/type vào bảng refs theo ID; lỗi cấp phát trả lỗi nội bộ.
+     * Bước 3: Với node chứa children, gọi đệ quy và dừng ngay nếu nhánh con báo lỗi.
+     */
     size_t i; json_t *node;
     json_array_foreach(nodes, i, node) {
         const char *type = json_string_value(json_object_get(node, "type"));
         if (!strcmp(type, "marked_text") || !strcmp(type, "blank") || !strcmp(type, "star")) {
             const char *id = json_string_value(json_object_get(node, "id"));
             StringView trimmed = {0};
+            /* Từ chối ID rỗng hoặc trùng để một tham chiếu không thể trỏ tới hai vị trí. */
             if (bank_name_normalize((StringView){id, strlen(id)}, &trimmed) != APP_OK || json_object_get(refs, id))
                 return APP_INVALID_PAYLOAD;
             json_t *ref = json_pack("{s:I,s:s}", "source", (json_int_t)source, "type", type);
@@ -224,6 +261,7 @@ static AppErrorCode structure(const json_t *group)
         json_int_t correct = json_integer_value(json_object_get(item, "correct_option_position"));
         code = positions(options);
         if (code != APP_OK) break;
+        /* Vị trí đáp án đúng phải trỏ tới một lựa chọn có thật trong chính câu này. */
         if (correct < 1 || (uint64_t)correct > json_array_size(options)) { code = APP_INVALID_PAYLOAD; break; }
         code = collect_refs(json_object_get(json_object_get(item, "prompt"), "blocks"), refs, (int64_t)i);
         size_t j; json_t *option;
@@ -246,6 +284,7 @@ static AppErrorCode structure(const json_t *group)
         int64_t source = json_integer_value(json_object_get(ref, "source"));
         const char *type = json_string_value(json_object_get(item, "question_type"));
         const char *node = json_string_value(json_object_get(ref, "type"));
+        /* Từ chối tham chiếu thiếu hoặc trỏ sang câu khác trước khi kiểm tra loại nội dung đích. */
         if (!ref || (source != -1 && source != (int64_t)i)
             || (type && !strcmp(type, "sentence_composition") && (source != (int64_t)i || strcmp(node, "star")))
             || (type && !strcmp(type, "text_grammar") && (source != -1 || strcmp(node, "blank")))) code = APP_INVALID_PAYLOAD;
@@ -260,6 +299,11 @@ static AppErrorCode structure(const json_t *group)
  */
 static bool no_nul(const json_t *value)
 {
+    /*
+     * Bước 1: Nếu là chuỗi, kiểm tra không có byte NUL trong độ dài JSON.
+     * Bước 2: Nếu là mảng hoặc object, kiểm tra đệ quy từng giá trị; trả false ngay khi gặp chuỗi chứa
+     * NUL.
+     */
     if (json_is_string(value)) return !memchr(json_string_value(value), 0, json_string_length(value));
     if (json_is_array(value)) {
         size_t i; json_t *item;
@@ -291,6 +335,7 @@ AppErrorCode bank_group_input_prepare(const BankGroupInput *input, json_t **out)
     if (!root) { json_decref(group); return APP_INTERNAL_ERROR; }
     /* Bước 2: đo frame và dùng lại validator payload, không parse lại để tránh mất lỗi OOM. */
     size_t size = json_dumpb(root, NULL, 0, JSON_COMPACT);
+    /* Tách lỗi tạo JSON khỏi lỗi vượt giới hạn frame để client biết khi nào cần giảm nội dung. */
     code = !size ? APP_INTERNAL_ERROR : size > NQ_MAX_FRAME_BYTES ? APP_PAYLOAD_TOO_LARGE : APP_OK;
     if (code == APP_OK && !no_nul(group)) code = APP_INVALID_PAYLOAD;
     if (code == APP_OK) code = protocol_validate_request_payload(ACTION_BANK_CREATE_GROUP, json_object_get(root, "payload"));
@@ -312,6 +357,14 @@ AppErrorCode bank_group_input_prepare(const BankGroupInput *input, json_t **out)
  */
 static AppErrorCode issue(BankValidation *out, AppErrorCode code, const char *field)
 {
+    /*
+     * Bước 1: Giữ nguyên APP_OK, lỗi nội bộ hoặc server bận; các lỗi nhập liệu khác được gắn thông báo
+     * theo mã.
+     * Bước 2: Cấp phát một BankIssue cùng bản sao field/message, gắn vào out.
+     * Bước 3: Nếu cấp phát thiếu, dọn BankValidation và trả lỗi nội bộ; nếu đủ, giữ nguyên mã lỗi nhập
+     * liệu.
+     */
+    /* Lỗi nội bộ hoặc DB bận không phải lỗi nhập liệu, không chuyển chúng thành cảnh báo trên biểu mẫu. */
     if (code == APP_OK || code == APP_INTERNAL_ERROR || code == APP_SERVER_BUSY) return code;
     const char *message = code == APP_ASSET_NOT_FOUND ? "Media version does not exist" : "Invalid question bank input";
     BankIssue *item = calloc(1, sizeof *item);
@@ -319,6 +372,7 @@ static AppErrorCode issue(BankValidation *out, AppErrorCode code, const char *fi
     item->field.length = strlen(field); item->message.length = strlen(message);
     item->field.data = malloc(item->field.length + 1); item->message.data = malloc(item->message.length + 1);
     out->items = item; out->count = 1;
+    /* Nếu thiếu một trong hai chuỗi, hủy cả mục báo lỗi để không trả danh sách lỗi dở dang. */
     if (!item->field.data || !item->message.data) { bank_validation_free(out); return APP_INTERNAL_ERROR; }
     memcpy(item->field.data, field, item->field.length + 1); memcpy(item->message.data, message, item->message.length + 1);
     return code;
@@ -335,6 +389,10 @@ static AppErrorCode issue(BankValidation *out, AppErrorCode code, const char *fi
  */
 AppErrorCode bank_group_validate_input(const BankGroupInput *input, BankValidation *out, AppError *error)
 {
+    /*
+     * Bước 1: Yêu cầu đầu ra BankValidation rỗng, rồi chuẩn bị/kiểm tra group từ input.
+     * Bước 2: Giảm tham chiếu JSON tạm, chuyển lỗi thành issue ở trường group và cập nhật AppError.
+     */
     if (!out || out->items || out->count) return bank_error(error, APP_INVALID_PAYLOAD);
     json_t *group = NULL;
     AppErrorCode code = bank_group_input_prepare(input, &group);
@@ -355,6 +413,10 @@ AppErrorCode bank_group_validate_input(const BankGroupInput *input, BankValidati
  */
 static AppErrorCode exists(sqlite3 *db, const char *query, int64_t id, const char *first, const char *second, AppErrorCode missing)
 {
+    /*
+     * Bước 1: Prepare truy vấn, bind tham số đầu dạng chuỗi hoặc ID và bind chuỗi thứ hai nếu có.
+     * Bước 2: Step và phân biệt có dòng, không có dòng với mã missing, hoặc lỗi SQLite; luôn finalize.
+     */
     sqlite3_stmt *stmt = NULL;
     int rc = sqlite3_prepare_v2(db, query, -1, &stmt, NULL);
     if (rc == SQLITE_OK) rc = first ? sqlite3_bind_text(stmt, 1, first, -1, SQLITE_TRANSIENT) : sqlite3_bind_int64(stmt, 1, id);
@@ -374,6 +436,11 @@ static AppErrorCode exists(sqlite3 *db, const char *query, int64_t id, const cha
  */
 static AppErrorCode media_links(sqlite3 *db, const json_t *nodes)
 {
+    /*
+     * Bước 1: Duyệt node image/audio, kiểm tra asset_version_id tồn tại rồi đối chiếu kind với type.
+     * Bước 2: Với node chứa children, kiểm tra đệ quy; dừng ngay khi tham chiếu media sai hoặc truy
+     * vấn lỗi.
+     */
     size_t i; json_t *node;
     json_array_foreach(nodes, i, node) {
         const char *type = json_string_value(json_object_get(node, "type"));
@@ -381,6 +448,7 @@ static AppErrorCode media_links(sqlite3 *db, const json_t *nodes)
         if (!strcmp(type, "image") || !strcmp(type, "audio")) {
             const char *id = json_string_value(json_object_get(node, "asset_version_id"));
             code = exists(db, "SELECT 1 FROM assets WHERE id=?1", 0, id, NULL, APP_ASSET_NOT_FOUND);
+            /* Kiểm tra loại media cùng ID để một ảnh không tham chiếu nhầm phiên bản âm thanh. */
             if (code == APP_OK) code = exists(db, "SELECT 1 FROM assets WHERE id=?1 AND kind=?2", 0, id, type, APP_INVALID_PAYLOAD);
         } else if (!strcmp(type, "paragraph") || !strcmp(type, "table") || !strcmp(type, "table_row") || !strcmp(type, "table_cell"))
             code = media_links(db, json_object_get(node, "children"));
@@ -403,6 +471,7 @@ static AppErrorCode media_links(sqlite3 *db, const json_t *nodes)
  */
 AppErrorCode bank_group_validate_links_tx(sqlite3 *db, const BankGroupInput *input, BankValidation *out, AppError *error)
 {
+    /* Kiểm tra các liên kết trong cùng giao dịch với thao tác ghi để không dùng kết quả đã cũ. */
     if (!bank_tx(db)) return bank_error(error, APP_INVALID_STATE);
     if (!out || out->items || out->count) return bank_error(error, APP_INVALID_PAYLOAD);
     /* Bước 1: kiểm tra thuần trước khi truy vấn; mọi con trỏ JSON sau đó đều đúng kiểu. */

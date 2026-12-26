@@ -90,7 +90,7 @@ static RequestContext authenticate(int64_t user, int64_t now)
     SessionCredentials credentials = {0};
     SessionBindingChange change = {0};
     OK(database_begin_immediate(services.db));
-    OK(session_create_tx(services.db, user, now, &session, &credentials, NULL));
+    OK(repo_create_session_tx(services.db, user, now, &session, &credentials, NULL));
     OK(database_commit(services.db));
     OK(session_bind_connection(services.sessions, &session, context.connection, &change, NULL));
     session_credentials_clear(&credentials);
@@ -201,10 +201,10 @@ static ExamConfig custom(void)
 static void test_repository_and_transaction_ownership(void)
 {
     ExamConfig config = custom(); int64_t id = -1;
-    CHECK(practice_exam_insert_tx(services.db,3,&config,&id,NULL),APP_INVALID_STATE);
+    CHECK(repo_insert_practice_exam_tx(services.db,3,&config,&id,NULL),APP_INVALID_STATE);
     assert(id == -1);
     OK(database_begin_immediate(services.db));
-    OK(practice_exam_insert_tx(services.db,3,&config,&id,NULL));
+    OK(repo_insert_practice_exam_tx(services.db,3,&config,&id,NULL));
     assert(id > 0 && number("SELECT count(*) FROM attempts WHERE exam_id=(SELECT max(id) FROM exams)") == 1);
     assert(number("SELECT room_code IS NULL AND mode='practice' AND started_at IS NULL FROM exams ORDER BY id DESC LIMIT 1") == 1);
     database_rollback(services.db);
@@ -212,7 +212,7 @@ static void test_repository_and_transaction_ownership(void)
     int64_t count = number("SELECT count(*) FROM exams");
     EventBatch events = {0}; ExamState state = {0};
     OK(database_begin_immediate(services.db));
-    CHECK(practice_start(&services,&learner,&config,now,&state,&events,NULL),APP_INVALID_STATE);
+    CHECK(service_start_practice(&services,&learner,&config,now,&state,&events,NULL),APP_INVALID_STATE);
     assert(!sqlite3_get_autocommit(services.db) && number("SELECT count(*) FROM exams") == count);
     database_rollback(services.db);
     assert(!events.count && !state.exam_id);
@@ -228,7 +228,7 @@ static void test_start_total_and_shared_core(void)
     RequestContext learner = authenticate(3,now), other = authenticate(2,now);
     ExamConfig config = custom(); ExamState state = {0}; EventBatch events = {0};
     int before[5]; memcpy(before,calls,sizeof calls);
-    OK(practice_start(&services,&learner,&config,now,&state,&events,NULL));
+    OK(service_start_practice(&services,&learner,&config,now,&state,&events,NULL));
     for (int i=0;i<5;++i) assert(calls[i] == before[i]+1);
     assert(state.mode == MODE_PRACTICE && state.status == STATUS_RUNNING && state.question_count.value == 1);
     assert(state.started_at.value == now && state.deadline_at.value == now+120 && state.section_count == 1);
@@ -272,7 +272,7 @@ static void test_by_type_preserves_groups_and_snapshot(void)
     ExamConfig config = {.exam_format=FORMAT_CUSTOM,.selection_mode=SELECT_BY_TYPE,.jlpt_level=LEVEL_N3,
         .duration_seconds={true,120},.type_quotas=&quota,.type_quota_count=1};
     ExamState state = {0}; EventBatch events = {0};
-    OK(practice_start(&services,&learner,&config,now,&state,&events,NULL));
+    OK(service_start_practice(&services,&learner,&config,now,&state,&events,NULL));
     assert(state.config.type_quota_count == 1 && state.config.type_quotas != &quota);
     assert(state.question_count.value > 1 && !events.count);
     int64_t id = state.exam_id; exam_state_free(&state);
@@ -303,7 +303,7 @@ static void test_failures_rollback_every_creation_stage(void)
             .duration_seconds={true,120},.type_quotas=&quota,.type_quota_count=1} : custom();
         for(int stage=1;stage<=5;++stage) {
             fail_stage=stage;
-            CHECK(practice_start(&services,&learner,&config,clock_unix_seconds(),&state,&events,NULL),
+            CHECK(service_start_practice(&services,&learner,&config,clock_unix_seconds(),&state,&events,NULL),
                   stage == 4 ? APP_PAYLOAD_TOO_LARGE : stage == 5 ? APP_SERVER_BUSY : APP_INTERNAL_ERROR);
             fail_stage=0;
             for(int i=0;i<5;++i) assert(number(counts[i]) == before[i]);
@@ -312,12 +312,12 @@ static void test_failures_rollback_every_creation_stage(void)
     }
     config=custom();
     config.difficulty_quotas[0] = 100000;
-    CHECK(practice_start(&services,&learner,&config,clock_unix_seconds(),&state,&events,NULL),APP_INSUFFICIENT_QUESTIONS);
+    CHECK(service_start_practice(&services,&learner,&config,clock_unix_seconds(),&state,&events,NULL),APP_INSUFFICIENT_QUESTIONS);
     assert(number(counts[0]) == before[0]);
     config=custom(); config.duration_seconds.value = 0;
-    CHECK(practice_start(&services,&learner,&config,clock_unix_seconds(),&state,&events,NULL),APP_INVALID_PAYLOAD);
+    CHECK(service_start_practice(&services,&learner,&config,clock_unix_seconds(),&state,&events,NULL),APP_INVALID_PAYLOAD);
     config=custom();
-    CHECK(practice_start(&services,&learner,&config,NQ_MAX_SAFE_INTEGER,&state,&events,NULL),APP_INVALID_SESSION);
+    CHECK(service_start_practice(&services,&learner,&config,NQ_MAX_SAFE_INTEGER,&state,&events,NULL),APP_INVALID_SESSION);
     assert(number(counts[0]) == before[0]);
 }
 
@@ -328,15 +328,15 @@ static void test_auth_and_input(void)
 {
     int64_t now = clock_unix_seconds(); RequestContext learner = authenticate(3,now), missing = {.connection={99,99},.hello_complete=true};
     ExamConfig config = custom(); ExamState state = {0}; EventBatch events = {0};
-    CHECK(practice_start(&services,&missing,&config,now,&state,&events,NULL),APP_AUTH_REQUIRED);
-    CHECK(practice_start(&services,&learner,NULL,now,&state,&events,NULL),APP_INVALID_PAYLOAD);
-    CHECK(practice_start(&services,&learner,&config,-1,&state,&events,NULL),APP_INVALID_PAYLOAD);
-    CHECK(practice_start(&services,&learner,&config,now,&state,NULL,NULL),APP_INVALID_PAYLOAD);
+    CHECK(service_start_practice(&services,&missing,&config,now,&state,&events,NULL),APP_AUTH_REQUIRED);
+    CHECK(service_start_practice(&services,&learner,NULL,now,&state,&events,NULL),APP_INVALID_PAYLOAD);
+    CHECK(service_start_practice(&services,&learner,&config,-1,&state,&events,NULL),APP_INVALID_PAYLOAD);
+    CHECK(service_start_practice(&services,&learner,&config,now,&state,NULL,NULL),APP_INVALID_PAYLOAD);
     DomainEvent sentinel = {0}; events=(EventBatch){.items=&sentinel,.count=1};
-    CHECK(practice_start(&services,&learner,&config,now,&state,&events,NULL),APP_INVALID_PAYLOAD);
+    CHECK(service_start_practice(&services,&learner,&config,now,&state,&events,NULL),APP_INVALID_PAYLOAD);
     assert(events.items == &sentinel && events.count == 1); events=(EventBatch){0};
     sql("UPDATE user_sessions SET revoked_at=created_at WHERE user_id=3;");
-    CHECK(practice_start(&services,&learner,&config,now,&state,&events,NULL),APP_INVALID_SESSION);
+    CHECK(service_start_practice(&services,&learner,&config,now,&state,&events,NULL),APP_INVALID_SESSION);
 }
 
 /**
@@ -348,7 +348,7 @@ static void test_timeout_uses_existing_lifecycle(void)
     int64_t now = clock_unix_seconds(); RequestContext learner = authenticate(3,now);
     ExamConfig config=custom(); config.duration_seconds.value=1;
     ExamState state={0}; EventBatch events={0};
-    OK(practice_start(&services,&learner,&config,now,&state,&events,NULL));
+    OK(service_start_practice(&services,&learner,&config,now,&state,&events,NULL));
     int64_t id=state.exam_id; exam_state_free(&state);
     sleep(2); now=clock_unix_seconds();
     OK(exam_get_state(&services,&learner,id,now,&state,&events,NULL));
@@ -384,7 +384,7 @@ static void test_creation_uses_one_server_timestamp(void)
     RequestContext learner=authenticate(3,now);
     assert(sqlite3_create_function(services.db,"unixepoch",0,SQLITE_UTF8,&later,later_sql_clock,NULL,NULL) == SQLITE_OK);
     ExamConfig config=custom(); ExamState state={0}; EventBatch events={0};
-    OK(practice_start(&services,&learner,&config,now,&state,&events,NULL));
+    OK(service_start_practice(&services,&learner,&config,now,&state,&events,NULL));
     assert(state.created_at == now && state.started_at.value == now && state.deadline_at.value == now+120);
     assert(events.count == 0); exam_state_free(&state);
     assert(sqlite3_create_function(services.db,"unixepoch",0,SQLITE_UTF8,NULL,NULL,NULL,NULL) == SQLITE_OK);

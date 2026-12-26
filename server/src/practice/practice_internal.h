@@ -16,6 +16,6 @@
  * @return APP_OK hoặc lỗi đầu vào, trạng thái giao dịch hay cơ sở dữ liệu.
  * @note Không tự COMMIT/ROLLBACK. Dùng cùng mốc tạo/bắt đầu để tránh lỗi khi ghép đề qua giây mới.
  */
-AppErrorCode practice_exam_insert_at_tx(sqlite3 *db, int64_t user, const ExamConfig *config,
+AppErrorCode repo_start_practice_insert_exam_tx(sqlite3 *db, int64_t user, const ExamConfig *config,
                                         int64_t now, int64_t *out, AppError *error);
 #endif

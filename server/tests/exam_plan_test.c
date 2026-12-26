@@ -72,7 +72,7 @@ static void test_catalog(void)
     SessionBindingChange change = {0};
     SessionRecord session = {0};
     OK(database_begin_immediate(services.db));
-    OK(session_create_tx(services.db, 1, now, &session, &credentials, NULL));
+    OK(repo_create_session_tx(services.db, 1, now, &session, &credentials, NULL));
     OK(database_commit(services.db));
     OK(session_bind_connection(services.sessions, &session, context.connection, &change, NULL));
     session_credentials_clear(&credentials);

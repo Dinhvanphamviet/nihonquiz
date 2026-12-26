@@ -13,7 +13,12 @@
  */
 static json_t *page_json(const AnswerPage *page)
 {
+    /*
+     * Bước 1: Tạo mảng items và thêm từng cặp vị trí câu hỏi/lựa chọn đã lưu; dọn mảng nếu thêm lỗi.
+     * Bước 2: Đổi cursor tùy chọn sang số hoặc null, đóng gói cùng exam_id, revision và tổng đáp án.
+     */
     json_t *items = json_array();
+    /* Hết bộ nhớ khi dựng mảng thì báo thất bại, không trả danh sách trống như thể chưa có đáp án. */
     if (!items) return NULL;
     for (size_t i = 0; i < page->count; ++i) {
         const SavedAnswer *item = &page->items[i];
@@ -29,6 +34,11 @@ static json_t *page_json(const AnswerPage *page)
 /**
  * @brief Nhận request đã parse envelope, kiểm payload rồi đọc trang; router/net của Quân dựng
  *   response lỗi/phát event.
+ *
+ * @par Luồng Client → Server — getExamAnswers() → sendExamRequest() → GET_EXAM_ANSWERS → handle_get_exam_answers() → service_get_exam_answers() → repo_get_exam_answers_tx()
+ *
+ * Nếu quá hạn, service gọi exam_finalize_due_tx() rồi đọc lại trong giao dịch mới.
+ *
  * @param[in,out] services DB/phiên mượn. @param context Kết nối hiện hành, không lấy user_id
  *   từ payload.
  * @param[in] context Ngữ cảnh do bên gọi chuyển xuống, dùng để xác định kết nối và quyền khi
@@ -50,6 +60,7 @@ AppErrorCode handle_get_exam_answers(ServiceContext *services, const RequestCont
     if (!request || !out || request->action != ACTION_GET_EXAM_ANSWERS)
         return answer_reader_error(error, APP_INVALID_PAYLOAD);
     AppErrorCode code = protocol_validate_request_payload(request->action, request->payload);
+    /* Dừng trước khi đọc các trường JSON nếu cursor hoặc revision không hợp lệ. */
     if (code != APP_OK) return answer_reader_error(error, code);
     /* Bước 1: validator giữ nguyên phân biệt omit/null/sai kiểu; chỉ trường omit được dùng mặc định. */
     json_t *cursor = json_object_get(request->payload, "after_position"), *limit = json_object_get(request->payload, "limit");
@@ -57,8 +68,9 @@ AppErrorCode handle_get_exam_answers(ServiceContext *services, const RequestCont
         json_integer_value(json_object_get(request->payload, "answers_revision")),
         cursor ? json_integer_value(cursor) : 0, limit ? json_integer_value(limit) : 100};
     AnswerPage page = {0};
-    code = exam_get_answers(services, context, &input, now, &page, events, error);
+    code = service_get_exam_answers(services, context, &input, now, &page, events, error);
     /* Bước 2: payload chỉ có số nguyên/100 lựa chọn, luôn nhỏ hơn frame 1 MiB; codec vẫn kiểm tra lần cuối. */
+    /* Khi đáp án đã đổi, giữ thông tin revision trong lỗi của service để client tải lại đúng phiên bản. */
     if (code == APP_OK) {
         json_t *payload = page_json(&page);
         code = payload ? protocol_build_success(request, payload, now, out, error) : answer_reader_error(error, APP_INTERNAL_ERROR);

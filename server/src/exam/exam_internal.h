@@ -59,7 +59,7 @@ AppErrorCode exam_config_parse(const json_t *source, ExamConfig *out);
  * @return APP_OK hoặc lỗi đầu vào, trạng thái giao dịch hay cơ sở dữ liệu.
  * @note Trigger DB tự tạo lượt làm của chủ sở hữu đề. Bên gọi chịu trách nhiệm rollback nếu lỗi.
  */
-AppErrorCode exam_draft_insert_tx(sqlite3 *db, ExamMode mode, int64_t owner, StringView room_code,
+AppErrorCode repo_insert_exam_draft_tx(sqlite3 *db, ExamMode mode, int64_t owner, StringView room_code,
                                     const ExamConfig *config, NullableInt created_at, int64_t *out, AppError *error);
 /**
  * @brief Kiểm tra payload có vừa frame với envelope hợp lệ lớn nhất hay không.

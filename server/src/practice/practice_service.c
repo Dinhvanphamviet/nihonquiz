@@ -8,6 +8,11 @@
 
 /**
  * @brief Tạo và bắt đầu luyện tập trong một giao dịch bằng các helper hiện có.
+ *
+ * @par Luồng Client → Server — startPractice() → sendTimedExamRequest() → sendExamRequest() → START_PRACTICE → handle_start_practice() → service_start_practice() → repo_start_practice_insert_exam_tx() → repo_insert_exam_draft_tx()
+ *
+ * Sau khi tạo đề nháp, service gọi exam_plan_store_tx() rồi exam_start_tx().
+ *
  * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần
  *   server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
  * @param[in] context Ngữ cảnh do bên gọi chuyển xuống, dùng để xác định kết nối và quyền khi
@@ -24,7 +29,7 @@
  * @return APP_OK khi bước xử lý thành công; APP_INVALID_PAYLOAD khi tham số hoặc dữ liệu sai;
  *   mã từ bước được gọi nếu lỗi phát sinh ở đó.
  */
-AppErrorCode practice_start(ServiceContext *services, const RequestContext *context, const ExamConfig *input,
+AppErrorCode service_start_practice(ServiceContext *services, const RequestContext *context, const ExamConfig *input,
                             int64_t now, ExamState *out, EventBatch *events, AppError *error)
 {
     if (!services || !services->db || !context || !input || !out || !exam_events_ready(events) ||
@@ -44,7 +49,7 @@ AppErrorCode practice_start(ServiceContext *services, const RequestContext *cont
     if (code == APP_OK) code = exam_config_validate_tx(services, input, &config, NULL);
     /* Bước 2: Chọn ứng viên theo cấu hình hiện tại, giữ nhóm câu theo quy tắc của kho. */
     if (code == APP_OK) code = exam_plan_build_tx(services, &config, &plan, NULL);
-    if (code == APP_OK) code = practice_exam_insert_at_tx(services->db, user.id, &config, now, &id, NULL);
+    if (code == APP_OK) code = repo_start_practice_insert_exam_tx(services->db, user.id, &config, now, &id, NULL);
     if (code == APP_OK) code = exam_plan_store_tx(services, id, &plan, NULL);
     if (code == APP_OK) code = exam_start_tx(services, id, now, &pending, NULL);
     if (code == APP_OK) code = exam_get_state_tx(services, user.id, id, now, &result, NULL);
@@ -53,6 +58,7 @@ AppErrorCode practice_start(ServiceContext *services, const RequestContext *cont
     exam_config_free(&config);
     exam_plan_free(&plan);
     /* Bước 3: Kết thúc giao dịch theo mã xử lý hiện tại rồi chuyển kết quả về bên gọi. */
+    /* Nếu ghép đề, lưu đề hoặc bắt đầu thi lỗi, exam_finish hoàn tác cả lượt và loại các sự kiện tạm. */
     code = exam_finish(services, code, &pending, events, error);
     if (code == APP_OK) *out = result;
     else exam_state_free(&result);

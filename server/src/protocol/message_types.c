@@ -9,6 +9,10 @@
  */
 const char *protocol_action_string(ProtocolAction action)
 {
+    /*
+     * Bước 1: Dùng bảng NQ_ACTIONS sinh các nhánh switch từ enum action sang tên giao thức.
+     * Bước 2: Trả tên tĩnh của action đã biết hoặc NULL khi enum không được hỗ trợ.
+     */
     switch (action) {
 #define NQ_ACTION_CASE(name) case ACTION_##name: return #name;
     NQ_ACTIONS(NQ_ACTION_CASE)
@@ -23,6 +27,10 @@ const char *protocol_action_string(ProtocolAction action)
  */
 ProtocolAction protocol_action_parse(StringView action)
 {
+    /*
+     * Bước 1: Từ chối con trỏ chuỗi NULL; duyệt các tên trong bảng NQ_ACTIONS.
+     * Bước 2: Chỉ trả enum khi cả độ dài và nội dung khớp; hết bảng thì trả ACTION_UNKNOWN.
+     */
     if (action.data == NULL) return ACTION_UNKNOWN;
 #define NQ_ACTION_PARSE(name) \
     if (action.length == sizeof(#name) - 1 && memcmp(action.data, #name, action.length) == 0) return ACTION_##name;
@@ -37,6 +45,10 @@ ProtocolAction protocol_action_parse(StringView action)
  */
 void protocol_request_free(ProtocolRequest *value)
 {
+    /*
+     * Bước 1: Bỏ qua request NULL, giảm tham chiếu payload JSON đang sở hữu.
+     * Bước 2: Đặt toàn bộ ProtocolRequest về 0 để không còn giữ dữ liệu cũ.
+     */
     if (value == NULL) return;
     json_decref(value->payload);
     *value = (ProtocolRequest){0};
@@ -48,6 +60,10 @@ void protocol_request_free(ProtocolRequest *value)
  */
 void protocol_response_free(ProtocolResponse *value)
 {
+    /*
+     * Bước 1: Bỏ qua response NULL, giảm tham chiếu payload JSON đang sở hữu.
+     * Bước 2: Đặt toàn bộ ProtocolResponse về 0 sau khi giải phóng.
+     */
     if (value == NULL) return;
     json_decref(value->payload);
     *value = (ProtocolResponse){0};
@@ -58,6 +74,10 @@ void protocol_response_free(ProtocolResponse *value)
  */
 static void event_payload_free(EventPayload *value)
 {
+    /*
+     * Bước 1: Nếu là ATTEMPT_SUBMITTED, giải phóng phần ResultSummary bên trong payload.
+     * Bước 2: Đặt EventPayload về 0 sau khi dọn dữ liệu theo loại sự kiện.
+     */
     if (value->type == EVENT_ATTEMPT_SUBMITTED) result_free(&value->data.attempt_submitted);
     *value = (EventPayload){0};
 }
@@ -67,6 +87,10 @@ static void event_payload_free(EventPayload *value)
  */
 void protocol_event_free(ProtocolEvent *value)
 {
+    /*
+     * Bước 1: Bỏ qua event NULL và dọn payload bằng event_payload_free.
+     * Bước 2: Đặt toàn bộ ProtocolEvent về 0 để kết thúc quyền sở hữu.
+     */
     if (value == NULL) return;
     event_payload_free(&value->payload);
     *value = (ProtocolEvent){0};
@@ -77,6 +101,10 @@ void protocol_event_free(ProtocolEvent *value)
  */
 void event_batch_free(EventBatch *value)
 {
+    /*
+     * Bước 1: Bỏ qua batch NULL; nếu có items thì giải phóng payload của từng sự kiện.
+     * Bước 2: Free mảng items và đặt EventBatch về 0, xóa cả con trỏ lẫn count.
+     */
     if (value == NULL) return;
     if (value->items != NULL) {
         for (size_t i = 0; i < value->count; ++i) event_payload_free(&value->items[i].payload);

@@ -11,6 +11,10 @@
  */
 static bool transaction_open(const ServiceContext *services)
 {
+    /*
+     * Bước 1: Kiểm tra services và DB tồn tại trước khi gọi SQLite.
+     * Bước 2: Trả true khi autocommit bị tắt, nghĩa là caller đang giữ một giao dịch.
+     */
     return services && services->db && !sqlite3_get_autocommit(services->db);
 }
 
@@ -27,6 +31,11 @@ static bool transaction_open(const ServiceContext *services)
 static AppErrorCode check_catalog_entry(sqlite3 *db, const char *sql, int64_t id,
                                        const char *level, const char *type)
 {
+    /*
+     * Bước 1: Prepare truy vấn, bind level hoặc ID vào tham số 1 và type vào tham số 2 nếu có.
+     * Bước 2: Step rồi finalize; có dòng trả APP_OK, không dòng trả lỗi payload, lỗi DB được ánh xạ
+     * riêng.
+     */
     sqlite3_stmt *stmt = NULL;
     int rc = sqlite3_prepare_v2(db, sql, -1, &stmt, NULL);
     if (rc == SQLITE_OK) {
@@ -177,6 +186,11 @@ static AppErrorCode copy_snapshot(sqlite3_stmt *stmt, int64_t group_id, OwnedStr
  */
 static AppErrorCode tally_group(const CandidateList *candidates, int64_t group_id, ExamPlan *plan)
 {
+    /*
+     * Bước 1: Tìm nhị phân group_id trên danh sách ứng viên đã sắp theo ID.
+     * Bước 2: Từ chối nhóm không có hoặc tổng số câu bị tràn miền an toàn.
+     * Bước 3: Cộng question_count và số câu từng độ khó của nhóm vào plan.
+     */
     /* Repository trả ứng viên theo group_id. */
     size_t low = 0, high = candidates->count;
     while (low < high) {
@@ -272,6 +286,13 @@ AppErrorCode exam_plan_build_tx(ServiceContext *services, const ExamConfig *inpu
  */
 static json_t *public_question(json_t *question)
 {
+    /*
+     * Bước 1: Lấy prompt.blocks và dựng bản chiếu câu hỏi dùng để ước lượng kích thước, dự phòng
+     * position lớn nhất.
+     * Bước 2: Ghép lựa chọn và cả đáp án đúng để tính trường lúc xem lại; thêm explanation nếu có nội
+     * dung.
+     * Bước 3: Nếu thêm explanation lỗi thì dọn visible; trả JSON đã dựng hoặc NULL.
+     */
     json_t *prompt = json_object_get(question, "prompt");
     json_t *explanation = json_object_get(prompt, "explanation");
     json_t *visible_prompt = json_pack("{s:O}", "blocks", json_object_get(prompt, "blocks"));
@@ -298,6 +319,11 @@ static json_t *public_question(json_t *question)
  */
 static json_t *public_asset(json_t *asset)
 {
+    /*
+     * Bước 1: Lấy các trường ID, kind, media_type, sha256 và byte_size từ asset snapshot.
+     * Bước 2: Dựng đối tượng JSON chỉ gồm các trường đó, tăng tham chiếu các giá trị được mượn qua
+     * json_pack.
+     */
     return json_pack("{s:O,s:O,s:O,s:O,s:O}",
         "id", json_object_get(asset, "id"), "kind", json_object_get(asset, "kind"),
         "media_type", json_object_get(asset, "media_type"), "sha256", json_object_get(asset, "sha256"),
@@ -314,6 +340,11 @@ static json_t *public_asset(json_t *asset)
  */
 static json_t *project_array(json_t *source, json_t *(*project)(json_t *))
 {
+    /*
+     * Bước 1: Yêu cầu source là mảng và tạo mảng JSON đầu ra.
+     * Bước 2: Áp dụng hàm project cho từng item rồi append_new; nếu lỗi thì dọn mảng đang tạo và trả
+     * NULL.
+     */
     if (!json_is_array(source)) return NULL;
     json_t *out = json_array();
     if (!out) return NULL;
@@ -339,6 +370,12 @@ static json_t *project_array(json_t *source, json_t *(*project)(json_t *))
  */
 AppErrorCode exam_plan_group_fits(StringView source, int64_t position, const Section *section)
 {
+    /*
+     * Bước 1: Kiểm tra source/section, parse snapshot theo đúng số byte và cấm khóa trùng.
+     * Bước 2: Chiếu questions/assets, ghép instructions/stimuli để tính cả dữ liệu lúc xem lại.
+     * Bước 3: Dựng envelope GET_EXAM_SECTION với ID, thời gian và cursor dự phòng lớn nhất.
+     * Bước 4: Đo JSON compact, dọn các đối tượng tạm và trả lỗi khi vượt giới hạn frame.
+     */
     /* Kiểm kích thước từ JSON snapshot đã lưu. Phải tính cả trường chỉ xuất hiện lúc xem lại để
      * không tạo đề có nhóm gửi được lúc thi nhưng quá lớn lúc xem lại.
      */
@@ -389,6 +426,12 @@ AppErrorCode exam_plan_group_fits(StringView source, int64_t position, const Sec
  */
 AppErrorCode exam_plan_validate_payload_sizes(const ExamPlan *plan, AppError *error)
 {
+    /*
+     * Bước 1: Kiểm tra plan có section/group, tối đa ba section và thứ tự/mã section hợp lệ.
+     * Bước 2: Duyệt group, kiểm tra ID và vị trí liên tiếp trong từng section, rồi gọi
+     * exam_plan_group_fits.
+     * Bước 3: Từ chối section không có nhóm; trả APP_OK chỉ khi mọi nhóm vừa frame.
+     */
     if (!plan || !plan->sections || !plan->groups || !plan->section_count || !plan->group_count ||
         plan->section_count > 3) return questions_result(error, APP_INVALID_PAYLOAD);
     int64_t positions[3] = {0};
@@ -423,6 +466,13 @@ AppErrorCode exam_plan_validate_payload_sizes(const ExamPlan *plan, AppError *er
  */
 static int try_store(sqlite3 *db, int64_t exam_id, const ExamPlan *plan)
 {
+    /*
+     * Bước 1: Chuẩn bị chuỗi thao tác xóa nhóm/phần thi cũ, rồi thêm section và snapshot nhóm mới.
+     * Bước 2: Với mỗi statement, bind exam_id cùng dữ liệu từng section/group, chạy và reset sau mỗi
+     * dòng.
+     * Bước 3: INSERT nhóm chỉ thành công khi snapshot còn khớp kho và đổi đúng một dòng; finalize rồi
+     * dừng ở lỗi đầu tiên.
+     */
     const char *const statements[] = {
         "DELETE FROM exam_groups WHERE exam_id=?1",
         "DELETE FROM exam_sections WHERE exam_id=?1",
@@ -529,6 +579,10 @@ typedef struct { int64_t *ids; size_t count; } RoomVersion;
  */
 static int compare_group_id(const void *a, const void *b)
 {
+    /*
+     * Bước 1: Đọc hai ID int64 từ phần tử cần so sánh.
+     * Bước 2: Trả -1, 0 hoặc 1 bằng so sánh trực tiếp để tránh tràn khi trừ hai ID.
+     */
     const int64_t left = *(const int64_t *)a, right = *(const int64_t *)b;
     return (left > right) - (left < right);
 }

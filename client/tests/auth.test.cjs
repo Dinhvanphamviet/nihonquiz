@@ -133,8 +133,8 @@ function setup(t, initialCredentials = null, secure = encryption, fileSystem = f
     } },
   })
   const { TcpClient } = load('main/network/tcp-client.ts')
-  const { ConnectionController } = load('main/network/connection.ts')
-  const { AuthController } = load('main/auth/controller.ts')
+  const { ConnectionController } = load('main/network/connection-controller.ts')
+  const { AuthController } = load('main/auth/auth-controller.ts')
   const { SessionStore, serverIdentity } = load('main/auth/session-store.ts')
   const network = new TcpClient({ client_name: 'Test', client_version: '1' })
   const connection = new ConnectionController(network, () => currentConfig)
@@ -142,7 +142,7 @@ function setup(t, initialCredentials = null, secure = encryption, fileSystem = f
   const identity = serverIdentity(config)
   if (initialCredentials) store.saveSessionCredentials(identity, initialCredentials)
   const auth = new AuthController(network, connection, store)
-  const { registerIpcHandlers } = load('main/ipc/handlers.ts')
+  const { registerIpcHandlers } = load('main/ipc/ipc-handlers.ts')
   const cleanup = registerIpcHandlers(connection, () => window, windowFrame.url, auth)
   const { createDesktopApi } = load('preload/index.ts'), api = createDesktopApi()
   t.after(async () => {
@@ -676,7 +676,7 @@ test('expiry of the old server does not cancel a pending HELLO to a different se
 
 test('reconnect scheduler has bounded exponential delay, jitter, one timer and reset', async () => {
   const time = clock(), load = loader(time)
-  const { ReconnectScheduler } = load('main/network/reconnect.ts')
+  const { ReconnectScheduler } = load('main/network/reconnect-scheduler.ts')
   const scheduler = new ReconnectScheduler(() => 0.5)
   let calls = 0
   const task = async () => { ++calls }

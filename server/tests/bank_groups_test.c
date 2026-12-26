@@ -59,7 +59,7 @@ static void bind_user(int64_t id, RequestContext *context)
 {
     SessionRecord record = {0}; SessionCredentials credentials = {0}; SessionBindingChange change = {0};
     OK(database_begin_immediate(services.db));
-    OK(session_create_tx(services.db, id, now, &record, &credentials, NULL));
+    OK(repo_create_session_tx(services.db, id, now, &record, &credentials, NULL));
     OK(database_commit(services.db));
     OK(session_bind_connection(services.sessions, &record, context->connection, &change, NULL));
     session_credentials_clear(&credentials); context->has_session = true;
@@ -188,18 +188,18 @@ static bool contains(const BankGroupPage *page, int64_t id)
 static void test_repository_contract(void)
 {
     BankFilter f = filter(); BankGroupPage page = {0}; BankGroupDetail detail = {0}; BankReadiness ready = {0}; bool referenced = false;
-    EXPECT(bank_groups_page_tx(services.db, &f, &page, NULL), APP_INVALID_STATE);
-    EXPECT(bank_group_load_tx(services.db, 10, &detail, NULL), APP_INVALID_STATE);
-    EXPECT(bank_group_is_referenced_tx(services.db, 10, &referenced, NULL), APP_INVALID_STATE);
-    EXPECT(bank_group_readiness_tx(services.db, 10, &ready, NULL), APP_INVALID_STATE);
+    EXPECT(repo_bank_list_groups_tx(services.db, &f, &page, NULL), APP_INVALID_STATE);
+    EXPECT(repo_bank_get_group_tx(services.db, 10, &detail, NULL), APP_INVALID_STATE);
+    EXPECT(repo_bank_group_is_referenced_tx(services.db, 10, &referenced, NULL), APP_INVALID_STATE);
+    EXPECT(repo_bank_get_group_readiness_tx(services.db, 10, &ready, NULL), APP_INVALID_STATE);
     OK(database_begin_read(services.db));
-    EXPECT(bank_group_load_tx(services.db, 999, &detail, NULL), APP_QUESTION_NOT_FOUND);
-    EXPECT(bank_group_is_referenced_tx(services.db, 999, &referenced, NULL), APP_QUESTION_NOT_FOUND);
-    EXPECT(bank_group_readiness_tx(services.db, 999, &ready, NULL), APP_QUESTION_NOT_FOUND);
-    EXPECT(bank_group_load_tx(services.db, 0, &detail, NULL), APP_INVALID_PAYLOAD);
-    EXPECT(bank_group_load_tx(services.db, NQ_MAX_SAFE_INTEGER+1, &detail, NULL), APP_INVALID_PAYLOAD);
-    f.page.limit=101; EXPECT(bank_groups_page_tx(services.db, &f, &page, NULL), APP_INVALID_PAYLOAD);
-    f=filter(); OK(bank_groups_page_tx(services.db, &f, &page, NULL));
+    EXPECT(repo_bank_get_group_tx(services.db, 999, &detail, NULL), APP_QUESTION_NOT_FOUND);
+    EXPECT(repo_bank_group_is_referenced_tx(services.db, 999, &referenced, NULL), APP_QUESTION_NOT_FOUND);
+    EXPECT(repo_bank_get_group_readiness_tx(services.db, 999, &ready, NULL), APP_QUESTION_NOT_FOUND);
+    EXPECT(repo_bank_get_group_tx(services.db, 0, &detail, NULL), APP_INVALID_PAYLOAD);
+    EXPECT(repo_bank_get_group_tx(services.db, NQ_MAX_SAFE_INTEGER+1, &detail, NULL), APP_INVALID_PAYLOAD);
+    f.page.limit=101; EXPECT(repo_bank_list_groups_tx(services.db, &f, &page, NULL), APP_INVALID_PAYLOAD);
+    f=filter(); OK(repo_bank_list_groups_tx(services.db, &f, &page, NULL));
     assert(!sqlite3_get_autocommit(services.db) && page.count == 9 && !detail.instructions.json.data);
     bank_group_page_free(&page); OK(database_commit(services.db));
 }
@@ -210,16 +210,16 @@ static void test_repository_contract(void)
 static void test_pagination(void)
 {
     BankFilter f=filter(); f.page.limit=4; BankGroupPage page={0};
-    OK(bank_list_groups(&services,&admin,&f,now,&page,NULL));
+    OK(service_bank_list_groups(&services,&admin,&f,now,&page,NULL));
     assert(page.count==4 && page.has_more && page.items[0].id==90 && page.items[3].id==60);
     bank_group_page_free(&page); f.page.offset=4;
-    OK(bank_list_groups(&services,&admin,&f,now,&page,NULL));
+    OK(service_bank_list_groups(&services,&admin,&f,now,&page,NULL));
     assert(page.count==4 && page.has_more && page.items[0].id==50 && page.items[3].id==20);
     bank_group_page_free(&page); f.page.offset=8;
-    OK(bank_list_groups(&services,&admin,&f,now,&page,NULL));
+    OK(service_bank_list_groups(&services,&admin,&f,now,&page,NULL));
     assert(page.count==1 && !page.has_more && page.items[0].id==10); bank_group_page_free(&page);
     f.page.offset=NQ_MAX_SAFE_INTEGER;
-    OK(bank_list_groups(&services,&admin,&f,now,&page,NULL));
+    OK(service_bank_list_groups(&services,&admin,&f,now,&page,NULL));
     assert(!page.count && !page.has_more && page.page.offset==NQ_MAX_SAFE_INTEGER); bank_group_page_free(&page);
 }
 
@@ -231,7 +231,7 @@ static void test_summary_question_difficulty(void)
     sql("UPDATE question_groups SET difficulty=5 WHERE id=60;"
         "UPDATE question_groups SET difficulty=4 WHERE id=90;");
     BankFilter f=filter();BankGroupPage page={0};
-    OK(bank_list_groups(&services,&admin,&f,now,&page,NULL));
+    OK(service_bank_list_groups(&services,&admin,&f,now,&page,NULL));
     for(size_t i=0;i<page.count;++i){
         const BankGroupSummary *item=&page.items[i];
         assert(item->question_difficulty.has_value==(item->question_count==1));
@@ -241,13 +241,13 @@ static void test_summary_question_difficulty(void)
     }
     bank_group_page_free(&page);
     f.question_difficulty=(NullableInt){true,5};
-    OK(bank_list_groups(&services,&admin,&f,now,&page,NULL));
+    OK(service_bank_list_groups(&services,&admin,&f,now,&page,NULL));
     assert(contains(&page,30));
     for(size_t i=0;i<page.count;++i)if(page.items[i].id==30)
         assert(page.items[i].question_count==2&&!page.items[i].question_difficulty.has_value);
     bank_group_page_free(&page);
     OK(database_begin_read(services.db));
-    BankGroupSummary summary={0};OK(bank_group_summary_tx(services.db,60,&summary,NULL));
+    BankGroupSummary summary={0};OK(repo_bank_get_group_summary_tx(services.db,60,&summary,NULL));
     assert(summary.difficulty.value==5&&summary.question_difficulty.has_value&&summary.question_difficulty.value==1);
     OK(database_commit(services.db));
     ProtocolRequest req=request(ACTION_BANK_LIST_GROUPS,"{\"entry_kind\":\"single\",\"question_type\":\"kanji_reading\"}");
@@ -267,30 +267,30 @@ static void test_filters(void)
 {
     BankFilter f=filter(); BankGroupPage page={0};
     f.topic_id=(NullableInt){true,1}; f.question_difficulty=(NullableInt){true,5};
-    OK(bank_list_groups(&services,&admin,&f,now,&page,NULL));
+    OK(service_bank_list_groups(&services,&admin,&f,now,&page,NULL));
     assert(!contains(&page,30) && !page.count); bank_group_page_free(&page);
     f.topic_id.value=2;
-    OK(bank_list_groups(&services,&admin,&f,now,&page,NULL));
+    OK(service_bank_list_groups(&services,&admin,&f,now,&page,NULL));
     assert(page.count==2 && contains(&page,30) && contains(&page,50)); bank_group_page_free(&page);
     f.has_jlpt_level=true; f.jlpt_level=LEVEL_N5; f.has_question_type=true; f.question_type=QUESTION_KANJI_READING;
-    OK(bank_list_groups(&services,&admin,&f,now,&page,NULL)); assert(page.count==1 && contains(&page,30)); bank_group_page_free(&page);
+    OK(service_bank_list_groups(&services,&admin,&f,now,&page,NULL)); assert(page.count==1 && contains(&page,30)); bank_group_page_free(&page);
     f.jlpt_level=LEVEL_NONE;
-    OK(bank_list_groups(&services,&admin,&f,now,&page,NULL)); assert(!page.count); bank_group_page_free(&page);
+    OK(service_bank_list_groups(&services,&admin,&f,now,&page,NULL)); assert(!page.count); bank_group_page_free(&page);
     f=filter(); f.has_jlpt_level=true; f.has_question_type=true;
-    OK(bank_list_groups(&services,&admin,&f,now,&page,NULL));
+    OK(service_bank_list_groups(&services,&admin,&f,now,&page,NULL));
     assert(contains(&page,10) && contains(&page,40) && contains(&page,50) && !contains(&page,80) && !contains(&page,30)); bank_group_page_free(&page);
     f=filter(); f.has_group_difficulty=true;
-    OK(bank_list_groups(&services,&admin,&f,now,&page,NULL)); assert(page.count==4 && contains(&page,20) && contains(&page,80)); bank_group_page_free(&page);
+    OK(service_bank_list_groups(&services,&admin,&f,now,&page,NULL)); assert(page.count==4 && contains(&page,20) && contains(&page,80)); bank_group_page_free(&page);
     f.group_difficulty=(NullableInt){true,3};
-    OK(bank_list_groups(&services,&admin,&f,now,&page,NULL)); assert(page.count==1 && contains(&page,30)); bank_group_page_free(&page);
+    OK(service_bank_list_groups(&services,&admin,&f,now,&page,NULL)); assert(page.count==1 && contains(&page,30)); bank_group_page_free(&page);
     f=filter(); f.is_active=(NullableBool){true,false};
-    OK(bank_list_groups(&services,&admin,&f,now,&page,NULL)); assert(page.count==2 && contains(&page,20) && contains(&page,50)); bank_group_page_free(&page);
+    OK(service_bank_list_groups(&services,&admin,&f,now,&page,NULL)); assert(page.count==2 && contains(&page,20) && contains(&page,50)); bank_group_page_free(&page);
     f=filter(); f.topic_id=(NullableInt){true,999};
-    EXPECT(bank_list_groups(&services,&admin,&f,now,&page,NULL),APP_INVALID_PAYLOAD); assert(!page.items);
+    EXPECT(service_bank_list_groups(&services,&admin,&f,now,&page,NULL),APP_INVALID_PAYLOAD); assert(!page.items);
     f=filter(); f.has_question_type=true; f.question_type=(QuestionType)999;
-    EXPECT(bank_list_groups(&services,&admin,&f,now,&page,NULL),APP_INVALID_PAYLOAD);
+    EXPECT(service_bank_list_groups(&services,&admin,&f,now,&page,NULL),APP_INVALID_PAYLOAD);
     f=filter(); f.has_jlpt_level=true; f.jlpt_level=(JlptLevel)-1;
-    EXPECT(bank_list_groups(&services,&admin,&f,now,&page,NULL),APP_INVALID_PAYLOAD);
+    EXPECT(service_bank_list_groups(&services,&admin,&f,now,&page,NULL),APP_INVALID_PAYLOAD);
 }
 
 /**
@@ -312,32 +312,32 @@ static void test_entry_kind_filters(void)
         size_t count=kind==BANK_ENTRY_SINGLE?4:6;
         for(size_t offset=0;offset<=count;offset+=2) {
             BankGroupPage page={0};f.page.offset=(int64_t)offset;
-            OK(bank_list_groups(&services,&admin,&f,now,&page,NULL));
+            OK(service_bank_list_groups(&services,&admin,&f,now,&page,NULL));
             assert(page.count==(offset<count?2:0) && page.has_more==(offset+2<count));
             for(size_t i=0;i<page.count;++i)assert(page.items[i].id==ids[offset+i]);
             bank_group_page_free(&page);
         }
     }
     BankFilter f=filter();BankGroupPage page={0};
-    OK(bank_list_groups(&services,&admin,&f,now,&page,NULL));assert(page.count==10);bank_group_page_free(&page);
+    OK(service_bank_list_groups(&services,&admin,&f,now,&page,NULL));assert(page.count==10);bank_group_page_free(&page);
     f.entry_kind=BANK_ENTRY_SINGLE;f.topic_id=(NullableInt){true,2};f.question_difficulty=(NullableInt){true,5};
-    OK(bank_list_groups(&services,&admin,&f,now,&page,NULL));assert(!page.count);bank_group_page_free(&page);
+    OK(service_bank_list_groups(&services,&admin,&f,now,&page,NULL));assert(!page.count);bank_group_page_free(&page);
     f.entry_kind=BANK_ENTRY_GROUP;
-    OK(bank_list_groups(&services,&admin,&f,now,&page,NULL));assert(page.count==2&&contains(&page,30)&&contains(&page,50));bank_group_page_free(&page);
+    OK(service_bank_list_groups(&services,&admin,&f,now,&page,NULL));assert(page.count==2&&contains(&page,30)&&contains(&page,50));bank_group_page_free(&page);
     f=filter();f.entry_kind=BANK_ENTRY_SINGLE;f.is_active=(NullableBool){true,false};
-    OK(bank_list_groups(&services,&admin,&f,now,&page,NULL));assert(!page.count);bank_group_page_free(&page);
+    OK(service_bank_list_groups(&services,&admin,&f,now,&page,NULL));assert(!page.count);bank_group_page_free(&page);
     f=filter();f.entry_kind=BANK_ENTRY_GROUP;f.has_question_type=true;f.question_type=QUESTION_TEXT_GRAMMAR;f.has_jlpt_level=true;f.jlpt_level=LEVEL_N5;
-    OK(bank_list_groups(&services,&admin,&f,now,&page,NULL));assert(page.count==1&&page.items[0].id==1000);bank_group_page_free(&page);
+    OK(service_bank_list_groups(&services,&admin,&f,now,&page,NULL));assert(page.count==1&&page.items[0].id==1000);bank_group_page_free(&page);
     f.entry_kind=BANK_ENTRY_SINGLE;
-    OK(bank_list_groups(&services,&admin,&f,now,&page,NULL));assert(!page.count);bank_group_page_free(&page);
+    OK(service_bank_list_groups(&services,&admin,&f,now,&page,NULL));assert(!page.count);bank_group_page_free(&page);
     sql("INSERT INTO stimuli(group_id,position,content_json) VALUES(10,1,'{\"blocks\":[{\"type\":\"text\",\"text\":\"Shared\"}]}'),(60,1,'{\"blocks\":[{\"type\":\"text\",\"text\":\"Shared\"}]}');");
     f=filter();f.entry_kind=BANK_ENTRY_SINGLE;
-    OK(bank_list_groups(&services,&admin,&f,now,&page,NULL));assert(!contains(&page,10)&&contains(&page,60));bank_group_page_free(&page);
+    OK(service_bank_list_groups(&services,&admin,&f,now,&page,NULL));assert(!contains(&page,10)&&contains(&page,60));bank_group_page_free(&page);
     f.entry_kind=BANK_ENTRY_GROUP;
-    OK(bank_list_groups(&services,&admin,&f,now,&page,NULL));assert(contains(&page,10)&&!contains(&page,60));bank_group_page_free(&page);
+    OK(service_bank_list_groups(&services,&admin,&f,now,&page,NULL));assert(contains(&page,10)&&!contains(&page,60));bank_group_page_free(&page);
     f=filter();f.entry_kind=(BankEntryKind)3;
-    EXPECT(bank_list_groups(&services,&admin,&f,now,&page,NULL),APP_INVALID_PAYLOAD);
-    f.entry_kind=(BankEntryKind)-1;EXPECT(bank_list_groups(&services,&admin,&f,now,&page,NULL),APP_INVALID_PAYLOAD);
+    EXPECT(service_bank_list_groups(&services,&admin,&f,now,&page,NULL),APP_INVALID_PAYLOAD);
+    f.entry_kind=(BankEntryKind)-1;EXPECT(service_bank_list_groups(&services,&admin,&f,now,&page,NULL),APP_INVALID_PAYLOAD);
     ProtocolRequest req=request(ACTION_BANK_LIST_GROUPS,"{\"entry_kind\":\"single\",\"limit\":1,\"offset\":1}");
     parse_wire_request(&req);ProtocolResponse response={0};EventBatch events={0};
     OK(handle_bank_list_groups(&services,&admin,&req,now,&response,&events,NULL));encoded(&response);
@@ -352,19 +352,19 @@ static void test_entry_kind_filters(void)
 static void test_missing_topic_filter(void)
 {
     BankFilter f=filter(); f.topic_id=(NullableInt){true,999}; BankGroupPage page={0};
-    EXPECT(bank_list_groups(&services,&anonymous,&f,now,&page,NULL),APP_AUTH_REQUIRED);
-    EXPECT(bank_list_groups(&services,&user,&f,now,&page,NULL),APP_FORBIDDEN);
-    EXPECT(bank_list_groups(&services,&admin,&f,now,&page,NULL),APP_INVALID_PAYLOAD);
+    EXPECT(service_bank_list_groups(&services,&anonymous,&f,now,&page,NULL),APP_AUTH_REQUIRED);
+    EXPECT(service_bank_list_groups(&services,&user,&f,now,&page,NULL),APP_FORBIDDEN);
+    EXPECT(service_bank_list_groups(&services,&admin,&f,now,&page,NULL),APP_INVALID_PAYLOAD);
     f.page.offset=NQ_MAX_SAFE_INTEGER;
-    EXPECT(bank_list_groups(&services,&admin,&f,now,&page,NULL),APP_INVALID_PAYLOAD);
+    EXPECT(service_bank_list_groups(&services,&admin,&f,now,&page,NULL),APP_INVALID_PAYLOAD);
     assert(!page.items && sqlite3_get_autocommit(services.db));
     OK(database_begin_read(services.db));
-    EXPECT(bank_groups_page_tx(services.db,&f,&page,NULL),APP_INVALID_PAYLOAD);
+    EXPECT(repo_bank_list_groups_tx(services.db,&f,&page,NULL),APP_INVALID_PAYLOAD);
     assert(!sqlite3_get_autocommit(services.db)); OK(database_commit(services.db));
     /* Chủ đề tồn tại nhưng chưa có câu/nhóm phải giữ trang rỗng thành công. */
     sql("INSERT INTO topics(id,name) VALUES(3,'Chưa có câu');");
     f=filter(); f.topic_id=(NullableInt){true,3};
-    OK(bank_list_groups(&services,&admin,&f,now,&page,NULL));
+    OK(service_bank_list_groups(&services,&admin,&f,now,&page,NULL));
     assert(!page.count && !page.has_more && page.page.limit==20); bank_group_page_free(&page);
 
     EventBatch events={0}; ProtocolResponse response={0}; AppError error={0};
@@ -391,14 +391,14 @@ static void test_readiness(void)
     const int64_t ids[]={10,20,40,60,70,80,90};
     const bool eligible[]={true,false,false,true,false,false,true};
     for(size_t i=0;i<sizeof ids/sizeof *ids;++i) {
-        BankReadiness value={0}; OK(bank_group_readiness_tx(services.db,ids[i],&value,NULL));
+        BankReadiness value={0}; OK(repo_bank_get_group_readiness_tx(services.db,ids[i],&value,NULL));
         if (value.eligible_now!=eligible[i] || value.jlpt_options_valid.has_value!=eligible[i])
             fprintf(stderr,"Readiness group %lld: eligible=%d, has_jlpt=%d, jlpt=%d\n",(long long)ids[i],value.eligible_now,value.jlpt_options_valid.has_value,value.jlpt_options_valid.value);
         assert(value.eligible_now==eligible[i] && value.jlpt_options_valid.has_value==eligible[i]);
         assert(value.jlpt_options_valid.value==(ids[i]==60 || ids[i]==90));
     }
     OK(database_commit(services.db));
-    BankFilter f=filter(); BankGroupPage page={0}; OK(bank_list_groups(&services,&admin,&f,now,&page,NULL));
+    BankFilter f=filter(); BankGroupPage page={0}; OK(service_bank_list_groups(&services,&admin,&f,now,&page,NULL));
     for(size_t i=0;i<page.count;++i) {
         assert(page.items[i].question_count>=0);
         if(page.items[i].id==20 || page.items[i].id==80) assert(page.items[i].question_count==0);
@@ -413,7 +413,7 @@ static void test_readiness(void)
  */
 static void test_detail_and_ownership(void)
 {
-    BankGroupDetail group={0}; OK(bank_get_group(&services,&admin,50,now,&group,NULL));
+    BankGroupDetail group={0}; OK(service_bank_get_group(&services,&admin,50,now,&group,NULL));
     assert(group.id==50 && !group.is_active && !group.readiness.eligible_now && !group.readiness.jlpt_options_valid.has_value);
     assert(!group.difficulty.has_value && group.transcript.data && !group.transcript.length);
     assert(group.stimulus_count==2 && group.stimuli[0].position==1 && !group.stimuli[0].label.data);
@@ -427,7 +427,7 @@ static void test_detail_and_ownership(void)
     sql("UPDATE question_groups SET transcript='changed' WHERE id=50; UPDATE stimuli SET label='changed' WHERE group_id=50;");
     assert(!group.transcript.length && !group.stimuli[0].label.data && group.assets[2].byte_size==30);
     bank_group_detail_free(&group); bank_group_detail_free(&group);
-    OK(bank_get_group(&services,&admin,20,now,&group,NULL));
+    OK(service_bank_get_group(&services,&admin,20,now,&group,NULL));
     assert(!group.question_count && !group.stimulus_count && !group.asset_count && !group.transcript.data);
     bank_group_detail_free(&group);
 }
@@ -448,7 +448,7 @@ static void test_array_growth(void)
         "INSERT INTO assets(id,kind,storage_key,media_type,sha256,byte_size) SELECT 'extra-'||x,'image','private-extra-'||x,'image/png',printf('%064d',x),x FROM n;"
         "UPDATE question_groups SET instructions_json=(SELECT json_object('blocks',json_group_array(json_object('type','image','asset_version_id',id))) "
         "FROM assets WHERE id LIKE 'extra-%') WHERE id=20; COMMIT;");
-    BankGroupDetail group={0}; OK(bank_get_group(&services,&admin,20,now,&group,NULL));
+    BankGroupDetail group={0}; OK(service_bank_get_group(&services,&admin,20,now,&group,NULL));
     assert(group.question_count==12 && group.stimulus_count==7 && group.asset_count==5);
     for(size_t i=0;i<group.question_count;++i) {
         assert(group.questions[i].position==(int64_t)i+1 && group.questions[i].id==2099-(int64_t)i);
@@ -466,9 +466,9 @@ static void test_referenced_waiting_snapshot(void)
     sql("INSERT INTO exams(id,mode,room_code,owner_id,easy_count,duration_seconds) VALUES(1,'room','WAIT',1,1,300);"
         "INSERT INTO exam_sections(exam_id,position,section_code,duration_seconds) VALUES(1,1,'custom',300);"
         "INSERT INTO exam_groups(exam_id,section_position,position,group_id,payload_json) SELECT 1,1,1,10,payload_json FROM bank_group_payloads WHERE group_id=10;");
-    BankGroupDetail group={0}; OK(bank_get_group(&services,&admin,10,now,&group,NULL)); assert(group.is_referenced);
+    BankGroupDetail group={0}; OK(service_bank_get_group(&services,&admin,10,now,&group,NULL)); assert(group.is_referenced);
     bank_group_detail_free(&group);
-    BankFilter f=filter(); BankGroupPage page={0}; OK(bank_list_groups(&services,&admin,&f,now,&page,NULL));
+    BankFilter f=filter(); BankGroupPage page={0}; OK(service_bank_list_groups(&services,&admin,&f,now,&page,NULL));
     assert(page.items[page.count-1].id==10 && page.items[page.count-1].is_referenced); bank_group_page_free(&page);
     assert(scalar("SELECT started_at IS NULL FROM exams WHERE id=1")==1);
     assert(scalar("SELECT count(*) FROM exam_groups WHERE group_id=10")==1);
@@ -480,21 +480,21 @@ static void test_referenced_waiting_snapshot(void)
 static void test_permissions(void)
 {
     BankFilter f=filter(); BankGroupPage page={0}; BankGroupDetail group={0};
-    EXPECT(bank_list_groups(&services,&anonymous,&f,now,&page,NULL),APP_AUTH_REQUIRED);
-    EXPECT(bank_get_group(&services,&anonymous,50,now,&group,NULL),APP_AUTH_REQUIRED);
-    EXPECT(bank_list_groups(&services,&user,&f,now,&page,NULL),APP_FORBIDDEN);
-    EXPECT(bank_get_group(&services,&user,50,now,&group,NULL),APP_FORBIDDEN);
+    EXPECT(service_bank_list_groups(&services,&anonymous,&f,now,&page,NULL),APP_AUTH_REQUIRED);
+    EXPECT(service_bank_get_group(&services,&anonymous,50,now,&group,NULL),APP_AUTH_REQUIRED);
+    EXPECT(service_bank_list_groups(&services,&user,&f,now,&page,NULL),APP_FORBIDDEN);
+    EXPECT(service_bank_get_group(&services,&user,50,now,&group,NULL),APP_FORBIDDEN);
     RequestContext spoof=user; spoof.user_id=1; spoof.session_id=1;
-    EXPECT(bank_get_group(&services,&spoof,50,now,&group,NULL),APP_FORBIDDEN);
+    EXPECT(service_bank_get_group(&services,&spoof,50,now,&group,NULL),APP_FORBIDDEN);
     spoof=admin; ++spoof.connection.generation;
-    EXPECT(bank_get_group(&services,&spoof,50,now,&group,NULL),APP_INVALID_SESSION);
+    EXPECT(service_bank_get_group(&services,&spoof,50,now,&group,NULL),APP_INVALID_SESSION);
     spoof=admin; spoof.hello_complete=false;
-    EXPECT(bank_list_groups(&services,&spoof,&f,now,&page,NULL),APP_HANDSHAKE_REQUIRED);
-    EXPECT(bank_get_group(&services,&admin,50,now+86400,&group,NULL),APP_INVALID_SESSION);
+    EXPECT(service_bank_list_groups(&services,&spoof,&f,now,&page,NULL),APP_HANDSHAKE_REQUIRED);
+    EXPECT(service_bank_get_group(&services,&admin,50,now+86400,&group,NULL),APP_INVALID_SESSION);
     sql("UPDATE users SET role='user' WHERE id=1;");
-    EXPECT(bank_get_group(&services,&admin,50,now,&group,NULL),APP_FORBIDDEN);
+    EXPECT(service_bank_get_group(&services,&admin,50,now,&group,NULL),APP_FORBIDDEN);
     sql("UPDATE users SET role='admin' WHERE id=1; UPDATE user_sessions SET revoked_at=1001 WHERE user_id=1;");
-    EXPECT(bank_list_groups(&services,&admin,&f,now+2,&page,NULL),APP_INVALID_SESSION);
+    EXPECT(service_bank_list_groups(&services,&admin,&f,now+2,&page,NULL),APP_INVALID_SESSION);
     assert(!page.items && !group.instructions.json.data);
 }
 
@@ -570,17 +570,17 @@ static void test_transaction_errors(void)
 {
     BankFilter f=filter(); BankGroupPage page={0}; BankGroupDetail group={0};
     OK(database_begin_immediate(services.db)); sql("UPDATE question_groups SET transcript='caller' WHERE id=20;");
-    EXPECT(bank_list_groups(&services,&admin,&f,now,&page,NULL),APP_INVALID_STATE);
-    EXPECT(bank_get_group(&services,&admin,20,now,&group,NULL),APP_INVALID_STATE);
+    EXPECT(service_bank_list_groups(&services,&admin,&f,now,&page,NULL),APP_INVALID_STATE);
+    EXPECT(service_bank_get_group(&services,&admin,20,now,&group,NULL),APP_INVALID_STATE);
     assert(!sqlite3_get_autocommit(services.db) && scalar("SELECT transcript='caller' FROM question_groups WHERE id=20"));
     OK(database_rollback(services.db));
     assert(sqlite3_set_authorizer(services.db,deny_commit,NULL)==SQLITE_OK);
-    EXPECT(bank_list_groups(&services,&admin,&f,now,&page,NULL),APP_INTERNAL_ERROR);
-    EXPECT(bank_get_group(&services,&admin,50,now,&group,NULL),APP_INTERNAL_ERROR);
+    EXPECT(service_bank_list_groups(&services,&admin,&f,now,&page,NULL),APP_INTERNAL_ERROR);
+    EXPECT(service_bank_get_group(&services,&admin,50,now,&group,NULL),APP_INTERNAL_ERROR);
     assert(sqlite3_get_autocommit(services.db) && !page.items && !group.instructions.json.data);
     assert(sqlite3_set_authorizer(services.db,NULL,NULL)==SQLITE_OK);
     sql("DROP VIEW bank_ready_groups;"); AppError error={0};
-    EXPECT(bank_get_group(&services,&admin,50,now,&group,&error),APP_INTERNAL_ERROR);
+    EXPECT(service_bank_get_group(&services,&admin,50,now,&group,&error),APP_INTERNAL_ERROR);
     assert(!group.instructions.json.data && error.message && !strstr(error.message,"SELECT"));
 }
 
@@ -629,16 +629,16 @@ static void test_large_or_invalid_storage(void)
     strcpy(text+NQ_MAX_FRAME_BYTES,"{\"blocks\":[]}");
     sqlite3_stmt *stmt=NULL; assert(sqlite3_prepare_v2(services.db,"UPDATE question_groups SET instructions_json=? WHERE id=20",-1,&stmt,NULL)==SQLITE_OK);
     assert(sqlite3_bind_text(stmt,1,text,-1,SQLITE_TRANSIENT)==SQLITE_OK); assert(sqlite3_step(stmt)==SQLITE_DONE); sqlite3_finalize(stmt); free(text);
-    BankGroupDetail group={0}; OK(bank_get_group(&services,&admin,20,now,&group,NULL));
+    BankGroupDetail group={0}; OK(service_bank_get_group(&services,&admin,20,now,&group,NULL));
     assert(!strcmp(group.instructions.json.data,"{\"blocks\":[]}")); bank_group_detail_free(&group);
     sql("UPDATE question_groups SET transcript=CAST(X'FF' AS TEXT) WHERE id=20;");
-    EXPECT(bank_get_group(&services,&admin,20,now,&group,NULL),APP_INTERNAL_ERROR); assert(!group.instructions.json.data);
+    EXPECT(service_bank_get_group(&services,&admin,20,now,&group,NULL),APP_INTERNAL_ERROR); assert(!group.instructions.json.data);
     sql("UPDATE question_groups SET transcript=NULL,instructions_json='{\"blocks\":[],\"blocks\":[]}' WHERE id=20;");
-    EXPECT(bank_get_group(&services,&admin,20,now,&group,NULL),APP_INTERNAL_ERROR);
+    EXPECT(service_bank_get_group(&services,&admin,20,now,&group,NULL),APP_INTERNAL_ERROR);
     sql("UPDATE question_groups SET instructions_json='{\"blocks\":[]}' WHERE id=20;"
         "WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n WHERE x<20000) "
         "INSERT INTO stimuli(group_id,position,content_json) SELECT 20,x,'{\"blocks\":[{\"type\":\"text\",\"text\":\"x\"}]}' FROM n;");
-    EXPECT(bank_get_group(&services,&admin,20,now,&group,NULL),APP_PAYLOAD_TOO_LARGE); assert(!group.stimuli && !group.instructions.json.data);
+    EXPECT(service_bank_get_group(&services,&admin,20,now,&group,NULL),APP_PAYLOAD_TOO_LARGE); assert(!group.stimuli && !group.instructions.json.data);
 }
 
 /**
@@ -652,22 +652,22 @@ static void test_busy_and_snapshot(void)
     assert(sqlite3_backup_step(backup,-1)==SQLITE_DONE && sqlite3_backup_finish(backup)==SQLITE_OK);
     assert(sqlite3_open(path,&other)==SQLITE_OK); ServiceContext target=services; target.db=file;
     sql_db(other,"BEGIN EXCLUSIVE;"); BankGroupDetail group={0}; BankGroupPage page={0}; BankFilter f=filter();
-    EXPECT(bank_get_group(&target,&admin,50,now,&group,NULL),APP_SERVER_BUSY);
-    EXPECT(bank_list_groups(&target,&admin,&f,now,&page,NULL),APP_SERVER_BUSY);
+    EXPECT(service_bank_get_group(&target,&admin,50,now,&group,NULL),APP_SERVER_BUSY);
+    EXPECT(service_bank_list_groups(&target,&admin,&f,now,&page,NULL),APP_SERVER_BUSY);
     assert(!group.instructions.json.data && !page.items && sqlite3_get_autocommit(file)); sql_db(other,"ROLLBACK;");
     sql_db(file,"PRAGMA journal_mode=WAL;"); OK(database_begin_read(file));
-    bool referenced=false; OK(bank_group_is_referenced_tx(file,50,&referenced,NULL));
+    bool referenced=false; OK(repo_bank_group_is_referenced_tx(file,50,&referenced,NULL));
     sql_db(other,"UPDATE question_groups SET transcript='other connection' WHERE id=50; UPDATE questions SET difficulty=2 WHERE id=501;"
         "INSERT INTO topics(id,name) VALUES(999,'Topic mới sau snapshot');");
     f.topic_id=(NullableInt){true,999};
-    EXPECT(bank_groups_page_tx(file,&f,&page,NULL),APP_INVALID_PAYLOAD);
+    EXPECT(repo_bank_list_groups_tx(file,&f,&page,NULL),APP_INVALID_PAYLOAD);
     assert(!page.items && !sqlite3_get_autocommit(file));
-    OK(bank_group_load_tx(file,50,&group,NULL));
+    OK(repo_bank_get_group_tx(file,50,&group,NULL));
     assert(group.transcript.data && !group.transcript.length && group.questions[1].difficulty==5);
     bank_group_detail_free(&group); OK(database_commit(file));
-    OK(bank_list_groups(&target,&admin,&f,now,&page,NULL));
+    OK(service_bank_list_groups(&target,&admin,&f,now,&page,NULL));
     assert(!page.count && !page.has_more); bank_group_page_free(&page);
-    OK(bank_get_group(&target,&admin,50,now,&group,NULL));
+    OK(service_bank_get_group(&target,&admin,50,now,&group,NULL));
     assert(!strcmp(group.transcript.data,"other connection") && group.questions[1].difficulty==2); bank_group_detail_free(&group);
     assert(sqlite3_close(other)==SQLITE_OK && sqlite3_close(file)==SQLITE_OK); assert(!unlink(path));
 }
@@ -711,7 +711,7 @@ static void test_page_readiness_is_bounded_to_page(void)
     sqlite3_progress_handler(services.db,100,count_vm_work,&ticks);
     BankFilter f=filter(); f.page.limit=12;
     BankGroupPage page={0};
-    AppErrorCode code=bank_list_groups(&services,&admin,&f,now,&page,NULL);
+    AppErrorCode code=service_bank_list_groups(&services,&admin,&f,now,&page,NULL);
     if(code!=APP_OK) fprintf(stderr,"Page readiness VM ticks: %d\n",ticks);
     OK(code);
     assert(page.count==12 && page.has_more && page.items[0].id==11000);
@@ -721,16 +721,16 @@ static void test_page_readiness_is_bounded_to_page(void)
     }
     bank_group_page_free(&page);
     ticks=0;f.entry_kind=BANK_ENTRY_SINGLE;
-    OK(bank_list_groups(&services,&admin,&f,now,&page,NULL));
+    OK(service_bank_list_groups(&services,&admin,&f,now,&page,NULL));
     assert(page.count==12&&page.has_more&&page.items[0].id==11000);bank_group_page_free(&page);
     ticks=0;f.entry_kind=BANK_ENTRY_GROUP;
-    OK(bank_list_groups(&services,&admin,&f,now,&page,NULL));
+    OK(service_bank_list_groups(&services,&admin,&f,now,&page,NULL));
     assert(page.count==5&&!page.has_more&&contains(&page,90)&&contains(&page,80));bank_group_page_free(&page);
     ticks=0;
     OK(database_begin_read(services.db));
     BankGroupSummary summary={0}; BankReadiness readiness={0};
-    OK(bank_group_summary_tx(services.db,11000,&summary,NULL));
-    OK(bank_group_readiness_tx(services.db,11000,&readiness,NULL));
+    OK(repo_bank_get_group_summary_tx(services.db,11000,&summary,NULL));
+    OK(repo_bank_get_group_readiness_tx(services.db,11000,&readiness,NULL));
     assert(summary.readiness.eligible_now && readiness.eligible_now);
     OK(database_commit(services.db));
     sqlite3_progress_handler(services.db,0,NULL,NULL);
@@ -756,8 +756,8 @@ static void test_page_readiness_is_bounded_to_page(void)
     /* Allow orchestration overhead, but reject evaluating the canonical view twice. */
     for(int summary_read=0;summary_read<2;++summary_read){
         ticks=0;sqlite3_progress_handler(services.db,100,record_vm_work,&ticks);
-        if(summary_read){OK(bank_group_summary_tx(services.db,11001,&summary,NULL));readiness=summary.readiness;}
-        else OK(bank_group_readiness_tx(services.db,11001,&readiness,NULL));
+        if(summary_read){OK(repo_bank_get_group_summary_tx(services.db,11001,&summary,NULL));readiness=summary.readiness;}
+        else OK(repo_bank_get_group_readiness_tx(services.db,11001,&readiness,NULL));
         sqlite3_progress_handler(services.db,0,NULL,NULL);
         assert(readiness.eligible_now&&readiness.jlpt_options_valid.has_value&&readiness.jlpt_options_valid.value);
         assert(ticks*100<=reference_work+reference_work/3+5000);

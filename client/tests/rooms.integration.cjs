@@ -86,23 +86,29 @@ async function fixture() {
 async function run() {
   const server = await fixture()
   const { TcpClient } = load('main/network/tcp-client.ts')
-  const { ConnectionController } = load('main/network/connection.ts')
-  const { AuthController } = load('main/auth/controller.ts')
+  const { ConnectionController } = load('main/network/connection-controller.ts')
+  const { AuthController } = load('main/auth/auth-controller.ts')
   const { SessionStore } = load('main/auth/session-store.ts')
-  const { RoomsController } = load('main/rooms/controller.ts')
-  const { registerIpcHandlers } = load('main/ipc/handlers.ts')
+  const { RoomExamRequests } = load('main/rooms/room-exam-requests.ts')
+  const { ExamController } = load('main/exam/exam-controller.ts')
+  const { RoomsController } = load('main/rooms/rooms-controller.ts')
+  const { HistoryController } = load('main/history/history-controller.ts')
+  const { registerIpcHandlers } = load('main/ipc/ipc-handlers.ts')
   const network = new TcpClient({ client_name: 'rooms UI', client_version: '1' })
   const connection = new ConnectionController(network, () => server.config)
   const sessionStore = new SessionStore(path.join(directory, 'sessions'), safeStorage)
   const auth = new AuthController(network, connection, sessionStore)
-  const rooms = new RoomsController(network, auth)
+  const shared = new RoomExamRequests(network, auth)
+  const rooms = new RoomsController(shared)
+  const exam = new ExamController(shared)
+  const history = new HistoryController(network, auth)
   let listBarrier = null
   let catalogBarrier = null
   let createBarrier = null
   let joinBarrier = null
   let joinBlocked = false
-  const roomCall = rooms.call.bind(rooms)
-  rooms.call = async (action, input) => {
+  const roomCall = rooms.sendRoomRequest.bind(rooms)
+  rooms.sendRoomRequest = async (action, input) => {
     if (action === 'JOIN_ROOM' && joinBarrier) { joinBlocked = true; await joinBarrier }
     const result = await roomCall(action, input)
     const barrier = listBarrier
@@ -117,7 +123,7 @@ async function run() {
     backgroundThrottling: false, preload: path.join(__dirname, '../out/preload/index.js'),
     contextIsolation: true, nodeIntegration: false, sandbox: true,
   } })
-  const cleanup = registerIpcHandlers(connection, () => window, rendererUrl, auth, undefined, rooms)
+  const cleanup = registerIpcHandlers(connection, () => window, rendererUrl, auth, undefined, { rooms, exam }, history)
   const js = expression => window.webContents.executeJavaScript(expression)
   const wait = (expression, label = expression) => waitFor(() => js(expression), label)
   const route = pathname => js(`location.hash = ${JSON.stringify(pathname)}; void 0`)
@@ -407,7 +413,7 @@ async function run() {
     fs.writeFileSync(path.join(__dirname, '../out/rooms-failure.txt'), await js('document.body.textContent'))
     throw error
   } finally {
-    window.destroy(); cleanup(); rooms.dispose(); auth.dispose(); await sessionStore.dispose(); connection.dispose(); network.dispose(); peer.dispose(); await server.stop()
+    window.destroy(); cleanup(); shared.dispose(); history.dispose(); auth.dispose(); await sessionStore.dispose(); connection.dispose(); network.dispose(); peer.dispose(); await server.stop()
   }
 }
 app.once('quit', () => {

@@ -16,7 +16,13 @@
  *   bước đó thất bại.
  */
 static inline AppErrorCode history_error(AppError *error, AppErrorCode code)
-{ app_error_set(error, code); return code; }
+{
+    /*
+     * Bước 1: Chuyển code cho app_error_set để điền AppError.
+     * Bước 2: Trả cùng mã cho caller xử lý giao dịch và phản hồi.
+     */
+    app_error_set(error, code); return code;
+}
 
 extern const char *const history_modes[];
 extern const char *const history_statuses[];

@@ -77,8 +77,8 @@ function setup(t, connectError) {
   }
   const root = path.join(__dirname, '../src/main')
   const { TcpClient, MAX_UNCERTAIN_HISTORY } = load(path.join(root, 'network/tcp-client.ts'))
-  const { RequestBroker, RequestError, MAX_TRACKED_REQUESTS } = load(path.join(root, 'network/request.ts'))
-  const { ProtocolError } = load(path.join(root, 'network/codec.ts'))
+  const { RequestBroker, RequestError, MAX_TRACKED_REQUESTS } = load(path.join(root, 'network/request-broker.ts'))
+  const { ProtocolError } = load(path.join(root, 'network/protocol-codec.ts'))
   const { loadConnectionConfig } = load(path.join(root, 'config.ts'))
   const client = new TcpClient({ client_name: 'Test', client_version: '1' })
   const config = { host: '127.0.0.1', port: 8443, ca: Buffer.from(tls.rootCertificates[0]), serverName: 'localhost' }

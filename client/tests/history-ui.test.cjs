@@ -17,7 +17,7 @@ function load(name) {
 const { HistoryStore } = load('model/store.ts')
 const { filterHistory, summarizeHistory, buildHistorySeries } = load('model/history-statistics.ts')
 const { resultReason, formatDuration, formatResultDate } = load('lib/format-result.ts')
-const { responseChecks } = load(path.resolve(__dirname, '../src/main/network/wireValidation.ts'))
+const { responseChecks } = load(path.resolve(__dirname, '../src/main/network/wire-validation.ts'))
 const flush = async () => { for (let i = 0; i < 30; ++i) await Promise.resolve() }
 const deferred = () => { let resolve; const promise = new Promise(yes => { resolve = yes }); return { promise, resolve } }
 const user = { id: 1, username: 'viet', display_name: 'Việt', role: 'user' }
