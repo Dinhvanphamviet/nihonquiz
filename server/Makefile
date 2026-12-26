@@ -21,7 +21,7 @@ SOURCES := src/main.c src/app.c src/config.c src/router.c \
            src/questions/exam_selection.c src/questions/exam_plan.c \
            src/question_bank/bank_repository.c src/question_bank/bank_service.c \
            src/question_bank/bank_validation.c src/question_bank/bank_handler.c \
-           src/question_bank/bank_group_validation.c src/question_bank/bank_group_write.c \
+           src/question_bank/bank_entry_validation.c src/question_bank/bank_entry_write.c \
            src/question_bank/bank_media_repository.c src/question_bank/bank_media_service.c src/question_bank/bank_upload.c \
            src/exam/exam_repository.c src/exam/exam_groups.c src/exam/exam_service.c \
            src/exam/exam_timer.c src/exam/exam_handler.c src/exam/exam_creation.c \
@@ -33,7 +33,7 @@ SOURCES := src/main.c src/app.c src/config.c src/router.c \
 OBJECTS := $(patsubst src/%.c,$(BUILD_DIR)/%.o,$(SOURCES))
 DEPS := $(OBJECTS:.o=.d)
 
-.PHONY: all run clean check-deps test test-auth test-exam-plan test-bank-catalog test-bank-groups test-exam-runtime test-network test-tls-load test-login-ping-levels test-room-load sanitize
+.PHONY: all run clean check-deps test test-auth test-exam-plan test-bank-catalog test-bank-questions test-exam-runtime test-network test-tls-load test-login-ping-levels test-room-load sanitize
 
 all: check-deps $(TARGET)
 
@@ -65,8 +65,8 @@ test-exam-plan:
 test-bank-catalog:
 	$(MAKE) -C tests test-bank-catalog
 
-test-bank-groups:
-	$(MAKE) -C tests test-bank-groups
+test-bank-questions:
+	$(MAKE) -C tests test-bank-questions
 
 .PHONY: test-bank-status sanitize-bank-status
 .PHONY: test-bank-media sanitize-bank-media

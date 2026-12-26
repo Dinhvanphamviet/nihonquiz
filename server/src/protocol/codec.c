@@ -18,12 +18,10 @@ struct FrameDecoder {
  */
 AppErrorCode frame_decoder_create(FrameDecoder **out)
 {
-    /*
-     * Bước 1: Kiểm tra ô đầu ra và cấp phát decoder được điền bằng 0.
-     * Bước 2: Trả APP_OK nếu có decoder, nếu không trả lỗi cấp phát.
-     */
+    /* Bước 1: Kiểm tra ô đầu ra và cấp phát decoder được điền bằng 0. */
     if (out == NULL) return APP_INVALID_PAYLOAD;
     *out = calloc(1, sizeof **out);
+    /* Bước 2: Trả APP_OK nếu có decoder, nếu không trả lỗi cấp phát. */
     return *out != NULL ? APP_OK : APP_INTERNAL_ERROR;
 }
 
@@ -34,10 +32,7 @@ AppErrorCode frame_decoder_create(FrameDecoder **out)
  */
 bool frame_decoder_has_pending(const FrameDecoder *decoder)
 {
-    /*
-     * Bước 1: Kiểm tra decoder tồn tại trước khi đọc trạng thái header.
-     * Bước 2: Trả true khi header_used khác 0, biểu thị decoder đang giữ frame chưa hoàn tất.
-     */
+    /* Bước 1: Kiểm tra decoder tồn tại trước khi đọc trạng thái header. Trả true khi header_used khác 0, biểu thị decoder đang giữ frame chưa hoàn tất. */
     return decoder != NULL && decoder->header_used != 0;
 }
 
@@ -48,11 +43,9 @@ bool frame_decoder_has_pending(const FrameDecoder *decoder)
  */
 void frame_decoder_destroy(FrameDecoder **decoder)
 {
-    /*
-     * Bước 1: Bỏ qua con trỏ NULL hoặc decoder đã bị hủy.
-     * Bước 2: Free payload đang giữ, free decoder và đặt con trỏ caller về NULL.
-     */
+    /* Bước 1: Bỏ qua con trỏ NULL hoặc decoder đã bị hủy. */
     if (decoder == NULL || *decoder == NULL) return;
+    /* Bước 2: Free payload đang giữ, free decoder và đặt con trỏ caller về NULL. */
     free((*decoder)->payload);
     free(*decoder);
     *decoder = NULL;

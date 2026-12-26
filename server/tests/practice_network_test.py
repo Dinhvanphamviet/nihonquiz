@@ -127,14 +127,12 @@ class PracticeNetworkTests(unittest.TestCase):
             self.assertIn('correct_option_position', room_review['groups'][0]['questions'][0])
             self.request(outsider, 'GET_EXAM_SECTION', {**review, 'exam_id': room_id}, 'FORBIDDEN')
 
-    def test_by_type_whole_groups_and_immutable_snapshot(self):
+    def test_by_type_single_question_and_immutable_snapshot(self):
         self.sql("UPDATE question_groups SET difficulty=2 WHERE id=?", (self.group,))
         self.sql("UPDATE questions SET jlpt_level='N3',question_type='reading_short' WHERE group_id=?", (self.group,))
         original = self.sql('SELECT prompt_json FROM questions WHERE group_id=?',(self.group,))[0][0]
         with closing(sqlite3.connect(self.server.database)) as db, db:
             db.execute('PRAGMA foreign_keys=ON')
-            qid = db.execute("INSERT INTO questions(group_id,position,topic_id,difficulty,jlpt_level,question_type,prompt_json,correct_option_position) VALUES(?,2,?,2,'N3','reading_short',?,1)", (self.group,self.topic,original)).lastrowid
-            db.executemany('INSERT INTO question_options(question_id,position,content_json) VALUES(?,?,?)',[(qid,pos,original) for pos in range(1,5)])
             first=db.execute('SELECT id FROM questions WHERE group_id=? AND position=1',(self.group,)).fetchone()[0]
             db.executemany('INSERT INTO question_options(question_id,position,content_json) VALUES(?,?,?)',[(first,pos,original) for pos in (3,4)])
         self.sql('INSERT INTO stimuli(group_id,position,content_json) VALUES(?,1,?)',(self.group,original))
@@ -143,12 +141,12 @@ class PracticeNetworkTests(unittest.TestCase):
         with closing(self.server.connect()) as peer:
             self.account(peer,'practice_group')
             state = self.request(peer,'START_PRACTICE',{'config':config})['exam']
-            self.assertEqual(state['question_count'],2)
+            self.assertEqual(state['question_count'],1)
             self.assertEqual(state['config']['type_quotas'],config['type_quotas'])
             query = {'exam_id':state['exam_id'],'section_position':1}
             page = self.request(peer,'GET_EXAM_SECTION',query)
             self.assertEqual(len(page['groups']),1)
-            self.assertEqual(len(page['groups'][0]['questions']),2)
+            self.assertEqual(len(page['groups'][0]['questions']),1)
             self.sql('UPDATE questions SET prompt_json=? WHERE group_id=?',(json.dumps({'blocks':[{'type':'text','text':'updated bank'}]}),self.group))
             self.assertEqual(self.request(peer,'GET_EXAM_SECTION',query),page)
 

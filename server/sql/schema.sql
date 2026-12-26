@@ -646,7 +646,9 @@ CREATE VIEW attempt_questions AS
 SELECT g.exam_id, g.user_id, g.section_position,
        row_number() OVER (PARTITION BY g.exam_id, g.user_id
            ORDER BY g.section_position, g.position, json_extract(q.value, '$.position')) AS position,
-       json_extract(q.value, '$.options') AS options_json
+       json_extract(q.value, '$.options') AS options_json,
+       -- Chỉ dùng nội bộ để tính lịch sử; view public đang làm bài không chọn cột này.
+       json_extract(q.value, '$.correct_option_position') AS correct_option_position
 FROM attempt_groups AS g CROSS JOIN json_each(g.payload_json, '$.questions') AS q;
 
 -- Giữ các câu thuộc phần đang mở theo đồng hồ SQLite. Ví dụ phần trước dài 600 giây thì khi tròn
@@ -690,24 +692,18 @@ FROM attempts AS a JOIN exams AS e ON e.id = a.exam_id
 WHERE a.submitted_at IS NULL AND e.closed_at IS NULL
   AND e.started_at <= unixepoch() AND unixepoch() < e.deadline_at;
 
--- Đọc kết quả lượt đã nộp. View đánh số câu theo bản đề của từng người rồi đếm những lựa chọn
--- khớp đáp án đúng; câu bỏ trống không có dòng answers để ghép.
+-- Việt: kết quả lượt đã nộp đọc nguồn câu đơn của đúng người, không tự tách nhóm/snapshot.
+-- Quân cung cấp attempt_questions với vị trí toàn bài và đáp án đúng từ snapshot.
+-- Câu bỏ trống không có dòng answers; kho đang biên tập không tham gia phép tính.
 CREATE VIEW attempt_history AS
 SELECT a.exam_id, a.user_id, e.mode, e.room_code, e.started_at,
        a.submitted_at, a.submit_reason, e.question_count,
        (SELECT count(*)
-        FROM (
-            -- Lọc đúng bài này rồi đánh số câu từ bản chụp theo cùng thứ tự với exam_questions.
-            SELECT row_number() OVER (
-                       ORDER BY g.section_position, g.position, json_extract(item.value, '$.position')
-                   ) AS position,
-                   json_extract(item.value, '$.correct_option_position') AS correct_option_position
-            FROM attempt_groups AS g CROSS JOIN json_each(g.payload_json, '$.questions') AS item
-            WHERE g.exam_id = a.exam_id AND g.user_id = a.user_id
-        ) AS q
+        FROM attempt_questions AS q
         JOIN answers AS ans ON ans.exam_id = a.exam_id AND ans.user_id = a.user_id
                            AND ans.position = q.position
-        WHERE ans.selected_option_position = q.correct_option_position) AS correct_count
+        WHERE q.exam_id = a.exam_id AND q.user_id = a.user_id
+          AND ans.selected_option_position = q.correct_option_position) AS correct_count
 FROM attempts AS a JOIN exams AS e ON e.id = a.exam_id
 WHERE a.submitted_at IS NOT NULL;
 

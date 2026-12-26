@@ -2,7 +2,6 @@
 
 import argparse
 from contextlib import closing
-from datetime import datetime, timezone
 import hashlib
 import json
 from pathlib import Path
@@ -14,11 +13,6 @@ SQL_DIR = Path(__file__).resolve().parent
 DEFAULT_DATABASE = SQL_DIR.parent / "data" / "nihonquiz.sqlite"
 DEFAULT_MEDIA_ROOT = SQL_DIR.parent / "data" / "media"
 PREFIX = "NihonQuiz mock v1"
-LEGACY_TOPICS = (
-    "Đời sống hằng ngày", "Gia đình và bạn bè", "Trường học", "Công việc",
-    "Mua sắm", "Ăn uống", "Du lịch", "Giao thông", "Sức khỏe",
-    "Văn hóa Nhật Bản", "Thiên nhiên và môi trường", "Công nghệ",
-)
 TOPIC_CATEGORIES = {
     "Từ vựng": "vocabulary", "Ngữ pháp": "grammar",
     "Đọc hiểu": "reading", "Nghe hiểu": "listening",
@@ -46,31 +40,6 @@ def text(value):
 
 def document(blocks):
     return json.dumps({"blocks": blocks}, ensure_ascii=False, separators=(",", ":"))
-
-
-def refresh_bank_views(connection):
-    """Refresh v6 bank views/start guard in the caller's transaction; preserve data."""
-    schema = (SQL_DIR / "schema.sql").read_text(encoding="utf-8")
-    changed = []
-    for kind, name in (("view", "bank_ready_groups"), ("view", "bank_group_payloads"), ("trigger", "exams_validate_start")):
-        start = schema.index(f"CREATE {kind.upper()} {name}" + (" AS" if kind == "view" else "\n"))
-        lines = []
-        for line in schema[start:].splitlines(keepends=True):
-            lines.append(line)
-            if sqlite3.complete_statement("".join(lines)):
-                break
-        statement = "".join(lines).strip().rstrip(";")
-        current = connection.execute("SELECT sql FROM sqlite_schema WHERE type=? AND name=?", (kind, name)).fetchone()
-        if current is None:
-            raise ValueError(f"Missing v6 {kind}: {name}")
-        if current[0].strip().rstrip(";") != statement:
-            columns = [row[1] for row in connection.execute(f"PRAGMA table_info({name})")] if kind == "view" else None
-            connection.execute(f"DROP {kind.upper()} {name}")
-            connection.execute(statement)
-            if kind == "view" and [row[1] for row in connection.execute(f"PRAGMA table_info({name})")] != columns:
-                raise ValueError(f"View output contract changed: {name}")
-            changed.append(name)
-    return changed
 
 
 def install_asset(connection, media_root, filename, kind, media_type):
@@ -165,54 +134,12 @@ def question_content(code, category, level, serial, position):
     return prompt, target, options
 
 
-def group_size(code, unit, serial):
-    """Giữ quy tắc nhóm 1/2/3 câu của các mẫu đã có."""
-    return 1 if unit == "question" or serial % 2 else 2 + (code in ("reading_long", "listening_integrated"))
-
-
-def capped_group_plan(connection, kinds, existing):
-    """Chỉ bù phần thiếu; tính cả câu tự nhập/tắt và không phụ thuộc nhãn còn đủ hay không."""
-    inventory = {}
-    for level, code, difficulty, count in connection.execute("""SELECT jlpt_level,question_type,difficulty,count(*)
-            FROM questions GROUP BY jlpt_level,question_type,difficulty"""):
-        inventory.setdefault(code, {})[level, difficulty] = count
-    by_type = {}
-    for kind in kinds:
-        by_type.setdefault(kind[1], []).append(kind)
-    for code, entries in by_type.items():
-        cells = inventory.get(code, {}).copy()
-        total = sum(cells.values())
-        while total < DEFAULT_QUESTIONS_PER_TYPE:
-            remaining = DEFAULT_QUESTIONS_PER_TYPE - total
-            candidates = []
-            for level, _, category, option_count, unit in entries:
-                topic_name = next(name for name, value in TOPIC_CATEGORIES.items() if value == category)
-                for difficulty in range(1, 6):
-                    serial = 1
-                    while True:
-                        marker = f"{PREFIX} · {topic_name} · {level} · {TYPE_NAMES[code]} · Mức {difficulty} · Mẫu {serial:03d}"
-                        size = group_size(code, unit, serial)
-                        if marker not in existing and size <= remaining:
-                            break
-                        serial += 1
-                    count = cells.get((level, difficulty), 0)
-                    level_count = sum(n for (current, _), n in cells.items() if current == level)
-                    # Phủ các ô cấp/độ khó trước, sau đó thêm nhóm nhiều câu nếu còn chỗ.
-                    priority = (count > 0, level_count, count, size if count == 0 else -size, level, difficulty)
-                    candidates.append((priority, (level, code, category, option_count, unit, difficulty, serial), size))
-            _, item, size = min(candidates, key=lambda candidate: candidate[0])
-            yield item
-            cells[item[0], item[5]] = cells.get((item[0], item[5]), 0) + size
-            total += size
-
-
-def insert_group(connection, topic_id, topic_name, level, code, category, option_count, unit, difficulty, serial, assets):
+def insert_question(connection, topic_id, topic_name, level, code, category, option_count, difficulty, serial, assets):
     marker = f"{PREFIX} · {topic_name} · {level} · {TYPE_NAMES[code]} · Mức {difficulty} · Mẫu {serial:03d}"
-    # Every group-based type has singleton and multi-question examples.
-    size = group_size(code, unit, serial)
-    transcript = "Dữ liệu audio mock dùng chung để kiểm tra phát media. お待たせしてすみません。1. いいえ、今来たところです。2. はい、お先に失礼します。3. どうぞ、いただきます。" if category == "listening" else None
-    group_id = connection.execute("INSERT INTO question_groups(instructions_json,transcript,difficulty) VALUES (?,?,?)",
-                                  (document([text(marker)]), transcript, difficulty)).lastrowid
+    entry_id = connection.execute("INSERT INTO bank_question_ids DEFAULT VALUES").lastrowid
+    transcript = "Dữ liệu audio mock. お待たせしてすみません。" if category == "listening" else None
+    connection.execute("INSERT INTO bank_question_details(id,instructions_json,transcript,difficulty) VALUES (?,?,?,?)",
+                       (entry_id, document([text(marker)]), transcript, difficulty))
     stimuli = []
     if category == "reading":
         stimuli = reading_material(topic_name, serial, assets["image"], code == "reading_integrated", code == "reading_information")
@@ -221,189 +148,83 @@ def insert_group(connection, topic_id, topic_name, level, code, category, option
         if code == "listening_utterance":
             stimuli.append(("イラスト", [assets["image"]]))
     elif code == "text_grammar":
-        blocks = [text("【MOCK】昨日、図書館へ行きました。")]
-        for position in range(1, size + 1):
-            blocks.extend(({"type": "blank", "id": f"gap{position}", "label": str(position)}, text("、本を読みました。")))
-        stimuli = [("本文", blocks)]
-    connection.executemany("INSERT INTO stimuli(group_id,position,label,content_json) VALUES (?,?,?,?)",
-                           ((group_id, position, label, document(blocks)) for position, (label, blocks) in enumerate(stimuli, 1)))
-    for position in range(1, size + 1):
-        prompt, target, options = question_content(code, category, level, serial, position)
-        ordered = list(enumerate(options[:option_count]))
-        if option_count != 3:
-            random.Random(f"{marker}/{position}").shuffle(ordered)
-        correct = next(index for index, (original, _) in enumerate(ordered, 1) if original == 0)
-        question_id = connection.execute("""INSERT INTO questions(group_id,position,topic_id,jlpt_level,question_type,difficulty,prompt_json,target_ref_id,correct_option_position)
-            VALUES (?,?,?,?,?,?,?,?,?)""", (group_id, position, topic_id, level, code, difficulty, document(prompt), target, correct)).lastrowid
-        for index, (_, option) in enumerate(ordered, 1):
-            number_only = option_count == 3
-            connection.execute("INSERT INTO question_options(question_id,position,presentation,content_json) VALUES (?,?,?,?)",
-                               (question_id, index, "number_only" if number_only else "content", None if number_only else document([text(option)])))
-    return group_id, size, marker
+        stimuli = [("本文", [text("昨日、図書館へ行きました。"), {"type": "blank", "id": "gap1"}, text("本を読みました。")])]
+    connection.executemany("INSERT INTO stimuli(entry_id,position,label,content_json) VALUES (?,?,?,?)",
+        ((entry_id, position, label, document(blocks)) for position, (label, blocks) in enumerate(stimuli, 1)))
+    prompt, target, options = question_content(code, category, level, serial, 1)
+    ordered = list(enumerate(options[:option_count]))
+    if option_count != 3:
+        random.Random(marker).shuffle(ordered)
+    correct = next(index for index, (original, _) in enumerate(ordered, 1) if original == 0)
+    question_id = connection.execute("""INSERT INTO questions(entry_id,position,topic_id,jlpt_level,question_type,difficulty,
+        prompt_json,target_ref_id,correct_option_position) VALUES (?,1,?,?,?,?,?,?,?)""",
+        (entry_id, topic_id, level, code, difficulty, document(prompt), target, correct)).lastrowid
+    connection.executemany("INSERT INTO question_options(question_id,position,presentation,content_json) VALUES (?,?,?,?)",
+        ((question_id, index, "number_only" if option_count == 3 else "content",
+          None if option_count == 3 else document([text(option)])) for index, (_, option) in enumerate(ordered, 1)))
+    return marker
 
 
-def normalize_mock_topics(connection):
-    """Reclassify owned mock rows only; retain topic IDs referenced by old exams.
-
-    Snapshot payloads, exam settings, answers and media are never rewritten. A
-    referenced topic's displayed name may change, just as with an admin rename.
-    Ambiguous ownership or too many historical topic IDs aborts the transaction.
-    """
-    placeholders = ",".join("?" for _ in LEGACY_TOPICS)
-    legacy = dict(connection.execute(f"SELECT id,name FROM topics WHERE name IN ({placeholders})", LEGACY_TOPICS))
-    if not legacy:
-        return {"normalized_groups": 0, "normalized_questions": 0, "removed_legacy_topics": 0}
-    groups = connection.execute("""SELECT id,instructions_json FROM question_groups
-        WHERE json_extract(instructions_json,'$.blocks[0].text') LIKE ? ORDER BY id""", (PREFIX + " · %",)).fetchall()
-    connection.execute("CREATE TEMP TABLE nq_mock_topic_groups(group_id INTEGER PRIMARY KEY)")
-    connection.executemany("INSERT INTO nq_mock_topic_groups VALUES (?)", ((row[0],) for row in groups))
-    ids = tuple(legacy)
-    placeholders = ",".join("?" for _ in ids)
-    if connection.execute(f"""SELECT 1 FROM questions WHERE topic_id IN ({placeholders})
-        AND group_id NOT IN (SELECT group_id FROM nq_mock_topic_groups) LIMIT 1""", ids).fetchone():
-        raise ValueError("Legacy topics contain non-mock questions; refusing to reclassify user content.")
-    if connection.execute(f"SELECT 1 FROM exams WHERE topic_id IN ({placeholders}) AND started_at IS NULL LIMIT 1", ids).fetchone():
-        raise ValueError("A waiting exam uses a legacy topic; finish or resolve it before normalizing mock topics.")
-    readiness_before = dict(connection.execute("""SELECT group_id,jlpt_options_valid FROM bank_ready_groups
-        WHERE group_id IN (SELECT group_id FROM nq_mock_topic_groups)"""))
-    fixed = dict(connection.execute("SELECT name,id FROM topics WHERE name IN (?,?,?,?)", TOPICS))
-    required = [row[0] for row in connection.execute(
-        f"SELECT DISTINCT topic_id FROM exams WHERE topic_id IN ({placeholders}) ORDER BY topic_id", ids)]
-    missing = [name for name in TOPICS if name not in fixed]
-    if len(required) > len(missing):
-        raise ValueError("Historical topic references cannot fit four canonical topics without changing exams.")
-    candidates = required + [key for key in legacy if key not in required]
-    for name in missing:
-        if candidates:
-            topic_id = candidates.pop(0)
-            connection.execute("UPDATE topics SET name=? WHERE id=?", (name, topic_id))
-        else:
-            topic_id = connection.execute("INSERT INTO topics(name) VALUES (?)", (name,)).lastrowid
-        fixed[name] = topic_id
-    category_names = {category: name for name, category in TOPIC_CATEGORIES.items()}
-    counters = {}
-    question_count = 0
-    for group_id, instructions in groups:
-        cells = connection.execute("""SELECT DISTINCT q.jlpt_level,q.question_type,t.category,q.difficulty
-            FROM questions q LEFT JOIN jlpt_question_types t ON t.code=q.question_type WHERE q.group_id=?""", (group_id,)).fetchall()
-        if len(cells) != 1 or cells[0][2] not in category_names:
-            raise ValueError(f"Mock group {group_id} was edited or has mixed types; refusing to guess its category.")
-        level, code, category, difficulty = cells[0]
-        if code not in TYPE_NAMES or level not in ("N1", "N2", "N3", "N4", "N5"):
-            raise ValueError(f"Invalid mock catalog for group {group_id}.")
-        name = category_names[category]
-        key = (level, code, difficulty)
-        counters[key] = counters.get(key, 0) + 1
-        doc = json.loads(instructions)
-        doc["blocks"][0]["text"] = f"{PREFIX} · {name} · {level} · {TYPE_NAMES[code]} · Mức {difficulty} · Mẫu {counters[key]:03d}"
-        connection.execute("UPDATE question_groups SET instructions_json=? WHERE id=?",
-                           (json.dumps(doc, ensure_ascii=False, separators=(",", ":")), group_id))
-        question_count += connection.execute("UPDATE questions SET topic_id=? WHERE group_id=?", (fixed[name], group_id)).rowcount
-    removed = 0
-    for topic_id in legacy:
-        if topic_id not in fixed.values():
-            removed += connection.execute("DELETE FROM topics WHERE id=?", (topic_id,)).rowcount
-    readiness_after = dict(connection.execute("""SELECT group_id,jlpt_options_valid FROM bank_ready_groups
-        WHERE group_id IN (SELECT group_id FROM nq_mock_topic_groups)"""))
-    if readiness_after != readiness_before:
-        raise ValueError("Normalization changed readiness; seed rolled back.")
-    return {"normalized_groups": len(groups), "normalized_questions": question_count, "removed_legacy_topics": removed}
-
-
-def seed(database, media_root, groups_per_cell=None, progress=print, normalize_legacy_topics=False):
-    database = Path(database).resolve()
-    media_root = Path(media_root).resolve()
+def seed(database, media_root, questions_per_cell=None, *, progress=print):
+    database, media_root = Path(database).resolve(), Path(media_root).resolve()
     if not database.is_file():
         raise ValueError(f"Existing database required: {database}")
-    if groups_per_cell is not None and not 1 <= groups_per_cell <= 100:
-        raise ValueError("groups-per-cell must be between 1 and 100")
-    with closing(sqlite3.connect(f"{database.as_uri()}?mode=rw", uri=True, timeout=10)) as connection:
+    if questions_per_cell is not None and not 1 <= questions_per_cell <= 100:
+        raise ValueError("questions-per-cell must be between 1 and 100")
+    with closing(sqlite3.connect(database, timeout=10)) as connection:
         connection.execute("PRAGMA foreign_keys=ON")
-        if connection.execute("PRAGMA user_version").fetchone()[0] not in (6, 7):
-            raise ValueError("Schema version 6 or 7 is required; this script does not migrate databases.")
-        backup = None
-        if normalize_legacy_topics:
-            folder = database.parent / "backups"
-            folder.mkdir(exist_ok=True)
-            stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
-            backup = folder / f"{database.stem}-before-topics-{stamp}.sqlite"
-            backup.touch(exist_ok=False)
-            with closing(sqlite3.connect(backup)) as target:
-                connection.backup(target)
-                if target.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
-                    raise ValueError("Backup integrity check failed; seed was not started.")
-        connection.execute("BEGIN IMMEDIATE")
-        try:
-            refreshed_views = refresh_bank_views(connection)
-            normalized = normalize_mock_topics(connection) if normalize_legacy_topics else {}
-            kinds = connection.execute("""SELECT l.jlpt_level,t.code,t.category,t.option_count,t.selection_unit
-                FROM jlpt_level_question_types l JOIN jlpt_question_types t ON t.code=l.question_type
-                ORDER BY l.jlpt_level,t.position""").fetchall()
-            if len(kinds) != 83 or any(code not in TYPE_NAMES for _, code, *_ in kinds):
-                raise ValueError("Unexpected JLPT type catalog; seed templates must match schema v6.")
-            existing = {row[0] for row in connection.execute("""SELECT json_extract(instructions_json,'$.blocks[0].text')
-                FROM question_groups WHERE json_extract(instructions_json,'$.blocks[0].text') LIKE ?""", (PREFIX + " · %",))}
-            assets = {
-                "image": install_asset(connection, media_root, "library-hours-v1.png", "image", "image/png"),
-                "audio": install_asset(connection, media_root, "quick-response-v1.wav", "audio", "audio/wav"),
-            }
-            created = questions = skipped = 0
-            first_id = last_id = None
-            for topic_name in TOPICS:
-                connection.execute("INSERT INTO topics(name) VALUES (?) ON CONFLICT(name) DO NOTHING", (topic_name,))
-                topic_id = connection.execute("SELECT id FROM topics WHERE name=?", (topic_name,)).fetchone()[0]
-                topic_kinds = [kind for kind in kinds if kind[2] == TOPIC_CATEGORIES[topic_name]]
-                if groups_per_cell is None:
-                    plan = capped_group_plan(connection, topic_kinds, existing)
-                else:
-                    # Chế độ kho lớn chỉ chạy khi người gọi chủ động yêu cầu.
-                    plan = ((*kind, difficulty, serial) for kind in topic_kinds
-                            for difficulty in range(1, 6) for serial in range(1, groups_per_cell + 1))
-                for level, code, category, option_count, unit, difficulty, serial in plan:
-                    marker = f"{PREFIX} · {topic_name} · {level} · {TYPE_NAMES[code]} · Mức {difficulty} · Mẫu {serial:03d}"
-                    if marker in existing:
-                        skipped += 1
-                        continue
-                    group_id, count, marker = insert_group(connection, topic_id, topic_name, level, code, category, option_count, unit, difficulty, serial, assets)
-                    first_id = group_id if first_id is None else first_id
-                    last_id = group_id
-                    existing.add(marker)
-                    created += 1
-                    questions += count
-                progress(f"Prepared {topic_name}: {created:,} new groups, {questions:,} new questions", flush=True)
-            if created:
-                progress("Validating bank_ready_groups and JLPT options before COMMIT...", flush=True)
-                eligible, correct_options = connection.execute("""SELECT count(*),coalesce(sum(jlpt_options_valid),0)
-                    FROM bank_ready_groups WHERE group_id BETWEEN ? AND ?""", (first_id, last_id)).fetchone()
-                if eligible != created or correct_options != created:
-                    raise ValueError(f"Readiness failed: {eligible}/{created} groups, {correct_options}/{created} JLPT option sets")
-            if connection.execute("PRAGMA foreign_key_check").fetchone() is not None:
-                raise ValueError("Foreign-key validation failed; seed rolled back.")
-            if connection.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
-                raise ValueError("Integrity validation failed; seed rolled back.")
-            connection.commit()
-            return {"created_groups": created, "created_questions": questions, "skipped_groups": skipped,
-                    "questions_per_type": DEFAULT_QUESTIONS_PER_TYPE if groups_per_cell is None else None,
-                    "groups_per_cell": groups_per_cell,
-                    "seed_topics": len(TOPICS), "level_type_pairs": len(kinds), "media_root": str(media_root),
-                    "backup": str(backup) if backup else None, **normalized,
-                    "refreshed_views": [name for name in refreshed_views if name != "exams_validate_start"],
-                    "refreshed_triggers": [name for name in refreshed_views if name == "exams_validate_start"]}
-        except BaseException:
-            connection.rollback()
-            raise
+        if connection.execute("PRAGMA user_version").fetchone()[0] != 8 or "entry_id" not in {
+                row[1] for row in connection.execute("PRAGMA table_info(questions)")}:
+            raise ValueError("A fresh single-question schema-8 database is required; reset the old development database first.")
+        # Mọi câu và metadata được thêm cùng giao dịch; lỗi kiểm tra hủy toàn bộ lượt seed.
+        with connection:
+            connection.execute("BEGIN IMMEDIATE")
+            assets = {"image": install_asset(connection, media_root, "library-hours-v1.png", "image", "image/png"),
+                      "audio": install_asset(connection, media_root, "quick-response-v1.wav", "audio", "audio/wav")}
+            existing = {row[0] for row in connection.execute(
+                "SELECT json_extract(instructions_json,'$.blocks[0].text') FROM bank_question_details")}
+            first_id = connection.execute("SELECT coalesce(max(id),0) FROM bank_question_ids").fetchone()[0]
+            created = 0
+            for topic_name, category in TOPIC_CATEGORIES.items():
+                connection.execute("INSERT INTO topics(name) VALUES(?) ON CONFLICT(name) DO NOTHING", (topic_name,))
+                topic = connection.execute("SELECT id FROM topics WHERE name=?", (topic_name,)).fetchone()[0]
+                for code, option_count in connection.execute("SELECT code,option_count FROM jlpt_question_types WHERE category=? ORDER BY position", (category,)).fetchall():
+                    levels = [row[0] for row in connection.execute("SELECT jlpt_level FROM jlpt_level_question_types WHERE question_type=? ORDER BY jlpt_level", (code,))]
+                    inventory = {(level, difficulty): count for level, difficulty, count in connection.execute(
+                        "SELECT jlpt_level,difficulty,count(*) FROM questions WHERE question_type=? GROUP BY jlpt_level,difficulty", (code,))}
+                    cells = [(level, difficulty) for level in levels for difficulty in range(1, 6)]
+                    total = sum(inventory.values())
+                    target = len(cells) * questions_per_cell if questions_per_cell is not None else DEFAULT_QUESTIONS_PER_TYPE
+                    while total < target:
+                        cell = min(cells, key=lambda value: (inventory.get(value, 0), value))
+                        level, difficulty = cell
+                        serial = 1
+                        while f"{PREFIX} · {topic_name} · {level} · {TYPE_NAMES[code]} · Mức {difficulty} · Mẫu {serial:03d}" in existing:
+                            serial += 1
+                        marker = insert_question(connection, topic, topic_name, level, code, category, option_count, difficulty, serial, assets)
+                        existing.add(marker)
+                        inventory[cell] = inventory.get(cell, 0) + 1
+                        total += 1
+                        created += 1
+                progress(f"Prepared {topic_name}: {created:,} new standalone questions", flush=True)
+            # Chỉ kiểm tra câu vừa tạo; câu cũ có thể đã được admin sửa hoặc tắt.
+            ready = connection.execute("SELECT count(*) FROM bank_ready_questions WHERE entry_id>? AND jlpt_options_valid=1", (first_id,)).fetchone()[0]
+            if ready != created:
+                raise ValueError(f"Readiness failed: {ready}/{created} new standalone questions")
+            if connection.execute("PRAGMA foreign_key_check").fetchone() or connection.execute("PRAGMA integrity_check").fetchone() != ('ok',):
+                raise ValueError("Database validation failed; seed rolled back.")
+            return {"created_questions": created, "questions_per_type": DEFAULT_QUESTIONS_PER_TYPE if questions_per_cell is None else None,
+                    "questions_per_cell": questions_per_cell, "media_root": str(media_root)}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("database", nargs="?", type=Path, default=DEFAULT_DATABASE)
     parser.add_argument("--media-root", type=Path, default=DEFAULT_MEDIA_ROOT)
-    parser.add_argument("--groups-per-cell", type=int, default=None,
-                        help="Explicit large-bank mode: 1–100 groups per level/type/difficulty; overrides the default 50-question-per-type cap.")
-    parser.add_argument("--normalize-legacy-topics", action="store_true", help="Back up, then reclassify old owned mock topics into the four JLPT categories; keep exam rows/snapshots.")
+    parser.add_argument("--questions-per-cell", type=int, default=None, help="1–100 standalone questions per level/type/difficulty.")
     args = parser.parse_args()
     try:
-        result = seed(args.database, args.media_root, args.groups_per_cell, normalize_legacy_topics=args.normalize_legacy_topics)
+        result = seed(args.database, args.media_root, args.questions_per_cell)
     except (OSError, sqlite3.Error, ValueError) as error:
         parser.exit(1, f"Seed failed: {error}\n")
     print(json.dumps(result, ensure_ascii=False, indent=2))

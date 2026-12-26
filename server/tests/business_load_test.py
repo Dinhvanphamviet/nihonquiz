@@ -12,7 +12,7 @@ from statistics import median
 from threading import Barrier
 from time import perf_counter
 
-from network_fixture import BINARY, HELLO, PASSWORD, local_tls_server, receive_frame, seed_room_stock
+from network_fixture import BINARY, HELLO, PASSWORD, local_tls_server, create_question_key, receive_frame, seed_room_stock
 from tls_load_test import TIMEOUT_SECONDS, ProtocolError, measure, register_accounts, report, request
 
 
@@ -45,7 +45,7 @@ def stock(database, count):
     with closing(sqlite3.connect(database)) as db, db:
         db.execute('PRAGMA foreign_keys=ON')
         for _ in range(count - 1):
-            other = db.execute('INSERT INTO question_groups DEFAULT VALUES').lastrowid
+            other = create_question_key(db)
             question = db.execute('INSERT INTO questions(group_id,position,topic_id,difficulty,prompt_json,correct_option_position) '
                                   'SELECT ?,position,topic_id,difficulty,prompt_json,correct_option_position '
                                   'FROM questions WHERE group_id=?', (other, group)).lastrowid

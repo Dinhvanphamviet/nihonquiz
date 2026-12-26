@@ -1,5 +1,5 @@
 import type { PlannedDesktopAPI, PlannedBankDesktopAPI } from '../src/shared/desktop'
-import type { QuestionOption, BankQuestionInput } from '../src/shared/models'
+import type { QuestionOption, BankQuestionInput, BankType } from '../src/shared/models'
 import type { Action, ExamConfigInput, RequestMessage, ResponsePayloads, BankAction, ResponseMessage, ResponseFor } from '../src/shared/protocol'
 import type { PublicCall } from '../src/shared/ipc'
 import type { DesktopAPI } from '../src/shared/desktop'
@@ -12,7 +12,7 @@ export type EveryBankActionHasResponse = Assert<Equal<BankAction, Extract<keyof 
 type PlannedMethods = Exclude<keyof PlannedDesktopAPI | keyof PlannedBankDesktopAPI, `on${string}`>
 export type EveryPlannedMethodHasChannel = Assert<PlannedMethods extends keyof typeof IPC_CHANNELS ? true : false>
 
-const bankRequest: RequestMessage = { version: 1, type: 'request', request_id: 'bank_1', action: 'BANK_SET_GROUP_ACTIVE', payload: { group_id: 1, is_active: false } }
+const bankRequest: RequestMessage = { version: 1, type: 'request', request_id: 'bank_1', action: 'BANK_SET_QUESTION_ACTIVE', payload: { question_id: 1, is_active: false } }
 // @ts-expect-error Payload admin phải khớp action.
 const wrongBankPayload: RequestMessage = { version: 1, type: 'request', request_id: 'bank_2', action: 'BANK_LIST_TOPICS', payload: { group_id: 1 } }
 const bankResponse: ResponseMessage = { version: 1, type: 'response', request_id: 'bank_2', action: 'BANK_LIST_TOPICS', ok: true, server_time: 0, payload: { items: [{ id: 1, name: 'Từ vựng' }], limit: 20, offset: 0, has_more: false } }
@@ -27,13 +27,17 @@ void bankRequest; void wrongBankPayload; void wrongBankLevel
 void bankResponseFor; void wrongBankResponse
 async function bankRendererContract(api: PlannedBankDesktopAPI): Promise<void> {
   await api.getBankTypeCatalog()
-  await api.listBankGroups({ group_difficulty: null, jlpt_level: null })
-  await api.listBankGroups({ entry_kind: 'single' })
-  await api.listBankGroups({ entry_kind: 'group', limit: 12, offset: 12 })
+  await api.listBankQuestions({ question_difficulty: 2, jlpt_level: null })
+  // @ts-expect-error Bộ lọc độ khó nhóm đã bỏ.
+  await api.listBankQuestions({ group_difficulty: null })
+  // @ts-expect-error Loại nhóm/đơn đã bỏ vì kho chỉ còn câu đơn.
+  await api.listBankQuestions({ entry_kind: 'single' })
+  // @ts-expect-error Không còn chế độ lọc nhóm.
+  await api.listBankQuestions({ entry_kind: 'group', limit: 12, offset: 12 })
   // @ts-expect-error Omit means all; all is not a wire value.
-  await api.listBankGroups({ entry_kind: 'all' })
+  await api.listBankQuestions({ entry_kind: 'all' })
   // @ts-expect-error entry_kind is optional but not nullable.
-  await api.listBankGroups({ entry_kind: null })
+  await api.listBankQuestions({ entry_kind: null })
   // @ts-expect-error Preview admin không nhận exam_id hoặc đường dẫn server.
   await api.previewBankAsset({ exam_id: 1, storage_key: '/private/path' })
   // @ts-expect-error Renderer không điều khiển upload_id hoặc gửi action tùy ý.
@@ -92,3 +96,8 @@ async function rendererContract(api: PlannedDesktopAPI): Promise<void> {
   api.getExamAnswers({ room_code: 'ABC123' })
 }
 void rendererContract
+
+const bankCatalogType: BankType = {code:'reading_short',category:'reading',position:1,option_count:4,levels:['N5']}
+// @ts-expect-error Catalog kho không còn đơn vị chọn dành cho ghép đề.
+const oldBankCatalogType: BankType = {...bankCatalogType,selection_unit:'group'}
+void bankCatalogType; void oldBankCatalogType

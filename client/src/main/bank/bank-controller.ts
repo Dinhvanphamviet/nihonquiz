@@ -13,16 +13,16 @@ import type { BankAction, RequestPayloads, ResponsePayloads } from '../../shared
 import { DEFAULT_BANK_MAX_FILE_BYTES } from '../../shared/protocol'
 import { BANK_METHODS } from '../../shared/channels'
 export type BankMethodAction = typeof BANK_METHODS[keyof typeof BANK_METHODS]
-const writes = new Set<BankAction>(['BANK_CREATE_GROUP', 'BANK_UPDATE_GROUP', 'BANK_SET_GROUP_ACTIVE'])
+const writes = new Set<BankAction>(['BANK_CREATE_QUESTION', 'BANK_UPDATE_QUESTION', 'BANK_SET_QUESTION_ACTIVE'])
 const messages: Record<string, string> = {
   AUTH_REQUIRED: 'Vui lòng đăng nhập lại.', INVALID_SESSION: 'Phiên đăng nhập đã kết thúc. Vui lòng đăng nhập lại.',
   FORBIDDEN: 'Chỉ quản trị viên được quản lý kho câu hỏi.', CONNECTION_CLOSED: 'Kết nối đã thay đổi. Hãy kết nối lại rồi tải lại kho.',
   INVALID_PAYLOAD: 'Thông tin chưa hợp lệ. Hãy kiểm tra nội dung, lựa chọn, chủ đề và các mã tham chiếu.',
-  QUESTION_NOT_FOUND: 'Nhóm câu hỏi không còn tồn tại. Hãy tải lại danh sách.', ASSET_NOT_FOUND: 'Không tìm thấy tệp media.',
+  QUESTION_NOT_FOUND: 'Câu hỏi không còn tồn tại. Hãy tải lại danh sách.', ASSET_NOT_FOUND: 'Không tìm thấy tệp media.',
   INVALID_STATE: 'Thao tác không còn phù hợp. Hãy tải lại dữ liệu trước khi thử lại.',
   SERVER_BUSY: 'Máy chủ đang bận. Vui lòng thử lại sau.', REQUEST_LIMIT: 'Có nhiều yêu cầu đang chờ. Vui lòng chờ một chút.',
   REQUEST_TIMEOUT: 'Máy chủ phản hồi chậm. Vui lòng tải lại dữ liệu.',
-  PAYLOAD_TOO_LARGE: 'Dữ liệu quá lớn. Tệp tải lên hoặc xem trước tối đa 100 MB; nội dung nhóm cũng cần nằm trong giới hạn máy chủ.',
+  PAYLOAD_TOO_LARGE: 'Dữ liệu quá lớn. Tệp tải lên hoặc xem trước tối đa 100 MB; nội dung câu hỏi cũng cần nằm trong giới hạn máy chủ.',
   OUTCOME_UNKNOWN: 'Chưa xác nhận được kết quả. Hãy tải lại kho và kiểm tra trước khi thực hiện lại.',
   UPLOAD_CANCELLED: 'Đã hủy tải tệp lên.', INTERNAL_ERROR: 'Chưa thể hoàn tất thao tác với kho. Vui lòng thử lại.',
 }
@@ -74,7 +74,7 @@ export class BankController {
     const state = this.auth.getAuthState()
     if (state.status !== 'authenticated') return failure('AUTH_REQUIRED')
     if (state.user?.role !== 'admin') return failure('FORBIDDEN')
-    // Chỉ cho phép một thao tác ghi để không sửa nhóm trong khi đang tải media.
+    // Chỉ cho phép một thao tác ghi để không sửa câu hỏi trong khi đang tải media.
     if (write && this.writing) return failure('INVALID_STATE')
     // Bước 2: Chụp epoch/generation và tạo điều kiện current cho toàn bộ thao tác.
     const epoch = this.epoch, generation = this.network.connectionGeneration
@@ -121,15 +121,15 @@ export class BankController {
    *
    * @par Luồng Client → Server — listBankTopics() → sendBankRequest() → BANK_LIST_TOPICS → handle_bank_list_topics() → service_bank_list_topics() → repo_bank_list_topics_tx()
    * @par Luồng Client → Server — getBankTypeCatalog() → sendBankRequest() → BANK_GET_TYPE_CATALOG → handle_bank_get_type_catalog() → service_bank_get_type_catalog() → repo_bank_get_type_catalog_tx()
-   * @par Luồng Client → Server — listBankGroups() → sendBankRequest() → BANK_LIST_GROUPS → handle_bank_list_groups() → service_bank_list_groups() → repo_bank_list_groups_tx()
-   * @par Luồng Client → Server — getBankGroup() → sendBankRequest() → BANK_GET_GROUP → handle_bank_get_group() → service_bank_get_group() → repo_bank_get_group_tx()
-   * @par Luồng Client → Server — createBankGroup() → sendBankRequest() → BANK_CREATE_GROUP → handle_bank_create_group() → service_bank_create_group() → repo_bank_create_group_tx()
-   * @par Luồng Client → Server — updateBankGroup() → sendBankRequest() → BANK_UPDATE_GROUP → handle_bank_update_group() → service_bank_update_group() → repo_bank_update_group_metadata_tx() → repo_bank_update_group_replace_children_tx()
-   * @par Luồng Client → Server — setBankGroupActive() → sendBankRequest() → BANK_SET_GROUP_ACTIVE → handle_bank_set_group_active() → service_bank_set_group_active() → repo_bank_set_group_active_tx() → repo_bank_get_group_summary_tx()
+   * @par Luồng Client → Server — listBankQuestions() → sendBankRequest() → BANK_LIST_QUESTIONS → handle_bank_list_questions() → service_bank_list_questions() → repo_bank_list_questions_tx()
+   * @par Luồng Client → Server — getBankQuestion() → sendBankRequest() → BANK_GET_QUESTION → handle_bank_get_question() → service_bank_get_question() → repo_bank_get_question_tx()
+   * @par Luồng Client → Server — createBankQuestion() → sendBankRequest() → BANK_CREATE_QUESTION → handle_bank_create_question() → service_bank_create_question() → repo_bank_create_question_tx()
+   * @par Luồng Client → Server — updateBankQuestion() → sendBankRequest() → BANK_UPDATE_QUESTION → handle_bank_update_question() → service_bank_update_question() → repo_bank_update_question_tx()
+   * @par Luồng Client → Server — setBankQuestionActive() → sendBankRequest() → BANK_SET_QUESTION_ACTIVE → handle_bank_set_question_active() → service_bank_set_question_active() → repo_bank_set_question_active_tx() → repo_bank_get_question_summary_tx()
    * @par Luồng Client → Server — listBankAssets() → sendBankRequest() → BANK_LIST_ASSETS → handle_bank_list_assets() → service_bank_list_assets() → repo_bank_list_assets_tx()
    *
-   * Khi tạo hoặc sửa nhóm, cả bank_handler.c và bank_service.c đều có hàm nội bộ write_group().
-   * Sau khi ghi, service đọc lại nhóm bằng repo_bank_get_group_tx().
+   * Khi tạo hoặc sửa câu hỏi, cả bank_handler.c và bank_service.c đều có hàm nội bộ write_question().
+   * Sau khi ghi, service đọc lại câu hỏi bằng repo_bank_get_question_tx().
    *
    * @param action Tên thao tác được phép gửi theo giao thức.
    * @param input Dữ liệu đầu vào theo hợp đồng API của thao tác.

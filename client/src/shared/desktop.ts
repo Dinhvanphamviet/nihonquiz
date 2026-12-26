@@ -15,7 +15,10 @@ export interface DesktopAPI extends BankDesktopAPI {
   startPractice(input: RequestPayloads['START_PRACTICE']): Promise<IpcResult<ResponsePayloads['START_PRACTICE'] & { server_time: number }>>
   getExam(input: RequestPayloads['GET_EXAM']): Promise<IpcResult<ResponsePayloads['GET_EXAM'] & { server_time: number }>>
   getExamAnswers: PublicCall<'GET_EXAM_ANSWERS'>
-  getExamSection: PublicCall<'GET_EXAM_SECTION'>
+  getExamSection: {
+    (input: RequestPayloads['GET_EXAM_SECTION'] & { review: true }): Promise<IpcResult<import('./models').HistorySectionPage>>
+    (input: RequestPayloads['GET_EXAM_SECTION'] & { review?: false }): Promise<IpcResult<import('./models').SectionPage>>
+  }
   updateAnswer: PublicCall<'UPDATE_ANSWER'>
   clearAnswer: PublicCall<'CLEAR_ANSWER'>
   submitExam: PublicCall<'SUBMIT_EXAM'>
@@ -68,11 +71,11 @@ export interface PlannedDesktopAPI extends DesktopAPI {
 export interface BankDesktopAPI {
   listBankTopics: BankCall<'BANK_LIST_TOPICS'>
   getBankTypeCatalog: BankCall<'BANK_GET_TYPE_CATALOG'>
-  listBankGroups: BankCall<'BANK_LIST_GROUPS'>
-  getBankGroup: BankCall<'BANK_GET_GROUP'>
-  createBankGroup: BankCall<'BANK_CREATE_GROUP'>
-  updateBankGroup: BankCall<'BANK_UPDATE_GROUP'>
-  setBankGroupActive: BankCall<'BANK_SET_GROUP_ACTIVE'>
+  listBankQuestions: BankCall<'BANK_LIST_QUESTIONS'>
+  getBankQuestion: BankCall<'BANK_GET_QUESTION'>
+  createBankQuestion: BankCall<'BANK_CREATE_QUESTION'>
+  updateBankQuestion: BankCall<'BANK_UPDATE_QUESTION'>
+  setBankQuestionActive: BankCall<'BANK_SET_QUESTION_ACTIVE'>
   listBankAssets: BankCall<'BANK_LIST_ASSETS'>
   uploadBankAsset(input: { kind: 'image' | 'audio'; media_type: string; bytes: Uint8Array }): Promise<IpcResult<AssetMetadata>>
   previewBankAsset(input: { asset_id: string }): Promise<IpcResult<{ metadata: AssetMetadata; bytes: Uint8Array }>>

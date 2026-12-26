@@ -198,11 +198,10 @@ static void test_catalog(void)
         assert(type->code != QUESTION_TYPE_NONE && type->position > 0);
         if (i) assert(type->position > catalog.items[i - 1].position);
         sqlite3_stmt *stmt = NULL;
-        assert(sqlite3_prepare_v2(services.db, "SELECT position,option_count,selection_unit FROM jlpt_question_types WHERE code=?1", -1, &stmt, NULL) == SQLITE_OK);
+        assert(sqlite3_prepare_v2(services.db, "SELECT position,option_count FROM jlpt_question_types WHERE code=?1", -1, &stmt, NULL) == SQLITE_OK);
         assert(sqlite3_bind_text(stmt, 1, question_type_string(type->code), -1, SQLITE_STATIC) == SQLITE_OK);
         assert(sqlite3_step(stmt) == SQLITE_ROW);
         assert(type->position == sqlite3_column_int64(stmt, 0) && type->option_count == sqlite3_column_int64(stmt, 1));
-        assert(!strcmp((const char *)sqlite3_column_text(stmt, 2), type->selection_unit == UNIT_GROUP ? "group" : "question"));
         sqlite3_finalize(stmt);
         for (size_t j = 0; j < type->level_count; ++j) {
             assert(type->levels[j] >= LEVEL_N1 && type->levels[j] <= LEVEL_N5);
@@ -255,6 +254,12 @@ static void test_handlers(void)
     req = request(ACTION_BANK_GET_TYPE_CATALOG, "{}");
     OK(handle_bank_get_type_catalog(&services, &admin, &req, now, &response, &events, NULL));
     assert(json_array_size(json_object_get(response.payload, "items")) == 21);
+    /* Catalog kho không xuất đơn vị chọn của bộ ghép đề. */
+    size_t index; json_t *item;
+    json_array_foreach(json_object_get(response.payload, "items"), index, item) {
+        assert(json_object_get(item, "selection_unit") == NULL);
+        assert(json_object_size(item) == 5);
+    }
     encoded(&response); protocol_request_free(&req); protocol_response_free(&response);
     assert(!events.count && !events.items);
 }

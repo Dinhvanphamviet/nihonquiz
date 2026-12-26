@@ -217,13 +217,11 @@ export interface AssetChunk {
 
 /* DTO admin ngân hàng T09.2. */
 export interface BankFilter extends PageRequest {
-  entry_kind?: 'single' | 'group'
   is_active?: boolean
   topic_id?: PositiveInt
   jlpt_level?: JlptLevel | null
   question_type?: QuestionTypeCode | null
   question_difficulty?: Difficulty
-  group_difficulty?: Difficulty | null
 }
 export type BankQuestionInput = {
   position: PositiveInt
@@ -236,34 +234,34 @@ export type BankQuestionInput = {
   options: QuestionOption[]
 } & ({ jlpt_level: JlptLevel; question_type: QuestionTypeCode }
   | { jlpt_level: null; question_type: null })
-export interface BankGroupInput {
+/** Một câu trong kho cùng hướng dẫn và ngữ liệu riêng. */
+export interface BankEntryInput {
   instructions: ContentDocument
   transcript: string | null
   difficulty: Difficulty | null
   is_active: boolean
   stimuli: Stimulus[]
-  questions: BankQuestionInput[]
+  question: BankQuestionInput
 }
 export interface BankReadiness { eligible_now: boolean; jlpt_options_valid: boolean | null }
-export interface BankGroupSummary extends BankReadiness {
+export interface BankQuestionSummary extends BankReadiness {
   id: PositiveInt
-  question_count: NonNegativeInt
   difficulty: Difficulty | null
-  /** Độ khó của câu duy nhất trong nhóm. Server cũ có thể bỏ trường này; nhóm rỗng hoặc nhiều câu trả null. */
+  /** Độ khó câu trả về trong danh sách quản lý kho. */
   question_difficulty?: Difficulty | null
   is_active: boolean
   is_referenced: boolean
 }
 export type BankQuestion = BankQuestionInput & { id: PositiveInt }
-export interface BankGroupDetail extends Omit<BankGroupInput, 'questions'>, BankReadiness {
+export interface BankEntryDetail extends Omit<BankEntryInput, 'question'>, BankReadiness {
   id: PositiveInt
   is_referenced: boolean
-  questions: BankQuestion[]
+  question: BankQuestion
   assets: AssetMetadata[]
 }
 export interface BankWriteResult {
-  group_id: PositiveInt
-  previous_group_id: PositiveInt | null
+  question_id: PositiveInt
+  previous_question_id: PositiveInt | null
   created_version: boolean
 }
 export interface BankIssue { field: string; message: string }
@@ -273,7 +271,6 @@ export interface BankType {
   category: Category
   position: PositiveInt
   option_count: 3 | 4
-  selection_unit: 'question' | 'group'
   levels: JlptLevel[]
 }
 export interface BankAssetChunk {
@@ -289,4 +286,19 @@ export interface BankUploadState {
   next_offset: NonNegativeInt
   byte_size: PositiveInt
   expires_at: Timestamp
+}
+
+/** Câu xem lại độc lập cùng ngữ liệu của snapshot; lựa chọn đã lưu đọc qua GET_EXAM_ANSWERS. */
+export interface HistoryQuestion extends Omit<ExamQuestion, 'position_in_group' | 'correct_option_position'> {
+  correct_option_position: PositiveInt
+  instructions: ContentDocument
+  stimuli: Stimulus[]
+  assets: AssetMetadata[]
+}
+/** Contract xem lại câu đơn; phần đọc snapshot trên server do Quân cập nhật. */
+export interface HistorySectionPage {
+  exam_id: PositiveInt
+  section: Section
+  items: HistoryQuestion[]
+  next_after_position: PositiveInt | null
 }

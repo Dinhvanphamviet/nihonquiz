@@ -1,17 +1,17 @@
-import type { BankGroupInput, BankGroupDetail, BankQuestionInput, ContentDocument, ContentNode } from '@shared/models'
-export const emptyDocument = (): ContentDocument => ({ blocks: [] })
+import type { BankEntryInput, BankEntryDetail, BankQuestionInput, ContentDocument, ContentNode } from '@shared/models'
 export const textDocument = (text = ''): ContentDocument => ({ blocks: [{ type: 'text', text }] })
 export const newQuestion = (topic = 0): BankQuestionInput => ({ position: 1, topic_id: topic, difficulty: 1,
   jlpt_level: null, question_type: null, prompt: textDocument(), target_ref_id: null,
   correct_option_position: 1, is_active: true,
   options: [1, 2].map(position => ({ position, presentation: 'content' as const, content: textDocument() })) })
-export const newGroup = (topic = 0): BankGroupInput => ({ instructions: emptyDocument(), transcript: null,
-  difficulty: null, is_active: false, stimuli: [], questions: [newQuestion(topic)] })
+export const newEntry = (topic = 0): BankEntryInput => ({ instructions: { blocks: [] }, transcript: null,
+  difficulty: null, is_active: false, stimuli: [], question: newQuestion(topic) })
 /** Chỉ chuẩn hóa ngữ liệu mẫu cũ lúc chuyển từ đọc sang sửa. Giữ ID của các nút tài liệu và những vị trí còn lại. */
-export function prepareGroupEdit(detail: BankGroupDetail): BankGroupInput {
+export function prepareEntryEdit(detail: BankEntryDetail): BankEntryInput {
+  const { id: _id, ...question } = detail.question
   return structuredClone({ instructions: detail.instructions, transcript: detail.transcript, difficulty: detail.difficulty,
     is_active: detail.is_active, stimuli: [...detail.stimuli].sort((a, b) => a.position - b.position).map((item, index) => ({ ...item, position: index + 1 })),
-    questions: detail.questions.map(({ id: _id, ...question }) => question) })
+    question })
 }
 export function reorder<T>(items: T[], from: number, to: number): T[] {
   const copy = [...items]
@@ -29,11 +29,12 @@ export const uploadMime = (file: { name: string; type: string }): string => file
 } as Record<string, string>)[file.name.split('.').pop()?.toLowerCase() ?? ''] || ''
 
 /** Form dùng thông tin này để gợi ý. Main và server thực hiện kiểm tra đầy đủ. */
-export function validEditorInput(group: BankGroupInput): boolean {
-  return group.stimuli.every((item,index)=>item.position===index+1) && group.questions.every((question,index)=>
-    question.position===index+1 && Number.isSafeInteger(question.topic_id) && question.topic_id>0
-    && question.options.length>0 && question.options.every((option,index)=>option.position===index+1)
-    && question.options.some(option=>option.position===question.correct_option_position))
+export function validEditorInput(entry: BankEntryInput): boolean {
+  const question = entry.question
+  return entry.stimuli.every((item, index) => item.position === index + 1)
+    && question.position === 1 && Number.isSafeInteger(question.topic_id) && question.topic_id > 0
+    && question.options.length > 0 && question.options.every((option, index) => option.position === index + 1)
+    && question.options.some(option => option.position === question.correct_option_position)
 }
 
 export const typeLabels: Record<string,string> = {
@@ -60,10 +61,6 @@ export const typeLabels: Record<string,string> = {
   listening_integrated: 'Hiểu tổng hợp',
 }
 
-export { bankEntryLabel } from './classification'
-/** Show existing shared content instead of silently hiding it in a compact editor. */
-export const hasSharedContent = (group:BankGroupInput) => group.difficulty!==null || group.instructions.blocks.length>0
-  || group.transcript!==null || group.stimuli.length>0
 /** Giữ tài liệu phức tạp trong trình soạn đầy đủ để bảo toàn định dạng. */
 export function plainTextContent(document:ContentDocument):string|null {
   return document.blocks.length===1 && document.blocks[0].type==='text' ? document.blocks[0].text : null

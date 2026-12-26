@@ -13,10 +13,7 @@
  */
 static json_t *page_json(const AnswerPage *page)
 {
-    /*
-     * Bước 1: Tạo mảng items và thêm từng cặp vị trí câu hỏi/lựa chọn đã lưu; dọn mảng nếu thêm lỗi.
-     * Bước 2: Đổi cursor tùy chọn sang số hoặc null, đóng gói cùng exam_id, revision và tổng đáp án.
-     */
+    /* Bước 1: Tạo mảng items và thêm từng cặp vị trí câu hỏi/lựa chọn đã lưu; dọn mảng nếu thêm lỗi. */
     json_t *items = json_array();
     /* Hết bộ nhớ khi dựng mảng thì báo thất bại, không trả danh sách trống như thể chưa có đáp án. */
     if (!items) return NULL;
@@ -25,6 +22,7 @@ static json_t *page_json(const AnswerPage *page)
         if (json_array_append_new(items, json_pack("{s:I,s:I}", "position", (json_int_t)item->position,
             "selected_option_position", (json_int_t)item->selected_option_position))) { json_decref(items); return NULL; }
     }
+    /* Bước 2: Đổi cursor tùy chọn sang số hoặc null, đóng gói cùng exam_id, revision và tổng đáp án. */
     json_t *cursor = page->next_after_position.has_value ? json_integer(page->next_after_position.value) : json_null();
     return json_pack("{s:I,s:I,s:I,s:o,s:o}", "exam_id", (json_int_t)page->exam_id,
         "answers_revision", (json_int_t)page->answers_revision, "answer_count", (json_int_t)page->answer_count,

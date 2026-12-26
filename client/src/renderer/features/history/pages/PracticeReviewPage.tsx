@@ -29,11 +29,11 @@ function PracticeReview({ examId }: { examId: string }) {
     return () => { active = false; };
   }, [examId, retry]);
 
-  const entry = data?.questions[index];
-  const media = useExamMedia(examId, entry?.group, !!entry, true);
-  const selectedOption = entry?.question.options.find(option => option.position === entry.selected);
-  const fills = entry?.question.target_ref_id && selectedOption?.presentation === "content"
-    ? { [entry.question.target_ref_id]: contentText(selectedOption.content) }
+  const entry = data?.items[index];
+  const media = useExamMedia(examId, entry, !!entry, true);
+  const selectedOption = entry?.options.find(option => option.position === entry.selected);
+  const fills = entry?.target_ref_id && selectedOption?.presentation === "content"
+    ? { [entry.target_ref_id]: contentText(selectedOption.content) }
     : undefined;
 
   return <>
@@ -46,24 +46,24 @@ function PracticeReview({ examId }: { examId: string }) {
     </div> : !data || !entry ? <div className="mt-6"><PageSkeleton layout="review" header={false} label="Đang tải bài làm" /></div> : <>
       <p className="mt-5 font-semibold">{data.result.correct_count} / {data.result.question_count} câu đúng</p>
       <nav aria-label="Chọn câu để xem lại" className="my-4 flex flex-wrap gap-2">
-        {data.questions.map(({ question }, position) => <Button key={question.position} size="sm"
+        {data.items.map((question, position) => <Button key={question.position} size="sm"
           variant={position === index ? "default" : "outline"} aria-current={position === index ? "true" : undefined}
           onClick={() => setIndex(position)}>Câu {question.position}</Button>)}
       </nav>
 
-      <section aria-label={"Xem lại câu " + entry.question.position} data-slot="practice-review-question" className="min-w-0 flex-1 space-y-4 rounded-2xl border bg-card p-5 sm:p-6">
-        <h2 className="text-lg font-bold">Câu {entry.question.position}</h2>
+      <section aria-label={"Xem lại câu " + entry.position} data-slot="practice-review-question" className="min-w-0 flex-1 space-y-4 rounded-2xl border bg-card p-5 sm:p-6">
+        <h2 className="text-lg font-bold">Câu {entry.position}</h2>
         {media.failed && <p role="status">Chưa tải được một số tệp. <Button variant="outline" size="sm" onClick={media.reload}>Tải lại tệp</Button></p>}
-        <ContentDocumentView document={learnerInstructions(entry.group.instructions)} assets={media.assets} mediaPending={media.pending} />
-        {entry.group.stimuli.map(stimulus => <div key={stimulus.position} className="rounded-lg bg-muted p-4">
+        <ContentDocumentView document={learnerInstructions(entry.instructions)} assets={media.assets} mediaPending={media.pending} />
+        {entry.stimuli.map(stimulus => <div key={stimulus.position} className="rounded-lg bg-muted p-4">
           {stimulus.label && <p className="font-semibold">{stimulus.label}</p>}
           <ContentDocumentView document={stimulus.content} assets={media.assets} mediaPending={media.pending} fills={fills} />
         </div>)}
-        <ContentDocumentView document={entry.question.prompt} assets={media.assets} mediaPending={media.pending} fills={fills} />
+        <ContentDocumentView document={entry.prompt} assets={media.assets} mediaPending={media.pending} fills={fills} />
         {entry.selected === undefined && <p className="text-sm text-muted-foreground">Bạn chưa chọn đáp án.</p>}
         <ul aria-label="Các phương án" className="space-y-2">
-          {entry.question.options.map(option => {
-            const correct = option.position === entry.question.correct_option_position;
+          {entry.options.map(option => {
+            const correct = option.position === entry.correct_option_position;
             const chosen = option.position === entry.selected;
             return <li key={option.position} className={"flex flex-wrap items-start gap-3 rounded-lg border p-3 " +
               (correct ? "border-emerald-700/40 bg-emerald-50" : chosen ? "border-primary/40 bg-primary/5" : "")}>
@@ -74,9 +74,9 @@ function PracticeReview({ examId }: { examId: string }) {
             </li>;
           })}
         </ul>
-        {entry.question.explanation?.trim() && <div className="rounded-lg bg-muted p-4">
+        {entry.explanation?.trim() && <div className="rounded-lg bg-muted p-4">
           <h3 className="mb-1 font-semibold">Giải thích</h3>
-          <p className="whitespace-pre-wrap">{entry.question.explanation}</p>
+          <p className="whitespace-pre-wrap">{entry.explanation}</p>
         </div>}
       </section>
     </>}

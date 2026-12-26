@@ -45,11 +45,18 @@ def receive_frame(peer):
     return json.loads(receive_exact(peer, size))
 
 
+def create_question_key(db, *, transcript=None, active=True, key=None):
+    group = db.execute('INSERT INTO bank_question_ids(id) VALUES(?)', (key,)).lastrowid
+    db.execute('INSERT INTO bank_question_details(id,transcript,is_active) VALUES(?,?,?)',
+               (group, transcript, active))
+    return group
+
+
 def seed_room_stock(database, topic_name="Chủ đề T12 TLS"):
     with closing(sqlite3.connect(database)) as db, db:
         db.execute("PRAGMA foreign_keys=ON")
         topic = db.execute("INSERT INTO topics(name) VALUES(?)", (topic_name,)).lastrowid
-        group = db.execute("INSERT INTO question_groups DEFAULT VALUES").lastrowid
+        group = create_question_key(db)
         document = '{"blocks":[{"type":"text","text":"T12 TLS"}]}'
         question = db.execute(
             "INSERT INTO questions(group_id,position,topic_id,difficulty,prompt_json,correct_option_position) "
@@ -64,7 +71,7 @@ class LocalTlsServer:
     def __init__(self, binary, directory, max_clients):
         certificate, private_key = directory / "cert.pem", directory / "key.pem"
         self.database, self.log = directory / "db.sqlite", directory / "server.log"
-        subprocess.run([sys.executable, SERVER_DIR / "sql" / "init_db.py", self.database],
+        subprocess.run([sys.executable, "-B", SERVER_DIR / "sql" / "init_db.py", self.database],
                        check=True, capture_output=True)
         subprocess.run([
             "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",

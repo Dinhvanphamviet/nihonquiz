@@ -13,15 +13,15 @@ import type { QuestionEditorProps } from './types'
 
 const letter = (index: number) => index < 26 ? String.fromCharCode(65 + index) : String(index + 1)
 
-/** Form nhập văn bản có hướng dẫn. Năm nhóm trình soạn còn lại giữ điều khiển riêng. */
-export function TextChoiceEditor({ group, index, type, policy, issues, onChange, onPick }: QuestionEditorProps) {
-  const q = prepareTextQuestion(group.questions[index], type?.option_count), prefix = `q-${index}`
+/** Form nhập văn bản có hướng dẫn. Năm loại trình soạn còn lại giữ điều khiển riêng. */
+export function TextChoiceEditor({ entry, index, type, policy, issues, onChange, onPick }: QuestionEditorProps) {
+  const q = prepareTextQuestion(entry.question, type?.option_count), prefix = `q-${index}`
   const [hint, setHint] = useState('')
   const textarea = useRef<HTMLTextAreaElement>(null)
-  const confirm = useBankConfirm(), projected = simpleText(q.prompt), refs = referenceChoices(group, q)
+  const confirm = useBankConfirm(), projected = simpleText(q.prompt), refs = referenceChoices(entry, q)
   const annotations = projected?.spans.filter(span => span.node.type === 'marked_text' || span.node.type === 'blank') ?? []
   function prompt(prompt: ContentDocument, target?: string) {
-    const next = { ...q, prompt }, valid = referenceChoices(group, next)
+    const next = { ...q, prompt }, valid = referenceChoices(entry, next)
     onChange({ ...next, target_ref_id: target ?? (valid.some(ref => ref.value === q.target_ref_id) ? q.target_ref_id : valid.length === 1 ? valid[0].value : null) }); setHint('')
   }
   function annotate(kind: 'marked_text' | 'blank') {

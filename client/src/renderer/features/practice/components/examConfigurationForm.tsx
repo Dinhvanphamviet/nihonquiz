@@ -74,7 +74,7 @@ export function ExamConfigurationForm({onSubmit,purpose="room",blocked=false}:{o
                     <div><Label htmlFor={`room-quantity-${row.id}`} className="text-xs font-semibold leading-5">Số lượng</Label><Input id={`room-quantity-${row.id}`} aria-label={`Số lượng dòng ${index+1}`} type="number" min="1" step="1" value={row.quantity} onChange={e=>m.patchRow(row.id,{quantity:e.target.value})} className={field} /></div>
                     <Button variant="ghost" size="sm" aria-label={`Xóa dòng ${index + 1}`} className="h-10 w-10 px-2" onClick={() => m.update({ rows: draft.rows.filter(r => r.id !== row.id) })}><Trash2 className="size-4" /></Button>
                   </div>
-                  {type && <p className="mt-2 text-xs text-[#817b75]">Đơn vị: <strong>{type.selection_unit === "group" ? "nhóm bài" : "câu"}</strong><span className="mx-2">·</span>{m.previewOnly ? "Kho mẫu:" : "Kho hiện có:"} {count} {type.selection_unit === "group" ? "nhóm" : "câu"}</p>}
+                  {type && <p className="mt-2 text-xs text-[#817b75]">Đơn vị: <strong>câu</strong><span className="mx-2">·</span>{m.previewOnly ? "Kho mẫu:" : "Kho hiện có:"} {count} câu</p>}
                 </div>;
               })}
             </div>

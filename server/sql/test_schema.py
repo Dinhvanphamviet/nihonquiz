@@ -21,11 +21,70 @@ class InitializationTest(unittest.TestCase):
                 destination = Path(folder) / f'bank-{demo}.sqlite'
                 initialize(destination, demo)
                 with closing(sqlite3.connect(destination)) as db:
+                    self.assertEqual(db.execute("PRAGMA user_version").fetchone(), (8,))
+                    names = {row[0] for row in db.execute("SELECT name FROM sqlite_schema")}
+                    self.assertFalse(names & {'question_groups', 'bank_group_nodes', 'bank_ready_groups', 'bank_group_payloads'})
+                    for table in ('questions', 'stimuli'):
+                        columns = {row[1] for row in db.execute(f'PRAGMA table_info({table})')}
+                        self.assertIn('entry_id', columns)
+                        self.assertNotIn('group_id', columns)
+                    self.assertEqual(db.execute('SELECT count(*) FROM exams').fetchone(), (0,))
+                    columns = {row[1] for row in db.execute('PRAGMA table_info(attempt_questions)')}
+                    self.assertIn('correct_option_position', columns)
+                    public_columns = {row[1] for row in db.execute('PRAGMA table_info(open_attempt_questions)')}
+                    self.assertNotIn('correct_option_position', public_columns)
+
+
                     self.assertEqual([row[0] for row in db.execute('SELECT name FROM topics ORDER BY id')], expected)
                 before = destination.read_bytes()
                 with self.assertRaises(FileExistsError):
                     initialize(destination, demo)
                 self.assertEqual(destination.read_bytes(), before)
+
+
+class HistorySingleQuestionTest(unittest.TestCase):
+    """Lịch sử chỉ cần nguồn câu đơn; không có bảng/view nhóm trong fixture này."""
+
+    def setUp(self):
+        self.db = sqlite3.connect(":memory:")
+        self.addCleanup(self.db.close)
+        self.db.executescript("""
+            CREATE TABLE exams(id PRIMARY KEY,mode,room_code,started_at,question_count);
+            CREATE TABLE attempts(exam_id,user_id,submitted_at,submit_reason,PRIMARY KEY(exam_id,user_id));
+            CREATE TABLE answers(exam_id,user_id,position,selected_option_position,PRIMARY KEY(exam_id,user_id,position));
+            CREATE TABLE attempt_questions(exam_id,user_id,position,correct_option_position,PRIMARY KEY(exam_id,user_id,position));
+            INSERT INTO exams VALUES(10,'room','ROOM10',1000,3),(20,'practice',NULL,1000,2);
+            INSERT INTO attempts VALUES(10,1,1100,'manual'),(10,2,1110,'manual'),
+                                       (20,1,1200,'timeout'),(20,2,NULL,NULL);
+            INSERT INTO attempt_questions VALUES(10,1,1,2),(10,1,2,1),(10,1,3,3),
+                (10,2,1,1),(10,2,2,3),(10,2,3,2),(20,1,1,1),(20,1,2,2);
+            INSERT INTO answers VALUES(10,1,1,2),(10,1,2,3),(10,2,1,2),(10,2,2,3),(10,2,3,2),
+                                      (20,1,1,1),(20,1,2,2);
+        """)
+        schema = (DIRECTORY / "schema.sql").read_text(encoding="utf-8")
+        self.history_sql = "CREATE VIEW attempt_history AS" + schema.split("CREATE VIEW attempt_history AS", 1)[1].split(';', 1)[0] + ';'
+        self.db.execute(self.history_sql)
+
+    def test_counts_single_questions_per_exam_and_person_including_unanswered(self):
+        self.assertEqual(self.db.execute("SELECT exam_id,user_id,correct_count,question_count FROM attempt_history ORDER BY exam_id,user_id").fetchall(),
+                         [(10,1,1,3),(10,2,2,3),(20,1,2,2)])
+        self.assertNotIn('attempt_groups', self.history_sql)
+        self.assertNotIn('json_each', self.history_sql)
+        self.assertNotIn('row_number', self.history_sql)
+
+    def test_current_bank_changes_and_other_users_do_not_change_saved_result(self):
+        self.db.executescript("""CREATE TABLE questions(id PRIMARY KEY,correct_option_position);
+            INSERT INTO questions VALUES(1,99);
+            UPDATE answers SET selected_option_position=1 WHERE exam_id=10 AND user_id=2;
+        """)
+        self.assertEqual(self.db.execute("SELECT correct_count,question_count FROM attempt_history WHERE exam_id=10 AND user_id=1").fetchone(), (1,3))
+        self.db.execute("DELETE FROM answers WHERE exam_id=10 AND user_id=1")
+        self.assertEqual(self.db.execute("SELECT correct_count FROM attempt_history WHERE exam_id=10 AND user_id=1").fetchone(), (0,))
+
+    def test_unsubmitted_attempt_is_excluded_and_submitted_blank_attempt_is_zero(self):
+        self.assertIsNone(self.db.execute("SELECT * FROM attempt_history WHERE exam_id=20 AND user_id=2").fetchone())
+        self.db.execute("UPDATE attempts SET submitted_at=1300,submit_reason='manual' WHERE exam_id=20 AND user_id=2")
+        self.assertEqual(self.db.execute("SELECT correct_count,question_count FROM attempt_history WHERE exam_id=20 AND user_id=2").fetchone(), (0,2))
 
 
 class SchemaTest(unittest.TestCase):

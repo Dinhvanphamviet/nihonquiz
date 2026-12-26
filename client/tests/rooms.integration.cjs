@@ -48,7 +48,7 @@ async function fixture() {
   await new Promise(resolve => probe.close(resolve))
   const folder = linuxPath(directory), workspace = linuxPath(root)
   const serverBinary = linuxPath(path.resolve(root, process.env.NIHONQUIZ_TEST_SERVER ?? 'server/build/nihonquiz-server'))
-  shell(`set -e; openssl req -x509 -newkey rsa:2048 -nodes -keyout ${quote(`${folder}/key.pem`)} -out ${quote(`${folder}/cert.pem`)} -days 1 -subj '/CN=localhost' -addext 'subjectAltName=DNS:localhost,IP:127.0.0.1' 2>/dev/null; sqlite3 ${quote(`${folder}/test.sqlite`)} < ${quote(`${workspace}/server/sql/schema.sql`)}`)
+  shell(`set -e; openssl req -x509 -newkey rsa:2048 -nodes -keyout ${quote(`${folder}/key.pem`)} -out ${quote(`${folder}/cert.pem`)} -days 1 -subj '/CN=localhost' -addext 'subjectAltName=DNS:localhost,IP:127.0.0.1' 2>/dev/null; python3 -B ${quote(`${workspace}/server/sql/init_db.py`)} ${quote(`${folder}/test.sqlite`)}`)
   shell(`sqlite3 ${quote(`${folder}/test.sqlite`)} < ${quote(`${workspace}/server/sql/demo.sql`)}`)
   const wide = process.env.NIHONQUIZ_TEST_WIDE_BANK === '1'
   const mediaRoot = wide ? `${folder}/media` : `${workspace}/server/sql`

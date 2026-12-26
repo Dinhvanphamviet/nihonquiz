@@ -363,23 +363,23 @@ void bank_question_free(BankQuestion *v)
  *   đối tượng.
  * @param[out] v Ô nhận <code>v</code> do hàm tính từ dữ liệu đầu vào.
  */
-void bank_group_detail_free(BankGroupDetail *v)
+void bank_entry_detail_free(BankEntryDetail *v)
 {
     if (!v) return;
     content_document_free(&v->instructions); owned_string_free(&v->transcript);
     if (v->stimuli) for (size_t i = 0; i < v->stimulus_count; ++i) {
         owned_string_free(&v->stimuli[i].label); content_document_free(&v->stimuli[i].content);
     }
-    if (v->questions) for (size_t i = 0; i < v->question_count; ++i) bank_question_free(&v->questions[i]);
+    bank_question_free(v->question);
     if (v->assets) for (size_t i = 0; i < v->asset_count; ++i) asset_metadata_free(&v->assets[i]);
-    free(v->stimuli); free(v->questions); free(v->assets); *v = (BankGroupDetail){0};
+    free(v->stimuli); free(v->question); free(v->assets); *v = (BankEntryDetail){0};
 }
 /**
  * @brief Giải phóng ngân hàng câu hỏi nhóm câu hỏi trang dữ liệu và các vùng nhớ thuộc đối
  *   tượng.
  * @param[out] v Ô nhận <code>v</code> do hàm tính từ dữ liệu đầu vào.
  */
-void bank_group_page_free(BankGroupPage *v) { if (v) { free(v->items); *v = (BankGroupPage){0}; } }
+void bank_question_page_free(BankQuestionPage *v) { if (v) { free(v->items); *v = (BankQuestionPage){0}; } }
 /**
  * @brief Giải phóng ngân hàng câu hỏi <code>validation</code> và các vùng nhớ thuộc đối
  *   tượng.

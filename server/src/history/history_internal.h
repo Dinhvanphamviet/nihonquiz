@@ -17,10 +17,7 @@
  */
 static inline AppErrorCode history_error(AppError *error, AppErrorCode code)
 {
-    /*
-     * Bước 1: Chuyển code cho app_error_set để điền AppError.
-     * Bước 2: Trả cùng mã cho caller xử lý giao dịch và phản hồi.
-     */
+    /* Bước 1: Chuyển code cho app_error_set để điền AppError. Trả cùng mã cho caller xử lý giao dịch và phản hồi. */
     app_error_set(error, code); return code;
 }
 

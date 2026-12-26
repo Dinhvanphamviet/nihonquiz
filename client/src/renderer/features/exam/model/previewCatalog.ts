@@ -25,7 +25,6 @@ export const MOCK_TYPE_CATALOG: BankType[] = [
     "category": "vocabulary",
     "position": 1,
     "option_count": 4,
-    "selection_unit": "question",
     "levels": [
       "N1",
       "N2",
@@ -39,7 +38,6 @@ export const MOCK_TYPE_CATALOG: BankType[] = [
     "category": "vocabulary",
     "position": 2,
     "option_count": 4,
-    "selection_unit": "question",
     "levels": [
       "N2",
       "N3",
@@ -52,7 +50,6 @@ export const MOCK_TYPE_CATALOG: BankType[] = [
     "category": "vocabulary",
     "position": 3,
     "option_count": 4,
-    "selection_unit": "question",
     "levels": [
       "N2"
     ]
@@ -62,7 +59,6 @@ export const MOCK_TYPE_CATALOG: BankType[] = [
     "category": "vocabulary",
     "position": 4,
     "option_count": 4,
-    "selection_unit": "question",
     "levels": [
       "N1",
       "N2",
@@ -76,7 +72,6 @@ export const MOCK_TYPE_CATALOG: BankType[] = [
     "category": "vocabulary",
     "position": 5,
     "option_count": 4,
-    "selection_unit": "question",
     "levels": [
       "N1",
       "N2",
@@ -90,7 +85,6 @@ export const MOCK_TYPE_CATALOG: BankType[] = [
     "category": "vocabulary",
     "position": 6,
     "option_count": 4,
-    "selection_unit": "question",
     "levels": [
       "N1",
       "N2",
@@ -103,7 +97,6 @@ export const MOCK_TYPE_CATALOG: BankType[] = [
     "category": "grammar",
     "position": 7,
     "option_count": 4,
-    "selection_unit": "question",
     "levels": [
       "N1",
       "N2",
@@ -117,7 +110,6 @@ export const MOCK_TYPE_CATALOG: BankType[] = [
     "category": "grammar",
     "position": 8,
     "option_count": 4,
-    "selection_unit": "question",
     "levels": [
       "N1",
       "N2",
@@ -131,7 +123,6 @@ export const MOCK_TYPE_CATALOG: BankType[] = [
     "category": "grammar",
     "position": 9,
     "option_count": 4,
-    "selection_unit": "group",
     "levels": [
       "N1",
       "N2",
@@ -145,7 +136,6 @@ export const MOCK_TYPE_CATALOG: BankType[] = [
     "category": "reading",
     "position": 10,
     "option_count": 4,
-    "selection_unit": "group",
     "levels": [
       "N1",
       "N2",
@@ -159,7 +149,6 @@ export const MOCK_TYPE_CATALOG: BankType[] = [
     "category": "reading",
     "position": 11,
     "option_count": 4,
-    "selection_unit": "group",
     "levels": [
       "N1",
       "N2",
@@ -173,7 +162,6 @@ export const MOCK_TYPE_CATALOG: BankType[] = [
     "category": "reading",
     "position": 12,
     "option_count": 4,
-    "selection_unit": "group",
     "levels": [
       "N1",
       "N3"
@@ -184,7 +172,6 @@ export const MOCK_TYPE_CATALOG: BankType[] = [
     "category": "reading",
     "position": 13,
     "option_count": 4,
-    "selection_unit": "group",
     "levels": [
       "N1",
       "N2"
@@ -195,7 +182,6 @@ export const MOCK_TYPE_CATALOG: BankType[] = [
     "category": "reading",
     "position": 14,
     "option_count": 4,
-    "selection_unit": "group",
     "levels": [
       "N1",
       "N2"
@@ -206,7 +192,6 @@ export const MOCK_TYPE_CATALOG: BankType[] = [
     "category": "reading",
     "position": 15,
     "option_count": 4,
-    "selection_unit": "group",
     "levels": [
       "N1",
       "N2",
@@ -220,7 +205,6 @@ export const MOCK_TYPE_CATALOG: BankType[] = [
     "category": "listening",
     "position": 16,
     "option_count": 4,
-    "selection_unit": "group",
     "levels": [
       "N1",
       "N2",
@@ -234,7 +218,6 @@ export const MOCK_TYPE_CATALOG: BankType[] = [
     "category": "listening",
     "position": 17,
     "option_count": 4,
-    "selection_unit": "group",
     "levels": [
       "N1",
       "N2",
@@ -248,7 +231,6 @@ export const MOCK_TYPE_CATALOG: BankType[] = [
     "category": "listening",
     "position": 18,
     "option_count": 4,
-    "selection_unit": "group",
     "levels": [
       "N1",
       "N2",
@@ -260,7 +242,6 @@ export const MOCK_TYPE_CATALOG: BankType[] = [
     "category": "listening",
     "position": 19,
     "option_count": 3,
-    "selection_unit": "group",
     "levels": [
       "N3",
       "N4",
@@ -272,7 +253,6 @@ export const MOCK_TYPE_CATALOG: BankType[] = [
     "category": "listening",
     "position": 20,
     "option_count": 3,
-    "selection_unit": "group",
     "levels": [
       "N1",
       "N2",
@@ -286,7 +266,6 @@ export const MOCK_TYPE_CATALOG: BankType[] = [
     "category": "listening",
     "position": 21,
     "option_count": 4,
-    "selection_unit": "group",
     "levels": [
       "N1",
       "N2"

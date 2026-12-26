@@ -1,5 +1,12 @@
 # Môi trường phát triển T00
 
+## Trạng thái kho câu đơn hiện tại
+
+Khởi tạo mới dùng `server/sql/bank.sql`, không tạo `question_groups` hay view/payload nhóm cho kho. Cột liên kết kho là `entry_id`; code Việt đo frame bằng `bank_public_questions` thay vì helper ghép nhóm. `init_db.py` không chuyển đổi dữ liệu nhóm cũ. Server vẫn yêu cầu phiên bản schema 8, nhưng cần database được khởi tạo mới theo cấu trúc này.
+
+Phần ghép đề/API đề thi của Quân chưa chuyển đổi, nên tạo/bắt đầu bài và xem lại lịch sử chi tiết còn chờ tích hợp. Các mục nghiệm thu cũ bên dưới ghi lại thời điểm trước thay đổi; không dùng lệnh seed nhóm hoặc migration cũ.
+
+
 ## Upload media trong bộ soạn tự gắn vào nội dung
 
 Trong hộp chọn media của bộ soạn, upload thành công gọi ngay callback chọn với metadata vừa nhận, gắn tệp vào đúng vị trí đang thêm (ảnh/audio của câu, lựa chọn hoặc ngữ liệu) và đóng hộp chọn theo luồng sẵn có. Không cần tải lại danh sách rồi chọn tệp thêm lần nữa. Tệp chỉ được gắn sau khi upload hoàn tất; lỗi/hủy/không đọc được tệp không gắn nội dung và không báo thành công. Tại trang Kho media độc lập, upload vẫn cập nhật danh sách như trước. Không đổi DB, protocol, Main/IPC hoặc server.
@@ -10,7 +17,7 @@ Kết quả: `npm run test:bank` PASS 37 test (gồm 8 regression mới); `npm r
 
 ## Chính sách mật khẩu đăng ký
 
-Đăng ký yêu cầu ít nhất 9 ký tự Unicode, có số `0–9` và ký hiệu ASCII như `!`, `@`, `#`, `_`; tối đa 128 byte UTF-8, không trim. Form hiển thị hướng dẫn cạnh ô mật khẩu và lỗi theo điều kiện còn thiếu. `shared/passwordPolicy.ts` dùng chung cho Renderer và Main/IPC; server kiểm tra tại protocol và trực tiếp tại `auth_register` trước khi băm hoặc mở transaction. API băm/xác minh và kiểm tra `LOGIN` giữ quy tắc cũ 8–128 byte để tài khoản đã có tiếp tục đăng nhập; không sửa DB runtime, schema hoặc cấu trúc wire.
+Đăng ký yêu cầu ít nhất 9 ký tự Unicode, có số `0–9` và ký hiệu ASCII như `!`, `@`, `#`, `_`; tối đa 128 byte UTF-8, không trim. Form hiển thị hướng dẫn cạnh ô mật khẩu và lỗi theo điều kiện còn thiếu. `shared/passwordPolicy.ts` dùng chung cho Renderer và Main/IPC; server kiểm tra tại protocol và trực tiếp tại `service_register` trước khi băm hoặc mở transaction. API băm/xác minh và kiểm tra `LOGIN` giữ quy tắc cũ 8–128 byte để tài khoản đã có tiếp tục đăng nhập; không sửa DB runtime, schema hoặc cấu trúc wire.
 
 Hai phía dùng chung `server/tests/registration_password_cases.json` để kiểm tra biên 8/9 ký tự, Unicode nhiều byte/non-BMP, thiếu số/ký hiệu, khoảng trắng, NUL. Test bổ sung biên 128/129 byte, IPC bỏ qua UI, service từ chối không ghi DB và đăng nhập bằng hash tài khoản cũ. Chạy `npm run build`, `npm run test:contracts`, `npm run test:auth`, `npm run test:auth:ui`, `npm run test:protocol`, `npm run test:ipc`; WSL chạy `make -C server test-auth test-network`; sau build chạy `npm run test:auth:ui:electron`, `npm run test:auth:electron`, `npm run test:rooms:electron`. Các fixture đăng ký trước đây chưa có ký hiệu đã được cập nhật. Test dùng DB/userData tạm; tài khoản demo đang chạy không tự đổi mật khẩu.
 
@@ -28,7 +35,7 @@ Kiểm tra: `npm run build`, `npm run test:contracts`; Node suites `exam-ui`, `e
 
 ## Seed kho gọn: mặc định 50 câu mỗi dạng
 
-`python3 -B server/sql/seed_mock_bank.py server/data/nihonquiz.sqlite --media-root server/data/media` chỉ bù phần thiếu để mỗi dạng có 50 câu, tính cả câu cũ/tự nhập/đang tắt. DB rỗng có 1.050 câu thuộc 21 dạng; DB đã đủ 50 không tăng khi chạy lại dù nhãn seed bị khuyết sau khi giảm kho. Không xóa dạng đã vượt giới hạn, không sửa tài khoản/lịch sử/snapshot. `--groups-per-cell 24` vẫn có cho test tải chủ động; các số 9.960 nhóm/13.140 câu ở những mục nghiệm thu cũ bên dưới là quy mô test lớn, không còn là mặc định seed. Xem [hướng dẫn SQL](../server/sql/README.md#seed-kho-mock-rộng-vào-db-đang-dùng) và test `python3 -B -m unittest discover -s server/sql -p 'test_seed_mock_bank.py' -v`.
+`python3 -B server/sql/seed_mock_bank.py server/data/nihonquiz.sqlite --media-root server/data/media` chỉ bù phần thiếu để mỗi dạng có 50 câu, tính cả câu cũ/tự nhập/đang tắt. DB rỗng có 1.050 câu thuộc 21 dạng; DB đã đủ 50 không tăng khi chạy lại dù nhãn seed bị khuyết sau khi giảm kho. Không xóa dạng đã vượt giới hạn, không sửa tài khoản/lịch sử/snapshot. `--questions-per-cell 24` dùng cho test tải chủ động; các số 9.960 nhóm/13.140 câu ở những mục nghiệm thu cũ bên dưới là quy mô test lớn, không còn là mặc định seed. Xem [hướng dẫn SQL](../server/sql/README.md#khởi-tạo-và-seed) và test `python3 -B -m unittest discover -s server/sql -p 'test_seed_mock_bank.py' -v`.
 
 ## Sửa lỗi khôi phục luyện tập/làm bài sau PR #47
 
@@ -128,7 +135,7 @@ Kết quả lượt này: build/typecheck, 59 test model/render/Main/media (29 b
 
 ## Bàn giao đổi dạng khi tạo mới
 
-Trong form **chưa lưu lần đầu** (`groupId` chưa có), chọn dạng khác sẽ bắt đầu lại nội dung theo mẫu mới. Nếu đã nhập câu/lựa chọn/hướng dẫn/ngữ liệu, UI hỏi **Đổi dạng câu hỏi?** với **Ở lại** và **Đổi dạng và xóa nội dung**. Hủy hoặc Escape giữ nguyên dạng, nội dung và đáp án; không dùng hộp native. Form trống đổi ngay, không hỏi. Thao tác này không gửi write tới server.
+Trong form **chưa lưu lần đầu** (`questionId` chưa có), chọn dạng khác sẽ bắt đầu lại nội dung theo mẫu mới. Nếu đã nhập câu/lựa chọn/hướng dẫn/ngữ liệu, UI hỏi **Đổi dạng câu hỏi?** với **Ở lại** và **Đổi dạng và xóa nội dung**. Hủy hoặc Escape giữ nguyên dạng, nội dung và đáp án; không dùng hộp native. Form trống đổi ngay, không hỏi. Thao tác này không gửi write tới server.
 
 Sau xác nhận: xóa prompt/ảnh/audio/mark/slot/target và nội dung lựa chọn, đặt đáp án về lựa chọn 1, tạo đúng số/cách hiển thị lựa chọn theo catalog/policy của dạng mới. Với aggregate mới chỉ có một câu, đồng thời xóa hướng dẫn/stimuli/transcript/độ khó nhóm và đưa nhóm về nháp; giữ trình độ/chủ đề/độ khó câu đang chọn. Với nhóm mới nhiều câu, chỉ reset câu hiện tại, giữ các câu khác và tài liệu chung. Mẫu ★ tự tạo slot mới sau reset; tab định dạng và hướng dẫn cũng được đóng để không mang trạng thái từ mẫu trước.
 
@@ -638,7 +645,7 @@ Service dùng require_admin_tx hiện có để kiểm tra phiên và role trong
 
 ## 11. Đọc nhóm ngân hàng admin T09.2.3
 
-T09.2.3 triển khai `bank_list_groups`/`bank_get_group` và hai handler `BANK_LIST_GROUPS`/`BANK_GET_GROUP` của Việt. Đây là API đọc toàn bộ ngân hàng dành cho admin: có nhóm tắt, nhóm rỗng, câu tắt, đáp án đúng và transcript. Không dùng DTO này thay dữ liệu bài thi của người học. Bốn helper repository `_tx` dùng snapshot của caller; service tự mở snapshot và gọi `require_admin_tx` để đọc lại quyền từ DB.
+T09.2.3 triển khai `service_bank_list_questions`/`service_bank_get_question` và hai handler `BANK_LIST_QUESTIONS`/`BANK_GET_QUESTION` của Việt. Đây là API đọc toàn bộ ngân hàng dành cho admin: có nhóm tắt, nhóm rỗng, câu tắt, đáp án đúng và transcript. Không dùng DTO này thay dữ liệu bài thi của người học. Bốn helper repository `_tx` dùng snapshot của caller; service tự mở snapshot và gọi `require_admin_tx` để đọc lại quyền từ DB.
 
 Từ thư mục gốc trong WSL Ubuntu:
 
@@ -653,7 +660,7 @@ Không cần mở server hoặc sửa DB thật. `bank_groups_test.c` nạp sche
 
 Regression PR #20 kiểm tra `topic_id=999` không tồn tại trả `INVALID_PAYLOAD`, khác với chủ đề tồn tại nhưng không có nhóm khớp trả trang rỗng thành công. Tra chủ đề nằm trong cùng snapshot với kiểm tra admin và đọc trang; không mở kết nối/transaction riêng. Test thêm thứ tự lỗi quyền, response lỗi V1, offset ngoài kết quả và WAL khi kết nối khác tạo chủ đề sau khi snapshot đã bắt đầu.
 
-`BANK_LIST_GROUPS` trả summary theo id giảm dần, limit mặc định 20 trong miền 1..100 và `has_more`. Bộ lọc cấp câu dùng cùng một EXISTS. `BANK_GET_GROUP` trả nguyên nhóm, gồm metadata media theo id; không đọc byte ảnh/audio, không thay đổi ngân hàng hoặc snapshot đề. Kết quả quá 1 MiB bị từ chối theo toàn bộ envelope thật; document lưu có whitespace được compact trước khi đo. Không thêm giới hạn số câu riêng hoặc phân trang cắt ngang nhóm.
+`BANK_LIST_QUESTIONS` trả summary theo id giảm dần, limit mặc định 20 trong miền 1..100 và `has_more`. Bộ lọc cấp câu dùng cùng một EXISTS. `BANK_GET_QUESTION` trả nguyên nhóm, gồm metadata media theo id; không đọc byte ảnh/audio, không thay đổi ngân hàng hoặc snapshot đề. Kết quả quá 1 MiB bị từ chối theo toàn bộ envelope thật; document lưu có whitespace được compact trước khi đo. Không thêm giới hạn số câu riêng hoặc phân trang cắt ngang nhóm.
 
 Hai route đọc nhóm đã được nối vào router ở T09.2.7. Chạy `make -C server test-network` để kiểm thử qua TLS với DB tạm, gồm quyền admin, nhóm đã tắt, chi tiết câu và lựa chọn, cùng mã lỗi cho ID không tồn tại. Phần ghi nhóm C ở T09.2.4 được mô tả bên dưới; bật/tắt riêng, upload và UI nằm ở các task kế tiếp. Chi tiết đọc nằm trong [bàn giao T09.2.3](implementation-plan.md#bàn-giao-t0923--đọc-nhóm-ngân-hàng-phía-server).
 
@@ -678,11 +685,11 @@ Có 17 nhóm test cho validator, links chủ đề/cấp/dạng/media, quyền/p
 
 Regression cấp phát quét các điểm malloc JSON của validator/service và ba calloc bitmap vị trí bằng fault injection chỉ trong executable test. Input hợp lệ khi hết bộ nhớ trả INTERNAL_ERROR với issues rỗng; dữ liệu sai vẫn trả INVALID_PAYLOAD. Test còn gây lỗi sau khi nhóm mới đã được tạo và nhóm cũ đã bị tắt để xác nhận rollback cả hai thay đổi, sau đó khôi phục allocator và ghi thành công. Jansson có nhánh báo lỗi syntax khi malloc lỗi nên parser document kiểm tra thêm ENOMEM; không sửa schema, socket, router hoặc phần Quân.
 
-Regression PR #25 kiểm tra nhóm nháp DB v6 có document lồng 129, 256 và 480 tầng paragraph: đọc qua bank_get_group, chuyển nguyên DTO đã đọc thành BankGroupInput, lưu và đọc lại để so sánh instructions, stimuli, prompt/target, option/media và đáp án. Validator ghi không còn trần 128 tầng riêng; giới hạn parse Jansson, CHECK JSON của SQLite và frame áp dụng như luồng dữ liệu hiện có. Kiểm tra target/liên kết vẫn hoạt động với node ở sâu.
+Regression PR #25 kiểm tra nhóm nháp DB v6 có document lồng 129, 256 và 480 tầng paragraph: đọc qua service_bank_get_question, chuyển nguyên DTO đã đọc thành BankGroupInput, lưu và đọc lại để so sánh instructions, stimuli, prompt/target, option/media và đáp án. Validator ghi không còn trần 128 tầng riêng; giới hạn parse Jansson, CHECK JSON của SQLite và frame áp dụng như luồng dữ liệu hiện có. Kiểm tra target/liên kết vẫn hoạt động với node ở sâu.
 
 Regression vị trí ngữ liệu đọc nhóm v6 có position=2 hoặc 2/7 rồi dùng bank_group_prepare_edit để chuẩn bị BankGroupEdit trước khi lưu. Helper chỉ cấp phát mảng, mượn chuỗi/document nguồn; giữ DTO nguồn sống đến khi ghi xong và dọn mảng bằng bank_group_edit_free. Ngữ liệu được sắp theo position cũ rồi đánh lại 1..n trên bản sao; giữ nguyên câu/options, ID node/target và nội dung. Test kiểm tra sửa transcript của nhóm 30 tạo bản mới mà snapshot/kết quả cũ giữ nguyên, nhóm chưa tham chiếu giữ ID khi lưu, OOM/nguồn sai và free lặp. Request wire có vị trí hổng/trùng vẫn bị từ chối; UI T09.2.7 cần áp dụng cùng quy tắc chuẩn bị input, chưa được triển khai ở lượt này.
 
-`bank_create_group`/`bank_update_group` trả BankWriteResult sau COMMIT; caller tải lại group_id thực tế để có ID câu mới. Repository `_tx` không quản lý transaction hoặc quyền; caller phải rollback nếu một bước ghi lỗi. Bản đã tham chiếu được sao thành nhóm mới và tắt nhóm cũ trong cùng transaction, không đổi đề/điểm cũ. Không tự retry khi mất response vì chưa có revision/idempotency key cho thao tác ghi.
+`service_bank_create_question`/`service_bank_update_question` trả BankWriteResult sau COMMIT; caller tải lại group_id thực tế để có ID câu mới. Repository `_tx` không quản lý transaction hoặc quyền; caller phải rollback nếu một bước ghi lỗi. Bản đã tham chiếu được sao thành nhóm mới và tắt nhóm cũ trong cùng transaction, không đổi đề/điểm cũ. Không tự retry khi mất response vì chưa có revision/idempotency key cho thao tác ghi.
 
 Lượt T09.2.4 chỉ triển khai validator/repository/service C và helper đo kích thước dùng lại serializer đọc. Hai handler ghi, đăng ký router và Main/Preload/UI thuộc tích hợp T09.2.7; phần bật/tắt server T09.2.5 được mô tả bên dưới, upload thuộc T09.2.6. Bàn giao chi tiết nằm trong [implementation-plan.md](implementation-plan.md#bàn-giao-t0924--thêmsửa-nhóm-phía-server).
 
@@ -697,9 +704,9 @@ make -C server sanitize-bank-status
 
 `bank_status_test.c` nạp schema/demo v6 trong RAM và tạo phiên admin riêng. Có 12 nhóm test, gồm 21 trường hợp readiness, quyền/phiên/role, bật/tắt lặp, summary nullable, difficulty nhóm NULL, custom/JLPT, bảo toàn nội dung/snapshot/bài làm/kết quả, dữ liệu v6 có transcript lớn hoặc stimuli.position hổng và rollback khi DB/COMMIT lỗi. Regression kiểm tra instructions/ngữ liệu/prompt/lựa chọn vượt frame công khai bị từ chối bật, nhóm khác cùng quota vẫn ghép được, biên frame vừa đủ và thêm một byte, transcript lớn vẫn hợp lệ dù raw snapshot quá cỡ, lỗi đọc payload rollback và nhóm quá cỡ vẫn tắt được. Ca BEGIN/COMMIT bị khóa dùng file /tmp tự dọn; dữ liệu thiếu đáp án được nhập sai FK có chủ ý chỉ trong DB test để kiểm tra view chặn bật. Bộ này đã được thêm vào test/sanitize chung.
 
-`bank_group_set_active_tx` chỉ cập nhật cờ trong transaction caller. `bank_set_group_active` xác minh admin, UPDATE trước rồi kiểm tra bank_ready_groups và frame công khai bằng exam_plan_group_fits, COMMIT thành công mới trả summary. Phép đo dự phòng metadata tối đa V1, không tính transcript/đáp án đúng/storage_key vào dữ liệu thí sinh. Bật nhóm chưa đủ điều kiện rollback với INVALID_PAYLOAD; frame quá lớn rollback với PAYLOAD_TOO_LARGE. Tắt nhóm không đo frame, không đổi cờ từng câu hoặc tạo phiên bản nội dung mới. Summary không chứa document và không cần free. Cả hai API không phát event, không đổi đề/điểm cũ.
+`repo_bank_set_question_active_tx` chỉ cập nhật cờ trong transaction caller. `service_bank_set_question_active` xác minh admin, UPDATE trước rồi kiểm tra bank_ready_groups và frame công khai bằng exam_plan_group_fits, COMMIT thành công mới trả summary. Phép đo dự phòng metadata tối đa V1, không tính transcript/đáp án đúng/storage_key vào dữ liệu thí sinh. Bật nhóm chưa đủ điều kiện rollback với INVALID_PAYLOAD; frame quá lớn rollback với PAYLOAD_TOO_LARGE. Tắt nhóm không đo frame, không đổi cờ từng câu hoặc tạo phiên bản nội dung mới. Summary không chứa document và không cần free. Cả hai API không phát event, không đổi đề/điểm cũ.
 
-Đây là repository/service C của T09.2.5. Handler BANK_SET_GROUP_ACTIVE, route và Main/Preload/UI được tích hợp ở T09.2.7; hiện chưa gửi TCP action này để nghiệm thu. Bàn giao tại [implementation-plan.md](implementation-plan.md#bàn-giao-t0925--bậttắt-nhóm-phía-server).
+Đây là repository/service C của T09.2.5. Handler BANK_SET_QUESTION_ACTIVE, route và Main/Preload/UI được tích hợp ở T09.2.7; hiện chưa gửi TCP action này để nghiệm thu. Bàn giao tại [implementation-plan.md](implementation-plan.md#bàn-giao-t0925--bậttắt-nhóm-phía-server).
 
 ## 12. Đo tải TCP/TLS với 50 client (T16)
 
@@ -881,7 +888,7 @@ Chọn hình thức JLPT sẽ hiện ô Thời lượng chỉ đọc theo cấp 
 
 Card bên phải trang tạo phòng theo prototype: **Xem lại trước khi tạo**, tóm tắt cấp độ/thời lượng, tổng số câu và phân bố độ khó; theo dạng tách câu độc lập khỏi nhóm bài. Thay đổi input cập nhật card ngay; dữ liệu không hợp lệ chưa tính được hiển thị “—”. Chế độ JLPT hiện thời lượng từng phần, không điền số câu từng phần giả trước khi server ghép đề. Lỗi gửi form và nút **Tạo phòng thi** nằm ở footer của card. Nút này và nút tham gia bằng mã dùng submit thật; kiểm thử click nút qua Preload/IPC/server, không gọi requestSubmit thay thao tác người dùng.
 
-Để có kho mock rộng trong DB hiện có, chạy `python3 -B server/sql/seed_mock_bank.py server/data/nihonquiz.sqlite --media-root server/data/media` từ gốc repo trong WSL. Mặc định có 4 chủ đề Từ vựng/Ngữ pháp/Đọc hiểu/Nghe hiểu, 9.960 nhóm/13.140 câu, đủ các cấp/dạng/mức khó; mỗi dạng chỉ thuộc đúng chủ đề/category tương ứng và có 24 nhóm mỗi cấp/dạng/độ khó; chạy lại không thêm trùng cùng bộ mẫu. Server đọc file mẫu bằng `--media-root server/data/media`, client mở lại trang Tạo phòng để tải catalog. Dữ liệu cũ được giữ nguyên; không thêm tài khoản/phòng giả. Xem [hướng dẫn seed](../server/sql/README.md#seed-kho-mock-rộng-vào-db-đang-dùng). Biến test `NIHONQUIZ_TEST_WIDE_BANK=1` bật cùng bộ seed trên DB tạm của test Electron và kiểm tra cả ảnh/audio qua TLS.
+Để có kho mock rộng trong DB hiện có, chạy `python3 -B server/sql/seed_mock_bank.py server/data/nihonquiz.sqlite --media-root server/data/media` từ gốc repo trong WSL. Mặc định có 4 chủ đề Từ vựng/Ngữ pháp/Đọc hiểu/Nghe hiểu, 9.960 nhóm/13.140 câu, đủ các cấp/dạng/mức khó; mỗi dạng chỉ thuộc đúng chủ đề/category tương ứng và có 24 nhóm mỗi cấp/dạng/độ khó; chạy lại không thêm trùng cùng bộ mẫu. Server đọc file mẫu bằng `--media-root server/data/media`, client mở lại trang Tạo phòng để tải catalog. Dữ liệu cũ được giữ nguyên; không thêm tài khoản/phòng giả. Xem [hướng dẫn seed](../server/sql/README.md#khởi-tạo-và-seed). Biến test `NIHONQUIZ_TEST_WIDE_BANK=1` bật cùng bộ seed trên DB tạm của test Electron và kiểm tra cả ảnh/audio qua TLS.
 
 Client tải danh mục chủ đề một lần khi mở trang; chỉ đọc kho dạng khi chọn custom/by_type. Đổi cấp/chủ đề trong chế độ này giữ tối đa một LIST_QUESTION_TYPES đang chờ, bỏ bộ lọc trung gian và chỉ tải bộ lọc mới nhất sau đó. JLPT và custom/total không gọi truy vấn kho dạng để xem trước thời lượng.
 
@@ -1011,25 +1018,25 @@ Kho mock 9.960 nhóm làm truy vấn LEFT JOIN bank_ready_groups cũ materialize
 
 ### UI câu đơn và nhóm câu hỏi
 
-Tab **Câu hỏi** dùng cùng danh sách admin, phân trang và bộ lọc server. Item nhiều câu hoặc nhóm nháp rỗng hiển thị **Nhóm #ID**. Với một câu có dạng JLPT, phải đối chiếu selection_unit từ catalog: group vẫn hiển thị **Nhóm #ID · 1 câu**, question mới là **Câu đơn #ID**; không suy loại từ số câu hoặc tên chủ đề. Câu custom chưa gắn dạng chỉ dùng form câu đơn khi đúng một câu và không có stimuli chung. Không lọc loại bằng cách chỉ lọc trang đang có, vì như vậy sẽ làm sai phân trang server. Có hai lối thêm rõ ràng: **Thêm câu đơn** (`/app/bank/questions/new`) và **Thêm nhóm câu hỏi** (`/app/bank/groups/new`). URL chỉnh sửa hiện hữu `/app/bank/groups/:groupId` vẫn hoạt động; form chọn chế độ theo cùng classifier catalog/structure với danh sách. Nhóm một câu dạng text_grammar, đọc hoặc nghe chọn theo group vẫn mở form nhóm sau lưu và F5.
+Tab **Câu hỏi** dùng danh sách câu đơn admin, phân trang và bộ lọc server. Tạo câu tại `/app/bank/questions/new`; sửa câu tại `/app/bank/questions/:questionId`. Sau khi lưu, form điều hướng tới ID câu được server trả về, kể cả khi tạo phiên bản mới. Tải lại trang vẫn đọc đúng câu theo `questionId`. Mỗi câu giữ ngữ liệu riêng; form không dùng chế độ nhóm hoặc `selection_unit` của bộ ghép đề.
 
 Form câu đơn chỉ có một câu, không có nút thêm/xóa/sắp thứ tự câu; nút bật/tắt áp dụng đồng thời trạng thái aggregate và câu đó khi người dùng đổi nó. Nội dung/đáp án văn bản đơn giản dùng textarea trực tiếp. Nút **Định dạng, ảnh và âm thanh** mở editor V1 đầy đủ. Document nhiều node hoặc định dạng phức tạp mở editor đầy đủ ngay, không chuyển thành văn bản thuần.
 
 Hướng dẫn, transcript, ngữ liệu và độ khó nhóm nằm trong phần nâng cao của câu đơn; phần này tự mở khi dữ liệu đã có các nội dung đó. Không xóa hoặc bỏ các trường ẩn khỏi payload. Dạng JLPT chọn theo nhóm vẫn có thông báo đặt độ khó nhóm trong phần nâng cao. **Chuyển thành nhóm câu hỏi** mở quản lý nhiều câu mà giữ nguyên dữ liệu đang nhập; chỉ có thể dùng lại form câu đơn khi classifier xác nhận là câu đơn; một câu thuộc dạng chọn theo nhóm không có nút chuyển sang form câu đơn. Đổi dạng từ question sang group sẽ mở form nhóm, giữ nội dung đang nhập; không tự xóa câu để chuyển chế độ. Form nhóm giữ ngữ liệu chung và thêm/bớt/sắp thứ tự câu như trước.
 
-Đây chỉ là cách trình bày UI: câu đơn vẫn gửi BANK_CREATE_GROUP/BANK_UPDATE_GROUP với aggregate có một câu. Không thêm kind/flag/bảng/cột hoặc action mới, không migrate/seed DB, không đổi API Main/Preload, versioning hoặc readiness. Test Electron bổ sung tạo/lưu/mở lại câu đơn qua TLS, form gọn, chuyển chế độ không mất nội dung/media, tạo nhóm hai câu có ngữ liệu và nhãn danh sách. Regression model xác nhận nhận diện một/nhiều/không câu, mở phần nâng cao với dữ liệu cũ và không làm phẳng rich document. Ảnh kiểm tra: `client/out/bank-single-form.png`, `client/out/bank-group-form.png`.
+Đây chỉ là cách trình bày UI: câu đơn vẫn gửi BANK_CREATE_QUESTION/BANK_UPDATE_QUESTION với aggregate có một câu. Không thêm kind/flag/bảng/cột hoặc action mới, không migrate/seed DB, không đổi API Main/Preload, versioning hoặc readiness. Test Electron bổ sung tạo/lưu/mở lại câu đơn qua TLS, form gọn, chuyển chế độ không mất nội dung/media, tạo nhóm hai câu có ngữ liệu và nhãn danh sách. Regression model xác nhận nhận diện một/nhiều/không câu, mở phần nâng cao với dữ liệu cũ và không làm phẳng rich document. Ảnh kiểm tra: `client/out/bank-single-form.png`, `client/out/bank-group-form.png`.
 
 
 ### Chuẩn hoá chủ đề kho mock theo bốn category JLPT
 
-Seeder hiện dùng bốn tên Từ vựng, Ngữ pháp, Đọc hiểu, Nghe hiểu và ánh xạ từ category trong catalog DB v6. Độ phủ giữ 83 tổ hợp cấp–dạng × 5 mức khó × 24 mẫu = 9.960 nhóm/13.140 câu; chạy lại không tạo trùng. Mặc định vẫn chỉ thêm dữ liệu, không sửa kho có sẵn. Với kho cũ 12 chủ đề, `--normalize-legacy-topics` tạo backup SQLite vào server/data/backups rồi chuẩn hoá topic và nhãn mock trong transaction. Giữ group/question IDs, đáp án/nội dung, flags, asset bytes/metadata, tài khoản/phiên, exams/sections/snapshot và attempts/answers. ID topic mà bài đã bắt đầu tham chiếu được giữ để đặt tên chuẩn; tên chủ đề tra cứu của bài cũ do đó có thể đổi, nhưng hàng bài/snapshot/kết quả không bị sửa. Không cập nhật schema/protocol hoặc planner.
+Seeder hiện dùng bốn chủ đề Từ vựng, Ngữ pháp, Đọc hiểu, Nghe hiểu trên schema 8 câu đơn. Mặc định tối đa 50 câu mỗi dạng; `--questions-per-cell` là chế độ tải chủ động. Đã bỏ chuẩn hóa chủ đề nhóm và hỗ trợ database nhóm cũ. Xem [cấu trúc và lệnh hiện tại](../server/sql/README.md).
 
 Sáu test seed bao phủ category đúng, idempotency, media thật, rollback, refresh view v6, backup/phân loại lại mock có bài đã bắt đầu và từ chối chủ đề có nội dung riêng hoặc bài chờ. Chế độ test kho rộng T13 dùng Từ vựng cho custom, Đọc hiểu/Nghe hiểu cho dạng media phù hợp; quota theo nhóm kiểm số câu thực từ các nhóm được chọn, không giả định hai nhóm luôn có đúng ba câu. Xem server/sql/README.md để chạy và các điều kiện từ chối chuẩn hoá.
 
 
 ### Regression phân loại theo catalog, kể cả nhóm một câu
 
-Nguồn phân loại chung nằm tại client/src/renderer/features/bank/model/classification.ts. Khi xem Tất cả, BankGroupSummary chưa có question_type/selection_unit, nên Renderer đọc chi tiết bằng getBankGroup hiện có **chỉ cho các item một câu trong trang hiện tại**, tối đa ba yêu cầu cùng lúc, rồi đối chiếu catalog từ getBankTypeCatalog. Item nhiều câu/rỗng là nhóm mà không cần đọc bổ sung. Khi request có entry_kind, server đã phân loại theo catalog trước phân trang nên UI dùng loại đã được server lọc, không đọc lại chi tiết từng item. Không thêm trường vào summary/wire hoặc lọc item tại client; offset/limit/has_more/thứ tự/số item của trang được giữ nguyên.
+Nguồn phân loại chung nằm tại client/src/renderer/features/bank/model/classification.ts. Khi xem Tất cả, BankGroupSummary chưa có question_type/selection_unit, nên Renderer đọc chi tiết bằng getBankQuestion hiện có **chỉ cho các item một câu trong trang hiện tại**, tối đa ba yêu cầu cùng lúc, rồi đối chiếu catalog từ getBankTypeCatalog. Item nhiều câu/rỗng là nhóm mà không cần đọc bổ sung. Khi request có entry_kind, server đã phân loại theo catalog trước phân trang nên UI dùng loại đã được server lọc, không đọc lại chi tiết từng item. Không thêm trường vào summary/wire hoặc lọc item tại client; offset/limit/has_more/thứ tự/số item của trang được giữ nguyên.
 
 Nếu chi tiết quá frame hoặc nhóm vừa bị xoá, item vẫn nằm trên trang với nhãn trung tính Nội dung #ID và thông báo chưa xác định loại, không gán bừa Câu đơn. Không cache suy đoán qua lần tải lại, tài khoản hoặc kết nối. Lỗi phiên/quyền/mạng tiếp tục theo luồng lỗi đọc hiện có; cleanup của useBankRead abort hàng chờ đọc chi tiết khi đổi trang/bộ lọc hoặc rời workspace. Không sửa DB, seeder, backend hoặc protocol trong lượt sửa phân loại UI này.
 
@@ -1066,7 +1073,7 @@ Regression model kiểm không mutate input, xoá group_difficulty (kể cả nu
 
 useBankRead gắn kết quả với dependencies của truy vấn. Khi đổi bộ lọc, trang hoặc ID, dữ liệu/lỗi cũ bị ẩn ngay trong render, trước cả effect tải mới; cleanup bỏ qua response về muộn. Chỉ nút tải lại với cùng truy vấn giữ dữ liệu hiện tại. Danh sách ngân hàng dùng skeleton thay cho dòng Đang tải dữ liệu đứng trên card cũ; không hiện số lượng/phân trang cũ khi chưa có trang mới. Tải lại cùng bộ lọc có chỉ báo Đang cập nhật nhỏ bên cạnh nút.
 
-Catalog chủ đề/dạng được đọc một lần trong vòng đời trang, vẫn có sẵn khi đổi bộ lọc. Trang single/group dùng kết quả entry_kind đã được server phân loại để bỏ các request BANK_GET_GROUP chỉ phục vụ gắn nhãn. Trang Tất cả vẫn đối chiếu catalog/detail như trên. Không thay DB, protocol hoặc server.
+Catalog chủ đề/dạng được đọc một lần trong vòng đời trang, vẫn có sẵn khi đổi bộ lọc. Trang single/group dùng kết quả entry_kind đã được server phân loại để bỏ các request BANK_GET_QUESTION chỉ phục vụ gắn nhãn. Trang Tất cả vẫn đối chiếu catalog/detail như trên. Không thay DB, protocol hoặc server.
 
 Regression model xác nhận trang server đã lọc không gọi detail, giữ nguyên item/offset/has_more và tôn trọng abort. Regression Electron giữ response TLS tại seam Main: chọn Câu đơn chỉ có skeleton, không card Nhóm/số trang cũ/dòng tải cũ; đổi Nhóm rồi Câu đơn khi response Nhóm còn bị giữ và xác nhận response cũ không ghi đè kết quả mới. Bộ đếm kiểm không có detail đọc thừa khi lọc single/group và không tải lại type catalog khi lọc/đổi trang.
 
@@ -1082,9 +1089,9 @@ Sau cập nhật cần build lại và khởi động lại server với DB/medi
 
 ### Độ khó câu đơn trong danh sách ngân hàng
 
-BankGroupSummary bổ sung question_difficulty: độ khó của câu duy nhất nếu question_count=1, null với aggregate rỗng/nhiều câu. Trường difficulty vẫn là độ khó nhóm, không đổi ý nghĩa. Hai SELECT summary/list lấy question_difficulty từ questions trong cùng snapshot, chỉ cho item trả về; không thêm request BANK_GET_GROUP, không đổi schema hay cách phân loại theo catalog. Nhóm một câu vẫn hiển thị difficulty nhóm; Câu đơn hiển thị question_difficulty cạnh tiêu đề.
+BankGroupSummary bổ sung question_difficulty: độ khó của câu duy nhất nếu question_count=1, null với aggregate rỗng/nhiều câu. Trường difficulty vẫn là độ khó nhóm, không đổi ý nghĩa. Hai SELECT summary/list lấy question_difficulty từ questions trong cùng snapshot, chỉ cho item trả về; không thêm request BANK_GET_QUESTION, không đổi schema hay cách phân loại theo catalog. Nhóm một câu vẫn hiển thị difficulty nhóm; Câu đơn hiển thị question_difficulty cạnh tiêu đề.
 
-Protocol và model TypeScript đánh dấu extension optional để đọc được summary từ server cũ. Server mới luôn gửi field trong BANK_LIST_GROUPS và BANK_SET_GROUP_ACTIVE. Validator kiểm miền 1..5 và quan hệ với question_count; null chỉ hợp lệ cho aggregate không có đúng một câu. Nếu server cũ omit field, UI báo Chưa tải được độ khó, không suy từ difficulty nhóm hay bộ lọc. Cần build/khởi động lại server và F5 client để nhận trường mới; không seed hoặc migrate DB.
+Protocol và model TypeScript đánh dấu extension optional để đọc được summary từ server cũ. Server mới luôn gửi field trong BANK_LIST_QUESTIONS và BANK_SET_QUESTION_ACTIVE. Validator kiểm miền 1..5 và quan hệ với question_count; null chỉ hợp lệ cho aggregate không có đúng một câu. Nếu server cũ omit field, UI báo Chưa tải được độ khó, không suy từ difficulty nhóm hay bộ lọc. Cần build/khởi động lại server và F5 client để nhận trường mới; không seed hoặc migrate DB.
 
 Regression C (18 nhóm test bank-groups) kiểm độ khó câu=1 khác độ khó nhóm=5, singleton group và aggregate nhiều/rỗng, summary sau ghi và JSON handler/encoder. Regression protocol TS kiểm summary cũ/mới, null, sai kiểu/miền và metadata không nhất quán trên cả hai action. Electron kiểm một câu có group difficulty=5 nhưng hiển thị Độ khó 1, đồng thời giữ assertion không đọc chi tiết thừa khi lọc Câu đơn/Nhóm.
 

@@ -66,6 +66,10 @@ Validator `ExamState` kiểm tra quan hệ trạng thái với thời điểm, p
 Response `START_ROOM` bổ sung ràng buộc `mode: room`, `status: running`; `START_PRACTICE` bổ sung `mode: practice`, `status: running`. `GET_EXAM` dùng validator chung để nhận trạng thái hiện tại, gồm phòng chờ, bài đang chạy và bài đã kết thúc.
 
 
-`BankFilter.entry_kind?: 'single' | 'group'` là filter wire tuỳ chọn của BANK_LIST_GROUPS. Omit là tất cả; null/all hoặc sai kiểu bị từ chối. Main chuyển nguyên field đã kiểm tra, C áp dụng theo catalog trước phân trang. Không đổi response summary hoặc schema DB. Client cũ omit vẫn dùng được; client có dropdown mới cần server đã hỗ trợ field, vì server cũ có thể bỏ qua trường chưa biết.
+BANK_LIST_QUESTIONS trả các mục có đúng một câu. Bộ lọc nhóm cũ entry_kind/group_difficulty đã bỏ. Tên action quản lý kho và phương thức Electron đã đổi sang câu đơn, nên client và server phải được cập nhật cùng nhau.
 
 Chủ đề chỉ đọc: bốn mục Từ vựng, Ngữ pháp, Đọc hiểu và Nghe hiểu. Không còn createBankTopic/updateBankTopic, kênh IPC ghi chủ đề hoặc BANK_CREATE_TOPIC/BANK_UPDATE_TOPIC. Action cũ bị từ chối UNKNOWN_ACTION.
+
+Xem lại lịch sử đã dùng contract câu đơn `HistorySectionPage` cho `GET_EXAM_SECTION` với `review:true`, chờ Quân cập nhật nhánh server này. Chi tiết bàn giao nằm trong docs/protocol.md.
+
+`BANK_GET_TYPE_CATALOG` chỉ trả code/category/position/option_count/levels; `selection_unit` vẫn thuộc `LIST_QUESTION_TYPES` của luồng ghép đề.

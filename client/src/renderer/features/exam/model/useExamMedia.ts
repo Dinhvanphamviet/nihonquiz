@@ -3,12 +3,12 @@ import type { ExamGroup } from '@shared/models'
 import { useExamGateway } from './gateway'
 import { isPreviewExam } from './previewAdapter'
 
-export function useExamMedia(examId: string, group: ExamGroup | undefined, enabled: boolean, review = false) {
+export function useExamMedia(examId: string, group: Pick<ExamGroup, 'assets'> | undefined, enabled: boolean, review = false) {
   const api = useExamGateway()
   const [retry, setRetry] = useState(0)
   const cache = useRef(new Map<string, { url: string; bytes: number }>())
   const [state, setState] = useState<{
-    examId: string; group: ExamGroup; assets: Record<string, string>; pending: boolean; failed: boolean
+    examId: string; group: Pick<ExamGroup, 'assets'>; assets: Record<string, string>; pending: boolean; failed: boolean
   }>()
   useEffect(() => {
     if (!enabled || isPreviewExam(examId) || !group?.assets.length) return

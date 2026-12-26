@@ -48,7 +48,11 @@ async function fixture() {
   await new Promise(resolve => probe.close(resolve))
   fs.mkdirSync(path.join(directory, 'media'))
   const folder = linuxPath(directory), workspace = linuxPath(root)
-  shell(`set -e; openssl req -x509 -newkey rsa:2048 -nodes -keyout ${quote(`${folder}/key.pem`)} -out ${quote(`${folder}/cert.pem`)} -days 1 -subj '/CN=localhost' -addext 'subjectAltName=DNS:localhost,IP:127.0.0.1' 2>/dev/null; sqlite3 ${quote(`${folder}/test.sqlite`)} < ${quote(`${workspace}/server/sql/schema.sql`)}`)
+  const database = `${folder}/test.sqlite`
+  const initialize = process.argv.includes('--schema8-crud')
+    ? `sqlite3 -readonly ${quote(`${workspace}/server/data/nihonquiz-questions-v8.sqlite`)} ${quote(`.backup "${database}"`)}`
+    : `python3 -B ${quote(`${workspace}/server/sql/init_db.py`)} ${quote(database)}`
+  shell(`set -e; openssl req -x509 -newkey rsa:2048 -nodes -keyout ${quote(`${folder}/key.pem`)} -out ${quote(`${folder}/cert.pem`)} -days 1 -subj '/CN=localhost' -addext 'subjectAltName=DNS:localhost,IP:127.0.0.1' 2>/dev/null; ${initialize}`)
   const command = `echo NQ_PID:$$; cd ${quote(workspace)}; exec ./server/build/nihonquiz-server --host 127.0.0.1 --port ${port} --db ${quote(`${folder}/test.sqlite`)} --tls-cert ${quote(`${folder}/cert.pem`)} --tls-key ${quote(`${folder}/key.pem`)} --media-root ${quote(`${folder}/media`)}`
   const child = process.platform === 'win32'
     ? spawn('wsl.exe', ['-d', process.env.NIHONQUIZ_TEST_WSL ?? 'Ubuntu', '--', 'bash', '-lc', command], { windowsHide: true })
@@ -80,6 +84,7 @@ async function run() {
   const { AuthController } = load('main/auth/auth-controller.ts')
   const { SessionStore } = load('main/auth/session-store.ts')
   const { BankController } = load('main/bank/bank-controller.ts')
+  const { HistoryController } = load('main/history/history-controller.ts')
   const { registerIpcHandlers } = load('main/ipc/ipc-handlers.ts')
   const network = new TcpClient({client_name:'Bank admin UI integration',client_version:'1'})
   const connection = new ConnectionController(network,()=>server.config)
@@ -89,10 +94,11 @@ async function run() {
   const options={show:false,width:1440,height:1000,webPreferences:{backgroundThrottling:false,
     preload:path.join(__dirname,'../out/preload/index.js'),contextIsolation:true,nodeIntegration:false,sandbox:true}}
   const window=new BrowserWindow(options)
-  const cleanup=registerIpcHandlers(connection,()=>window,rendererUrl,auth,undefined,undefined,undefined,bank)
+  const history = new HistoryController(network, auth)
+  const cleanup=registerIpcHandlers(connection,()=>window,rendererUrl,auth,undefined,undefined,history,bank)
   const js=async expression=>{try{return await window.webContents.executeJavaScript(expression)}catch(error){console.error('UI expression failed:',expression.slice(0,200));throw error}}
   const wait=expression=>waitFor(()=>js(expression),expression)
-  const button=async label=>{const labels=JSON.stringify(['Lưu câu hỏi','Lưu nhóm'].includes(label)?[label,'Lưu và sử dụng']:label==='Thêm câu hỏi'?[label,'Thêm câu hỏi cho bài đọc']:[label]);await wait(`!![...document.querySelectorAll('button')].find(node=>${labels}.includes(node.textContent.trim()) && !node.matches(':disabled'))`);return js(`(()=>{[...document.querySelectorAll('button')].find(node=>${labels}.includes(node.textContent.trim()) && !node.matches(':disabled')).click()})()`)}
+  const button=async label=>{const labels=JSON.stringify(label==='Lưu câu hỏi'?[label,'Lưu và sử dụng']:[label]);await wait(`!![...document.querySelectorAll('button')].find(node=>${labels}.includes(node.textContent.trim()) && !node.matches(':disabled'))`);return js(`(()=>{[...document.querySelectorAll('button')].find(node=>${labels}.includes(node.textContent.trim()) && !node.matches(':disabled')).click()})()`)}
   const route=async pathname=>{await js(`location.hash=${JSON.stringify(pathname)};void 0`);await js('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))')}
   const fill=async(selector,value)=>{await wait(`!!document.querySelector(${JSON.stringify(selector)})`);return js(`(()=>{const input=document.querySelector(${JSON.stringify(selector)});const prototype=input.tagName==='TEXTAREA'?HTMLTextAreaElement.prototype:input.tagName==='SELECT'?HTMLSelectElement.prototype:HTMLInputElement.prototype;Object.getOwnPropertyDescriptor(prototype,'value').set.call(input,${JSON.stringify(value)});input.dispatchEvent(new Event(input.tagName==='SELECT'?'change':'input',{bubbles:true}))})()`)}
   // Trusted Chromium mouse/keyboard input: exercise the rendered shadcn popup, not a value setter.
@@ -118,7 +124,6 @@ async function run() {
     if(confirmation){await wait('!!document.querySelector(`[role="alertdialog"]`)');await button(confirmation)}
     await wait(`document.querySelector('[role="combobox"][aria-label="${label}"]').textContent.trim()===${JSON.stringify(text)}`)
   }
-  const chooseKind=(value,settled=true)=>chooseFilter('Lọc loại nội dung',value==='single'?'Câu đơn':value==='group'?'Nhóm câu hỏi':'Tất cả loại nội dung',settled)
   const chooseEditor=(label,text,confirmation)=>chooseFilter(label,text,false,confirmation)
   const bankSettled=()=>wait('![...document.querySelectorAll("button")].find(node=>node.textContent.trim()==="Tải lại kho").disabled')
   const errors=[]
@@ -131,14 +136,105 @@ async function run() {
     assert.equal((await auth.login({username:'bank_ui',password:'test-password-2026'})).ok,true)
     await wait('location.hash==="#/app"')
     assert.equal(await js('!!document.querySelector(`a[aria-label="Quản lý kho"]`)'),false)
-    assert.equal((await js('window.desktop.listBankGroups({})')).error.code,'FORBIDDEN')
+    assert.equal((await js('window.desktop.listBankQuestions({})')).error.code,'FORBIDDEN')
     await route('/app/bank');await wait('location.hash==="#/app"')
     const user=auth.getAuthState().user
     server.sql(`UPDATE users SET role='admin' WHERE id=${user.id};`)
     assert.equal((await auth.getProfile()).ok,true)
     await wait('!!document.querySelector(`a[aria-label="Quản lý kho"]`)')
-    server.sql("INSERT INTO topics(name) VALUES('Nghe hiểu'),('Đọc hiểu'),('Ngữ pháp'),('Từ vựng');")
+    server.sql("INSERT OR IGNORE INTO topics(name) VALUES('Nghe hiểu'),('Đọc hiểu'),('Ngữ pháp'),('Từ vựng');")
     const topic=Number(server.sql("SELECT id FROM topics WHERE name='Từ vựng';"))
+    if (process.argv.includes('--schema8-crud') || !process.argv.slice(2).length) {
+      assert.equal(server.sql('PRAGMA user_version;'), '8')
+      const prompt = 'textarea[aria-label="Câu 1 văn bản 1"]'
+      await route('/app/bank/questions/new')
+      await wait(`!!document.querySelector(${JSON.stringify(prompt)})`)
+      await chooseEditor('Chủ đề câu 1', 'Từ vựng')
+      await fill(prompt, '日本語の確認問題')
+      await fill('textarea[aria-label="Câu 1 lựa chọn 1 văn bản 1"]', '正しい')
+      await fill('textarea[aria-label="Câu 1 lựa chọn 2 văn bản 1"]', '違う')
+      await button('Lưu nháp')
+      await wait('new RegExp("bank/questions/[0-9]+$").test(location.hash)')
+      let id = Number(await js('location.hash.split("/").pop()'))
+      assert.equal(server.sql(`SELECT is_active FROM bank_question_details WHERE id=${id};`), '0')
+      console.log('PASS: tạo câu hỏi nháp từ giao diện kho')
+
+      await wait(`document.querySelector(${JSON.stringify(prompt)})?.value === "日本語の確認問題"`)
+      await new Promise(resolve => { window.webContents.once('did-finish-load', resolve); window.reload() })
+      await wait(`location.hash === '#/app/bank/questions/${id}' && document.querySelector(${JSON.stringify(prompt)})?.value === "日本語の確認問題"`)
+      console.log('PASS: tải lại URL câu đơn vẫn đọc đúng câu đã lưu')
+      await fill(prompt, '日本語の確認問題（編集済み）')
+      await button('Lưu và sử dụng')
+      await waitFor(() => server.sql(`SELECT is_active FROM bank_question_details WHERE id=${id};`) === '1',
+        'lưu thay đổi vào câu hỏi đang bật')
+      assert.equal(server.sql(`SELECT is_active FROM bank_question_details WHERE id=${id};`), '1')
+      assert.match(server.sql(`SELECT prompt_json FROM questions WHERE entry_id=${id};`), /編集済み/)
+      console.log('PASS: sửa câu hỏi và xác nhận nội dung đã lưu')
+
+      // Versioning/snapshot được kiểm tra riêng bằng regression C; smoke kho không gọi ghép đề.
+
+      await wait('document.querySelector("#bank-edit:not(:disabled) [data-slot=text-save-actions]")?.textContent.includes("Đang sử dụng")')
+      await button('Danh sách câu hỏi')
+      await wait('location.hash === "#/app/bank"')
+      const editLink = `a[aria-label="Chỉnh sửa Câu hỏi #${id}"]`
+      await wait(`!!document.querySelector(${JSON.stringify(editLink)})`)
+      assert.equal(await js(`document.querySelector(${JSON.stringify(editLink)}).getAttribute('href')`), `#/app/bank/questions/${id}`)
+      await mouseClick(editLink)
+      await wait(`location.hash === '#/app/bank/questions/${id}' && document.querySelector(${JSON.stringify(prompt)})?.value === "日本語の確認問題（編集済み）"`)
+      await button('Danh sách câu hỏi')
+      await wait('location.hash === "#/app/bank"')
+      console.log('PASS: link danh sách mở đúng route questions/:questionId')
+      await mouseClick(`button[aria-label="Tắt Câu hỏi #${id}"]`)
+      await wait(`!!document.querySelector('button[aria-label="Bật Câu hỏi #${id}"]')`)
+      assert.equal(server.sql(`SELECT is_active FROM bank_question_details WHERE id=${id};`), '0')
+      await mouseClick(`button[aria-label="Bật Câu hỏi #${id}"]`)
+      await wait(`!!document.querySelector('button[aria-label="Tắt Câu hỏi #${id}"]')`)
+      assert.equal(server.sql(`SELECT is_active FROM bank_question_details WHERE id=${id};`), '1')
+      console.log('PASS: tắt rồi bật lại câu hỏi từ danh sách kho')
+      // Dữ liệu tạm kiểm tra phân trang và tổ hợp bộ lọc của kho câu đơn.
+      if (!process.argv.includes('--schema8-crud')) {
+        const { newEntry } = load('renderer/features/bank/model/editor.ts')
+        for (let i = 0; i < 13; i++) {
+          const draft = newEntry(topic)
+          const created = await bank.sendBankRequest('BANK_CREATE_QUESTION', { entry: draft })
+          assert.equal(created.ok, true, JSON.stringify(created))
+        }
+        await button('Tải lại kho')
+        await wait('document.querySelectorAll("article").length===12')
+        await button('Tiếp')
+        await wait('document.querySelectorAll("article").length===2')
+        await chooseFilter('Lọc trạng thái', 'Đang bật')
+        await wait('document.querySelectorAll("article").length===1')
+        assert.equal(await js('document.querySelector(`[aria-label="Phân trang ngân hàng"] [aria-current="page"]`).textContent.trim()'), '1')
+        await chooseFilter('Lọc trạng thái', 'Đang tắt / nháp')
+        await wait('document.querySelectorAll("article").length===12')
+        await chooseFilter('Lọc chủ đề', 'Ngữ pháp')
+        await wait('document.querySelectorAll("article").length===0')
+        await chooseFilter('Lọc chủ đề', 'Từ vựng')
+        await chooseFilter('Lọc trình độ', 'N5')
+        await wait('document.querySelectorAll("article").length===0')
+        await chooseFilter('Lọc trình độ', 'Chưa gắn trình độ')
+        await chooseFilter('Lọc dạng câu', 'Chưa gắn dạng')
+        await wait('document.querySelectorAll("article").length===12')
+        await chooseFilter('Lọc độ khó câu', '2')
+        await wait('document.querySelectorAll("article").length===0')
+        await chooseFilter('Lọc độ khó câu', '1')
+        await wait('document.querySelectorAll("article").length===12')
+        console.log('PASS: phân trang và bộ lọc trạng thái/chủ đề/trình độ/dạng/độ khó câu đơn')
+      }
+      // Kiểm tra lại ranh giới IPC và quyền sau khi hoàn tất thao tác câu đơn.
+      foreign = new BrowserWindow(options)
+      const probe = path.join(directory, 'foreign.html')
+      fs.writeFileSync(probe, '<!doctype html><title>Foreign</title>')
+      await foreign.loadFile(probe)
+      assert.match(await foreign.webContents.executeJavaScript('window.desktop.listBankQuestions({}).then(()=>"unexpected",error=>error.message)'), /Invalid IPC sender/)
+      foreign.destroy(); foreign = null
+      server.sql(`UPDATE users SET role='user' WHERE id=${user.id};`)
+      await button('Tải lại kho')
+      await wait('location.hash==="#/app" && !document.querySelector(`a[aria-label="Quản lý kho"]`)')
+      assert.deepEqual(errors, [])
+      return
+    }
     await route('/app/bank/topics')
     await wait('location.hash==="#/app/bank"')
     assert.equal(await js('!!document.querySelector(`a[href="#/app/bank/topics"]`)'),false)
@@ -175,10 +271,10 @@ async function run() {
       return
     }
     if(process.argv.includes('--choice-confirm')){
-      const group={instructions:{blocks:[]},transcript:null,difficulty:1,is_active:false,stimuli:[],questions:[{position:1,topic_id:Number(server.sql("SELECT id FROM topics WHERE name='Nghe hiểu';")),difficulty:1,jlpt_level:'N1',question_type:'listening_integrated',prompt:{blocks:[{type:'text',text:'質問'}]},target_ref_id:null,correct_option_position:1,is_active:true,options:[1,2,3,4].map(position=>({position,presentation:'content',content:{blocks:[{type:'text',text:'答え'+position}]}}))}]}
-      const created=await js(`window.desktop.createBankGroup({group:${JSON.stringify(group)}})`)
+      const group={instructions:{blocks:[]},transcript:null,difficulty:1,is_active:false,stimuli:[],question:{position:1,topic_id:Number(server.sql("SELECT id FROM topics WHERE name='Nghe hiểu';")),difficulty:1,jlpt_level:'N1',question_type:'listening_integrated',prompt:{blocks:[{type:'text',text:'質問'}]},target_ref_id:null,correct_option_position:1,is_active:true,options:[1,2,3,4].map(position=>({position,presentation:'content',content:{blocks:[{type:'text',text:'答え'+position}]}}))}}
+      const created=await js(`window.desktop.createBankQuestion({entry:${JSON.stringify((group))}})`)
       assert.equal(created.ok,true,JSON.stringify(created))
-      await route(`/app/bank/groups/${created.data.group_id}`)
+      await route(`/app/bank/questions/${created.data.question_id}`)
       await wait('!!document.querySelector(`[aria-label="Cách hiển thị lựa chọn câu 1"]`)')
       await chooseEditor('Cách hiển thị lựa chọn câu 1','Phương án trong audio, chỉ hiện số','Đồng ý')
       await wait('document.querySelectorAll(`[data-slot="question-author"] input[type="radio"]`).length===4 && document.querySelectorAll(`textarea[aria-label^="Câu 1 lựa chọn"]`).length===0')
@@ -219,18 +315,13 @@ async function run() {
       assert.deepEqual(errors,[])
       return
     }
-    if(process.argv.includes('--authoring-mode')){
-      await require('./bank-authoring-mode.cjs')({js,wait,button,route,fill,chooseEditor,mouseClick,window,root})
+    if(process.argv.includes('--single-entry')){
+      await require('./bank-single-entry.cjs')({js,wait,button,route,fill,chooseEditor,mouseClick,window,server,root})
       assert.deepEqual(errors,[])
       return
     }
     if(process.argv.includes('--listening-question')){
       await require('./bank-listening-question.cjs')({js,wait,button,route,fill,chooseEditor,mouseClick,window,server,root})
-      assert.deepEqual(errors,[])
-      return
-    }
-    if(process.argv.includes('--group-editors')){
-      await require('./bank-group-editors.cjs')({js,wait,button,route,fill,chooseEditor,mouseClick,window,server})
       assert.deepEqual(errors,[])
       return
     }
@@ -278,7 +369,7 @@ async function run() {
       assert.equal(await js('document.querySelector(`[aria-label="Trình độ câu 1"]`).textContent.trim()'),'N5')
       await button('Lưu nháp')
       await wait('document.querySelector(`[role="alert"]`)?.textContent.includes("hãy chọn dạng câu")')
-      assert.equal(Number(server.sql('SELECT count(*) FROM question_groups;')),0)
+      assert.equal(Number(server.sql('SELECT count(*) FROM bank_question_details;')),0)
       assert.deepEqual(await choices(),['Đọc kanji','Chọn cách viết','Chọn từ theo ngữ cảnh','Chọn cách diễn đạt tương đương'])
       await chooseEditor('Trình độ câu 1','N2')
       assert.ok((await choices()).includes('Cấu tạo từ'))
@@ -291,39 +382,28 @@ async function run() {
       await mouseClick('input[aria-label="Câu 1 đáp án đúng 2"]')
       assert.equal(await js('document.querySelector(`input[aria-label="Câu 1 đáp án đúng 2"]`).checked'),true)
       await button('Lưu nháp')
-      await wait('new RegExp("bank/groups/[0-9]+$").test(location.hash)&&document.body.textContent.includes("Đã lưu câu hỏi")')
+      await wait('new RegExp("bank/questions/[0-9]+$").test(location.hash)&&document.body.textContent.includes("Đã lưu câu hỏi")')
       const id=Number(await js('location.hash.split("/").pop()'))
-      const saved=await js(`window.desktop.getBankGroup({group_id:${id}})`)
-      assert.equal(saved.ok,true);assert.equal(saved.data.group.questions[0].question_type,'kanji_reading');assert.equal(saved.data.group.questions[0].jlpt_level,'N5');assert.equal(saved.data.group.questions[0].correct_option_position,2)
+      const saved=await js(`window.desktop.getBankQuestion({question_id:${id}})`)
+      assert.equal(saved.ok,true);assert.equal(saved.data.entry.question.question_type,'kanji_reading');assert.equal(saved.data.entry.question.jlpt_level,'N5');assert.equal(saved.data.entry.question.correct_option_position,2)
       await window.reload()
       await wait('document.querySelector(`[aria-label="Dạng câu 1"]`)?.textContent.trim()==="Đọc kanji"')
       await js('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))')
       fs.writeFileSync(path.join(__dirname,'../out/bank-classification-cascade.png'),(await window.webContents.capturePage()).toPNG())
       const grammar=Number(server.sql("SELECT id FROM topics WHERE name='Ngữ pháp';"))
-      const q={...saved.data.group.questions[0],topic_id:grammar};delete q.id
-      const legacy=await js(`window.desktop.createBankGroup({group:${JSON.stringify({instructions:{blocks:[]},transcript:null,difficulty:null,is_active:false,stimuli:[],questions:[q]})}})`)
+      const q={...saved.data.entry.question,topic_id:grammar};delete q.id
+      const legacy=await js(`window.desktop.createBankQuestion({entry:${JSON.stringify({instructions:{blocks:[]},transcript:null,difficulty:null,is_active:false,stimuli:[],question:q})}})`)
       assert.equal(legacy.ok,true)
-      await route(`/app/bank/groups/${legacy.data.group_id}`)
+      await route(`/app/bank/questions/${legacy.data.question_id}`)
       await wait('document.querySelector(`[aria-label="Dạng câu 1"]`)?.textContent.includes("Dạng cũ không phù hợp")')
-      const before=server.count('BANK_UPDATE_GROUP')
+      const before=server.count('BANK_UPDATE_QUESTION')
       await button('Lưu nháp');await wait('document.querySelector(`[role="alert"]`)?.textContent.includes("không thuộc chủ đề")')
-      assert.equal(server.count('BANK_UPDATE_GROUP'),before)
+      assert.equal(server.count('BANK_UPDATE_QUESTION'),before)
       await chooseEditor('Chủ đề câu 1','Từ vựng')
       await button('Lưu nháp')
-      await wait(`document.body.textContent.includes('Đã lưu câu hỏi #${legacy.data.group_id}.')`)
-      await route('/app/bank/groups/new')
-      await wait('!!document.querySelector(`[aria-label="Trình độ câu 1"]`)')
-      await chooseEditor('Trình độ câu 1','N5');await chooseEditor('Chủ đề câu 1','Ngữ pháp')
-      await button('Thêm câu hỏi')
-      await wait('document.querySelector(`[data-slot="question-author"]`)?.textContent.includes("Chọn chủ đề")')
-      await chooseEditor('Trình độ câu 1','N2')
-      await button('Câu 1');await wait('document.querySelector(`[aria-label="Trình độ câu 1"]`)?.textContent.trim()==="N2"')
-      await button('Câu 2');await button('Lên')
-      await wait('document.querySelector(`[aria-label="Trình độ câu 1"]`)?.textContent.trim()==="N2"')
-      await button('Câu 2');await button('Xóa câu');await button('Đồng ý')
-      await wait('document.querySelector(`[aria-label="Trình độ câu 1"]`)?.textContent.trim()==="N2"')
+      await wait(`document.body.textContent.includes('Đã lưu câu hỏi #${legacy.data.question_id}.')`)
       assert.deepEqual(errors,[])
-      console.log('Classification cascade: README labels, level/topic intersection, no fallback, pending save blocked, content/correct answer retained, save/F5, old mismatch blocked, pending level follows switch/reorder/delete OK')
+      console.log('Classification cascade: README labels, level/topic intersection, no fallback, pending save blocked, content/correct answer retained, save/F5, old mismatch blocked OK')
       return
     }
     if(process.argv.includes('--authoring')){
@@ -347,7 +427,7 @@ async function run() {
     await fill('textarea[aria-label="Câu 1 lựa chọn 1 văn bản 1"]','正しい')
     await fill('textarea[aria-label="Câu 1 lựa chọn 2 văn bản 1"]','違う')
     await button('Lưu và sử dụng')
-    await wait('new RegExp("bank/groups/[0-9]+$").test(location.hash) && document.body.textContent.includes("Đã lưu câu hỏi")')
+    await wait('new RegExp("bank/questions/[0-9]+$").test(location.hash) && document.body.textContent.includes("Đã lưu câu hỏi")')
     const oldId=Number(await js('location.hash.split("/").pop()'))
     assert.equal(await js(`!![...document.querySelectorAll('[data-sonner-toast][data-type="success"]')].find(node=>node.textContent.includes('Đã lưu câu hỏi #${oldId}.'))`),true)
     assert.equal(await js('[...document.querySelectorAll("p[role=status]")].some(node=>node.textContent.startsWith("Đã lưu"))'),false)
@@ -361,13 +441,13 @@ async function run() {
     await wait('!!document.querySelector(`textarea[aria-label="Câu 1 văn bản 1"]`)')
     await fill('textarea[aria-label="Câu 1 văn bản 1"]','新しい問題')
     await button('Lưu câu hỏi')
-    await wait(`location.hash!=="#/app/bank/groups/${oldId}" && !!new RegExp("bank/groups/[0-9]+$").test(location.hash)`)
+    await wait(`location.hash!=="#/app/bank/questions/${oldId}" && !!new RegExp("bank/questions/[0-9]+$").test(location.hash)`)
     await wait('document.body.textContent.includes("Đã tạo phiên bản câu hỏi")')
     assert.equal(await js('!![...document.querySelectorAll(`[data-sonner-toast][data-type="success"]`)].find(node=>node.textContent.includes("Đã tạo phiên bản câu hỏi"))'),true)
     const newId=Number(await js('location.hash.split("/").pop()'))
     assert.notEqual(newId,oldId)
     assert.equal(server.sql(`SELECT payload_json FROM exam_groups WHERE exam_id=${exam.exam_id};`),snapshot)
-    assert.equal(server.sql(`SELECT is_active FROM question_groups WHERE id=${oldId};`),'0')
+    assert.equal(server.sql(`SELECT is_active FROM bank_question_details WHERE id=${oldId};`),'0')
     await wait('!!document.querySelector(`textarea[aria-label="Câu 1 văn bản 1"]`)')
     await button('Xem trước nội dung')
     await wait('document.querySelector(`[role=dialog]`)?.textContent.includes("新しい問題")')
@@ -404,17 +484,17 @@ async function run() {
     await key('Escape','Escape',27)
     await wait('!document.querySelector(`[data-slot="bank-media-preview"]`) && bankUrls.size===0')
     const asset=server.sql("SELECT id FROM assets WHERE kind='image';")
-    await route(`/app/bank/groups/${newId}`)
+    await route(`/app/bank/questions/${newId}`)
     await wait('bankUrls.size===0 && !!document.querySelector(`[data-slot="bank-instructions"]`)')
     await mouseClick('[data-slot="bank-instructions"] > summary')
-    const fixtureDetail=await js(`window.desktop.getBankGroup({group_id:${newId}})`)
-    const fixtureInput=load('renderer/features/bank/model/editor.ts').prepareGroupEdit(fixtureDetail.data.group)
+    const fixtureDetail=await js(`window.desktop.getBankQuestion({question_id:${newId}})`)
+    const fixtureInput=load('renderer/features/bank/model/editor.ts').prepareEntryEdit(fixtureDetail.data.entry)
     fixtureInput.instructions={blocks:[{type:'image',asset_version_id:asset}]}
-    const preparedMedia=await js(`window.desktop.updateBankGroup({group_id:${newId},group:${JSON.stringify(fixtureInput)}})`)
+    const preparedMedia=await js(`window.desktop.updateBankQuestion({question_id:${newId},entry:${JSON.stringify((fixtureInput))}})`)
     assert.equal(preparedMedia.ok,true,JSON.stringify(preparedMedia))
     // Reload the editor data without losing the page's Blob URL instrumentation.
     await route('/app/bank/assets');await wait('!!document.querySelector(`input[type="file"]`)')
-    await route(`/app/bank/groups/${newId}`);await wait('!!document.querySelector(`[data-slot="bank-instructions"]`)')
+    await route(`/app/bank/questions/${newId}`);await wait('!!document.querySelector(`[data-slot="bank-instructions"]`)')
     await mouseClick('[data-slot="bank-instructions"] > summary')
     await mouseClick('[data-slot="bank-instructions"] [data-slot="legacy-content-edit"] > summary')
     await button('Chọn ảnh')
@@ -423,8 +503,8 @@ async function run() {
     await wait('!document.querySelector(`[role=dialog]`)')
     await button('Lưu câu hỏi')
     await wait(`document.body.textContent.includes('Đã lưu câu hỏi #${newId}.')`)
-    const detail=await js(`window.desktop.getBankGroup({group_id:${newId}})`)
-    assert.equal(detail.ok,true);assert.equal(detail.data.group.assets[0].id,asset)
+    const detail=await js(`window.desktop.getBankQuestion({question_id:${newId}})`)
+    assert.equal(detail.ok,true);assert.equal(detail.data.entry.assets[0].id,asset)
     if(process.argv.includes('--media-ui')){
       await route('/app/bank/assets')
       await wait('document.querySelectorAll("article").length===2 && ![...document.querySelectorAll("button")].find(n=>n.textContent.trim()==="Tải lại media").disabled')
@@ -454,9 +534,9 @@ async function run() {
     let releaseSave,saveWaiting=false,saveFinished=false
     const send=network.sendRequest.bind(network), gate=new Promise(resolve=>{releaseSave=resolve})
     network.sendRequest=async(action,payload)=>{
-      if(action==='BANK_UPDATE_GROUP'){saveWaiting=true;await gate}
+      if(action==='BANK_UPDATE_QUESTION'){saveWaiting=true;await gate}
       const data=await send(action,payload)
-      if(action==='BANK_UPDATE_GROUP')saveFinished=true
+      if(action==='BANK_UPDATE_QUESTION')saveFinished=true
       return data
     }
     await wait('!!document.querySelector(`textarea[aria-label="Câu 1 văn bản 1"]`)')
@@ -470,206 +550,12 @@ async function run() {
     await js('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))')
     assert.equal(await js('location.hash'),'#/app/bank/assets')
     network.sendRequest=send
-    // The full group form still creates multiple questions and shared material via the same API.
     await route('/app/bank')
-    await wait('!![...document.querySelectorAll("a")].find(node=>node.textContent.trim()==="Thêm câu hỏi")')
-    await route('/app/bank/groups/new') // Legacy group URL remains editable; the list exposes one creation action.
-    await wait('location.hash==="#/app/bank/groups/new" && !!document.querySelector(`textarea[aria-label="Câu 1 văn bản 1"]`)')
-    await chooseEditor('Chủ đề câu 1','Từ vựng')
-    assert.equal(await js('!![...document.querySelectorAll("button")].find(node=>node.textContent.trim()==="Thêm câu hỏi")'),true)
-    await button('Thêm ngữ liệu')
-    await fill('textarea[aria-label="Ngữ liệu 1 văn bản 1"]','Đoạn đọc dùng chung')
-    await button('Thêm câu hỏi')
-    for(let q=1;q<=2;q++){
-      await button(`Câu ${q}`)
-      await fill(`textarea[aria-label="Câu ${q} văn bản 1"]`,`Câu hỏi ${q}`)
-      await fill(`textarea[aria-label="Câu ${q} lựa chọn 1 văn bản 1"]`,'A')
-      await fill(`textarea[aria-label="Câu ${q} lựa chọn 2 văn bản 1"]`,'B')
-    }
-    await js('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))')
-    fs.writeFileSync(path.join(__dirname,'../out/bank-group-form.png'),(await window.webContents.capturePage()).toPNG())
-    assert.equal(await js('!![...document.querySelectorAll("button")].find(node=>node.textContent.trim()==="Dùng form câu đơn")'),false)
-    await button('Lưu nháp')
-    await wait('new RegExp("bank/groups/[0-9]+$").test(location.hash) && document.body.textContent.includes("Đã lưu nhóm")')
-    assert.equal(await js('!![...document.querySelectorAll(`[data-sonner-toast][data-type="success"]`)].find(node=>node.textContent.includes("Đã lưu nhóm"))'),true)
-    assert.equal(await js('[...document.querySelectorAll("p[role=status]")].some(node=>node.textContent.startsWith("Đã lưu"))'),false)
-    const multiId=Number(await js('location.hash.split("/").pop()'))
-    const multi=await js(`window.desktop.getBankGroup({group_id:${multiId}})`)
-    assert.equal(multi.data.group.questions.length,2)
-    assert.equal(multi.data.group.stimuli[0].content.blocks[0].text,'Đoạn đọc dùng chung')
-    await route('/app/bank')
-    await wait(`document.body.textContent.includes('Nhóm #${multiId}') && document.body.textContent.includes('Câu đơn #${newId}')`)
-    // A one-question text_grammar aggregate is still a catalog group, including after F5/save.
-    const catalogGroup=await js(`window.desktop.createBankGroup({group:{instructions:{blocks:[]},transcript:null,difficulty:1,is_active:false,
-      stimuli:[{position:1,label:'本文',content:{blocks:[{type:'text',text:'文章'},{type:'blank',id:'gap1'}]}}],
-      questions:[{position:1,topic_id:${Number(server.sql("SELECT id FROM topics WHERE name='Ngữ pháp';"))},difficulty:1,jlpt_level:'N5',question_type:'text_grammar',prompt:{blocks:[{type:'text',text:'適切な言葉'}]},target_ref_id:'gap1',correct_option_position:1,is_active:true,
-        options:[1,2,3,4].map(position=>({position,presentation:'content',content:{blocks:[{type:'text',text:String(position)}]}}))}]}})`)
-    assert.equal(catalogGroup.ok,true)
-    const singletonId=catalogGroup.data.group_id
-    await button('Tải lại kho')
-    await wait(`!![...document.querySelectorAll('article')].find(node=>node.querySelector('h3')?.textContent==='Nhóm #${singletonId}' && node.textContent.includes('1 câu'))`)
-    assert.equal(await js(`document.body.textContent.includes('Câu đơn #${singletonId}')`),false)
-    await js(`[...document.querySelectorAll('article')].find(node=>node.querySelector('h3')?.textContent==='Nhóm #${singletonId}').querySelector('a').click()`)
-    await wait(`location.hash==='#/app/bank/groups/${singletonId}' && document.body.textContent.includes('Nhóm câu hỏi #${singletonId}') && !!document.querySelector('[role="combobox"][aria-label="Dạng câu 1"]')`)
-    assert.equal(await js('!![...document.querySelectorAll("button")].find(node=>node.textContent.trim()==="Dùng form câu đơn")'),false)
-    assert.equal(await js('!![...document.querySelectorAll("button")].find(node=>node.textContent.trim()==="Thêm câu hỏi")'),true)
-    await window.reload()
-    await wait(`document.body.textContent.includes('Nhóm câu hỏi #${singletonId}') && !!document.querySelector('[role="combobox"][aria-label="Dạng câu 1"]')`)
-    await button('Lưu nháp')
-    await wait(`document.body.textContent.includes('Đã lưu nhóm #${singletonId}.')`)
-    await route('/app/bank/questions/new')
-    await wait('!!document.querySelector(`[role="combobox"][aria-label="Dạng câu 1"]`) && !!document.querySelector(`textarea[aria-label="Câu 1 văn bản 1"]`)')
-    await fill('textarea[aria-label="Câu 1 văn bản 1"]','Giữ nội dung khi đổi dạng')
-    await chooseEditor('Trình độ câu 1','N5')
-    await chooseEditor('Chủ đề câu 1','Ngữ pháp')
-    await chooseEditor('Dạng câu 1','Ngữ pháp trong văn bản','Đổi dạng và xóa nội dung')
-    await wait('document.body.textContent.includes("Thêm nhóm câu hỏi") && !![...document.querySelectorAll("button")].find(node=>node.textContent.trim()==="Thêm câu hỏi")')
-    assert.equal(await js('document.querySelector(`textarea[aria-label="Câu 1 văn bản 1"]`).value'),'')
-    assert.equal(await js('!![...document.querySelectorAll("button")].find(node=>node.textContent.trim()==="Dùng form câu đơn")'),false)
-    await route('/app/bank')
-    await wait(`document.body.textContent.includes('Nhóm #${singletonId}')`)
-    // A single question's group metadata must never replace its own difficulty in the list.
-    server.sql(`UPDATE question_groups SET difficulty=5 WHERE id=${newId};`)
-    // Create enough real drafts via trusted IPC to exercise the list's server pagination.
-    await js(`(async()=>{for(let i=0;i<13;i++){const result=await window.desktop.createBankGroup({group:{instructions:{blocks:[]},transcript:null,difficulty:null,is_active:false,stimuli:[],questions:[]}});if(!result.ok)throw new Error(result.error.code)}})()`)
-    await button('Tải lại kho')
-    await wait('document.querySelectorAll("article").length===12')
-    const listFilters=[],sendFilters=network.sendRequest.bind(network)
-    let delayedList=null,detailReads=0,typeReads=0
-    const delayList=kind=>{let release;const promise=new Promise(resolve=>{release=resolve});delayedList={kind,promise};return release}
-    network.sendRequest=async(action,payload)=>{
-      if(action==='BANK_LIST_GROUPS')listFilters.push(structuredClone(payload))
-      if(action==='BANK_GET_GROUP')detailReads++
-      if(action==='BANK_GET_TYPE_CATALOG')typeReads++
-      const gate=action==='BANK_LIST_GROUPS'&&delayedList?.kind===payload.entry_kind?delayedList:null
-      if(gate)delayedList=null
-      const result=await sendFilters(action,payload)
-      if(gate)await gate.promise
-      return result
-    }
-    assert.equal(await js('document.querySelector(`[data-slot="bank-filters"]`).querySelectorAll(`[role="combobox"]`).length'),7)
-    assert.equal(await js('[...document.querySelector(`[data-slot="bank-filters"]`).querySelectorAll("select")].filter(node=>node.getClientRects().length>0).length'),0)
-    const first=await js('document.querySelector(`article h3`).textContent')
-    await button('Tiếp')
-    await wait(`document.querySelector('article h3')?.textContent!==${JSON.stringify(first)}`)
-    await mouseClick('[role="combobox"][aria-label="Lọc loại nội dung"]')
-    await wait('document.querySelectorAll(`[role="listbox"] [role="option"]`).length===3')
-    await js('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))')
-    fs.writeFileSync(path.join(__dirname,'../out/bank-kind-dropdown.png'),(await window.webContents.capturePage()).toPNG())
-    await key('Escape','Escape',27)
-    await wait('!document.querySelector(`[role="listbox"]`)')
-    await wait('document.activeElement?.getAttribute("aria-label")==="Lọc loại nội dung"')
-    await key('ArrowDown','ArrowDown',40)
-    await wait('!!document.querySelector(`[role="listbox"]`)')
-    await wait('document.activeElement?.getAttribute("role")==="option"')
-    await key('Home','Home',36)
-    await key('ArrowDown','ArrowDown',40)
-    await wait('document.activeElement?.getAttribute("role")==="option" && document.activeElement.textContent.trim()==="Câu đơn"')
-    const releaseSingle=delayList('single'),detailsBeforeSingle=detailReads
-    await key('Enter','Enter',13)
-    await wait('!document.querySelector(`[role="listbox"]`) && document.querySelector(`[aria-label="Lọc loại nội dung"]`).textContent.includes("Câu đơn")')
-    await wait('!!document.querySelector(`[role="status"][aria-label="Đang tải danh sách câu hỏi"]`)')
-    assert.equal(await js('document.querySelectorAll("article").length'),0)
-    assert.equal(await js('document.body.textContent.includes("Đang tải dữ liệu")'),false)
-    assert.equal(await js('!!document.querySelector(`[aria-label="Phân trang ngân hàng"]`)'),false)
-    assert.equal(await js('document.querySelector(`[aria-label="Lọc dạng câu"]`).textContent.trim()'),'Mọi dạng câu')
-    releaseSingle()
-    await wait('document.querySelectorAll("article").length===2 && [...document.querySelectorAll("article h3")].every(node=>node.textContent.startsWith("Câu đơn #"))')
-    assert.equal(await js(`(()=>{const row=[...document.querySelectorAll('article')].find(node=>node.querySelector('h3').textContent==='Câu đơn #${newId}');return row.textContent.includes('Độ khó 1')&&!row.textContent.includes('Độ khó 5')})()`),true)
-    await js('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))')
-    fs.writeFileSync(path.join(__dirname,'../out/bank-single-difficulty.png'),(await window.webContents.capturePage()).toPNG())
-    assert.equal(detailReads,detailsBeforeSingle)
-    assert.equal(await js('document.querySelector(`[aria-label="Phân trang ngân hàng"] [aria-current="page"]`).textContent'),'1')
-    assert.equal(await js('[...document.querySelectorAll("button")].find(node=>node.textContent.trim()==="Tiếp").disabled'),true)
-    assert.equal(await js('!!document.querySelector(`[aria-label="Lọc độ khó câu"]`) && !document.querySelector(`[aria-label="Lọc độ khó nhóm"]`)'),true)
-    // Change kind again while an older real TLS response is held in Main.
-    const releaseGroup=delayList('group'),detailsBeforeGroup=detailReads
-    await chooseKind('group')
-    await wait('!!document.querySelector(`[role="status"][aria-label="Đang tải danh sách câu hỏi"]`) && !document.querySelector("article")')
-    await chooseKind('single',false)
     await bankSettled()
-    assert.equal(await js('[...document.querySelectorAll("article h3")].every(node=>node.textContent.startsWith("Câu đơn #"))'),true)
-    releaseGroup()
-    // The renderer must ignore that old group completion, including its loading flag.
-    await js('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))')
-    assert.equal(await js('document.querySelectorAll("article").length===2 && [...document.querySelectorAll("article h3")].every(node=>node.textContent.startsWith("Câu đơn #"))'),true)
-    assert.equal(detailReads,detailsBeforeGroup)
-    await chooseKind('group')
-    await wait('document.querySelectorAll("article").length===12 && [...document.querySelectorAll("article h3")].every(node=>node.textContent.startsWith("Nhóm #"))')
-    assert.equal(await js('!document.querySelector(`[aria-label="Lọc độ khó câu"]`) && !!document.querySelector(`[aria-label="Lọc độ khó nhóm"]`)'),true)
-    server.sql(`UPDATE question_groups SET difficulty=4 WHERE id=${singletonId};`)
-    await button('Tiếp')
-    await wait(`!![...document.querySelectorAll('article h3')].find(node=>node.textContent==='Nhóm #${singletonId}')`)
-    assert.equal(await js(`(()=>{const row=[...document.querySelectorAll('article')].find(node=>node.querySelector('h3').textContent==='Nhóm #${singletonId}');return row.textContent.includes('1 câu · Độ khó 4')&&!row.textContent.includes('Độ khó 1')})()`),true)
-    server.sql(`UPDATE question_groups SET difficulty=1 WHERE id=${singletonId};`)
-    assert.equal(detailReads,detailsBeforeGroup)
-    assert.equal(await js('!![...document.querySelectorAll("article h3")].find(node=>node.textContent.startsWith("Câu đơn #"))'),false)
-    await chooseKind('single')
-    await wait('document.querySelectorAll("article").length===2')
-    await chooseFilter('Lọc trạng thái','Đang tắt / nháp')
-    await wait('document.querySelectorAll("article").length===1')
-    await chooseKind('group')
-    await wait('document.querySelectorAll("article").length===12')
-    await chooseFilter('Lọc trạng thái','Tất cả trạng thái')
-    await chooseKind('all')
-    await bankSettled()
-    assert.equal(await js('document.querySelector(`[data-slot="bank-filters"]`).querySelectorAll(`[role="combobox"]`).length'),7)
-    await chooseFilter('Lọc độ khó nhóm','2')
-    await chooseFilter('Lọc độ khó câu','1')
-    await bankSettled()
-    await wait('document.querySelectorAll("article").length===0')
-    await chooseKind('single');await bankSettled()
-    await wait('document.querySelectorAll("article").length===2')
-    assert.equal(listFilters.at(-1).question_difficulty,1)
-    assert.equal(Object.hasOwn(listFilters.at(-1),'group_difficulty'),false)
-    assert.equal(await js('!!document.querySelector(`[aria-label="Lọc độ khó câu"]`) && !document.querySelector(`[aria-label="Lọc độ khó nhóm"]`)'),true)
-    await chooseKind('group');await bankSettled()
-    await wait('document.querySelectorAll("article").length===12')
-    assert.equal(Object.hasOwn(listFilters.at(-1),'question_difficulty'),false)
-    assert.equal(Object.hasOwn(listFilters.at(-1),'group_difficulty'),false)
-    assert.equal(await js('document.querySelector(`[aria-label="Lọc độ khó nhóm"]`).textContent.includes("Mọi độ khó nhóm")'),true)
-    await chooseKind('all')
-    await chooseFilter('Lọc chủ đề','Từ vựng');await bankSettled()
-    await wait('document.querySelectorAll("article").length===3')
-    await chooseFilter('Lọc chủ đề','Ngữ pháp');await bankSettled()
-    await wait('document.querySelectorAll("article").length===1')
-    await chooseFilter('Lọc trình độ','N5')
-    await chooseFilter('Lọc dạng câu','Ngữ pháp trong văn bản')
-    await chooseFilter('Lọc độ khó nhóm','1')
-    await chooseFilter('Lọc độ khó câu','1');await bankSettled()
-    await wait(`document.querySelectorAll('article').length===1 && document.body.textContent.includes('Nhóm #${singletonId}')`)
-    assert.equal(listFilters.at(-1).topic_id,Number(server.sql("SELECT id FROM topics WHERE name='Ngữ pháp';")))
-    assert.equal(listFilters.at(-1).jlpt_level,'N5')
-    assert.equal(listFilters.at(-1).question_type,'text_grammar')
-    assert.equal(listFilters.at(-1).group_difficulty,1)
-    await chooseKind('single');await bankSettled()
-    await wait('document.querySelectorAll("article").length===0')
-    assert.equal(Object.hasOwn(listFilters.at(-1),'group_difficulty'),false)
-    await chooseFilter('Lọc dạng câu','Chưa gắn dạng')
-    await chooseFilter('Lọc trình độ','Chưa gắn trình độ');await bankSettled()
-    await chooseFilter('Lọc chủ đề','Từ vựng');await bankSettled()
-    await wait('document.querySelectorAll("article").length===2')
-    assert.equal(listFilters.at(-1).question_type,null);assert.equal(listFilters.at(-1).jlpt_level,null)
-    await chooseFilter('Lọc độ khó câu','Mọi độ khó câu')
-    await chooseFilter('Lọc trình độ','Mọi trình độ')
-    await chooseFilter('Lọc dạng câu','Mọi dạng câu')
-    await chooseFilter('Lọc chủ đề','Tất cả chủ đề')
-    await chooseKind('all')
-    await chooseFilter('Lọc trạng thái','Đang bật')
-    assert.equal(typeReads,0,'Filter/page changes must reuse the current page catalog')
-    network.sendRequest=sendFilters
-    await wait('document.querySelectorAll("article").length===1')
-    await js('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))')
-    fs.writeFileSync(path.join(__dirname,'../out/bank-admin-ui.png'),(await window.webContents.capturePage()).toPNG())
-    window.setSize(900,850)
-    await wait('window.innerWidth<1000')
-    assert.ok(await js('document.documentElement.scrollWidth<=window.innerWidth'))
-    await window.reload()
-    await wait('document.querySelectorAll("article").length===12')
     foreign=new BrowserWindow(options)
     const probe=path.join(directory,'foreign.html');fs.writeFileSync(probe,'<!doctype html><title>Foreign</title>')
     await foreign.loadFile(probe)
-    assert.match(await foreign.webContents.executeJavaScript('window.desktop.listBankGroups({}).then(()=>"unexpected",error=>error.message)'),/Invalid IPC sender/)
+    assert.match(await foreign.webContents.executeJavaScript('window.desktop.listBankQuestions({}).then(()=>"unexpected",error=>error.message)'),/Invalid IPC sender/)
     foreign.destroy();foreign=null
     server.sql(`UPDATE users SET role='user' WHERE id=${user.id};`)
     await button('Tải lại kho')
@@ -677,14 +563,14 @@ async function run() {
     assert.equal(await js('typeof window.require'), 'undefined')
     assert.equal(await js('typeof window.desktop.sendRequest'),'undefined')
     assert.deepEqual(errors,[])
-    console.log('All seven shadcn filter menus via trusted mouse/keyboard; kind-dependent difficulty visibility/request cleanup; server entry_kind filtering with page reset/has_more/composed filters; catalog singleton groups after F5/save/type change; single/group forms, rich preservation, no conversion controls; admin UI → real Preload/IPC/Main → C TLS/DB/raw files: role guard, read-only topics, rich group edit, snapshot/version, PNG upload/hash/preview/URL cleanup, picker, pagination/filter/F5, foreign sender and demotion OK')
+    console.log('Standalone authoring, media, pending save, IPC sender and role guards OK')
   } catch(error) {
     console.error('Bank UI failed:',error,'console:',errors)
     fs.writeFileSync(path.join(__dirname,'../out/bank-ui-failure.png'),(await window.webContents.capturePage()).toPNG())
     fs.writeFileSync(path.join(__dirname,'../out/bank-ui-failure.txt'),await js('document.body.textContent'))
     throw error
   } finally {
-    foreign?.destroy();window.destroy();cleanup();bank.dispose();auth.dispose();await sessions.dispose();connection.dispose();network.dispose();await server.stop()
+    foreign?.destroy();window.destroy();cleanup();bank.dispose();history.dispose();auth.dispose();await sessions.dispose();connection.dispose();network.dispose();await server.stop()
   }
 }
 app.once('quit',()=>{if(directory.startsWith(path.join(os.tmpdir(),'nihonquiz-bank-ui-'))){try{fs.rmSync(directory,{recursive:true,force:true})}catch{}}})

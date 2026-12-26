@@ -10,10 +10,10 @@ import { SimpleContentInput } from './simpleContentInput'
 import { FieldFeedback } from './feedback'
 import type { QuestionEditorProps } from './types'
 
-export function SentenceCompositionEditor({ group, index, type, issues, onChange, onPick }: QuestionEditorProps) {
+export function SentenceCompositionEditor({ entry, index, type, issues, onChange, onPick }: QuestionEditorProps) {
   const [ids] = useState(newCompositionIds)
   const confirm = useBankConfirm(), expected = type?.option_count ?? 4
-  const q = prepareCompositionQuestion(group.questions[index], () => ids, expected)
+  const q = prepareCompositionQuestion(entry.question, () => ids, expected)
   const slots = compositionSlots(q.prompt), parts = compositionParts(q.prompt), prefix = `q-${index}`
   const star = slots.filter(node => node.type === 'star')
   async function fitOptions() {

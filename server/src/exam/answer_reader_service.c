@@ -24,15 +24,12 @@
 static AppErrorCode authorize_tx(ServiceContext *services, const RequestContext *context,
                                 const AnswerPageInput *input, int64_t now, int64_t *user_id, AppError *error)
 {
-    /*
-     * Bước 1: Xác minh phiên, kiểm tra cấu trúc yêu cầu đọc đáp án và quyền sở hữu attempt trong cùng
-     * giao dịch.
-     * Bước 2: Chỉ ghi user_id khi tất cả kiểm tra thành công; luôn dọn User tạm trước khi trả.
-     */
+    /* Bước 1: Xác minh phiên, kiểm tra cấu trúc yêu cầu đọc đáp án và quyền sở hữu attempt trong cùng giao dịch. */
     User user = {0};
     AppErrorCode code = require_authenticated_tx(services, context, now, &user, error);
     if (code == APP_OK && !answer_reader_input_valid(input)) code = answer_reader_error(error, APP_INVALID_PAYLOAD);
     if (code == APP_OK) code = require_attempt_owner_tx(services->db, user.id, input->exam_id, error);
+    /* Bước 2: Chỉ ghi user_id khi tất cả kiểm tra thành công; luôn dọn User tạm trước khi trả. */
     if (code == APP_OK) *user_id = user.id;
     user_free(&user); return code;
 }
@@ -48,15 +45,13 @@ static AppErrorCode authorize_tx(ServiceContext *services, const RequestContext 
  */
 static AppErrorCode finish(sqlite3 *db, AppErrorCode code, AppError *error)
 {
-    /*
-     * Bước 1: Nếu xử lý thành công, commit giao dịch và cập nhật error khi commit lỗi.
-     * Bước 2: Rollback với mọi mã lỗi, sau đó trả kết quả xử lý hoặc lỗi commit.
-     */
+    /* Bước 1: Nếu xử lý thành công, commit giao dịch và cập nhật error khi commit lỗi. */
     if (code == APP_OK) {
         code = database_commit(db);
         if (code != APP_OK) answer_reader_error(error, code);
     }
     /* Nếu commit lỗi, hoàn tác giao dịch nhưng không ghi đè chi tiết lỗi revision của bước đọc. */
+    /* Bước 2: Rollback với mọi mã lỗi, sau đó trả kết quả xử lý hoặc lỗi commit. */
     if (code != APP_OK) database_rollback(db);
     return code;
 }
@@ -71,11 +66,7 @@ static AppErrorCode finish(sqlite3 *db, AppErrorCode code, AppError *error)
  */
 static AppErrorCode begin_read(sqlite3 *db, AppError *error)
 {
-    /*
-     * Bước 1: Yêu cầu database_begin_read mở snapshot đọc trên DB.
-     * Bước 2: Chuyển mã mở giao dịch qua answer_reader_error để cập nhật cả AppError và giá trị trả
-     * về.
-     */
+    /* Bước 1: Yêu cầu database_begin_read mở snapshot đọc trên DB. Chuyển mã mở giao dịch qua answer_reader_error để cập nhật cả AppError và giá trị trả về. */
     return answer_reader_error(error, database_begin_read(db));
 }
 
