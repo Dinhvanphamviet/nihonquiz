@@ -63,6 +63,7 @@ static inline bool auth_text(StringView text)
      * Bước 1: Từ chối con trỏ NULL hoặc byte NUL nằm trong độ dài chuỗi.
      * Bước 2: Tạo thử JSON string để kiểm tra UTF-8, giảm tham chiếu khi hợp lệ và trả kết quả.
      */
+    /* Loại chuỗi chứa NUL ở giữa để thao tác theo độ dài và thao tác trên chuỗi C đọc cùng nội dung. */
     if (!text.data || memchr(text.data, 0, text.length)) return false;
     json_t *value = json_stringn(text.data, text.length);
     if (!value) return false;
@@ -87,6 +88,7 @@ static inline AppErrorCode auth_column(sqlite3_stmt *stmt, int index, OwnedStrin
      */
     const unsigned char *text = sqlite3_column_text(stmt, index);
     int size = sqlite3_column_bytes(stmt, index);
+    /* Cột bắt buộc không đọc được là lỗi dữ liệu, không thay bằng chuỗi rỗng rồi tiếp tục xác thực. */
     if (!text || size < 0) return APP_INTERNAL_ERROR;
     out->data = malloc((size_t)size + 1);
     if (!out->data) return APP_INTERNAL_ERROR;

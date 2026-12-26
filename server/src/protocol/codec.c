@@ -79,10 +79,12 @@ AppErrorCode frame_decoder_feed(FrameDecoder *decoder, const unsigned char *byte
 {
     /* Bước 1: Kiểm tra tham số và chặn dùng lại decoder đã lỗi hoặc feed đệ quy từ callback. */
     AppErrorCode code = APP_OK;
+    /* Độ dài khác 0 đòi hỏi vùng nhớ hợp lệ. Từ chối trước khi thay đổi tiến độ ghép frame. */
     if (decoder == NULL || consumer == NULL || (length != 0 && bytes == NULL)) {
         app_error_set(error, APP_INVALID_PAYLOAD);
         return APP_INVALID_PAYLOAD;
     }
+    /* Không cho callback gọi lồng feed hoặc tiếp tục trên bộ giải mã đã mất ranh giới frame. */
     if (decoder->failed || decoder->feeding) {
         app_error_set(error, APP_INVALID_STATE);
         return APP_INVALID_STATE;
@@ -102,11 +104,13 @@ AppErrorCode frame_decoder_feed(FrameDecoder *decoder, const unsigned char *byte
             decoder->expected = ((uint32_t)decoder->header[0] << 24)
                 | ((uint32_t)decoder->header[1] << 16)
                 | ((uint32_t)decoder->header[2] << 8) | decoder->header[3];
+            /* Kiểm tra tiền tố trước khi cấp phát. Độ dài 0 là sai định dạng, quá giới hạn là lỗi kích thước. */
             if (decoder->expected == 0 || decoder->expected > NQ_MAX_FRAME_BYTES) {
                 code = decoder->expected == 0 ? APP_INVALID_PAYLOAD : APP_PAYLOAD_TOO_LARGE;
                 break;
             }
             decoder->payload = malloc(decoder->expected);
+            /* Hết bộ nhớ thì dừng ở frame này. Nhánh cuối hàm sẽ đánh dấu decoder đã lỗi. */
             if (decoder->payload == NULL) { code = APP_INTERNAL_ERROR; break; }
         }
         /* Bước 4: Chép số byte còn thiếu của payload; không lấy lẫn byte của frame kế tiếp. */
@@ -122,11 +126,13 @@ AppErrorCode frame_decoder_feed(FrameDecoder *decoder, const unsigned char *byte
             free(decoder->payload);
             decoder->payload = NULL;
             decoder->header_used = decoder->received = decoder->expected = 0;
+            /* Nếu nơi nhận từ chối frame, không chuyển tiếp các frame còn lại trong cùng lần đọc. */
             if (code != APP_OK) break;
         }
     }
     /* Bước 6: Giữ frame dở khi thành công; khi lỗi thì dọn buffer và khóa decoder đến lúc hủy. */
     decoder->feeding = false;
+    /* Bỏ payload dở và khóa decoder vì không thể coi byte tiếp theo là đầu một frame mới. */
     if (code != APP_OK) {
         free(decoder->payload);
         decoder->payload = NULL;
@@ -149,6 +155,7 @@ AppErrorCode frame_encode(const unsigned char *payload, size_t length, OwnedByte
 {
     /* Bước 1: Kiểm tra length là số byte payload hợp lệ, chưa tính header 4 byte. */
     AppErrorCode code = APP_OK;
+    /* Phân biệt vùng dữ liệu thiếu hoặc rỗng với frame hợp lệ nhưng quá lớn để gửi. */
     if (out == NULL || payload == NULL || length == 0) code = APP_INVALID_PAYLOAD;
     else if (length > NQ_MAX_FRAME_BYTES) code = APP_PAYLOAD_TOO_LARGE;
     if (code == APP_OK) {

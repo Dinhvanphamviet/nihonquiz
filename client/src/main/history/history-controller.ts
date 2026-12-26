@@ -1,11 +1,11 @@
 /**
- * @file controller.ts
+ * @file history-controller.ts
  * @brief Đọc lượt thi và lịch sử cá nhân, loại dữ liệu trả về thuộc phiên cũ.
  */
-import type { AuthController } from '../auth/controller'
+import type { AuthController } from '../auth/auth-controller'
 import type { TcpClient } from '../network/tcp-client'
-import { RequestError } from '../network/request'
-import { requestChecks } from '../network/wireValidation'
+import { RequestError } from '../network/request-broker'
+import { requestChecks } from '../network/wire-validation'
 import type { IpcResult } from '../../shared/ipc'
 import type { RequestPayloads, ResponsePayloads } from '../../shared/protocol'
 import { HISTORY_METHODS } from '../../shared/channels'
@@ -39,11 +39,18 @@ export class HistoryController {
   }
   /**
    * @brief Đọc lịch sử hoặc lượt thi qua API đã giới hạn.
+   *
+   * @par Luồng Client → Server — getHistory() → sendHistoryRequest() → GET_HISTORY → handle_get_history() → service_get_history() → repo_get_history_tx()
+   * @par Luồng Client → Server — listMyExams() → sendHistoryRequest() → LIST_MY_EXAMS → handle_list_my_exams() → service_list_my_exams() → repo_list_my_exams_tx()
+   *
+   * Hai handler dùng handle_page(). Hai service dùng list_personal() và read_page() để chọn truy vấn
+   * phân trang.
+   *
    * @param action Tên thao tác được phép gửi theo giao thức.
    * @param input Dữ liệu đầu vào theo hợp đồng API của thao tác.
    * @return Promise kết quả IPC; từ chối dữ liệu trả về sau khi phiên/kết nối thay đổi.
    */
-  async call<A extends HistoryAction>(action: A, input: RequestPayloads[A]): Promise<IpcResult<ResponsePayloads[A]>> {
+  async sendHistoryRequest<A extends HistoryAction>(action: A, input: RequestPayloads[A]): Promise<IpcResult<ResponsePayloads[A]>> {
     // Bước 1: Chụp generation/epoch và tạo hàm kiểm tra ngữ cảnh.
     const generation = this.network.connectionGeneration, epoch = this.epoch
     /**
@@ -68,6 +75,7 @@ export class HistoryController {
       return current() ? { ok: true, data } : fail('CONNECTION_CLOSED')
     } catch (error) {
       // Bước 4: Bỏ lỗi thuộc ngữ cảnh cũ; chuyển lỗi phiên cho AuthController và chuẩn hóa thông báo.
+      // Bỏ lỗi đến từ phiên cũ trước khi báo cho auth để không đăng xuất nhầm người đang dùng máy.
       if (!current()) return fail('CONNECTION_CLOSED')
       this.auth.handleAuthenticatedRequestFailure(error, generation)
       const code = error instanceof RequestError && Object.hasOwn(messages, error.code) ? error.code : 'INTERNAL_ERROR'

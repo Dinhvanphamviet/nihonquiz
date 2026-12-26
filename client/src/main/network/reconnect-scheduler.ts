@@ -1,5 +1,5 @@
 /**
- * @file reconnect.ts
+ * @file reconnect-scheduler.ts
  * @brief Lập lịch kết nối lại với thời gian chờ tăng dần và độ lệch ngẫu nhiên.
  */
 export class ReconnectScheduler {
@@ -27,6 +27,7 @@ export class ReconnectScheduler {
     // Bước 3: Đặt timer, xóa dấu lịch trước khi chạy task và cô lập lỗi Promise của task.
     this.timer = setTimeout(() => {
       this.timer = undefined
+      // Tác vụ tự xử lý trạng thái kết nối. Chặn lỗi Promise thoát ra ngoài callback của timer.
       void task().catch(() => {})
     }, delay)
   }

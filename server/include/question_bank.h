@@ -138,7 +138,7 @@ void bank_group_edit_free(BankGroupEdit *edit);
  * @param error Lỗi tĩnh, có thể NULL.
  * @return APP_OK, INVALID_PAYLOAD, INVALID_STATE hoặc lỗi DB/bộ nhớ.
  */
-AppErrorCode bank_topics_page_tx(sqlite3 *db, const Pagination *page, TopicPage *out, AppError *error);
+AppErrorCode repo_bank_list_topics_tx(sqlite3 *db, const Pagination *page, TopicPage *out, AppError *error);
 /**
  * Trim tên UTF-8, thêm chủ đề và đọc lại id/name bằng statement có bind.
  * @param db DB trong transaction ghi caller.
@@ -147,7 +147,7 @@ AppErrorCode bank_topics_page_tx(sqlite3 *db, const Pagination *page, TopicPage 
  * @param error Lỗi tĩnh, có thể NULL.
  * @return APP_OK; INVALID_PAYLOAD khi tên rỗng/sai/trùng; hoặc lỗi DB/trạng thái.
  */
-AppErrorCode bank_topic_insert_tx(sqlite3 *db, StringView name, Topic *out, AppError *error);
+AppErrorCode repo_bank_create_topic_tx(sqlite3 *db, StringView name, Topic *out, AppError *error);
 /**
  * Đổi tên chủ đề, giữ nguyên ID và các tham chiếu trong câu hỏi/đề.
  * @param db DB trong transaction ghi caller.
@@ -157,7 +157,7 @@ AppErrorCode bank_topic_insert_tx(sqlite3 *db, StringView name, Topic *out, AppE
  * @param error Lỗi tĩnh, có thể NULL.
  * @return APP_OK, INVALID_PAYLOAD khi ID thiếu/tên sai hoặc trùng, hoặc lỗi DB.
  */
-AppErrorCode bank_topic_update_tx(sqlite3 *db, int64_t topic_id, StringView name, Topic *out, AppError *error);
+AppErrorCode repo_bank_update_topic_tx(sqlite3 *db, int64_t topic_id, StringView name, Topic *out, AppError *error);
 /**
  * Đọc quy tắc dạng/cấp từ catalog JLPT, không lọc theo kho câu hỏi sẵn sàng.
  * @param db DB trong transaction đọc caller.
@@ -165,7 +165,7 @@ AppErrorCode bank_topic_update_tx(sqlite3 *db, int64_t topic_id, StringView name
  * @param error Lỗi tĩnh, có thể NULL.
  * @return APP_OK hoặc lỗi trạng thái/DB/dữ liệu catalog không hợp lệ.
  */
-AppErrorCode bank_type_catalog_tx(sqlite3 *db, BankTypeCatalog *out, AppError *error);
+AppErrorCode repo_bank_get_type_catalog_tx(sqlite3 *db, BankTypeCatalog *out, AppError *error);
 /**
  * Đọc trang nhóm admin theo ID giảm dần, kể cả nhóm tắt hoặc chưa sẵn sàng.
  * @param db Transaction đọc của caller. @param filter Filter đã có pagination 1..100.
@@ -173,28 +173,28 @@ AppErrorCode bank_type_catalog_tx(sqlite3 *db, BankTypeCatalog *out, AppError *e
  * @return APP_OK; INVALID_PAYLOAD nếu topic_id không tồn tại; hoặc lỗi nhập/trạng thái/DB.
  *         Filter cấp câu khớp cùng một câu; topic hợp lệ không có nhóm vẫn trả trang rỗng.
  */
-AppErrorCode bank_groups_page_tx(sqlite3 *db, const BankFilter *filter, BankGroupPage *out, AppError *error);
+AppErrorCode repo_bank_list_groups_tx(sqlite3 *db, const BankFilter *filter, BankGroupPage *out, AppError *error);
 /**
  * Đọc toàn bộ nhóm và con trong snapshot caller; không lấy payload đã lọc của bộ ghép.
  * @param db Transaction caller. @param group_id ID nhóm dương trong miền JS an toàn.
  * @param out Nhóm sở hữu document/mảng/metadata, dùng bank_group_detail_free. @param error Lỗi tĩnh.
  * @return APP_OK, QUESTION_NOT_FOUND, PAYLOAD_TOO_LARGE hoặc lỗi nhập/DB/dữ liệu lưu.
  */
-AppErrorCode bank_group_load_tx(sqlite3 *db, int64_t group_id, BankGroupDetail *out, AppError *error);
+AppErrorCode repo_bank_get_group_tx(sqlite3 *db, int64_t group_id, BankGroupDetail *out, AppError *error);
 /**
  * Kiểm tra mọi exam_groups, bao gồm đề đang chờ; không thay snapshot hoặc nội dung.
  * @param db Transaction caller. @param group_id ID nhóm cần tồn tại.
  * @param out Cờ tham chiếu. @param error Lỗi tĩnh.
  * @return APP_OK, QUESTION_NOT_FOUND hoặc lỗi nhập/trạng thái/DB.
  */
-AppErrorCode bank_group_is_referenced_tx(sqlite3 *db, int64_t group_id, bool *out, AppError *error);
+AppErrorCode repo_bank_group_is_referenced_tx(sqlite3 *db, int64_t group_id, bool *out, AppError *error);
 /**
  * Đọc readiness từ view; không có dòng trả false/null, không tự kiểm tra quy tắc ghép.
  * @param db Transaction caller. @param group_id ID nhóm cần tồn tại.
  * @param out eligible_now và jlpt_options_valid nullable. @param error Lỗi tĩnh.
  * @return APP_OK, QUESTION_NOT_FOUND hoặc lỗi nhập/trạng thái/DB.
  */
-AppErrorCode bank_group_readiness_tx(sqlite3 *db, int64_t group_id, BankReadiness *out, AppError *error);
+AppErrorCode repo_bank_get_group_readiness_tx(sqlite3 *db, int64_t group_id, BankReadiness *out, AppError *error);
 /**
  * Kiểm tra thuần aggregate: wire T03, vị trí, lựa chọn, ID node và target; không đọc DB.
  * @param input Dữ liệu mượn, document là JSON UTF-8; không giữ con trỏ sau lời gọi.
@@ -218,21 +218,21 @@ AppErrorCode bank_group_validate_links_tx(sqlite3 *db, const BankGroupInput *inp
  * @param out_group_id ID nhóm do DB cấp khi thành công; kết quả chưa được commit.
  * @param error Lỗi tĩnh. @return APP_OK hoặc lỗi nhập/frame/trạng thái/DB.
  */
-AppErrorCode bank_group_insert_tx(sqlite3 *db, const BankGroupInput *input, int64_t *out_group_id, AppError *error);
+AppErrorCode repo_bank_create_group_tx(sqlite3 *db, const BankGroupInput *input, int64_t *out_group_id, AppError *error);
 /**
  * Sửa metadata nhóm chưa được đề tham chiếu; không thay thành phần con.
  * @param db Transaction ghi caller. @param group_id ID nhóm tồn tại, chưa có exam_groups.
  * @param input Aggregate mượn. @param error Lỗi tĩnh.
  * @return APP_OK, QUESTION_NOT_FOUND, INVALID_STATE khi đã tham chiếu hoặc lỗi nhập/DB.
  */
-AppErrorCode bank_group_update_metadata_tx(sqlite3 *db, int64_t group_id, const BankGroupInput *input, AppError *error);
+AppErrorCode repo_bank_update_group_metadata_tx(sqlite3 *db, int64_t group_id, const BankGroupInput *input, AppError *error);
 /**
  * Thay toàn bộ stimuli/câu/options của nhóm chưa được tham chiếu; ID câu lấy lại từ DB.
  * @param db Transaction ghi caller; caller rollback nếu bất kỳ bước nào lỗi.
  * @param group_id ID nhóm chưa có exam_groups. @param input Nội dung thay thế mượn.
  * @param error Lỗi tĩnh. @return APP_OK, QUESTION_NOT_FOUND, INVALID_STATE hoặc lỗi nhập/DB.
  */
-AppErrorCode bank_group_replace_children_tx(sqlite3 *db, int64_t group_id, const BankGroupInput *input, AppError *error);
+AppErrorCode repo_bank_update_group_replace_children_tx(sqlite3 *db, int64_t group_id, const BankGroupInput *input, AppError *error);
 /**
  * Chỉ cập nhật question_groups.is_active; không đổi nội dung hoặc is_active của các câu.
  * @param db Transaction ghi caller; không tự BEGIN/COMMIT/ROLLBACK hoặc kiểm tra quyền.
@@ -241,28 +241,28 @@ AppErrorCode bank_group_replace_children_tx(sqlite3 *db, int64_t group_id, const
  * @param error Lỗi tĩnh, có thể NULL.
  * @return APP_OK, QUESTION_NOT_FOUND, INVALID_PAYLOAD, INVALID_STATE hoặc lỗi DB.
  */
-AppErrorCode bank_group_set_active_tx(sqlite3 *db, int64_t group_id, bool active, AppError *error);
+AppErrorCode repo_bank_set_group_active_tx(sqlite3 *db, int64_t group_id, bool active, AppError *error);
 /**
  * Đọc metadata theo id tăng dần, tự rút ngắn trang để vừa frame, không trả storage_key.
  * @param db Transaction caller, không tự kiểm quyền/commit. @param page limit 1..100, offset >=0 trong miền V1.
  * @param out Trang sở hữu, dọn bằng bank_asset_page_free. @param error Lỗi tĩnh, có thể NULL.
  * @return APP_OK, INVALID_PAYLOAD/INVALID_STATE, PAYLOAD_TOO_LARGE nếu một mục không vừa frame, hoặc lỗi DB.
  */
-AppErrorCode bank_assets_page_tx(sqlite3 *db, const Pagination *page, BankAssetPage *out, AppError *error);
+AppErrorCode repo_bank_list_assets_tx(sqlite3 *db, const Pagination *page, BankAssetPage *out, AppError *error);
 /**
  * Đọc metadata và storage_key nội bộ; không xuất đường dẫn này lên wire.
  * @param db Transaction caller. @param asset_id ID UTF-8 mượn, không phải đường dẫn.
  * @param out Sở hữu, dọn bằng asset_access_free. @param error Lỗi tĩnh, có thể NULL.
  * @return APP_OK, ASSET_NOT_FOUND hoặc lỗi nhập/trạng thái/DB.
  */
-AppErrorCode bank_asset_find_tx(sqlite3 *db, StringView asset_id, AssetAccess *out, AppError *error);
+AppErrorCode repo_bank_find_asset_tx(sqlite3 *db, StringView asset_id, AssetAccess *out, AppError *error);
 /**
  * INSERT phiên bản mới, không UPDATE/UPSERT/DELETE; caller đã hoàn tất file và tự commit/rollback.
  * @param db Transaction ghi caller. @param version Metadata/key nội bộ mượn, không nhận trực tiếp từ client.
  * @param out Metadata sở hữu, dọn bằng asset_metadata_free. @param error Lỗi tĩnh, có thể NULL.
  * @return APP_OK, INVALID_PAYLOAD nếu trùng ID/key hoặc metadata sai, PAYLOAD_TOO_LARGE hoặc lỗi DB.
  */
-AppErrorCode bank_asset_insert_tx(sqlite3 *db, const AssetAccess *version, AssetMetadata *out, AppError *error);
+AppErrorCode repo_bank_insert_asset_tx(sqlite3 *db, const AssetAccess *version, AssetMetadata *out, AppError *error);
 
 /**
  * Tự mở transaction đọc, xác minh admin và chặn payload trang vượt trần V1.
@@ -275,7 +275,7 @@ AppErrorCode bank_asset_insert_tx(sqlite3 *db, const AssetAccess *version, Asset
  * @param error Lỗi tĩnh, có thể NULL.
  * @return APP_OK hoặc lỗi quyền/payload/DB/kích thước.
  */
-AppErrorCode bank_list_topics(ServiceContext *services, const RequestContext *context, const Pagination *page,
+AppErrorCode service_bank_list_topics(ServiceContext *services, const RequestContext *context, const Pagination *page,
                               int64_t now, TopicPage *out, AppError *error);
 /**
  * Tự mở transaction đọc, xác minh admin rồi lấy toàn bộ catalog dạng/cấp JLPT.
@@ -286,7 +286,7 @@ AppErrorCode bank_list_topics(ServiceContext *services, const RequestContext *co
  * @param error Lỗi tĩnh, có thể NULL.
  * @return APP_OK hoặc lỗi quyền/trạng thái/DB.
  */
-AppErrorCode bank_get_type_catalog(ServiceContext *services, const RequestContext *context, int64_t now,
+AppErrorCode service_bank_get_type_catalog(ServiceContext *services, const RequestContext *context, int64_t now,
                                   BankTypeCatalog *out, AppError *error);
 /**
  * Mở snapshot đọc và xác minh admin hiện tại trước khi lấy danh sách nhóm.
@@ -295,7 +295,7 @@ AppErrorCode bank_get_type_catalog(ServiceContext *services, const RequestContex
  * @param out Trang thuộc caller sau COMMIT; dùng bank_group_page_free. @param error Lỗi tĩnh.
  * @return APP_OK hoặc lỗi quyền/nhập/DB; lỗi không rollback transaction có sẵn của caller.
  */
-AppErrorCode bank_list_groups(ServiceContext *services, const RequestContext *context, const BankFilter *filter,
+AppErrorCode service_bank_list_groups(ServiceContext *services, const RequestContext *context, const BankFilter *filter,
                              int64_t now, BankGroupPage *out, AppError *error);
 /**
  * Mở snapshot đọc đầy đủ nhóm dành cho admin, gồm transcript và đáp án đúng.
@@ -304,7 +304,7 @@ AppErrorCode bank_list_groups(ServiceContext *services, const RequestContext *co
  * @param out Nhóm thuộc caller sau COMMIT; dùng bank_group_detail_free. @param error Lỗi tĩnh.
  * @return APP_OK, QUESTION_NOT_FOUND, PAYLOAD_TOO_LARGE hoặc lỗi quyền/nhập/DB.
  */
-AppErrorCode bank_get_group(ServiceContext *services, const RequestContext *context, int64_t group_id,
+AppErrorCode service_bank_get_group(ServiceContext *services, const RequestContext *context, int64_t group_id,
                            int64_t now, BankGroupDetail *out, AppError *error);
 /**
  * Tạo nhóm bằng quyền admin; validate, ghi, kiểm tra readiness/frame rồi COMMIT nguyên tử.
@@ -313,7 +313,7 @@ AppErrorCode bank_get_group(ServiceContext *services, const RequestContext *cont
  * @param now Unix giây kiểm tra phiên. @param out ID sau COMMIT, previous_group_id=null, created_version=false.
  * @param error Lỗi tĩnh. @return APP_OK hoặc lỗi quyền/nhập/media/frame/DB; lỗi rollback toàn bộ.
  */
-AppErrorCode bank_create_group(ServiceContext *services, const RequestContext *context, const BankGroupInput *input,
+AppErrorCode service_bank_create_group(ServiceContext *services, const RequestContext *context, const BankGroupInput *input,
                               int64_t now, BankWriteResult *out, AppError *error);
 /**
  * Sửa tại chỗ nếu chưa tham chiếu; nếu đã dùng thì tạo nhóm mới và tắt nhóm cũ cùng transaction.
@@ -322,7 +322,7 @@ AppErrorCode bank_create_group(ServiceContext *services, const RequestContext *c
  * @param now Unix giây. @param out ID thực tế sau COMMIT, cờ tạo bản và ID trước đó; caller tải lại chi tiết.
  * @param error Lỗi tĩnh. @return APP_OK, QUESTION_NOT_FOUND hoặc lỗi quyền/nhập/media/frame/DB.
  */
-AppErrorCode bank_update_group(ServiceContext *services, const RequestContext *context, int64_t group_id,
+AppErrorCode service_bank_update_group(ServiceContext *services, const RequestContext *context, int64_t group_id,
                               const BankGroupInput *input, int64_t now, BankWriteResult *out, AppError *error);
 /**
  * Bật/tắt nhóm bằng quyền admin trong một transaction ghi; không tạo phiên bản nội dung mới.
@@ -335,7 +335,7 @@ AppErrorCode bank_update_group(ServiceContext *services, const RequestContext *c
  * @return APP_OK, QUESTION_NOT_FOUND, INVALID_PAYLOAD khi bật nhóm chưa sẵn sàng,
  * PAYLOAD_TOO_LARGE khi payload công khai vượt frame, hoặc lỗi quyền/DB.
  */
-AppErrorCode bank_set_group_active(ServiceContext *services, const RequestContext *context, int64_t group_id,
+AppErrorCode service_bank_set_group_active(ServiceContext *services, const RequestContext *context, int64_t group_id,
                                  bool active, int64_t now, BankGroupSummary *out, AppError *error);
 /**
  * Xác minh admin và đọc trang trong một transaction riêng; không phát event.
@@ -343,7 +343,7 @@ AppErrorCode bank_set_group_active(ServiceContext *services, const RequestContex
  * @param page limit/offset đã chuẩn hóa. @param now Unix giây. @param out Trang sở hữu sau COMMIT.
  * @param error Lỗi tĩnh. @return APP_OK hoặc lỗi quyền/phân trang/frame/DB; lỗi không công bố output.
  */
-AppErrorCode bank_list_assets(ServiceContext *services, const RequestContext *context, const Pagination *page,
+AppErrorCode service_bank_list_assets(ServiceContext *services, const RequestContext *context, const Pagination *page,
                              int64_t now, BankAssetPage *out, AppError *error);
 /**
  * Preview admin, xác minh lại phiên/role mỗi chunk rồi gọi asset_read_chunk; không phụ thuộc exam_id.
@@ -352,7 +352,7 @@ AppErrorCode bank_list_assets(ServiceContext *services, const RequestContext *co
  * @param now Unix giây. @param out Chunk sở hữu sau COMMIT, dọn bằng bank_asset_chunk_free.
  * @param error Lỗi tĩnh. @return APP_OK, ASSET_NOT_FOUND, INVALID_PAYLOAD hoặc lỗi quyền/DB/frame.
  */
-AppErrorCode bank_get_asset_chunk(ServiceContext *services, const RequestContext *context,
+AppErrorCode service_bank_get_asset_chunk(ServiceContext *services, const RequestContext *context,
     const BankAssetChunkInput *input, int64_t now, BankAssetChunk *out, AppError *error);
 
 /**
@@ -373,7 +373,7 @@ void bank_upload_expire(BankUploadRegistry *registry, int64_t now);
  * @param now Unix giây. @param out Tiến độ sở hữu, dọn bằng bank_upload_state_free. @param error Lỗi tĩnh.
  * @return APP_OK, PAYLOAD_TOO_LARGE, SERVER_BUSY khi hết slot hoặc lỗi quyền/input/file/DB.
  */
-AppErrorCode bank_upload_begin(ServiceContext *services, const RequestContext *context, BankUploadRegistry *registry,
+AppErrorCode service_bank_upload_begin(ServiceContext *services, const RequestContext *context, BankUploadRegistry *registry,
     const BankUploadInput *input, int64_t now, BankUploadState *out, AppError *error);
 /**
  * Ghi tuần tự 1..49152 byte đã được handler giải mã base64; xác minh admin và chủ phiên upload mỗi lần.
@@ -383,7 +383,7 @@ AppErrorCode bank_upload_begin(ServiceContext *services, const RequestContext *c
  * @return APP_OK, FORBIDDEN nếu khác phiên, INVALID_STATE nếu thiếu/hết hạn, INVALID_PAYLOAD hoặc lỗi quyền/I/O.
  * Ghi lỗi I/O hủy upload vì file có thể đã ghi một phần; không tự gửi lại chunk mất response.
  */
-AppErrorCode bank_upload_write_chunk(ServiceContext *services, const RequestContext *context, BankUploadRegistry *registry,
+AppErrorCode service_bank_upload_chunk(ServiceContext *services, const RequestContext *context, BankUploadRegistry *registry,
     StringView upload_id, int64_t offset, const unsigned char *bytes, size_t length, int64_t now,
     BankUploadState *out, AppError *error);
 /**
@@ -396,7 +396,7 @@ AppErrorCode bank_upload_write_chunk(ServiceContext *services, const RequestCont
  * EINTR được thử lại và đọc một phần được ghép đủ, không bị coi là sai định dạng.
  * Gọi lặp sau thành công trả INVALID_STATE. Crash giữa file/DB có thể để file mồ côi, không ghi đè phiên bản cũ.
  */
-AppErrorCode bank_upload_finish(ServiceContext *services, const RequestContext *context, BankUploadRegistry *registry,
+AppErrorCode service_bank_upload_finish(ServiceContext *services, const RequestContext *context, BankUploadRegistry *registry,
     StringView upload_id, int64_t now, AssetMetadata *out, AppError *error);
 /**
  * Hủy upload của đúng phiên admin, xóa tệp tạm và giải phóng slot; không xóa asset đã hoàn tất.
@@ -404,7 +404,7 @@ AppErrorCode bank_upload_finish(ServiceContext *services, const RequestContext *
  * @param upload_id ID mượn. @param now Unix giây. @param error Lỗi tĩnh.
  * @return APP_OK, FORBIDDEN, INVALID_STATE nếu thiếu/hết hạn/đã hoàn tất, hoặc lỗi quyền/DB.
  */
-AppErrorCode bank_upload_abort(ServiceContext *services, const RequestContext *context, BankUploadRegistry *registry,
+AppErrorCode service_bank_upload_abort(ServiceContext *services, const RequestContext *context, BankUploadRegistry *registry,
     StringView upload_id, int64_t now, AppError *error);
 
 #define NQ_BANK_ACTIONS(X) \

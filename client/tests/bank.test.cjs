@@ -13,7 +13,7 @@ function loader() {
     return module.exports
   }
 }
-const load = loader(), { BankController } = load('main/bank/controller.ts'), { RequestError } = load('main/network/request.ts')
+const load = loader(), { BankController } = load('main/bank/bank-controller.ts'), { RequestError } = load('main/network/request-broker.ts')
 const user = { id: 1, role: 'admin', username: 'admin', display_name: 'Admin' }
 const deferred = () => { let resolve, reject; const promise = new Promise((yes,no)=>{resolve=yes;reject=no}); return {promise,resolve,reject} }
 const flush = async () => { for(let i=0;i<20;++i) await Promise.resolve() }
@@ -29,26 +29,26 @@ function fixture(t, send = async()=>({})) {
 test('admin calls require current auth/role and valid payload; errors never expose private details',async t=>{
   const e=fixture(t)
   e.setAuth({status:'unauthenticated',user:null})
-  assert.equal((await e.controller.call('BANK_LIST_GROUPS',{})).error.code,'AUTH_REQUIRED')
+  assert.equal((await e.controller.sendBankRequest('BANK_LIST_GROUPS',{})).error.code,'AUTH_REQUIRED')
   e.setAuth({status:'authenticated',user:{...user,role:'user'}})
-  assert.equal((await e.controller.call('BANK_LIST_GROUPS',{})).error.code,'FORBIDDEN')
+  assert.equal((await e.controller.sendBankRequest('BANK_LIST_GROUPS',{})).error.code,'FORBIDDEN')
   e.setAuth({status:'authenticated',user})
-  assert.equal((await e.controller.call('BANK_LIST_GROUPS',{limit:null})).error.code,'INVALID_PAYLOAD')
+  assert.equal((await e.controller.sendBankRequest('BANK_LIST_GROUPS',{limit:null})).error.code,'INVALID_PAYLOAD')
   assert.equal(e.calls.length,0)
   e.network.sendRequest=async()=>{throw new RequestError('SERVER_BUSY','SQL password /private/root')}
-  const result=await e.controller.call('BANK_LIST_GROUPS',{})
+  const result=await e.controller.sendBankRequest('BANK_LIST_GROUPS',{})
   assert.equal(result.error.code,'SERVER_BUSY');assert.equal(JSON.stringify(result).includes('private'),false)
 })
 
 test('writes serialize, retain nullable filters, and distinguish stale reads from uncertain writes',async t=>{
   const pending=deferred(),e=fixture(t,()=>pending.promise)
-  const first=e.controller.call('BANK_SET_GROUP_ACTIVE',{group_id:1,is_active:false})
-  assert.equal((await e.controller.call('BANK_SET_GROUP_ACTIVE',{group_id:2,is_active:false})).error.code,'INVALID_STATE')
+  const first=e.controller.sendBankRequest('BANK_SET_GROUP_ACTIVE',{group_id:1,is_active:false})
+  assert.equal((await e.controller.sendBankRequest('BANK_SET_GROUP_ACTIVE',{group_id:2,is_active:false})).error.code,'INVALID_STATE')
   e.network.connectionGeneration++
   pending.resolve({group:{id:1}})
   assert.equal((await first).error.code,'OUTCOME_UNKNOWN')
   const read=deferred();e.network.sendRequest=()=>read.promise
-  const loading=e.controller.call('BANK_LIST_GROUPS',{jlpt_level:null,question_type:null,group_difficulty:null})
+  const loading=e.controller.sendBankRequest('BANK_LIST_GROUPS',{jlpt_level:null,question_type:null,group_difficulty:null})
   e.setAuth({status:'unauthenticated',user:null});read.resolve({items:[],limit:20,offset:0,has_more:false})
   assert.equal((await loading).error.code,'CONNECTION_CLOSED')
 })
@@ -57,7 +57,7 @@ test('known authentication rejection keeps its code even when the failure hook c
   const e=fixture(t,async()=>{throw new RequestError('INVALID_SESSION','secret')})
   // Main session handling may synchronously change auth while processing this response.
   e.controller.auth.handleAuthenticatedRequestFailure=()=>e.setAuth({status:'unauthenticated',user:null})
-  assert.equal((await e.controller.call('BANK_SET_GROUP_ACTIVE',{group_id:1,is_active:false})).error.code,'INVALID_SESSION')
+  assert.equal((await e.controller.sendBankRequest('BANK_SET_GROUP_ACTIVE',{group_id:1,is_active:false})).error.code,'INVALID_SESSION')
 })
 
 test('upload sends bounded sequential chunks, verifies the result and cleans progress listeners',async t=>{
@@ -241,11 +241,11 @@ test('server-filtered single/group pages need no detail reads and preserve serve
 test('entry_kind passes unchanged through Main and rejects invalid known values before transport',async t=>{
   const e=fixture(t,async()=>({items:[],limit:1,offset:2,has_more:false}))
   for(const entry_kind of ['single','group']){
-    assert.equal((await e.controller.call('BANK_LIST_GROUPS',{entry_kind,limit:1,offset:2})).ok,true)
+    assert.equal((await e.controller.sendBankRequest('BANK_LIST_GROUPS',{entry_kind,limit:1,offset:2})).ok,true)
     assert.deepEqual(e.calls.at(-1).input,{entry_kind,limit:1,offset:2})
   }
-  assert.equal((await e.controller.call('BANK_LIST_GROUPS',{})).ok,true)
-  for(const entry_kind of [null,undefined,'all','Group',0,true,[],{}])assert.equal((await e.controller.call('BANK_LIST_GROUPS',{entry_kind})).error.code,'INVALID_PAYLOAD')
+  assert.equal((await e.controller.sendBankRequest('BANK_LIST_GROUPS',{})).ok,true)
+  for(const entry_kind of [null,undefined,'all','Group',0,true,[],{}])assert.equal((await e.controller.sendBankRequest('BANK_LIST_GROUPS',{entry_kind})).error.code,'INVALID_PAYLOAD')
   assert.equal(e.calls.length,3)
 })
 

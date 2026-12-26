@@ -1,5 +1,5 @@
 /**
- * @file handlers.ts
+ * @file ipc-handlers.ts
  * @brief Công bố API IPC cố định và kiểm tra nguồn gọi trước khi chuyển đến controller.
  */
 import { app, BrowserWindow, ipcMain } from 'electron'
@@ -7,17 +7,18 @@ import type { IpcMainInvokeEvent } from 'electron'
 import { IPC_CHANNELS, ROOM_METHODS, ROOM_EVENTS, EXAM_METHODS, EXAM_EVENTS, HISTORY_METHODS, BANK_METHODS } from '@shared/channels'
 import type { AppInfo } from '@shared/desktop'
 
-import type { ConnectionController } from '../network/connection'
-import type { AuthController } from '../auth/controller'
-import { record, requestChecks } from '../network/wireValidation'
+import type { ConnectionController } from '../network/connection-controller'
+import type { AuthController } from '../auth/auth-controller'
+import { record, requestChecks } from '../network/wire-validation'
 import type { RequestPayloads } from '../../shared/protocol'
 import type { ConnectionSettingsStore } from '../connection-settings'
 import type { AppError } from '../../shared/errors'
 import { normalizeConnectionSettings } from '../../shared/validation'
 import { serverIdentity } from '../auth/session-store'
-import type { BankController, BankMethodAction } from '../bank/controller'
-import type { RoomsController, RoomAction, ExamAction } from '../rooms/controller'
-import type { HistoryController, HistoryAction } from '../history/controller'
+import type { BankController, BankMethodAction } from '../bank/bank-controller'
+import type { RoomsController, RoomAction } from '../rooms/rooms-controller'
+import type { ExamController, ExamAction } from '../exam/exam-controller'
+import type { HistoryController, HistoryAction } from '../history/history-controller'
 
 /**
  * @brief So sánh tài liệu Renderer với URL tin cậy, bỏ qua hash định tuyến.
@@ -32,7 +33,7 @@ function sameRendererDocument(actual: string, expected: string): boolean {
     current.hash = ''
     trusted.hash = ''
     return current.href === trusted.href
-  } catch { return false }
+  } catch { return false } // URL không phân tích được thì từ chối nguồn gọi thay vì so sánh chuỗi chưa chuẩn hóa.
 }
 
 /**
@@ -55,24 +56,33 @@ function trustedWindow(window: BrowserWindow | null, rendererUrl: string): windo
  */
 export function assertTrustedIpcSender(event: IpcMainInvokeEvent, window: BrowserWindow | null, rendererUrl: string): void {
   // Bước 1: Đối chiếu cửa sổ, sender và senderFrame; ném lỗi khi bất kỳ ranh giới nào không khớp.
+  // Từ chối cả iframe và cửa sổ lạ trước khi giải mã tham số, ngay cả khi chúng gửi đúng tên kênh.
   if (!trustedWindow(window, rendererUrl) || event.sender !== window.webContents
     || event.senderFrame !== window.webContents.mainFrame) throw new Error('Invalid IPC sender')
 }
 
 /**
  * @brief Đăng ký API IPC cố định, kiểm tra đầu vào và chuyển sự kiện đến Renderer tin cậy.
+ *
+ * @par Liên kết nghiệp vụ
+ * Tra tên phương thức trong shared/channels.ts rồi tìm action trong server/src/router.c.
+ * Các sơ đồ tại controller liệt kê các hàm chính theo thứ tự xử lý. Một số hàm dùng chung được lược bớt.
+ * Quy ước phía C là handle_* nhận yêu cầu, service_* xử lý nghiệp vụ và repo_*_tx truy cập dữ liệu trong
+ * giao dịch.
+ *
  * @param connection Controller trạng thái kết nối dùng chung.
  * @param getWindow Hàm lấy cửa sổ chính hiện tại để kiểm tra nguồn và đích IPC.
  * @param rendererUrl URL tài liệu Renderer được phép gọi API.
  * @param auth Controller quản lý trạng thái đăng nhập.
  * @param settings Kho endpoint đã lưu, nếu được khởi tạo.
- * @param rooms Controller tích hợp API phòng, bài thi và media.
+ * @param controllers Hai controller dùng chung phiên và khóa ghi cho phòng và bài thi.
  * @param history Controller truy vấn lịch sử/lượt thi cá nhân.
  * @param bank Controller quản trị kho và upload media.
  * @return Hàm dọn tất cả handler và listener đã đăng ký; gọi nhiều lần vẫn an toàn.
  */
 export function registerIpcHandlers(connection: ConnectionController, getWindow: () => BrowserWindow | null,
-  rendererUrl: string, auth?: AuthController, settings?: ConnectionSettingsStore, rooms?: RoomsController,
+  rendererUrl: string, auth?: AuthController, settings?: ConnectionSettingsStore,
+  controllers?: { rooms: RoomsController; exam: ExamController },
   history?: HistoryController, bank?: BankController): () => void {
   // Bước 1: Tạo trạng thái khóa đổi endpoint và các handler kết nối cơ bản.
   let switching = false
@@ -92,6 +102,7 @@ export function registerIpcHandlers(connection: ConnectionController, getWindow:
   // Bước 2: Cấp API đọc cài đặt và lưu/kết nối; chỉ reconnect khi identity cấu hình thay đổi.
   handlers[IPC_CHANNELS.getConnectionSettings] = () => {
     try {
+      // Nếu kho cài đặt lỗi, trả mã riêng để giao diện cho phép nhập lại địa chỉ.
       return settings ? { ok: true, data: settings.get() }
         : failure('CONFIGURATION_ERROR', 'Chưa thể đọc cài đặt kết nối. Vui lòng thử lại.')
     } catch { return failure('SETTINGS_STORAGE_ERROR', 'Không thể đọc cài đặt kết nối đã lưu. Bạn có thể nhập lại địa chỉ và cổng.') }
@@ -101,12 +112,15 @@ export function registerIpcHandlers(connection: ConnectionController, getWindow:
     const normalized = normalizeConnectionSettings(input)
     if (!normalized.ok) return failure('INVALID_PAYLOAD', 'Vui lòng nhập địa chỉ máy chủ hợp lệ và cổng từ 1 đến 65535.')
     if (!settings) return failure('CONFIGURATION_ERROR', 'Chưa thể lưu cài đặt kết nối. Vui lòng thử lại.')
+    // Từ chối yêu cầu đổi địa chỉ thứ hai để hai lần lưu không ghi đè lẫn nhau.
     if (switching) return failure('INVALID_STATE', 'Đang kết nối. Vui lòng chờ hoặc hủy để thử lại.')
     switching = true
     try {
       // Bước 2: Lưu host/port trước; lỗi lưu được trả riêng, chưa ngắt kết nối đang dùng.
+      // Dừng trước khi đổi kết nối nếu lưu cấu hình mới thất bại.
       try { settings.save(normalized.value) } catch { return failure('SETTINGS_STORAGE_ERROR', 'Không thể lưu cài đặt kết nối. Vui lòng thử lại.') }
       let alreadyConnected = false
+      // Không đọc được định danh thì bỏ qua bước tái sử dụng socket và để luồng kết nối báo lỗi.
       try {
         // Bước 3: So identity cấu hình mới với server hiện tại để tránh reconnect không cần thiết.
         const config = settings.loadConfig()
@@ -134,27 +148,35 @@ export function registerIpcHandlers(connection: ConnectionController, getWindow:
     inputs.set(IPC_CHANNELS.logout, 'LOGOUT')
     inputs.set(IPC_CHANNELS.getProfile, 'GET_PROFILE')
   }
-  const roomInputs = new Map<string, RoomAction | ExamAction>()
-  if (rooms) for (const [method, action] of Object.entries({ ...ROOM_METHODS, ...EXAM_METHODS })) {
-    const channel = IPC_CHANNELS[method as keyof typeof ROOM_METHODS | keyof typeof EXAM_METHODS]
-    roomInputs.set(channel, action)
-    handlers[channel] = input => action === 'GET_EXAM' || action === 'START_PRACTICE'
-      ? rooms.callTimed(action, input as RequestPayloads[typeof action])
-      : rooms.call(action, input as RequestPayloads[typeof action])
+  const roomExamInputs = new Map<string, RoomAction | ExamAction>()
+  if (controllers) {
+    const { rooms, exam } = controllers
+    for (const [method, action] of Object.entries(ROOM_METHODS)) {
+      const channel = IPC_CHANNELS[method as keyof typeof ROOM_METHODS]
+      roomExamInputs.set(channel, action)
+      handlers[channel] = input => rooms.sendRoomRequest(action, input as RequestPayloads[typeof action])
+    }
+    for (const [method, action] of Object.entries(EXAM_METHODS)) {
+      const channel = IPC_CHANNELS[method as keyof typeof EXAM_METHODS]
+      roomExamInputs.set(channel, action)
+      handlers[channel] = input => action === 'GET_EXAM' || action === 'START_PRACTICE'
+        ? exam.sendTimedExamRequest(action, input as RequestPayloads[typeof action])
+        : exam.sendExamRequest(action, input as RequestPayloads[typeof action])
+    }
+    handlers[IPC_CHANNELS.downloadAsset] = input => exam.assets.downloadAsset(input)
   }
-  if (rooms) handlers[IPC_CHANNELS.downloadAsset] = input => rooms.downloadAsset(input)
   const historyInputs = new Map<string, HistoryAction>()
   if (history) for (const [method, action] of Object.entries(HISTORY_METHODS)) {
     const channel = IPC_CHANNELS[method as keyof typeof HISTORY_METHODS]
     historyInputs.set(channel, action)
-    handlers[channel] = input => history.call(action, input as RequestPayloads[typeof action])
+    handlers[channel] = input => history.sendHistoryRequest(action, input as RequestPayloads[typeof action])
   }
   const bankInputs = new Map<string, BankMethodAction>()
   if (bank) {
     for (const [method, action] of Object.entries(BANK_METHODS)) {
       const channel = IPC_CHANNELS[method as keyof typeof BANK_METHODS]
       bankInputs.set(channel, action)
-      handlers[channel] = input => bank.call(action, input as RequestPayloads[typeof action])
+      handlers[channel] = input => bank.sendBankRequest(action, input as RequestPayloads[typeof action])
     }
     handlers[IPC_CHANNELS.uploadBankAsset] = input => bank.uploadAsset(input)
     handlers[IPC_CHANNELS.previewBankAsset] = input => bank.previewAsset(input)
@@ -166,9 +188,10 @@ export function registerIpcHandlers(connection: ConnectionController, getWindow:
       // Bước 1: Chặn nguồn ngoài main frame của tài liệu Renderer tin cậy.
       assertTrustedIpcSender(event, getWindow(), rendererUrl)
       // Bước 2: Với phòng/lịch sử/kho, kiểm tra đúng một payload và schema theo action.
-      const roomAction = roomInputs.get(channel) ?? historyInputs.get(channel) ?? bankInputs.get(channel)
-      if (roomAction) {
-        if (args.length !== 1 || !requestChecks[roomAction](args[0])) return failure('INVALID_PAYLOAD', 'Vui lòng kiểm tra lại thông tin đã nhập.')
+      const featureAction = roomExamInputs.get(channel) ?? historyInputs.get(channel) ?? bankInputs.get(channel)
+      if (featureAction) {
+        // Không chuyển dữ liệu sai số đối số hoặc sai cấu trúc sang controller, tránh gửi request không hợp lệ.
+        if (args.length !== 1 || !requestChecks[featureAction](args[0])) return failure('INVALID_PAYLOAD', 'Vui lòng kiểm tra lại thông tin đã nhập.')
         return handler(args[0])
       }
       // Bước 3: Các API media nhận một đối số; controller tương ứng kiểm tra metadata và bytes.
@@ -183,6 +206,7 @@ export function registerIpcHandlers(connection: ConnectionController, getWindow:
         return handler(args[0])
       }
       if (!action) {
+        // Kênh không nhận tham số mà có dữ liệu đi kèm là lỗi sử dụng IPC, không gọi handler.
         if (args.length !== 0) throw new Error('Invalid IPC arguments')
         return handler()
       }
@@ -202,23 +226,27 @@ export function registerIpcHandlers(connection: ConnectionController, getWindow:
   const unsubscribe = connection.onConnectionStatus(status => {
     const window = getWindow()
     if (trustedWindow(window, rendererUrl)) {
+      // Cửa sổ có thể đóng sau khi kiểm tra. Bỏ thông báo này để quá trình dọn kết nối vẫn tiếp tục.
       try { window.webContents.send(IPC_CHANNELS.connectionStatusChanged, status) } catch { /* Window may close during delivery. */ }
     }
   })
   const unsubscribeAuth = auth?.onAuthState(state => {
     const window = getWindow()
     if (trustedWindow(window, rendererUrl)) {
+      // Nếu Renderer đã đóng, bỏ thông báo. Trạng thái đăng nhập vẫn do Main quản lý.
       try { window.webContents.send(IPC_CHANNELS.authStateChanged, state) } catch {}
     }
   })
   const unsubscribeBank = bank?.onProgress(progress => {
     const window = getWindow()
+    // Mất cửa sổ nhận tiến độ không đồng nghĩa thao tác upload thất bại.
     if (trustedWindow(window, rendererUrl)) { try { window.webContents.send(IPC_CHANNELS.bankUploadProgress, progress) } catch {} }
   })
   let registered = true
-  const roomUnsubscribes = rooms ? Object.entries({ ...ROOM_EVENTS, ...EXAM_EVENTS }).map(([channel, name]) => rooms.onEvent(name, payload => {
+  const roomUnsubscribes = controllers ? Object.entries({ ...ROOM_EVENTS, ...EXAM_EVENTS }).map(([channel, name]) => controllers.rooms.onEvent(name, payload => {
     const window = getWindow()
     if (trustedWindow(window, rendererUrl)) {
+      // Lỗi gửi sự kiện đến cửa sổ vừa đóng không được lan ngược về bộ xử lý TCP.
       try { window.webContents.send(IPC_CHANNELS[channel as keyof typeof ROOM_EVENTS | keyof typeof EXAM_EVENTS], payload) } catch {}
     }
   })) : []

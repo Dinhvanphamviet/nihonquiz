@@ -103,21 +103,21 @@ static void test_register(void)
 {
     RegisterInput input = {VIEW("ViEt_01"), VIEW(" \t\xe3\x80\x80Việt\xc2\xa0 "), VIEW("Password123!")};
     User user = {0};
-    OK(auth_register(&services, &first, &input, &user, &error));
+    OK(service_register(&services, &first, &input, &user, &error));
     assert(user.id == 1 && user.role == ROLE_USER); assert(strcmp(user.username.data, "viet_01") == 0);
     assert(strcmp(user.display_name.data, "Việt") == 0); user_free(&user);
     assert(scalar("SELECT count(*) FROM user_sessions") == 0);
-    EXPECT(auth_register(&services, &first, &input, &user, &error), APP_USERNAME_TAKEN);
-    input.username = VIEW("bad name"); EXPECT(auth_register(&services, &first, &input, &user, &error), APP_INVALID_PAYLOAD);
-    input.username = VIEW("ab"); EXPECT(auth_register(&services, &first, &input, &user, &error), APP_INVALID_PAYLOAD);
+    EXPECT(service_register(&services, &first, &input, &user, &error), APP_USERNAME_TAKEN);
+    input.username = VIEW("bad name"); EXPECT(service_register(&services, &first, &input, &user, &error), APP_INVALID_PAYLOAD);
+    input.username = VIEW("ab"); EXPECT(service_register(&services, &first, &input, &user, &error), APP_INVALID_PAYLOAD);
     input.username = VIEW("second"); input.display_name = VIEW("\xe3\x80\x80 \t");
-    EXPECT(auth_register(&services, &first, &input, &user, &error), APP_INVALID_PAYLOAD);
+    EXPECT(service_register(&services, &first, &input, &user, &error), APP_INVALID_PAYLOAD);
     char long_name[201]; memset(long_name, 'a', sizeof long_name);
     input.display_name = (StringView){long_name, sizeof long_name};
-    EXPECT(auth_register(&services, &first, &input, &user, &error), APP_INVALID_PAYLOAD);
+    EXPECT(service_register(&services, &first, &input, &user, &error), APP_INVALID_PAYLOAD);
     input.display_name = VIEW("Another");
     RequestContext no_hello = first; no_hello.hello_complete = false;
-    EXPECT(auth_register(&services, &no_hello, &input, &user, &error), APP_HANDSHAKE_REQUIRED);
+    EXPECT(service_register(&services, &no_hello, &input, &user, &error), APP_HANDSHAKE_REQUIRED);
     assert(scalar("SELECT count(*) FROM users") == 1); ++tests;
 }
 
@@ -131,7 +131,7 @@ static LoginResult login(RequestContext *context)
 {
     LoginInput input = {VIEW("VIET_01"), VIEW("Password123!")};
     LoginResult result = {0}; EventBatch events = {0};
-    OK(auth_login(&services, context, &input, now, &result, &events, &error));
+    OK(service_login(&services, context, &input, now, &result, &events, &error));
     assert(!events.count); event_batch_free(&events);
     return result;
 }
@@ -143,9 +143,9 @@ static void test_login_token(void)
 {
     LoginInput wrong = {VIEW("viet_01"), VIEW("Wrong-password")};
     LoginResult result = {0}; EventBatch events = {0};
-    EXPECT(auth_login(&services, &first, &wrong, now, &result, &events, &error), APP_INVALID_CREDENTIALS);
+    EXPECT(service_login(&services, &first, &wrong, now, &result, &events, &error), APP_INVALID_CREDENTIALS);
     wrong.username = VIEW("unknown");
-    EXPECT(auth_login(&services, &first, &wrong, now, &result, &events, &error), APP_INVALID_CREDENTIALS);
+    EXPECT(service_login(&services, &first, &wrong, now, &result, &events, &error), APP_INVALID_CREDENTIALS);
     assert(scalar("SELECT count(*) FROM user_sessions") == 0);
     result = login(&first);
     assert(strlen(result.session.resume_token) == 64); assert(result.session.expires_at == now + 86400);
@@ -159,19 +159,19 @@ static void test_login_token(void)
     sqlite3_finalize(stmt);
     /* Không tin user/session ID trong RequestContext; registry là nguồn danh tính. */
     RequestContext forged = first; forged.user_id = 999; forged.session_id = 999;
-    User profile = {0}; OK(auth_get_profile(&services, &forged, now, &profile, &error));
+    User profile = {0}; OK(service_get_profile(&services, &forged, now, &profile, &error));
     assert(profile.id == result.user.id); user_free(&profile);
     LoginResult duplicate = {0};
     LoginInput valid = {VIEW("viet_01"), VIEW("Password123!")};
-    EXPECT(auth_login(&services, &first, &valid, now, &duplicate, &events, &error), APP_ALREADY_AUTHENTICATED);
-    EXPECT(auth_resume(&services, &first, (StringView){result.session.resume_token, 64}, now, &(ResumeResult){0}, &events, &error), APP_ALREADY_AUTHENTICATED);
+    EXPECT(service_login(&services, &first, &valid, now, &duplicate, &events, &error), APP_ALREADY_AUTHENTICATED);
+    EXPECT(service_resume_session(&services, &first, (StringView){result.session.resume_token, 64}, now, &(ResumeResult){0}, &events, &error), APP_ALREADY_AUTHENTICATED);
     RegisterInput reg = {VIEW("admin"), VIEW("Admin"), VIEW("Password123!")};
     /* REGISTER không nhận now: dùng một phiên theo đồng hồ thật cho ca còn hiệu lực. */
     RequestContext live = {.hello_complete = true, .connection = {10, 1}};
     LoginResult live_result = {0};
-    OK(auth_login(&services, &live, &valid, clock_unix_seconds(), &live_result, &events, &error));
-    EXPECT(auth_register(&services, &live, &reg, &profile, &error), APP_ALREADY_AUTHENTICATED);
-    OK(auth_logout(&services, &live, clock_unix_seconds(), &error)); login_result_free(&live_result);
+    OK(service_login(&services, &live, &valid, clock_unix_seconds(), &live_result, &events, &error));
+    EXPECT(service_register(&services, &live, &reg, &profile, &error), APP_ALREADY_AUTHENTICATED);
+    OK(service_logout(&services, &live, clock_unix_seconds(), &error)); login_result_free(&live_result);
     login_result_free(&result); ++tests;
 }
 
@@ -186,27 +186,27 @@ static void test_resume_and_logout(void)
     assert(strcmp(initial.session.resume_token, independent.session.resume_token));
     int64_t count = scalar("SELECT count(*) FROM user_sessions");
     ResumeResult resumed = {0}; EventBatch events = {0};
-    OK(auth_resume(&services, &second, (StringView){initial.session.resume_token, 64}, now + 1, &resumed, &events, &error));
+    OK(service_resume_session(&services, &second, (StringView){initial.session.resume_token, 64}, now + 1, &resumed, &events, &error));
     assert(resumed.session.expires_at == initial.session.expires_at && events.count == 1);
     assert(events.items[0].payload.type == EVENT_SESSION_ENDED && events.items[0].payload.data.session_ended.reason == SESSION_REPLACED);
     assert(events.items[0].connection.id == first.connection.id && events.items[0].audience == AUDIENCE_CONNECTION);
     assert(scalar("SELECT count(*) FROM user_sessions") == count);
     event_batch_free(&events); resume_result_free(&resumed);
     first.has_session = true;
-    User user = {0}; EXPECT(auth_get_profile(&services, &first, now + 2, &user, &error), APP_INVALID_SESSION);
+    User user = {0}; EXPECT(service_get_profile(&services, &first, now + 2, &user, &error), APP_INVALID_SESSION);
     /* EOF cũ không gỡ nhầm liên kết sau resume; detach mới không thu hồi token. */
     session_detach_connection(services.sessions, first.connection);
-    OK(auth_get_profile(&services, &second, now + 2, &user, &error)); user_free(&user);
+    OK(service_get_profile(&services, &second, now + 2, &user, &error)); user_free(&user);
     session_detach_connection(services.sessions, second.connection);
-    OK(auth_resume(&services, &second, (StringView){initial.session.resume_token, 64}, now + 3, &resumed, &events, &error));
+    OK(service_resume_session(&services, &second, (StringView){initial.session.resume_token, 64}, now + 3, &resumed, &events, &error));
     assert(!events.count); resume_result_free(&resumed);
-    OK(auth_logout(&services, &second, now + 4, &error));
-    EXPECT(auth_resume(&services, &second, (StringView){initial.session.resume_token, 64}, now + 5, &resumed, &events, &error), APP_INVALID_SESSION);
-    OK(auth_get_profile(&services, &third, now + 5, &user, &error)); user_free(&user);
+    OK(service_logout(&services, &second, now + 4, &error));
+    EXPECT(service_resume_session(&services, &second, (StringView){initial.session.resume_token, 64}, now + 5, &resumed, &events, &error), APP_INVALID_SESSION);
+    OK(service_get_profile(&services, &third, now + 5, &user, &error)); user_free(&user);
     first.has_session = false;
-    EXPECT(auth_resume(&services, &second, VIEW("BAD_TOKEN"), now, &resumed, &events, &error), APP_INVALID_PAYLOAD);
-    EXPECT(auth_resume(&services, &second, VIEW("0000000000000000000000000000000000000000000000000000000000000000"), now, &resumed, &events, &error), APP_INVALID_SESSION);
-    OK(auth_logout(&services, &third, now + 6, &error));
+    EXPECT(service_resume_session(&services, &second, VIEW("BAD_TOKEN"), now, &resumed, &events, &error), APP_INVALID_PAYLOAD);
+    EXPECT(service_resume_session(&services, &second, VIEW("0000000000000000000000000000000000000000000000000000000000000000"), now, &resumed, &events, &error), APP_INVALID_SESSION);
+    OK(service_logout(&services, &third, now + 6, &error));
     login_result_free(&initial); login_result_free(&independent); ++tests;
 }
 
@@ -225,13 +225,13 @@ static void test_rollback(void)
     int64_t before = scalar("SELECT count(*) FROM users"); User user = {0};
     RegisterInput reg = {VIEW("rollback"), VIEW("Rollback"), VIEW("Password123!")};
     sqlite3_commit_hook(services.db, reject_commit, NULL);
-    EXPECT(auth_register(&services, &first, &reg, &user, &error), APP_INTERNAL_ERROR);
+    EXPECT(service_register(&services, &first, &reg, &user, &error), APP_INTERNAL_ERROR);
     sqlite3_commit_hook(services.db, NULL, NULL);
     assert(scalar("SELECT count(*) FROM users") == before && !user.username.data);
     int64_t sessions = scalar("SELECT count(*) FROM user_sessions");
     LoginInput input = {VIEW("viet_01"), VIEW("Password123!")}; LoginResult failed = {0}; EventBatch events = {0};
     sqlite3_commit_hook(services.db, reject_commit, NULL);
-    EXPECT(auth_login(&services, &first, &input, now, &failed, &events, &error), APP_INTERNAL_ERROR);
+    EXPECT(service_login(&services, &first, &input, now, &failed, &events, &error), APP_INTERNAL_ERROR);
     sqlite3_commit_hook(services.db, NULL, NULL);
     assert(!failed.session.resume_token[0] && !failed.user.username.data);
     assert(scalar("SELECT count(*) FROM user_sessions") == sessions);
@@ -239,11 +239,11 @@ static void test_rollback(void)
     OK(session_binding_lookup(services.sessions, first.connection, &found, &record, &error)); assert(!found);
     LoginResult current = login(&first);
     sqlite3_commit_hook(services.db, reject_commit, NULL);
-    EXPECT(auth_logout(&services, &first, now, &error), APP_INTERNAL_ERROR);
+    EXPECT(service_logout(&services, &first, now, &error), APP_INTERNAL_ERROR);
     sqlite3_commit_hook(services.db, NULL, NULL);
-    OK(auth_get_profile(&services, &first, now, &user, &error)); user_free(&user);
+    OK(service_get_profile(&services, &first, now, &user, &error)); user_free(&user);
     assert(events.count == 0);
-    OK(auth_logout(&services, &first, now, &error)); login_result_free(&current); ++tests;
+    OK(service_logout(&services, &first, now, &error)); login_result_free(&current); ++tests;
 }
 
 /**
@@ -253,11 +253,11 @@ static void test_expiry_and_sweep(void)
 {
     LoginResult result = login(&first); ResumeResult resumed = {0}; EventBatch events = {0};
     int64_t expiry = result.session.expires_at;
-    OK(auth_resume(&services, &second, (StringView){result.session.resume_token, 64}, expiry - 1, &resumed, &events, &error));
+    OK(service_resume_session(&services, &second, (StringView){result.session.resume_token, 64}, expiry - 1, &resumed, &events, &error));
     assert(resumed.session.expires_at == expiry); resume_result_free(&resumed); event_batch_free(&events);
     User user = {0};
-    EXPECT(auth_get_profile(&services, &second, expiry, &user, &error), APP_INVALID_SESSION);
-    EXPECT(auth_resume(&services, &third, (StringView){result.session.resume_token, 64}, expiry, &resumed, &events, &error), APP_INVALID_SESSION);
+    EXPECT(service_get_profile(&services, &second, expiry, &user, &error), APP_INVALID_SESSION);
+    EXPECT(service_resume_session(&services, &third, (StringView){result.session.resume_token, 64}, expiry, &resumed, &events, &error), APP_INVALID_SESSION);
     OK(session_sweep_expired(&services, expiry, &events, &error));
     assert(events.count == 1 && events.items[0].connection.id == second.connection.id);
     assert(events.items[0].payload.data.session_ended.reason == SESSION_EXPIRED); event_batch_free(&events);
@@ -279,16 +279,16 @@ static void test_permissions_and_profile(void)
     sql("INSERT INTO users(id,username,display_name,password_hash,role) VALUES(2,'other','Other','fixture','user'),(3,'admin','Admin','fixture','admin')");
     sql("INSERT INTO exams(id,mode,room_code,owner_id,easy_count,duration_seconds,created_at) VALUES(1,'room','ROOM01',1,1,60,1000),(2,'practice',NULL,2,1,60,1000)");
     LoginResult result = login(&first); User user = {0}; EventBatch events = {0};
-    OK(auth_update_profile(&services, &first, VIEW("  新しい名前  "), now, &user, &events, &error));
+    OK(service_update_profile(&services, &first, VIEW("  新しい名前  "), now, &user, &events, &error));
     assert(!strcmp(user.display_name.data, "新しい名前"));
     assert(events.count == 1 && events.items[0].payload.type == EVENT_ROOM_LIST_UPDATED);
     assert(events.items[0].audience == AUDIENCE_ALL_AUTHENTICATED); user_free(&user); event_batch_free(&events);
-    OK(auth_update_profile(&services, &first, VIEW("新しい名前"), now, &user, &events, &error));
+    OK(service_update_profile(&services, &first, VIEW("新しい名前"), now, &user, &events, &error));
     assert(!events.count); user_free(&user);
     sqlite3_commit_hook(services.db, reject_commit, NULL);
-    EXPECT(auth_update_profile(&services, &first, VIEW("Rollback"), now, &user, &events, &error), APP_INTERNAL_ERROR);
+    EXPECT(service_update_profile(&services, &first, VIEW("Rollback"), now, &user, &events, &error), APP_INTERNAL_ERROR);
     sqlite3_commit_hook(services.db, NULL, NULL); assert(!events.count && !user.username.data);
-    OK(auth_get_profile(&services, &first, now, &user, &error)); assert(!strcmp(user.display_name.data, "新しい名前")); user_free(&user);
+    OK(service_get_profile(&services, &first, now, &user, &error)); assert(!strcmp(user.display_name.data, "新しい名前")); user_free(&user);
     OK(database_begin_read(services.db));
     EXPECT(require_admin_tx(&services, &first, now, &user, &error), APP_FORBIDDEN); assert(!user.username.data);
     OK(require_room_owner_tx(services.db, 1, 1, &error));
@@ -304,8 +304,8 @@ static void test_permissions_and_profile(void)
     OK(database_begin_read(services.db)); OK(require_admin_tx(&services, &first, now, &user, &error));
     assert(user.role == ROLE_ADMIN); user_free(&user); OK(database_commit(services.db));
     sql("UPDATE users SET role='user' WHERE id=1");
-    OK(auth_get_profile(&services, &first, now, &user, &error)); assert(user.role == ROLE_USER); user_free(&user);
-    OK(auth_logout(&services, &first, now, &error)); login_result_free(&result); ++tests;
+    OK(service_get_profile(&services, &first, now, &user, &error)); assert(user.role == ROLE_USER); user_free(&user);
+    OK(service_logout(&services, &first, now, &error)); login_result_free(&result); ++tests;
 }
 
 /**
@@ -342,9 +342,9 @@ static void test_db_busy_and_transaction_contract(void)
     assert(sqlite3_exec(locker, "BEGIN IMMEDIATE", NULL, NULL, NULL) == SQLITE_OK);
     services.db = copy;
     RegisterInput reg = {VIEW("busy_user"), VIEW("Busy"), VIEW("Password123!")}; User user = {0};
-    EXPECT(auth_register(&services, &first, &reg, &user, &error), APP_SERVER_BUSY);
+    EXPECT(service_register(&services, &first, &reg, &user, &error), APP_SERVER_BUSY);
     LoginInput input = {VIEW("viet_01"), VIEW("Password123!")}; LoginResult result = {0}; EventBatch events = {0};
-    EXPECT(auth_login(&services, &first, &input, now, &result, &events, &error), APP_SERVER_BUSY);
+    EXPECT(service_login(&services, &first, &input, now, &result, &events, &error), APP_SERVER_BUSY);
     assert(!result.user.username.data && !result.session.resume_token[0] && !events.count);
     assert(sqlite3_get_autocommit(copy));
     assert(sqlite3_exec(locker, "ROLLBACK", NULL, NULL, NULL) == SQLITE_OK);
@@ -352,9 +352,9 @@ static void test_db_busy_and_transaction_contract(void)
     services.db = memory;
     bool found = true; SessionRecord record = {0};
     OK(session_binding_lookup(services.sessions, first.connection, &found, &record, &error)); assert(!found);
-    EXPECT(user_find_by_id_tx(memory, 1, &found, &user, &error), APP_INVALID_STATE);
+    EXPECT(repo_find_user_by_id_tx(memory, 1, &found, &user, &error), APP_INVALID_STATE);
     OK(database_begin_read(memory));
-    EXPECT(auth_get_profile(&services, &first, now, &user, &error), APP_INVALID_STATE);
+    EXPECT(service_get_profile(&services, &first, now, &user, &error), APP_INVALID_STATE);
     assert(!sqlite3_get_autocommit(memory)); OK(database_rollback(memory));
     ++tests;
 }
@@ -366,14 +366,14 @@ static void test_db_busy_and_transaction_contract(void)
 static void test_restart_and_time_bounds(void)
 {
     LoginInput input = {VIEW("viet_01"), VIEW("Password123!")}; LoginResult result = {0}; EventBatch events = {0};
-    EXPECT(auth_login(&services, &first, &input, -1, &result, &events, &error), APP_INVALID_PAYLOAD);
-    EXPECT(auth_login(&services, &first, &input, NQ_MAX_SAFE_INTEGER, &result, &events, &error), APP_INVALID_PAYLOAD);
+    EXPECT(service_login(&services, &first, &input, -1, &result, &events, &error), APP_INVALID_PAYLOAD);
+    EXPECT(service_login(&services, &first, &input, NQ_MAX_SAFE_INTEGER, &result, &events, &error), APP_INVALID_PAYLOAD);
     result = login(&first);
     session_registry_destroy(&services.sessions); OK(session_registry_create(&services.sessions, &error));
     ResumeResult resume = {0};
-    OK(auth_resume(&services, &second, (StringView){result.session.resume_token, 64}, now + 1, &resume, &events, &error));
+    OK(service_resume_session(&services, &second, (StringView){result.session.resume_token, 64}, now + 1, &resume, &events, &error));
     assert(!events.count && resume.session.expires_at == result.session.expires_at);
-    OK(auth_logout(&services, &second, now + 1, &error));
+    OK(service_logout(&services, &second, now + 1, &error));
     resume_result_free(&resume); login_result_free(&result); ++tests;
 }
 
@@ -407,8 +407,8 @@ static void test_failed_sweep_preserves_map(void)
     assert(sqlite3_set_authorizer(services.db, NULL, NULL) == SQLITE_OK);
     SessionRecord record = {0}; bool found = false;
     OK(session_binding_lookup(services.sessions, first.connection, &found, &record, &error)); assert(found);
-    User user = {0}; OK(auth_get_profile(&services, &first, now, &user, &error)); user_free(&user);
-    OK(auth_logout(&services, &first, now, &error)); login_result_free(&result); ++tests;
+    User user = {0}; OK(service_get_profile(&services, &first, now, &user, &error)); user_free(&user);
+    OK(service_logout(&services, &first, now, &error)); login_result_free(&result); ++tests;
 }
 
 /**
@@ -426,7 +426,7 @@ static void test_bound_invalid_session_before_sweep(void)
             OK(database_begin_immediate(services.db));
             SessionRecord session = {0}; bool found = false;
             OK(session_binding_lookup(services.sessions, first.connection, &found, &session, &error)); assert(found);
-            OK(session_revoke_tx(services.db, session.id, now + 1, &error)); OK(database_commit(services.db));
+            OK(repo_revoke_session_tx(services.db, session.id, now + 1, &error)); OK(database_commit(services.db));
             checked_at = now + 2;
         }
         int64_t users_before = scalar("SELECT count(*) FROM users"), sessions_before = scalar("SELECT count(*) FROM user_sessions");
@@ -434,10 +434,10 @@ static void test_bound_invalid_session_before_sweep(void)
             RequestContext stale = first; stale.has_session = cached != 0;
             stale.user_id = 999; stale.session_id = 999;
             LoginResult denied = {0}; ResumeResult resumed = {0}; EventBatch events = {0}; User user = {0};
-            EXPECT(auth_login(&services, &stale, &credentials, checked_at, &denied, &events, &error), APP_INVALID_SESSION);
-            EXPECT(auth_resume(&services, &stale, (StringView){independent.session.resume_token, 64}, checked_at,
+            EXPECT(service_login(&services, &stale, &credentials, checked_at, &denied, &events, &error), APP_INVALID_SESSION);
+            EXPECT(service_resume_session(&services, &stale, (StringView){independent.session.resume_token, 64}, checked_at,
                 &resumed, &events, &error), APP_INVALID_SESSION);
-            EXPECT(auth_register(&services, &stale, &registration, &user, &error), APP_INVALID_SESSION);
+            EXPECT(service_register(&services, &stale, &registration, &user, &error), APP_INVALID_SESSION);
             assert(!denied.user.username.data && !denied.session.resume_token[0] && !resumed.user.username.data && !user.username.data);
             assert(!events.items && !events.count && sqlite3_get_autocommit(services.db));
             SessionRecord bound = {0}; bool found = false;
@@ -448,7 +448,7 @@ static void test_bound_invalid_session_before_sweep(void)
         EventBatch swept = {0}; OK(session_sweep_expired(&services, checked_at, &swept, &error));
         assert(swept.count == (revoked ? 1u : 2u));
         event_batch_free(&swept);
-        if (revoked) OK(auth_logout(&services, &third, checked_at, &error));
+        if (revoked) OK(service_logout(&services, &third, checked_at, &error));
         login_result_free(&active); login_result_free(&independent);
     }
     ++tests;
@@ -463,21 +463,21 @@ static void test_unbound_stale_context_and_db_error_guard(void)
     LoginInput credentials = {VIEW("viet_01"), VIEW("Password123!")};
     LoginResult active = login(&first), denied = {0}; ResumeResult resumed = {0}; EventBatch events = {0};
     RequestContext stale = second; stale.has_session = true;
-    EXPECT(auth_login(&services, &stale, &credentials, now, &denied, &events, &error), APP_INVALID_SESSION);
-    EXPECT(auth_resume(&services, &stale, (StringView){active.session.resume_token, 64}, now, &resumed, &events, &error), APP_INVALID_SESSION);
+    EXPECT(service_login(&services, &stale, &credentials, now, &denied, &events, &error), APP_INVALID_SESSION);
+    EXPECT(service_resume_session(&services, &stale, (StringView){active.session.resume_token, 64}, now, &resumed, &events, &error), APP_INVALID_SESSION);
     assert(sqlite3_set_authorizer(services.db, deny_session_read, NULL) == SQLITE_OK);
-    EXPECT(auth_login(&services, &first, &credentials, now, &denied, &events, &error), APP_INTERNAL_ERROR);
-    EXPECT(auth_resume(&services, &first, (StringView){active.session.resume_token, 64}, now, &resumed, &events, &error), APP_INTERNAL_ERROR);
+    EXPECT(service_login(&services, &first, &credentials, now, &denied, &events, &error), APP_INTERNAL_ERROR);
+    EXPECT(service_resume_session(&services, &first, (StringView){active.session.resume_token, 64}, now, &resumed, &events, &error), APP_INTERNAL_ERROR);
     assert(sqlite3_get_autocommit(services.db)); assert(!events.items && !events.count);
     assert(sqlite3_set_authorizer(services.db, NULL, NULL) == SQLITE_OK);
     /* Guard không được rollback transaction do caller mở trước. */
     OK(database_begin_read(services.db));
-    EXPECT(auth_login(&services, &first, &credentials, now, &denied, &events, &error), APP_INVALID_STATE);
+    EXPECT(service_login(&services, &first, &credentials, now, &denied, &events, &error), APP_INVALID_STATE);
     assert(!sqlite3_get_autocommit(services.db)); OK(database_rollback(services.db));
     /* Phiên hợp lệ vẫn là ALREADY_AUTHENTICATED sau lỗi DB, không đổi map. */
-    EXPECT(auth_login(&services, &first, &credentials, now, &denied, &events, &error), APP_ALREADY_AUTHENTICATED);
-    EXPECT(auth_resume(&services, &first, (StringView){active.session.resume_token, 64}, now, &resumed, &events, &error), APP_ALREADY_AUTHENTICATED);
-    OK(auth_logout(&services, &first, now, &error)); login_result_free(&active); ++tests;
+    EXPECT(service_login(&services, &first, &credentials, now, &denied, &events, &error), APP_ALREADY_AUTHENTICATED);
+    EXPECT(service_resume_session(&services, &first, (StringView){active.session.resume_token, 64}, now, &resumed, &events, &error), APP_ALREADY_AUTHENTICATED);
+    OK(service_logout(&services, &first, now, &error)); login_result_free(&active); ++tests;
 }
 
 /**
@@ -544,7 +544,7 @@ static void test_disabled_demo_accounts(void)
         for (size_t j = 0; j < sizeof passwords / sizeof passwords[0]; ++j) {
             LoginInput input = {{usernames[i], strlen(usernames[i])}, {passwords[j], strlen(passwords[j])}};
             LoginResult result = {0}; EventBatch events = {0};
-            EXPECT(auth_login(&services, &client, &input, now, &result, &events, &error), APP_INVALID_CREDENTIALS);
+            EXPECT(service_login(&services, &client, &input, now, &result, &events, &error), APP_INVALID_CREDENTIALS);
             assert(error.code == APP_INVALID_CREDENTIALS && !result.user.username.data && !result.session.resume_token[0]);
             assert(!events.count && !events.items && sqlite3_get_autocommit(services.db));
             SessionRecord bound = {0}; bool found = true;
@@ -563,21 +563,21 @@ static void test_disabled_demo_accounts(void)
     /* Chuỗi gần giống marker và hash Argon2id thật bị hỏng không được che thành lỗi xác thực. */
     sql("UPDATE users SET password_hash='disabled-demo-account-extra' WHERE username='demo_host'");
     LoginInput corrupt = {VIEW("demo_host"), VIEW("Password123!")}; LoginResult denied = {0};
-    EXPECT(auth_login(&services, &client, &corrupt, now, &denied, &events, &error), APP_INTERNAL_ERROR);
+    EXPECT(service_login(&services, &client, &corrupt, now, &denied, &events, &error), APP_INTERNAL_ERROR);
     OwnedString hash = {0}; OK(password_hash(VIEW("Password123!"), &hash, &error)); hash.data[0] = '!';
     sqlite3_stmt *stmt = NULL;
     assert(sqlite3_prepare_v2(services.db, "UPDATE users SET password_hash=?1 WHERE username='demo_host'", -1, &stmt, NULL) == SQLITE_OK);
     assert(sqlite3_bind_text(stmt, 1, hash.data, (int)hash.length, SQLITE_TRANSIENT) == SQLITE_OK);
     assert(sqlite3_step(stmt) == SQLITE_DONE); sqlite3_finalize(stmt); password_hash_clear(&hash);
-    EXPECT(auth_login(&services, &client, &corrupt, now, &denied, &events, &error), APP_INTERNAL_ERROR);
+    EXPECT(service_login(&services, &client, &corrupt, now, &denied, &events, &error), APP_INTERNAL_ERROR);
     assert(!denied.user.username.data && !denied.session.resume_token[0] && !events.count);
     assert(scalar("SELECT count(*) FROM user_sessions") == 0);
     /* Không chặn username có tiền tố demo_ nếu tài khoản có hash hợp lệ. */
     RegisterInput enabled = {VIEW("demo_enabled"), VIEW("Enabled"), VIEW("Password123!")}; User user = {0};
-    OK(auth_register(&services, &client, &enabled, &user, &error)); user_free(&user);
+    OK(service_register(&services, &client, &enabled, &user, &error)); user_free(&user);
     LoginInput credentials = {VIEW("demo_enabled"), VIEW("Password123!")}; LoginResult valid = {0};
-    OK(auth_login(&services, &client, &credentials, now, &valid, &events, &error));
-    assert(valid.session.resume_token[0]); OK(auth_logout(&services, &client, now, &error)); login_result_free(&valid);
+    OK(service_login(&services, &client, &credentials, now, &valid, &events, &error));
+    assert(valid.session.resume_token[0]); OK(service_logout(&services, &client, now, &error)); login_result_free(&valid);
     session_registry_destroy(&services.sessions); assert(sqlite3_close(services.db) == SQLITE_OK);
     services = saved; ++tests;
 }
@@ -607,7 +607,7 @@ static void test_registration_password_policy(void)
         if (!valid) {
             int64_t before = scalar("SELECT count(*) FROM users");
             RegisterInput input = {VIEW("policy_user"), VIEW("Policy"), password}; User user = {0};
-            EXPECT(auth_register(&services, &client, &input, &user, &error), APP_INVALID_PAYLOAD);
+            EXPECT(service_register(&services, &client, &input, &user, &error), APP_INVALID_PAYLOAD);
             assert(!user.username.data && sqlite3_get_autocommit(services.db));
             assert(scalar("SELECT count(*) FROM users") == before);
             assert(scalar("SELECT count(*) FROM user_sessions") == 0);
@@ -626,15 +626,15 @@ static void test_registration_password_policy(void)
     assert(sqlite3_bind_text(stmt, 1, hash.data, (int)hash.length, SQLITE_TRANSIENT) == SQLITE_OK);
     assert(sqlite3_step(stmt) == SQLITE_DONE); sqlite3_finalize(stmt); password_hash_clear(&hash);
     LoginInput legacy = {VIEW("legacy_user"), VIEW("oldpass8")}; LoginResult result = {0}; EventBatch events = {0};
-    OK(auth_login(&services, &client, &legacy, now, &result, &events, &error));
+    OK(service_login(&services, &client, &legacy, now, &result, &events, &error));
     assert(result.user.id > 0 && result.session.resume_token[0]);
-    OK(auth_logout(&services, &client, now, &error)); login_result_free(&result); event_batch_free(&events);
+    OK(service_logout(&services, &client, now, &error)); login_result_free(&result); event_batch_free(&events);
 
     RegisterInput valid = {VIEW("policy_user"), VIEW("Policy"), VIEW("abcdefg1!")}; User user = {0};
-    OK(auth_register(&services, &client, &valid, &user, &error)); user_free(&user);
+    OK(service_register(&services, &client, &valid, &user, &error)); user_free(&user);
     LoginInput credentials = {VIEW("policy_user"), VIEW("abcdefg1!")};
-    OK(auth_login(&services, &client, &credentials, now, &result, &events, &error));
-    OK(auth_logout(&services, &client, now, &error)); login_result_free(&result); event_batch_free(&events);
+    OK(service_login(&services, &client, &credentials, now, &result, &events, &error));
+    OK(service_logout(&services, &client, now, &error)); login_result_free(&result); event_batch_free(&events);
     session_registry_destroy(&services.sessions); assert(sqlite3_close(services.db) == SQLITE_OK);
     services = saved; ++tests;
 }

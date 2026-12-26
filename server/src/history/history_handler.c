@@ -40,22 +40,6 @@ static json_t *exam_json(const MyExamSummary *item)
 }
 
 /**
- * @brief Chỉ trả số câu đúng/tổng câu từ snapshot, không trả đáp án đúng hoặc transcript.
- * @param[in] item Số câu đúng, tổng số câu và thời điểm chốt của một lượt do bên gọi cung
- *   cấp.
- * @return Nút JSON trả về khi tạo được; NULL nếu không dựng được kết quả. Bên gọi chuyển
- *   quyền sở hữu hoặc giảm tham chiếu theo nơi sử dụng.
- */
-static json_t *result_json(const Result *item)
-{
-    /*
-     * Bước 1: Chuyển ResultSummary của lịch sử cho bộ dựng JSON kết quả dùng chung.
-     * Bước 2: Trả đối tượng hoặc NULL từ protocol_result_json để caller xử lý lỗi cấp phát.
-     */
-    return protocol_result_json(item);
-}
-
-/**
  * @brief Dựng trang JSON sở hữu mới và dọn cây dở nếu thiếu bộ nhớ/UTF-8 không hợp lệ.
  * @param[in] exams Giá trị <code>exams</code> do bên gọi truyền vào.
  * @param[in] history Giá trị lịch sử do bên gọi truyền vào.
@@ -72,7 +56,8 @@ static json_t *page_json(const MyExamPage *exams, const HistoryPage *history)
     json_t *items = json_array(); if (!items) return NULL;
     size_t count = history ? history->count : exams->count;
     for (size_t i = 0; i < count; ++i) {
-        json_t *item = history ? result_json(&history->items[i]) : exam_json(&exams->items[i]);
+        json_t *item = history ? protocol_result_json(&history->items[i]) : exam_json(&exams->items[i]);
+        /* Một phần tử không dựng được thì hủy cả mảng để client không nhầm trang thiếu dữ liệu là trang cuối. */
         if (!item) { json_decref(items); return NULL; }
         if (json_array_append_new(items, item)) { json_decref(items); return NULL; }
     }
@@ -107,6 +92,7 @@ static AppErrorCode handle_page(ServiceContext *services, const RequestContext *
     ProtocolAction action = history ? ACTION_GET_HISTORY : ACTION_LIST_MY_EXAMS;
     if (!request || !out || request->action != action) return history_error(error, APP_INVALID_PAYLOAD);
     AppErrorCode code = protocol_validate_request_payload(action, request->payload);
+    /* Từ chối bộ lọc sai trước khi lấy giá trị từ JSON hoặc mở giao dịch. */
     if (code != APP_OK) return history_error(error, code);
     /* Bước 1: chỉ omit dùng mặc định; null hoặc sai kiểu đã bị validator từ chối. */
     const json_t *limit = json_object_get(request->payload, "limit"), *offset = json_object_get(request->payload, "offset");
@@ -116,16 +102,17 @@ static AppErrorCode handle_page(ServiceContext *services, const RequestContext *
     if (history) {
         HistoryFilter input = {.page = page, .has_mode = filter != NULL};
         if (filter) input.mode = strcmp(json_string_value(filter), "room") == 0 ? MODE_ROOM : MODE_PRACTICE;
-        code = history_get(services, context, &input, now, &results, events, error);
+        code = service_get_history(services, context, &input, now, &results, events, error);
     } else {
         MyExamsFilter input = {.page = page, .has_status = filter != NULL};
         if (filter) for (int i = 0; i < 3; ++i) if (!strcmp(json_string_value(filter), history_statuses[i])) input.status = (ExamStatus)i;
-        code = history_list_my_exams(services, context, &input, now, &exams, events, error);
+        code = service_list_my_exams(services, context, &input, now, &exams, events, error);
     }
     /* Bước 2: dựng response sở hữu độc lập; không phụ thuộc vòng đời trang hoặc request. */
     if (code == APP_OK) {
         json_t *payload = page_json(history ? NULL : &exams, history ? &results : NULL);
         code = payload ? protocol_build_success(request, payload, now, out, error) : history_error(error, APP_INTERNAL_ERROR);
+        /* Payload do server vừa dựng mà sai cấu trúc là lỗi nội bộ, không quy cho yêu cầu của client. */
         if (code == APP_INVALID_PAYLOAD) code = history_error(error, APP_INTERNAL_ERROR);
         json_decref(payload);
     }
@@ -133,6 +120,7 @@ static AppErrorCode handle_page(ServiceContext *services, const RequestContext *
     if (code == APP_OK) {
         OwnedBytes bytes = {0}; code = protocol_response_encode(out, &bytes, error); owned_bytes_free(&bytes);
         if (code == APP_INVALID_PAYLOAD) code = history_error(error, APP_INTERNAL_ERROR);
+        /* Nếu mã hóa thử thất bại thì hủy phản hồi thành công đã dựng để router trả lỗi. */
         if (code != APP_OK) protocol_response_free(out);
     }
     my_exam_page_free(&exams); history_page_free(&results); return code;
@@ -141,6 +129,9 @@ static AppErrorCode handle_page(ServiceContext *services, const RequestContext *
 /**
  * @brief Nhận LIST_MY_EXAMS đã parse; xem contract quyền/ownership và bàn giao router tại
  *   history.h.
+ *
+ * @par Luồng Client → Server — listMyExams() → sendHistoryRequest() → LIST_MY_EXAMS → handle_list_my_exams() → handle_page() → service_list_my_exams() → list_personal() → read_page() → repo_list_my_exams_tx()
+ *
  * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần
  *   server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
  * @param[in] context Ngữ cảnh do bên gọi chuyển xuống, dùng để xác định kết nối và quyền khi
@@ -168,6 +159,9 @@ AppErrorCode handle_list_my_exams(ServiceContext *services, const RequestContext
 
 /**
  * @brief Nhận GET_HISTORY đã parse; không phát event hoặc thao tác socket.
+ *
+ * @par Luồng Client → Server — getHistory() → sendHistoryRequest() → GET_HISTORY → handle_get_history() → handle_page() → service_get_history() → list_personal() → read_page() → repo_get_history_tx()
+ *
  * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần
  *   server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
  * @param[in] context Ngữ cảnh do bên gọi chuyển xuống, dùng để xác định kết nối và quyền khi

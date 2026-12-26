@@ -25,12 +25,12 @@ async function run() {
     calls.push({ action, input }); if (hold) await new Promise(resolve => { release = resolve }); return payload
   } }
   const setAuth = next => { state = next; for (const fn of listeners) fn(next) }
-  const { HistoryController } = load('main/history/controller.ts')
+  const { HistoryController } = load('main/history/history-controller.ts')
   const history = new HistoryController(network, auth)
   const page = path.join(directory, 'probe.html'); fs.writeFileSync(page, '<!doctype html><title>History IPC test</title>')
   const options = { show: false, webPreferences: { preload: path.join(__dirname, '../out/preload/index.js'), contextIsolation: true, nodeIntegration: false, sandbox: true } }
   const window = new BrowserWindow(options)
-  const cleanup = load('main/ipc/handlers.ts').registerIpcHandlers({ onConnectionStatus: () => () => {} }, () => window,
+  const cleanup = load('main/ipc/ipc-handlers.ts').registerIpcHandlers({ onConnectionStatus: () => () => {} }, () => window,
     pathToFileURL(page).href, undefined, undefined, undefined, history)
   let foreign
   try {

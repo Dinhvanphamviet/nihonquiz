@@ -36,8 +36,8 @@ async function waitFor(window, expression) {
 async function run() {
   const { loadConnectionConfig } = load('main/config.ts')
   const { TcpClient } = load('main/network/tcp-client.ts')
-  const { ConnectionController } = load('main/network/connection.ts')
-  const { registerIpcHandlers } = load('main/ipc/handlers.ts')
+  const { ConnectionController } = load('main/network/connection-controller.ts')
+  const { registerIpcHandlers } = load('main/ipc/ipc-handlers.ts')
   let config = loadConnectionConfig(process.env, path.join(__dirname, '../.env'))
   assert.ok(config, 'Configure client/.env and run the C server before this test')
   const validConfig = config

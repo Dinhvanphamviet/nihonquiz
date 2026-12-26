@@ -17,7 +17,7 @@ function load(file) {
   new Function('exports', 'require', 'module', source)(module.exports, localRequire, module)
   return module.exports
 }
-const { FrameDecoder, encodeFrame, parseServerMessage, ProtocolError } = load(path.join(__dirname, '../src/main/network/codec.ts'))
+const { FrameDecoder, encodeFrame, parseServerMessage, ProtocolError } = load(path.join(__dirname, '../src/main/network/protocol-codec.ts'))
 const cases = JSON.parse(fs.readFileSync(path.join(__dirname, '../../server/tests/protocol_cases.json'), 'utf8'))
 const request = (action, payload = cases[action]) => ({ version: 1, type: 'request', request_id: 'r-1', action, payload })
 const bytes = value => Buffer.from(JSON.stringify(value))

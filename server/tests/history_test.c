@@ -91,7 +91,7 @@ static RequestContext authenticate(int64_t user)
 {
     RequestContext context={.connection={(uint64_t)user,(uint64_t)user},.hello_complete=true,.has_session=true};
     SessionRecord session={0}; SessionCredentials credentials={0}; SessionBindingChange change={0};
-    OK(database_begin_immediate(services.db)); OK(session_create_tx(services.db,user,now,&session,&credentials,NULL));
+    OK(database_begin_immediate(services.db)); OK(repo_create_session_tx(services.db,user,now,&session,&credentials,NULL));
     OK(database_commit(services.db)); OK(session_bind_connection(services.sessions,&session,context.connection,&change,NULL));
     session_credentials_clear(&credentials); return context;
 }
@@ -136,7 +136,7 @@ static HistoryFilter history_filter(int64_t limit,int64_t offset) { return (Hist
  */
 static MyExamPage exams(const RequestContext *context,MyExamsFilter filter)
 {
-    MyExamPage page={0}; EventBatch events={0}; OK(history_list_my_exams(&services,context,&filter,now,&page,&events,NULL));
+    MyExamPage page={0}; EventBatch events={0}; OK(service_list_my_exams(&services,context,&filter,now,&page,&events,NULL));
     assert(!events.count); event_batch_free(&events); return page;
 }
 /**
@@ -148,7 +148,7 @@ static MyExamPage exams(const RequestContext *context,MyExamsFilter filter)
  */
 static HistoryPage history(const RequestContext *context,HistoryFilter filter)
 {
-    HistoryPage page={0}; EventBatch events={0}; OK(history_get(&services,context,&filter,now,&page,&events,NULL));
+    HistoryPage page={0}; EventBatch events={0}; OK(service_get_history(&services,context,&filter,now,&page,&events,NULL));
     assert(!events.count); event_batch_free(&events); return page;
 }
 /**
@@ -202,21 +202,21 @@ static ProtocolRequest request(bool is_history,const char *payload)
 static void test_repository_contract(void)
 {
     MyExamPage my={0}; HistoryPage past={0}; MyExamsFilter mf=exams_filter(20,0); HistoryFilter hf=history_filter(20,0);
-    EXPECT(my_exams_page_tx(services.db,1,&mf,&my,NULL),APP_INVALID_STATE);
-    EXPECT(history_page_tx(services.db,1,&hf,&past,NULL),APP_INVALID_STATE);
+    EXPECT(repo_list_my_exams_tx(services.db,1,&mf,&my,NULL),APP_INVALID_STATE);
+    EXPECT(repo_get_history_tx(services.db,1,&hf,&past,NULL),APP_INVALID_STATE);
     OK(database_begin_read(services.db));
     const Pagination invalid[]={{0,0},{101,0},{1,-1},{1,NQ_MAX_SAFE_INTEGER+1}};
     for(size_t i=0;i<sizeof invalid/sizeof *invalid;++i) {
         mf.page=hf.page=invalid[i];
-        EXPECT(my_exams_page_tx(services.db,1,&mf,&my,NULL),APP_INVALID_PAYLOAD);
-        EXPECT(history_page_tx(services.db,1,&hf,&past,NULL),APP_INVALID_PAYLOAD);
+        EXPECT(repo_list_my_exams_tx(services.db,1,&mf,&my,NULL),APP_INVALID_PAYLOAD);
+        EXPECT(repo_get_history_tx(services.db,1,&hf,&past,NULL),APP_INVALID_PAYLOAD);
     }
     mf=exams_filter(20,0); mf.has_status=true; mf.status=(ExamStatus)99;
     hf=history_filter(20,0); hf.has_mode=true; hf.mode=(ExamMode)-1;
-    EXPECT(my_exams_page_tx(services.db,1,&mf,&my,NULL),APP_INVALID_PAYLOAD);
-    EXPECT(history_page_tx(services.db,1,&hf,&past,NULL),APP_INVALID_PAYLOAD);
-    hf=history_filter(20,0); EXPECT(history_page_tx(services.db,0,&hf,&past,NULL),APP_INVALID_PAYLOAD);
-    OK(history_page_tx(services.db,999,&hf,&past,NULL)); assert(!past.count && !past.has_more && !past.items); history_page_free(&past);
+    EXPECT(repo_list_my_exams_tx(services.db,1,&mf,&my,NULL),APP_INVALID_PAYLOAD);
+    EXPECT(repo_get_history_tx(services.db,1,&hf,&past,NULL),APP_INVALID_PAYLOAD);
+    hf=history_filter(20,0); EXPECT(repo_get_history_tx(services.db,0,&hf,&past,NULL),APP_INVALID_PAYLOAD);
+    OK(repo_get_history_tx(services.db,999,&hf,&past,NULL)); assert(!past.count && !past.has_more && !past.items); history_page_free(&past);
     OK(database_rollback(services.db));
 }
 /**
@@ -295,7 +295,7 @@ static void test_timeout_before_filter_and_personal_scope(void)
 {
     new_exam(50,true,1,3,now-5); new_exam(51,false,3,3,now-5);
     HistoryFilter hf=history_filter(1,NQ_MAX_SAFE_INTEGER); hf.has_mode=true; hf.mode=MODE_PRACTICE;
-    HistoryPage past={0}; EventBatch events={0}; OK(history_get(&services,&owner,&hf,now,&past,&events,NULL));
+    HistoryPage past={0}; EventBatch events={0}; OK(service_get_history(&services,&owner,&hf,now,&past,&events,NULL));
     assert(!past.count); check_events(&events); history_page_free(&past); event_batch_free(&events);
     assert(scalar("SELECT closed_at IS NOT NULL FROM exams WHERE id=50"));
     assert(scalar("SELECT closed_at IS NULL FROM exams WHERE id=51"));
@@ -309,12 +309,12 @@ static void test_timeout_before_filter_and_personal_scope(void)
 static void test_authentication_and_admin_isolation(void)
 {
     HistoryPage page={0}; EventBatch events={0}; HistoryFilter filter=history_filter(20,0);
-    EXPECT(history_get(&services,&anonymous,&filter,now,&page,&events,NULL),APP_AUTH_REQUIRED);
-    EXPECT(history_get(&services,&owner,&filter,now+NQ_SESSION_TTL_SECONDS,&page,&events,NULL),APP_INVALID_SESSION);
+    EXPECT(service_get_history(&services,&anonymous,&filter,now,&page,&events,NULL),APP_AUTH_REQUIRED);
+    EXPECT(service_get_history(&services,&owner,&filter,now+NQ_SESSION_TTL_SECONDS,&page,&events,NULL),APP_INVALID_SESSION);
     sql("UPDATE users SET role='admin' WHERE id=1");
     page=history(&owner,filter); assert(page.count==1 && page.items[0].user_id==1); history_page_free(&page);
     sql("UPDATE user_sessions SET revoked_at=created_at WHERE user_id=1");
-    EXPECT(history_get(&services,&owner,&filter,now,&page,&events,NULL),APP_INVALID_SESSION);
+    EXPECT(service_get_history(&services,&owner,&filter,now,&page,&events,NULL),APP_INVALID_SESSION);
     assert(!page.items && !events.count && sqlite3_get_autocommit(services.db));
 }
 /**
@@ -386,7 +386,7 @@ static void test_timeout_events_survive_read_failure(void)
 {
     new_exam(50,true,1,3,now-5); HistoryPage page={0}; EventBatch events={0}; HistoryFilter filter=history_filter(20,0);
     sqlite3_set_authorizer(services.db,deny_read,NULL); sqlite3_commit_hook(services.db,fail_reads_after_commit,NULL);
-    EXPECT(history_get(&services,&owner,&filter,now,&page,&events,NULL),APP_INTERNAL_ERROR);
+    EXPECT(service_get_history(&services,&owner,&filter,now,&page,&events,NULL),APP_INTERNAL_ERROR);
     sqlite3_commit_hook(services.db,NULL,NULL); sqlite3_set_authorizer(services.db,NULL,NULL); deny_history=false;
     assert(!page.items && scalar("SELECT closed_at IS NOT NULL FROM exams WHERE id=50")); check_events(&events); event_batch_free(&events);
 }
@@ -412,11 +412,11 @@ static void test_transactions_and_allocation_failure(void)
 {
     HistoryPage past={0}; MyExamPage my={0}; EventBatch events={0}; HistoryFilter hf=history_filter(7,0); MyExamsFilter mf=exams_filter(7,0);
     OK(database_begin_immediate(services.db)); sql("INSERT INTO topics(name) VALUES('caller transaction')");
-    EXPECT(history_get(&services,&owner,&hf,now,&past,&events,NULL),APP_INVALID_STATE);
+    EXPECT(service_get_history(&services,&owner,&hf,now,&past,&events,NULL),APP_INVALID_STATE);
     assert(!sqlite3_get_autocommit(services.db) && scalar("SELECT count(*) FROM topics WHERE name='caller transaction'")==1);
     fail_page=true;
-    EXPECT(history_page_tx(services.db,1,&hf,&past,NULL),APP_INTERNAL_ERROR);
-    EXPECT(my_exams_page_tx(services.db,1,&mf,&my,NULL),APP_INTERNAL_ERROR);
+    EXPECT(repo_get_history_tx(services.db,1,&hf,&past,NULL),APP_INTERNAL_ERROR);
+    EXPECT(repo_list_my_exams_tx(services.db,1,&mf,&my,NULL),APP_INTERNAL_ERROR);
     fail_page=false; assert(!past.items && !my.items); OK(database_rollback(services.db));
 }
 /**
@@ -454,7 +454,7 @@ static void test_timeout_commit_failure_rolls_back_events(void)
 {
     new_exam(50,true,1,3,now-5); HistoryPage past={0}; EventBatch events={0}; HistoryFilter filter=history_filter(20,0);
     sqlite3_commit_hook(services.db,reject_commit,NULL);
-    EXPECT(history_get(&services,&owner,&filter,now,&past,&events,NULL),APP_INTERNAL_ERROR);
+    EXPECT(service_get_history(&services,&owner,&filter,now,&past,&events,NULL),APP_INTERNAL_ERROR);
     sqlite3_commit_hook(services.db,NULL,NULL);
     assert(!past.items && !events.count && sqlite3_get_autocommit(services.db));
     assert(scalar("SELECT closed_at IS NULL FROM exams WHERE id=50"));
@@ -472,9 +472,9 @@ static void test_busy_without_unnecessary_write_lock(void)
     services.db=file; assert(sqlite3_open(path,&other)==SQLITE_OK); sql_db(file,"PRAGMA foreign_keys=ON"); sql_db(other,"BEGIN IMMEDIATE");
     HistoryPage past=history(&owner,history_filter(20,0)); history_page_free(&past); sql_db(other,"ROLLBACK");
     new_exam(50,true,1,3,now-5); sql_db(other,"BEGIN IMMEDIATE"); EventBatch events={0}; HistoryFilter filter=history_filter(20,0);
-    EXPECT(history_get(&services,&owner,&filter,now,&past,&events,NULL),APP_SERVER_BUSY);
+    EXPECT(service_get_history(&services,&owner,&filter,now,&past,&events,NULL),APP_SERVER_BUSY);
     assert(sqlite3_get_autocommit(file) && !past.items && !events.count); sql_db(other,"ROLLBACK");
-    OK(history_get(&services,&owner,&filter,now,&past,&events,NULL)); check_events(&events); history_page_free(&past); event_batch_free(&events);
+    OK(service_get_history(&services,&owner,&filter,now,&past,&events,NULL)); check_events(&events); history_page_free(&past); event_batch_free(&events);
     assert(!sqlite3_close(other) && !sqlite3_close(file)); services.db=original; assert(!unlink(path));
 }
 /**

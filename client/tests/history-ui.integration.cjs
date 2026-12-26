@@ -72,24 +72,28 @@ async function fixture() {
 async function run() {
   const server = await fixture()
   const { TcpClient } = load('main/network/tcp-client.ts')
-  const { ConnectionController } = load('main/network/connection.ts')
-  const { AuthController } = load('main/auth/controller.ts')
+  const { ConnectionController } = load('main/network/connection-controller.ts')
+  const { AuthController } = load('main/auth/auth-controller.ts')
   const { SessionStore } = load('main/auth/session-store.ts')
-  const { HistoryController } = load('main/history/controller.ts')
-  const { RoomsController } = load('main/rooms/controller.ts')
-  const { registerIpcHandlers } = load('main/ipc/handlers.ts')
+  const { HistoryController } = load('main/history/history-controller.ts')
+  const { RoomExamRequests } = load('main/rooms/room-exam-requests.ts')
+  const { ExamController } = load('main/exam/exam-controller.ts')
+  const { RoomsController } = load('main/rooms/rooms-controller.ts')
+  const { registerIpcHandlers } = load('main/ipc/ipc-handlers.ts')
   const network = new TcpClient({ client_name: 'History UI integration', client_version: '1' })
   const connection = new ConnectionController(network, () => server.config)
   const sessions = new SessionStore(path.join(directory, 'sessions'), safeStorage)
   const auth = new AuthController(network, connection, sessions)
   const history = new HistoryController(network, auth)
-  const rooms = new RoomsController(network, auth)
+  const shared = new RoomExamRequests(network, auth)
+  const rooms = new RoomsController(shared)
+  const exam = new ExamController(shared)
   const rendererUrl = pathToFileURL(path.join(__dirname, '../out/renderer/index.html')).href
   const window = new BrowserWindow({ show: false, width: 1440, height: 1050, webPreferences: {
     backgroundThrottling: false, preload: path.join(__dirname, '../out/preload/index.js'),
     contextIsolation: true, nodeIntegration: false, sandbox: true,
   } })
-  const cleanup = registerIpcHandlers(connection, () => window, rendererUrl, auth, undefined, rooms, history)
+  const cleanup = registerIpcHandlers(connection, () => window, rendererUrl, auth, undefined, { rooms, exam }, history)
   const js = expression => window.webContents.executeJavaScript(expression)
   const wait = expression => waitFor(() => js(expression), expression)
   const button = label => js(`(() => { const node = [...document.querySelectorAll('button')].find(node => node.textContent.trim() === ${JSON.stringify(label)}); if (!node) throw new Error('Missing button'); node.click(); })()`)
@@ -201,7 +205,7 @@ async function run() {
     fs.writeFileSync(path.join(__dirname, '../out/history-ui-failure.txt'), await js('document.body.textContent'))
     throw error
   } finally {
-    window.destroy(); cleanup(); rooms.dispose(); history.dispose(); auth.dispose(); await sessions.dispose()
+    window.destroy(); cleanup(); shared.dispose(); history.dispose(); auth.dispose(); await sessions.dispose()
     connection.dispose(); network.dispose(); await server.stop()
   }
 }

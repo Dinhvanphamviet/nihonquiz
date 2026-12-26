@@ -1,5 +1,5 @@
 /**
- * @file controller.ts
+ * @file auth-controller.ts
  * @brief Điều phối tài khoản, phiên đăng nhập và khôi phục kết nối.
  */
 import type { AppError } from '../../shared/errors'
@@ -7,11 +7,11 @@ import { performance } from 'node:perf_hooks'
 import type { AuthState, ConnectionStatus, IpcResult, Unsubscribe } from '../../shared/ipc'
 import type { SessionCredentials, User } from '../../shared/models'
 import type { RequestPayloads, ResponsePayloads } from '../../shared/protocol'
-import type { ConnectionController } from '../network/connection'
+import type { ConnectionController } from '../network/connection-controller'
 import type { TcpClient } from '../network/tcp-client'
-import { RequestError } from '../network/request'
-import { ReconnectScheduler } from '../network/reconnect'
-import { requestChecks } from '../network/wireValidation'
+import { RequestError } from '../network/request-broker'
+import { ReconnectScheduler } from '../network/reconnect-scheduler'
+import { requestChecks } from '../network/wire-validation'
 import type { SessionStore } from './session-store'
 
 const messages: Record<string, string> = {
@@ -94,7 +94,7 @@ export class AuthController {
     // Bước 1: Lấy định danh server cấu hình, xử lý trường hợp cấu hình chưa đọc được.
     try {
       this.identity = connection.getConfiguredServerIdentity()
-    } catch { this.credentials = null }
+    } catch { this.credentials = null } // Không xác định được máy chủ thì bỏ thông tin phiên trong bộ nhớ để tránh dùng nhầm token.
     // Bước 2: Theo dõi kết nối và SESSION_ENDED để khôi phục hoặc kết thúc phiên.
     this.unsubscribe = [
       network.subscribeStatus((state, error) => {
@@ -181,42 +181,68 @@ export class AuthController {
 
   /**
    * @brief Gửi đăng ký tài khoản qua luồng tài khoản dùng chung.
+   *
+   * @par Luồng Client → Server — register() → REGISTER → handle_register() → service_register() → repo_register_user_tx()
+   *
+   * Main gửi qua sendAccountRequest(). Server băm mật khẩu trước khi tạo người dùng.
+   *
    * @param input Dữ liệu đầu vào theo hợp đồng API của thao tác.
    * @return Kết quả tạo người dùng; đăng ký thành công không tự đăng nhập.
    */
   register(input: RequestPayloads['REGISTER']): Promise<IpcResult<User>> {
     // Bước 1: Chuyển REGISTER và dữ liệu đăng ký vào luồng kiểm tra/gửi tài khoản.
-    return this.account('REGISTER', input)
+    return this.sendAccountRequest('REGISTER', input)
   }
   /**
    * @brief Đăng nhập và lưu thông tin khôi phục qua luồng dùng chung.
+   *
+   * @par Luồng Client → Server — login() → LOGIN → handle_login() → service_login() → repo_find_user_by_username_tx() → verify_credentials() → repo_find_user_by_id_tx() → repo_create_session_tx()
+   *
+   * Main gửi qua sendAccountRequest(). Server xác minh mật khẩu rồi đọc lại tài khoản trước khi cấp
+   * phiên.
+   *
    * @param input Dữ liệu đầu vào theo hợp đồng API của thao tác.
    * @return Kết quả IPC chứa hồ sơ người dùng hoặc lỗi.
    */
   login(input: RequestPayloads['LOGIN']): Promise<IpcResult<User>> {
     // Bước 1: Chuyển LOGIN vào luồng xác thực và lưu credentials ở Main.
-    return this.account('LOGIN', input)
+    return this.sendAccountRequest('LOGIN', input)
   }
   /**
    * @brief Đọc hồ sơ của tài khoản đang đăng nhập.
+   *
+   * @par Luồng Client → Server — getProfile() → GET_PROFILE → handle_get_profile() → service_get_profile() → require_authenticated() → require_authenticated_tx() → repo_find_user_by_id_tx()
+   *
+   * Main gửi qua sendAccountRequest(). Server lấy ID từ phiên đã xác thực.
+   *
    * @return Kết quả IPC với trường user.
    */
   getProfile(): Promise<IpcResult<ResponsePayloads['GET_PROFILE']>> {
     // Bước 1: Gọi GET_PROFILE và bọc hồ sơ trả về theo hợp đồng API.
-    return this.account('GET_PROFILE', {}).then(result => result.ok ? { ok: true, data: { user: result.data } } : result)
+    return this.sendAccountRequest('GET_PROFILE', {}).then(result => result.ok ? { ok: true, data: { user: result.data } } : result)
   }
   /**
    * @brief Cập nhật hồ sơ qua luồng kiểm tra phiên dùng chung.
+   *
+   * @par Luồng Client → Server — updateProfile() → UPDATE_PROFILE → handle_update_profile() → service_update_profile() → repo_update_profile_tx()
+   *
+   * Main gửi qua sendAccountRequest(). Server chỉ cập nhật tên hiển thị của người đang đăng nhập.
+   *
    * @param input Dữ liệu đầu vào theo hợp đồng API của thao tác.
    * @return Kết quả IPC chứa hồ sơ sau cập nhật.
    */
   updateProfile(input: RequestPayloads['UPDATE_PROFILE']): Promise<IpcResult<ResponsePayloads['UPDATE_PROFILE']>> {
     // Bước 1: Gọi UPDATE_PROFILE rồi bọc dữ liệu user cho Renderer.
-    return this.account('UPDATE_PROFILE', input).then(result => result.ok ? { ok: true, data: { user: result.data } } : result)
+    return this.sendAccountRequest('UPDATE_PROFILE', input).then(result => result.ok ? { ok: true, data: { user: result.data } } : result)
   }
 
   /**
    * @brief Đăng xuất cục bộ và thử thu hồi phiên trên đúng kết nối đã xác nhận.
+   *
+   * @par Luồng Client → Server — logout() → LOGOUT → handle_logout() → service_logout() → repo_check_bound_session_tx() → repo_revoke_session_tx()
+   *
+   * Chỉ gửi LOGOUT khi còn đúng kết nối đã xác nhận phiên. Xóa thông tin cục bộ là bước riêng.
+   *
    * @return Kết quả IPC; lỗi nêu rõ khi chưa xác nhận thu hồi phiên với server.
    */
   async logout(): Promise<IpcResult<ResponsePayloads['LOGOUT']>> {
@@ -241,6 +267,7 @@ export class AuthController {
        */
       const revoke = async (): Promise<void> => {
         // Bước 1: Kiểm tra trạng thái online, generation và server identity trước khi gửi.
+        // Nếu socket hoặc máy chủ đã đổi, không gửi LOGOUT vì có thể thu hồi nhầm phiên vừa đăng nhập.
         if (!online || this.network.state !== 'connected' || generation !== this.network.connectionGeneration
           || identity !== this.connection.getServerIdentity()) throw new RequestError('CONNECTION_CLOSED', '')
         // Bước 2: Gửi LOGOUT để server thu hồi phiên trên kết nối này.
@@ -248,11 +275,13 @@ export class AuthController {
       }
       // Bước 3: Chờ cả xóa credentials và LOGOUT; không coi mất kết nối là đã thu hồi phiên.
       const [cleared, revoked] = await Promise.allSettled([this.clearCredentials(identity), revoke()])
+      // Chờ cả hai thao tác kết thúc rồi ưu tiên báo lỗi xóa cục bộ nếu cả hai cùng thất bại.
       if (cleared.status === 'rejected') throw cleared.reason
       if (revoked.status === 'rejected') throw revoked.reason
       return { ok: true, data: {} }
     } catch (error) {
       const failure = publicError(error)
+      // Mất kết nối không chứng minh server đã thu hồi phiên, dù client đã đăng xuất cục bộ.
       if (failure.code === 'CONNECTION_CLOSED') {
         failure.message = 'Đã đăng xuất trên máy này. Chưa thể xác nhận đăng xuất với máy chủ vì mất kết nối.'
       }
@@ -287,12 +316,13 @@ export class AuthController {
    * @param input Dữ liệu đầu vào theo hợp đồng API của thao tác.
    * @return Kết quả IPC chứa hồ sơ; lỗi cũ không được áp dụng sang phiên mới.
    */
-  private async account<A extends AccountAction>(action: A, input: RequestPayloads[A]): Promise<IpcResult<User>> {
+  private async sendAccountRequest<A extends AccountAction>(action: A, input: RequestPayloads[A]): Promise<IpcResult<User>> {
     // Bước 1: Kiểm tra payload, trạng thái kết nối và điều kiện đã/chưa đăng nhập theo action.
     if (!requestChecks[action](input)) return { ok: false, error: publicError(new RequestError('INVALID_PAYLOAD', '')) }
     if (this.disposed || this.loggingOut || this.busy || this.network.state !== 'connected' || !this.identity) {
       return { ok: false, error: publicError(new RequestError('INVALID_STATE', '')) }
     }
+    // Đăng nhập và đăng ký chỉ dành cho trạng thái chưa xác thực. Đọc và sửa hồ sơ yêu cầu điều ngược lại.
     if ((action === 'LOGIN' || action === 'REGISTER') && this.state.status !== 'unauthenticated') {
       return { ok: false, error: publicError(new RequestError('ALREADY_AUTHENTICATED', '')) }
     }
@@ -310,10 +340,12 @@ export class AuthController {
       if (action === 'LOGIN') {
         this.confirmedSession = { generation: operation.generation, identity: operation.identity }
         const session = (response as ResponsePayloads['LOGIN']).session
+        // Không dùng token đã hết hạn ngay lúc nhận phản hồi, kể cả khi server trả về thành công.
         if (session.expires_at <= (this.network.serverTime ?? 0)) throw new RequestError('INVALID_SESSION', '')
         const credentials = { resume_token: session.resume_token, expires_at: session.expires_at }
         this.setCredentials(credentials)
         try { await this.store.saveSessionCredentials(operation.identity, credentials) } catch {
+          // Chuyển lỗi lưu trữ thành mã IPC ổn định để không lộ chi tiết tệp hoặc thông tin phiên.
           throw new RequestError('SESSION_STORAGE_ERROR', '')
         }
         this.assertCurrent(operation)
@@ -354,6 +386,7 @@ export class AuthController {
     // Bước 3: Công bố đang khôi phục và đọc kho phiên của server này.
     this.publish('restoring')
     let credentials: SessionCredentials | null = null
+    // Nếu không đọc được token, giữ credentials bằng null để chuyển về màn hình đăng nhập.
     try { credentials = await this.store.loadSessionCredentials(this.identity) } catch {}
     // Bước 4: Bỏ dữ liệu đọc trễ nếu thế hệ kết nối đã thay đổi.
     if (!this.isCurrent(operation)) return
@@ -371,6 +404,11 @@ export class AuthController {
 
   /**
    * @brief Khôi phục phiên bằng token còn hạn trên kết nối hiện tại.
+   *
+   * @par Luồng Client → Server — resumeSession() → RESUME_SESSION → handle_resume_session() → service_resume_session() → repo_lookup_valid_session_tx() → repo_find_user_by_id_tx() → finish_binding()
+   *
+   * Main tự gửi khi kết nối lại. Server kiểm tra phiên còn hạn trước khi gắn với kết nối mới.
+   *
    * @return Promise hoàn tất xử lý khôi phục hoặc lập lịch thử lại khi lỗi tạm thời.
    */
   private async resumeSession(): Promise<void> {
@@ -380,17 +418,25 @@ export class AuthController {
     this.busy = operation
     try {
       // Bước 2: Kiểm tra hạn dùng, gửi RESUME_SESSION và đối chiếu phản hồi với ngữ cảnh.
+      // Nếu đã hết hạn theo giờ server, kết thúc phiên tại máy thay vì gửi token cũ.
       if (credentials.expires_at <= (this.network.serverTime ?? 0)) throw new RequestError('INVALID_SESSION', '')
       const response = await this.network.sendRequest('RESUME_SESSION', { resume_token: credentials.resume_token })
       this.assertCurrent(operation)
       this.confirmedSession = { generation: operation.generation, identity: operation.identity }
+      // Khôi phục chỉ gắn lại phiên. Hạn dùng thay đổi là phản hồi sai giao thức, không được tự gia hạn.
       if (response.session.expires_at !== credentials.expires_at) throw new RequestError('PROTOCOL_ERROR', '')
       // Bước 3: Công bố người dùng, đặt timer phiên rồi đồng bộ lại dữ liệu tính năng.
       this.publish('authenticated', response.user)
       this.armExpiry()
       this.reconnect.cancelReconnect(true)
       this.busy = null
-      await this.recoverAuthenticatedState(operation)
+      // Mỗi tính năng tự xử lý lỗi đọc lại dữ liệu, phiên đăng nhập vẫn hợp lệ.
+      for (const hook of [...this.recovery]) {
+        if (!this.isCurrent(operation) || this.state.status !== 'authenticated') break
+        try { await hook() } catch { /* Lỗi của một hook không chặn các hook tiếp theo. */ }
+      }
+      // Giữ một lượt chờ như khi gọi hàm async riêng, kể cả khi không có hook.
+      await Promise.resolve()
     } catch (error) {
       // Bước 4: Bỏ lỗi cũ; reconnect với lỗi tạm thời, còn lỗi phiên thì ngừng khôi phục.
       if (!this.isCurrent(operation)) return
@@ -403,19 +449,6 @@ export class AuthController {
       }
     } finally {
       if (this.busy === operation) this.busy = null
-    }
-  }
-
-  /**
-   * @brief Chạy lần lượt các hook đồng bộ sau khi khôi phục phiên.
-   * @param operation Thao tác hoặc ngữ cảnh được kiểm tra theo hợp đồng của hàm.
-   * @return Promise hoàn tất các hook còn thuộc phiên hiện tại.
-   */
-  private async recoverAuthenticatedState(operation: Operation): Promise<void> {
-    // Bước 1: Kiểm tra phiên trước mỗi hook; cô lập lỗi từng tính năng để không làm mất phiên hợp lệ.
-    for (const hook of [...this.recovery]) {
-      if (!this.isCurrent(operation) || this.state.status !== 'authenticated') return
-      try { await hook() } catch { /* A feature retries its own read; auth remains valid. */ }
     }
   }
 
@@ -460,6 +493,7 @@ export class AuthController {
     const result = await this.connection.connect()
     // Bước 2: Chỉ xử lý lỗi của lượt mở mới nhất; thử lại lỗi tạm thời, dừng với lỗi cấu hình/TLS.
     if (!result.ok && opening === this.opening && this.enabled && this.network.state === 'disconnected') {
+      // Chỉ thử lại lỗi tạm thời. Với lỗi cấu hình, dừng lịch để người dùng sửa địa chỉ trước.
       if (retryable.has(result.error.code)) this.scheduleReconnect()
       else {
         this.enabled = false
@@ -497,6 +531,7 @@ export class AuthController {
     this.invalidate()
     // Bước 2: Xóa credentials khi được yêu cầu, công bố chưa đăng nhập và ngắt kết nối.
     if (clear) {
+      // Dọn token ở nền. Lỗi lưu trữ không được ngăn Main công bố trạng thái đã đăng xuất.
       void this.clearCredentials().catch(() => {})
     }
     this.publish('unauthenticated')
@@ -525,6 +560,7 @@ export class AuthController {
     this.setCredentials(null)
     // Bước 2: Xóa kho theo identity nếu có và chuẩn hóa lỗi lưu trữ.
     if (identity) {
+      // Không báo đã xóa phiên nếu kho lưu trữ từ chối thao tác.
       try { await this.store.clearSessionCredentials(identity) } catch { throw new RequestError('SESSION_STORAGE_ERROR', '') }
     }
   }
@@ -555,6 +591,7 @@ export class AuthController {
    */
   private assertCurrent(operation: Operation): void {
     // Bước 1: Ném CONNECTION_CLOSED khi phản hồi không còn thuộc thao tác hiện tại.
+    // Không dùng phản hồi cũ để ghi đè tài khoản vừa đăng nhập hoặc cập nhật phiên của máy chủ khác.
     if (!this.isCurrent(operation)) throw new RequestError('CONNECTION_CLOSED', '')
   }
 
@@ -609,6 +646,7 @@ export class AuthController {
       }
       const attempted = this.connection.getAttemptedServerIdentity()
       if (attempted && attempted !== this.identity) {
+        // Máy chủ đã đổi nên chỉ dọn phiên cũ. Dù dọn thất bại cũng không ngắt kết nối mới.
         void this.clearCredentials().catch(() => {})
         this.publish('unauthenticated')
       } else this.endSession(true)
@@ -625,6 +663,7 @@ export class AuthController {
     this.state = { status, user: user ? userCopy(user) : null }
     // Bước 2: Thông báo từng listener, cô lập lỗi để listener khác vẫn được chạy.
     for (const listener of [...this.listeners]) {
+      // Một listener lỗi không được chặn những listener còn lại nhận trạng thái đăng nhập.
       try { listener(this.getAuthState()) } catch {}
     }
   }

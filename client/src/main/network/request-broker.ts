@@ -1,5 +1,5 @@
 /**
- * @file request.ts
+ * @file request-broker.ts
  * @brief Ghép request/response, quản lý timeout và kết quả chưa xác định.
  */
 import { performance } from 'node:perf_hooks'
@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto'
 import type { AppError } from '../../shared/errors'
 import { PROTOCOL_VERSION, REQUEST_TIMEOUT_MS } from '../../shared/protocol'
 import type { Action, RequestMessage, RequestPayloads, ResponseMessage, ResponsePayloads } from '../../shared/protocol'
-import { encodeFrame, ProtocolError } from './codec'
+import { encodeFrame, ProtocolError } from './protocol-codec'
 
 export const MAX_TRACKED_REQUESTS = 256
 
@@ -77,9 +77,11 @@ export class RequestBroker {
     // Bước 1: Kiểm tra broker còn mở, hết hạn cũ và giới hạn số request đang theo dõi.
     if (!this.active) return Promise.reject(new RequestError('CONNECTION_CLOSED', 'Connection is closed'))
     this.expirePendingRequests(this.now())
+    // Request đã timeout sau khi gửi vẫn chiếm chỗ để broker nhận diện phản hồi đến muộn.
     if (this.pending.size + this.uncertain.size >= MAX_TRACKED_REQUESTS) {
       return Promise.reject(new RequestError('REQUEST_LIMIT', 'Wait for outstanding responses or open a new connection'))
     }
+    // Không tăng bộ đếm quá giới hạn số nguyên chính xác vì có thể tạo trùng request_id.
     if (this.sequence === Number.MAX_SAFE_INTEGER) return Promise.reject(new RequestError('INVALID_STATE', 'Request IDs exhausted'))
     // Bước 2: Sinh ID không trùng trong broker và gắn metadata thế hệ kết nối.
     const requestId = `${this.prefix}_${(++this.sequence).toString(36)}`
@@ -89,6 +91,7 @@ export class RequestBroker {
       // Bước 3: Kiểm tra request và mã hóa thành frame trước khi gửi.
       frame = encodeFrame({ version: PROTOCOL_VERSION, type: 'request', request_id: requestId, action, payload } as RequestMessage)
     } catch (error) {
+      // Mã hóa thất bại trước khi xếp hàng, nên chắc chắn yêu cầu chưa được gửi.
       return Promise.reject(new RequestError(error instanceof ProtocolError ? error.code : 'INVALID_PAYLOAD', 'Invalid request data', false, metadata))
     }
     // Bước 4: Đăng ký pending/deadline rồi chuyển frame cho transport; ghi nhận uncertain nếu lỗi sau khi đã đánh dấu gửi.
@@ -99,6 +102,7 @@ export class RequestBroker {
       })
       this.scheduleExpiry()
       try { this.write(frame, requestId) } catch (error) {
+        // Xóa yêu cầu khỏi hàng chờ. Nếu đã giao cho socket, vẫn giữ ID để nhận diện phản hồi muộn.
         const item = this.pending.get(requestId)
         if (item) {
           this.pending.delete(requestId)
@@ -147,10 +151,13 @@ export class RequestBroker {
     const item = this.pending.get(message.request_id)
     const metadata = item?.metadata ?? this.uncertain.get(message.request_id)
     // Bước 2: Từ chối response không khớp action, ID hoặc request chưa từng đánh dấu gửi.
+    // Không thể ghép an toàn nếu ID lạ, action khác hoặc frame còn chưa gửi.
+    // ID phải thuộc yêu cầu đã gửi và action phải khớp để tránh trao phản hồi cho nhầm Promise.
     if (!this.active || !metadata || metadata.action !== message.action || (item && !item.sent)) {
       throw new ProtocolError('Response does not match a sent request')
     }
     // Bước 3: Với response muộn, dọn metadata uncertain và trả late mà không hồi sinh Promise cũ.
+    // Phản hồi đến sau timeout không được hoàn thành Promise lần thứ hai.
     if (!item) {
       this.uncertain.delete(message.request_id)
       this.acknowledged.delete(message.request_id)
@@ -173,6 +180,7 @@ export class RequestBroker {
     for (const [requestId, item] of this.pending) {
       if (item.deadline > now) continue
       this.pending.delete(requestId)
+      // Đã gửi thì có thể server đã xử lý. Yêu cầu còn trong hàng đợi có thể bỏ hẳn khi hết hạn.
       if (item.sent) this.uncertain.set(requestId, item.metadata)
       item.reject(new RequestError('REQUEST_TIMEOUT', item.sent ? 'Request outcome is unknown' : 'Request expired before sending',
         item.sent, item.metadata))
@@ -215,6 +223,7 @@ export class RequestBroker {
     this.timer = undefined
     // Bước 2: Từ chối từng pending; giữ metadata uncertain cho request đã đánh dấu gửi.
     for (const [requestId, item] of this.pending) {
+      // Mất kết nối không hủy được thao tác trên server. Giữ dấu các lệnh đã gửi để đối chiếu khi kết nối lại.
       if (item.sent) this.uncertain.set(requestId, item.metadata)
       item.reject(new RequestError(error.code, error.message, item.sent, item.metadata))
     }

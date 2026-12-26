@@ -46,9 +46,11 @@ AppErrorCode protocol_read_integer(const json_t *object, const char *field, bool
      */
     if (present != NULL) *present = false;
     if (out != NULL) *out = 0;
+    /* Không đọc trường khi thiếu đầu ra hoặc đối tượng JSON sai kiểu. */
     if (!json_is_object(object) || field == NULL || present == NULL || out == NULL)
         return APP_INVALID_PAYLOAD;
     const json_t *value = json_object_get(object, field);
+    /* Trường tùy chọn có thể vắng mặt. Nếu đã gửi thì giá trị vẫn phải là số nguyên, kể cả khi client gửi null. */
     if (value == NULL) return required ? APP_INVALID_PAYLOAD : APP_OK;
     if (!json_is_integer(value)) return APP_INVALID_PAYLOAD;
     int64_t number = json_integer_value(value);
@@ -77,6 +79,7 @@ AppErrorCode validate_pagination(const PaginationInput *input, Pagination *out)
     if (input == NULL || out == NULL) return APP_INVALID_PAYLOAD;
     int64_t limit = input->has_limit ? input->limit : 20;
     int64_t offset = input->has_offset ? input->offset : 0;
+    /* Kiểm tra cả giới hạn trang và offset trước khi chuyển chúng sang truy vấn SQLite. */
     if (validate_safe_integer(limit, 1, 100) != APP_OK ||
         validate_safe_integer(offset, 0, NQ_MAX_SAFE_INTEGER) != APP_OK)
         return APP_INVALID_PAYLOAD;
@@ -112,6 +115,7 @@ AppErrorCode validate_cursor_page(bool has_cursor, int64_t cursor, bool has_limi
         validate_safe_integer(default_limit, 1, maximum_limit) != APP_OK) return APP_INVALID_PAYLOAD;
     int64_t chosen_cursor = has_cursor ? cursor : 0;
     int64_t chosen_limit = has_limit ? limit : default_limit;
+    /* Kiểm tra lại cặp giá trị sau khi áp dụng mặc định để không truyền cursor âm hoặc trang quá lớn. */
     if (validate_safe_integer(chosen_cursor, 0, NQ_MAX_SAFE_INTEGER) != APP_OK ||
         validate_safe_integer(chosen_limit, 1, maximum_limit) != APP_OK) return APP_INVALID_PAYLOAD;
     *out_cursor = chosen_cursor;
@@ -132,6 +136,7 @@ bool protocol_identifier_valid(const char *text, size_t length, bool action)
      * Bước 1: Kiểm tra con trỏ, độ dài 1..64; action phải bắt đầu bằng chữ hoa ASCII.
      * Bước 2: Duyệt từng byte theo tập ký tự cho ID hoặc action, trả false ngay khi gặp ký tự cấm.
      */
+    /* Từ chối định danh rỗng hoặc quá dài trước khi truy cập ký tự đầu. */
     if (text == NULL || length == 0 || length > 64) return false;
     if (action && (text[0] < 'A' || text[0] > 'Z')) return false;
     for (size_t i = 0; i < length; ++i) {
@@ -153,6 +158,7 @@ bool protocol_json_wire_valid(const json_t *value)
     if (json_is_string(value)) {
         const char *text = json_string_value(value);
         size_t length = json_string_length(value);
+        /* Chuỗi có NUL ở giữa sẽ bị các hàm C đọc ngắn hơn độ dài JSON. */
         if (memchr(text, 0, length) != NULL) return false;
         /* Jansson cũng kiểm tra UTF-8 khi tạo chuỗi để serialize. */
         json_t *checked = json_stringn(text, length);
@@ -164,6 +170,7 @@ bool protocol_json_wire_valid(const json_t *value)
     /* Bước 2: Với mảng/object, duyệt đệ quy toàn bộ phần tử, giá trị và kiểm tra key UTF-8. */
     if (json_is_array(value)) {
         size_t i; json_t *item;
+        /* Chỉ một phần tử không biểu diễn được trên giao thức cũng làm toàn bộ mảng không hợp lệ. */
         json_array_foreach(value, i, item) if (!protocol_json_wire_valid(item)) return false;
     } else if (json_is_object(value)) {
         const char *key; json_t *item;
@@ -308,19 +315,6 @@ static bool question_type(const json_t *value)
     return false;
 }
 /**
- * @brief Kiểm tra tên trạng thái đề.
- * @param[in] value Nút dữ liệu JSON gồm object, mảng hoặc một giá trị do bên gọi cung cấp.
- * @return true khi là waiting, running hoặc finished.
- */
-static bool status(const json_t *value)
-{
-    /*
-     * Bước 1: Đối chiếu chuỗi trạng thái với waiting và running.
-     * Bước 2: Chấp nhận thêm finished; trả false nếu không khớp cả ba giá trị.
-     */
-    return equals(value, "waiting") || equals(value, "running") || equals(value, "finished");
-}
-/**
  * @brief Kiểm tra trường số nguyên tùy chọn; null không được coi là bỏ qua.
  * @param[in] object Object JSON được mượn.
  * @param[in] key Tên trường cần kiểm tra.
@@ -352,22 +346,6 @@ static bool paging(const json_t *p)
         && optional_integer(p, "offset", 0, NQ_MAX_SAFE_INTEGER);
 }
 /**
- * @brief Kiểm tra định dạng token, không xác thực phiên.
- * @param[in] value Nút dữ liệu JSON gồm object, mảng hoặc một giá trị do bên gọi cung cấp.
- * @return true khi đủ 64 ký tự hex thường.
- */
-static bool hex_token(const json_t *value)
-{
-    /*
-     * Bước 1: Yêu cầu token là chuỗi JSON có đúng 64 byte.
-     * Bước 2: Kiểm tra toàn bộ 64 ký tự thuộc chữ số hex thường 0..9, a..f.
-     */
-    if (!text(value, 64, 64)) return false;
-    const char *s = json_string_value(value);
-    return strspn(s, "0123456789abcdef") == 64;
-}
-
-/**
  * @brief Kiểm tra biến thể cấu hình request và tổng quota trong miền số an toàn.
  * @param[in] p Cấu hình JSON được mượn; không đọc kho hoặc chuẩn hóa thời lượng JLPT.
  * @return true khi cấu trúc hợp lệ; khả năng ghép và liên kết catalog do service kiểm tra.
@@ -394,6 +372,7 @@ static bool config_shape(const json_t *p)
         for (char digit = '1'; digit <= '5'; ++digit) {
             char key[] = {digit, 0};
             const json_t *v = json_object_get(quotas, key);
+            /* So sánh với phần còn lại trước khi cộng để tổng chỉ tiêu không vượt miền số nguyên an toàn. */
             if (!nonnegative(v) || json_integer_value(v) > NQ_MAX_SAFE_INTEGER - sum) return false;
             sum += json_integer_value(v);
         }
@@ -484,20 +463,6 @@ static bool content_node(const json_t *p)
     return equals(type, "line_break");
 }
 /**
- * @brief Kiểm tra DTO tư liệu ngân hàng.
- * @param[in] p Nút dữ liệu JSON gồm object, mảng hoặc một giá trị do bên gọi cung cấp.
- * @return true khi các trường đúng kiểu.
- */
-static bool stimulus(const json_t *p)
-{
-    /*
-     * Bước 1: Kiểm tra position là số nguyên dương và label là chuỗi hoặc JSON null.
-     * Bước 2: Kiểm tra content là tài liệu có blocks hợp lệ rồi trả kết quả kết hợp.
-     */
-    return positive(json_object_get(p, "position")) && nullable_text(json_object_get(p, "label"))
-        && document(json_object_get(p, "content"));
-}
-/**
  * @brief Kiểm tra DTO câu hỏi admin và các lựa chọn trên dây.
  * @param[in] p Câu hỏi JSON được mượn; không kiểm tra ID trong DB hoặc đáp án có tồn tại
  *   trong lựa chọn.
@@ -519,6 +484,7 @@ static bool bank_question(const json_t *p)
     /* Bước 3: Kiểm tra từng lựa chọn: content có tài liệu; number_only bắt buộc content=null. */
     json_array_foreach(options, i, option) {
         const json_t *presentation = json_object_get(option, "presentation"), *content = json_object_get(option, "content");
+        /* Tùy kiểu hiển thị, lựa chọn phải có nội dung hợp lệ hoặc có giá trị null khi chỉ hiện số. */
         if (!positive(json_object_get(option, "position"))
             || !(equals(presentation, "content") ? document(content)
                  : equals(presentation, "number_only") && json_is_null(content))) return false;
@@ -542,7 +508,10 @@ static bool bank_group(const json_t *p)
     if (!json_is_array(stimuli) || !json_is_array(questions)) return false;
     size_t i; json_t *item;
     /* Bước 3: Kiểm tra cấu trúc từng tư liệu/câu hỏi; liên kết DB và độ sẵn sàng do service kiểm tra sau. */
-    json_array_foreach(stimuli, i, item) if (!stimulus(item)) return false;
+    json_array_foreach(stimuli, i, item) {
+        if (!positive(json_object_get(item, "position")) || !nullable_text(json_object_get(item, "label"))
+            || !document(json_object_get(item, "content"))) return false;
+    }
     json_array_foreach(questions, i, item) if (!bank_question(item)) return false;
     return true;
 }
@@ -557,6 +526,7 @@ static bool base64_chunk(const json_t *value)
     if (!text(value, 4, 65536)) return false;
     const char *s = json_string_value(value), *alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     size_t n = json_string_length(value);
+    /* Base64 thiếu nhóm bốn ký tự hoặc có dấu đệm sai chỗ sẽ bị loại trước khi giải mã. */
     if (n % 4 != 0) return false;
     /* Bước 2: Chỉ cho phép 0..2 dấu '=' ở cuối; phần còn lại phải thuộc bảng chữ cái base64. */
     size_t padding = s[n - 1] == '=' ? (s[n - 2] == '=' ? 2 : 1) : 0;
@@ -591,13 +561,21 @@ AppErrorCode protocol_validate_request_payload(ProtocolAction action, const json
                 && password_registration_valid((StringView){json_string_value(FIELD("password")), json_string_length(FIELD("password"))})));
         break;
     }
-    case ACTION_RESUME_SESSION: valid = hex_token(FIELD("resume_token")); break;
+    case ACTION_RESUME_SESSION: {
+        const json_t *token = FIELD("resume_token");
+        valid = text(token, 64, 64) && strspn(json_string_value(token), "0123456789abcdef") == 64;
+        break;
+    }
     case ACTION_PING: case ACTION_LOGOUT: case ACTION_GET_PROFILE: case ACTION_BANK_GET_TYPE_CATALOG: valid = true; break;
     case ACTION_UPDATE_PROFILE: valid = text(FIELD("display_name"), 1, NQ_MAX_FRAME_BYTES); break;
     /* Nhóm danh mục/phòng/lịch sử: kiểm tra bộ lọc, phân trang và cấu hình đề. */
     case ACTION_LIST_TOPICS: case ACTION_BANK_LIST_TOPICS: case ACTION_BANK_LIST_ASSETS: valid = paging(p); break;
     case ACTION_LIST_QUESTION_TYPES: valid = paging(p) && level(FIELD("jlpt_level")) && nullable_id(FIELD("topic_id")); break;
-    case ACTION_LIST_ROOMS: case ACTION_LIST_MY_EXAMS: valid = paging(p) && (FIELD("status") == NULL || status(FIELD("status"))); break;
+    case ACTION_LIST_ROOMS: case ACTION_LIST_MY_EXAMS: {
+        const json_t *status = FIELD("status");
+        valid = paging(p) && (!status || equals(status, "waiting") || equals(status, "running") || equals(status, "finished"));
+        break;
+    }
     case ACTION_GET_HISTORY: valid = paging(p) && (FIELD("mode") == NULL || equals(FIELD("mode"), "room") || equals(FIELD("mode"), "practice")); break;
     case ACTION_CREATE_ROOM: case ACTION_START_PRACTICE: valid = config_shape(FIELD("config")); break;
     case ACTION_JOIN_ROOM: valid = text(FIELD("room_code"), 1, NQ_MAX_FRAME_BYTES); break;
@@ -633,6 +611,7 @@ AppErrorCode protocol_validate_request_payload(ProtocolAction action, const json
     case ACTION_BANK_UPLOAD_CHUNK: valid = text(FIELD("upload_id"), 1, NQ_MAX_FRAME_BYTES)
         && nonnegative(FIELD("offset")) && base64_chunk(FIELD("data_base64")); break;
     case ACTION_BANK_UPLOAD_FINISH: case ACTION_BANK_UPLOAD_ABORT: valid = text(FIELD("upload_id"), 1, NQ_MAX_FRAME_BYTES); break;
+    /* Action chưa hỗ trợ có mã riêng để client phân biệt với payload sai của một action đã biết. */
     default: return APP_UNKNOWN_ACTION;
     }
 #undef FIELD

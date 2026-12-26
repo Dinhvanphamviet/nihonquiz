@@ -5,20 +5,22 @@
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { app, BrowserWindow, Menu, safeStorage } from 'electron'
-import { registerIpcHandlers } from './ipc/handlers'
+import { registerIpcHandlers } from './ipc/ipc-handlers'
 import { ConnectionSettingsStore } from './connection-settings'
 import { TcpClient } from './network/tcp-client'
-import { ConnectionController } from './network/connection'
-import { AuthController } from './auth/controller'
+import { ConnectionController } from './network/connection-controller'
+import { AuthController } from './auth/auth-controller'
 import { SessionStore } from './auth/session-store'
-import { RoomsController } from './rooms/controller'
-import { BankController } from './bank/controller'
-import { HistoryController } from './history/controller'
+import { RoomExamRequests } from './rooms/room-exam-requests'
+import { ExamController } from './exam/exam-controller'
+import { RoomsController } from './rooms/rooms-controller'
+import { BankController } from './bank/bank-controller'
+import { HistoryController } from './history/history-controller'
 
 let network: TcpClient | undefined
 let connection: ConnectionController | undefined
 let auth: AuthController | undefined
-let rooms: RoomsController | undefined
+let roomExamRequests: RoomExamRequests | undefined
 let history: HistoryController | undefined
 let bank: BankController | undefined
 let mainWindow: BrowserWindow | null = null
@@ -67,21 +69,25 @@ app.whenReady().then(async () => {
   // Bước 3: Ghép quản lý kết nối, kho phiên mã hóa và các controller nghiệp vụ phía client.
   connection = new ConnectionController(network, () => settings.loadConfig())
   auth = new AuthController(network, connection, new SessionStore(join(app.getPath('userData'), 'sessions'), safeStorage))
-  rooms = new RoomsController(network, auth)
+  roomExamRequests = new RoomExamRequests(network, auth)
+  const rooms = new RoomsController(roomExamRequests)
+  const exam = new ExamController(roomExamRequests)
   history = new HistoryController(network, auth)
   bank = new BankController(network, auth)
   // Bước 4: Đăng ký IPC trước khi tải cửa sổ để Renderer có thể gọi API ngay khi khởi tạo.
-  unregisterIpc = registerIpcHandlers(connection, () => mainWindow, rendererUrl, auth, settings, rooms, history, bank)
+  unregisterIpc = registerIpcHandlers(connection, () => mainWindow, rendererUrl, auth, settings, { rooms, exam }, history, bank)
   await createWindow(rendererUrl)
   // Bước 5: Chỉ đăng ký mở lại cửa sổ khi ứng dụng chưa đi vào quá trình thoát.
   if (shuttingDown) return
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
+      // Lỗi mở lại cửa sổ được ghi log riêng, không chạy lại toàn bộ bước khởi tạo kết nối.
       void createWindow(rendererUrl).catch(console.error)
     }
   })
 }).catch((error: unknown) => {
   // Bước 1: Ghi nhận lỗi khởi động và yêu cầu Electron thoát để chạy luồng dọn tài nguyên.
+  // Nếu khởi tạo ban đầu thất bại, thoát để tránh giữ Main chạy với các dịch vụ chưa sẵn sàng.
   console.error(error)
   app.quit()
 })
@@ -98,7 +104,7 @@ app.on('before-quit', () => {
   shuttingDown = true
   unregisterIpc?.()
   // Bước 2: Vô hiệu hóa yêu cầu nghiệp vụ, gỡ listener và dọn credentials/timer trong bộ nhớ.
-  rooms?.dispose()
+  roomExamRequests?.dispose()
   history?.dispose(); bank?.dispose()
   auth?.dispose()
   // Bước 3: Đóng kết nối và giải phóng các listener/bộ đệm còn giữ trong TCP client.

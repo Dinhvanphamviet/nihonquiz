@@ -6,6 +6,11 @@
 
 /**
  * @brief Tạo đề luyện tập nháp qua hàm ghi dùng chung với phòng thi.
+ *
+ * @par Phạm vi sử dụng
+ * Được gọi trực tiếp trong server/tests/practice_test.c.
+ * START_PRACTICE dùng repo_start_practice_insert_exam_tx() để truyền thời điểm tạo đề.
+ *
  * @param[in] db Kết nối SQLite do tầng trên mở, dùng để thực hiện truy vấn của thao tác này.
  * @param[in] user Giá trị người dùng do bên gọi truyền vào.
  * @param[in] config Cấu hình cấp JLPT, thời lượng, chủ đề và chỉ tiêu chọn câu do bên gọi
@@ -16,21 +21,26 @@
  * @return APP_OK khi hoàn thành; truyền mã lỗi từ bước kiểm tra hoặc thao tác được gọi nếu
  *   bước đó thất bại.
  */
-AppErrorCode practice_exam_insert_tx(sqlite3 *db, int64_t user, const ExamConfig *config,
+AppErrorCode repo_insert_practice_exam_tx(sqlite3 *db, int64_t user, const ExamConfig *config,
                                       int64_t *out, AppError *error)
 {
     /*
      * Bước 1: Chuẩn bị lời gọi tạo bản nháp ở MODE_PRACTICE, mã phòng rỗng và không chỉ định thời
      * gian.
-     * Bước 2: Ủy quyền INSERT cho exam_draft_insert_tx; trigger thêm chủ sở hữu và helper trả ID hoặc
+     * Bước 2: Ủy quyền INSERT cho repo_insert_exam_draft_tx; trigger thêm chủ sở hữu và helper trả ID hoặc
      * lỗi.
      */
     /* Trigger của exams tự thêm chủ sở hữu đúng một lần; không tạo mã phòng hoặc INSERT attempt riêng. */
-    return exam_draft_insert_tx(db, MODE_PRACTICE, user, (StringView){0}, config, (NullableInt){0}, out, error);
+    return repo_insert_exam_draft_tx(db, MODE_PRACTICE, user, (StringView){0}, config, (NullableInt){0}, out, error);
 }
 
 /**
  * @brief Tạo đề luyện tập nháp theo mốc thời gian server của request.
+ *
+ * @par Luồng Client → Server — startPractice() → sendTimedExamRequest() → sendExamRequest() → START_PRACTICE → handle_start_practice() → service_start_practice() → repo_start_practice_insert_exam_tx() → repo_insert_exam_draft_tx()
+ *
+ * Sau khi tạo đề nháp, service gọi exam_plan_store_tx() rồi exam_start_tx().
+ *
  * @param[in] db Kết nối SQLite do tầng trên mở, dùng để thực hiện truy vấn của thao tác này.
  * @param[in] user Giá trị người dùng do bên gọi truyền vào.
  * @param[in] config Cấu hình cấp JLPT, thời lượng, chủ đề và chỉ tiêu chọn câu do bên gọi
@@ -42,13 +52,13 @@ AppErrorCode practice_exam_insert_tx(sqlite3 *db, int64_t user, const ExamConfig
  * @return APP_OK khi hoàn thành; truyền mã lỗi từ bước kiểm tra hoặc thao tác được gọi nếu
  *   bước đó thất bại.
  */
-AppErrorCode practice_exam_insert_at_tx(sqlite3 *db, int64_t user, const ExamConfig *config,
+AppErrorCode repo_start_practice_insert_exam_tx(sqlite3 *db, int64_t user, const ExamConfig *config,
                                         int64_t now, int64_t *out, AppError *error)
 {
     /*
      * Bước 1: Chọn MODE_PRACTICE, mã phòng rỗng và NullableInt chứa now làm thời gian tạo.
-     * Bước 2: Gọi exam_draft_insert_tx trong giao dịch hiện tại và trả ID hoặc lỗi cho caller.
+     * Bước 2: Gọi repo_insert_exam_draft_tx trong giao dịch hiện tại và trả ID hoặc lỗi cho caller.
      */
-    return exam_draft_insert_tx(db, MODE_PRACTICE, user, (StringView){0}, config,
+    return repo_insert_exam_draft_tx(db, MODE_PRACTICE, user, (StringView){0}, config,
                                (NullableInt){true,now}, out, error);
 }

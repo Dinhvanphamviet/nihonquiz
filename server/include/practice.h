@@ -22,7 +22,7 @@
  * @note Dùng chung hàm INSERT với phòng thi; trigger hiện có tự tạo đúng một lượt làm của chủ sở hữu đề.
  * Bên gọi phải rollback nếu có lỗi. Thời điểm tạo mặc định lấy từ cơ sở dữ liệu.
  */
-AppErrorCode practice_exam_insert_tx(sqlite3 *db, int64_t user_id, const ExamConfig *config,
+AppErrorCode repo_insert_practice_exam_tx(sqlite3 *db, int64_t user_id, const ExamConfig *config,
                                       int64_t *out_id, AppError *error);
 
 /**
@@ -39,6 +39,6 @@ AppErrorCode practice_exam_insert_tx(sqlite3 *db, int64_t user_id, const ExamCon
  * Các bước ghép, lưu snapshot, bắt đầu và đọc trạng thái gọi lại helper hiện có của Quân.
  * Đọc media, lưu/xóa đáp án, nộp/chấm và hết giờ tiếp tục dùng các dịch vụ exam/assets hiện có.
  */
-AppErrorCode practice_start(ServiceContext *services, const RequestContext *context, const ExamConfig *input,
+AppErrorCode service_start_practice(ServiceContext *services, const RequestContext *context, const ExamConfig *input,
                             int64_t now, ExamState *out, EventBatch *events, AppError *error);
 #endif

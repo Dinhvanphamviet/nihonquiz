@@ -1,5 +1,5 @@
 /**
- * @file events.ts
+ * @file protocol-events.ts
  * @brief Phân phối event giao thức đến các hàm theo dõi trong Main.
  */
 import type { EventMessage, EventName, EventPayloads } from '../../shared/protocol'
@@ -42,6 +42,7 @@ export class ProtocolEvents {
   handleEvent(message: EventMessage): void {
     // Bước 1: Chụp tập listener của tên event và gọi từng hàm; cô lập cả lỗi đồng bộ lẫn Promise bị từ chối.
     for (const listener of [...(this.listeners.get(message.event) ?? [])]) {
+      // Cô lập cả lỗi đồng bộ và Promise bị từ chối để các listener còn lại vẫn nhận được sự kiện.
       try { void Promise.resolve(listener(message)).catch(() => {}) } catch {}
     }
   }

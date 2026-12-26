@@ -38,7 +38,7 @@ void session_registry_destroy(SessionRegistry **registry);
  * @param error Lỗi tĩnh, có thể NULL.
  * @return APP_OK hoặc lỗi dữ liệu/DB/cấp phát; không commit hoặc bind.
  */
-AppErrorCode session_create_tx(sqlite3 *db, int64_t user_id, int64_t now,
+AppErrorCode repo_create_session_tx(sqlite3 *db, int64_t user_id, int64_t now,
                                SessionRecord *out_record, SessionCredentials *out_credentials, AppError *error);
 
 /**
@@ -50,7 +50,7 @@ AppErrorCode session_create_tx(sqlite3 *db, int64_t user_id, int64_t now,
  * @param error Lỗi tĩnh, có thể NULL.
  * @return APP_OK; token không có/hết hạn/thu hồi cùng trả INVALID_SESSION; lỗi DB riêng.
  */
-AppErrorCode session_lookup_valid_tx(sqlite3 *db, StringView token, int64_t now,
+AppErrorCode repo_lookup_valid_session_tx(sqlite3 *db, StringView token, int64_t now,
                                      SessionRecord *out, AppError *error);
 
 /**
@@ -61,7 +61,7 @@ AppErrorCode session_lookup_valid_tx(sqlite3 *db, StringView token, int64_t now,
  * @param error Lỗi tĩnh, có thể NULL.
  * @return APP_OK, INVALID_SESSION hoặc lỗi DB.
  */
-AppErrorCode session_revoke_tx(sqlite3 *db, int64_t session_id, int64_t now, AppError *error);
+AppErrorCode repo_revoke_session_tx(sqlite3 *db, int64_t session_id, int64_t now, AppError *error);
 
 /**
  * Chuyển binding nguyên tử trên vòng I/O một luồng; không giữ con trỏ socket.
@@ -99,7 +99,7 @@ AppErrorCode session_binding_lookup(const SessionRegistry *registry, ConnectionK
  * @param error Lỗi tĩnh, có thể NULL.
  * @return APP_OK, INVALID_SESSION hoặc lỗi DB/trạng thái.
  */
-AppErrorCode session_check_bound_tx(sqlite3 *db, const SessionRegistry *registry, ConnectionKey connection,
+AppErrorCode repo_check_bound_session_tx(sqlite3 *db, const SessionRegistry *registry, ConnectionKey connection,
                                     int64_t now, SessionRecord *out, AppError *error);
 
 /**

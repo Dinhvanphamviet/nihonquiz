@@ -93,7 +93,7 @@ static RequestContext authenticate(int64_t id)
 {
     RequestContext context={.connection={(uint64_t)id,(uint64_t)id},.hello_complete=true,.has_session=true};
     SessionRecord session={0}; SessionCredentials credentials={0}; SessionBindingChange change={0};
-    OK(database_begin_immediate(services.db)); OK(session_create_tx(services.db,id,now,&session,&credentials,NULL));
+    OK(database_begin_immediate(services.db)); OK(repo_create_session_tx(services.db,id,now,&session,&credentials,NULL));
     OK(database_commit(services.db)); OK(session_bind_connection(services.sessions,&session,context.connection,&change,NULL));
     session_credentials_clear(&credentials); return context;
 }
@@ -168,7 +168,7 @@ static void sparse(void)
  */
 static AnswerPage get(const RequestContext *context,AnswerPageInput input)
 {
-    AnswerPage out={0}; EventBatch events={0}; OK(exam_get_answers(&services,context,&input,now,&out,&events,NULL));
+    AnswerPage out={0}; EventBatch events={0}; OK(service_get_exam_answers(&services,context,&input,now,&out,&events,NULL));
     assert(sqlite3_get_autocommit(services.db) && !events.count); event_batch_free(&events); return out;
 }
 /**
@@ -206,15 +206,15 @@ static void assert_changed_wire(ProtocolRequest *req,AppError *error,int64_t exp
 static void test_repository_contract(void)
 {
     AnswerPage out={0}; AnswerPageInput input={21,0,0,100};
-    EXPECT(answers_page_tx(services.db,3,&input,&out,NULL),APP_INVALID_STATE);
+    EXPECT(repo_get_exam_answers_tx(services.db,3,&input,&out,NULL),APP_INVALID_STATE);
     OK(database_begin_read(services.db));
-    EXPECT(answers_page_tx(services.db,0,&input,&out,NULL),APP_INVALID_PAYLOAD);
+    EXPECT(repo_get_exam_answers_tx(services.db,0,&input,&out,NULL),APP_INVALID_PAYLOAD);
     const AnswerPageInput invalid[]={ {0,0,0,100},{21,-1,0,100},{21,0,-1,100},{21,0,0,0},{21,0,0,101},
         {NQ_MAX_SAFE_INTEGER+1,0,0,100},{21,NQ_MAX_SAFE_INTEGER+1,0,100},{21,0,NQ_MAX_SAFE_INTEGER+1,100} };
-    for(size_t i=0;i<sizeof invalid/sizeof *invalid;++i) EXPECT(answers_page_tx(services.db,3,&invalid[i],&out,NULL),APP_INVALID_PAYLOAD);
-    input.exam_id=999; EXPECT(answers_page_tx(services.db,3,&input,&out,NULL),APP_EXAM_NOT_FOUND);
-    input.exam_id=21; EXPECT(answers_page_tx(services.db,1,&input,&out,NULL),APP_FORBIDDEN); empty(&out);
-    OK(answers_page_tx(services.db,3,&input,&out,NULL)); assert(!out.count && out.exam_id==21 && !out.next_after_position.has_value);
+    for(size_t i=0;i<sizeof invalid/sizeof *invalid;++i) EXPECT(repo_get_exam_answers_tx(services.db,3,&invalid[i],&out,NULL),APP_INVALID_PAYLOAD);
+    input.exam_id=999; EXPECT(repo_get_exam_answers_tx(services.db,3,&input,&out,NULL),APP_EXAM_NOT_FOUND);
+    input.exam_id=21; EXPECT(repo_get_exam_answers_tx(services.db,1,&input,&out,NULL),APP_FORBIDDEN); empty(&out);
+    OK(repo_get_exam_answers_tx(services.db,3,&input,&out,NULL)); assert(!out.count && out.exam_id==21 && !out.next_after_position.has_value);
     answer_page_free(&out); assert(!sqlite3_get_autocommit(services.db)); OK(database_rollback(services.db));
 }
 
@@ -246,12 +246,12 @@ static void test_changed_revision(void)
     int64_t current=scalar("SELECT selected_option_position FROM answers WHERE exam_id=21 AND user_id=3 AND position=1");
     OK(exam_update_answer(&services,&learner,&(AnswerUpdateInput){21,1,current==1?2:1},now,&mutation,&events,NULL));
     assert(mutation.answers_revision==4); event_batch_free(&events); input.after_position=1;
-    AppError error={0}; EXPECT(exam_get_answers(&services,&learner,&input,now,&out,&events,&error),APP_ANSWERS_CHANGED); empty(&out);
+    AppError error={0}; EXPECT(service_get_exam_answers(&services,&learner,&input,now,&out,&events,&error),APP_ANSWERS_CHANGED); empty(&out);
     ProtocolRequest req=request(json_object()); assert_changed_wire(&req,&error,4); protocol_request_free(&req);
     input.answers_revision=4; out=get(&learner,input); assert(out.count==1 && out.items[0].position==3); answer_page_free(&out);
     OK(exam_clear_answer(&services,&learner,&(AnswerClearInput){21,3},now,&mutation,&events,NULL));
     assert(mutation.answers_revision==5); event_batch_free(&events);
-    EXPECT(exam_get_answers(&services,&learner,&input,now,&out,&events,&error),APP_ANSWERS_CHANGED);
+    EXPECT(service_get_exam_answers(&services,&learner,&input,now,&out,&events,&error),APP_ANSWERS_CHANGED);
     assert(error.answers_revision==5 && error.has_answers_revision); empty(&out);
     OK(exam_clear_answer(&services,&learner,&(AnswerClearInput){21,3},now,&mutation,&events,NULL));
     assert(mutation.answers_revision==5 && !events.count);
@@ -265,20 +265,20 @@ static void test_changed_revision(void)
 static void test_permissions(void)
 {
     AnswerPageInput input={21,0,0,100}; AnswerPage out={0}; EventBatch events={0};
-    EXPECT(exam_get_answers(&services,&anonymous,&input,now,&out,&events,NULL),APP_AUTH_REQUIRED);
-    EXPECT(exam_get_answers(&services,&member,&input,now,&out,&events,NULL),APP_FORBIDDEN);
+    EXPECT(service_get_exam_answers(&services,&anonymous,&input,now,&out,&events,NULL),APP_AUTH_REQUIRED);
+    EXPECT(service_get_exam_answers(&services,&member,&input,now,&out,&events,NULL),APP_FORBIDDEN);
     sql("UPDATE users SET role='admin' WHERE id=1");
-    EXPECT(exam_get_answers(&services,&owner,&input,now,&out,&events,NULL),APP_FORBIDDEN);
+    EXPECT(service_get_exam_answers(&services,&owner,&input,now,&out,&events,NULL),APP_FORBIDDEN);
     RequestContext spoof=member; spoof.user_id=3; spoof.session_id=3;
-    EXPECT(exam_get_answers(&services,&spoof,&input,now,&out,&events,NULL),APP_FORBIDDEN);
+    EXPECT(service_get_exam_answers(&services,&spoof,&input,now,&out,&events,NULL),APP_FORBIDDEN);
     spoof=learner; ++spoof.connection.generation;
-    EXPECT(exam_get_answers(&services,&spoof,&input,now,&out,&events,NULL),APP_INVALID_SESSION);
+    EXPECT(service_get_exam_answers(&services,&spoof,&input,now,&out,&events,NULL),APP_INVALID_SESSION);
     spoof=learner; spoof.hello_complete=false;
-    EXPECT(exam_get_answers(&services,&spoof,&input,now,&out,&events,NULL),APP_HANDSHAKE_REQUIRED);
-    input.exam_id=999; EXPECT(exam_get_answers(&services,&learner,&input,now,&out,&events,NULL),APP_EXAM_NOT_FOUND);
-    input.exam_id=21; EXPECT(exam_get_answers(&services,&learner,&input,now+86400,&out,&events,NULL),APP_INVALID_SESSION);
+    EXPECT(service_get_exam_answers(&services,&spoof,&input,now,&out,&events,NULL),APP_HANDSHAKE_REQUIRED);
+    input.exam_id=999; EXPECT(service_get_exam_answers(&services,&learner,&input,now,&out,&events,NULL),APP_EXAM_NOT_FOUND);
+    input.exam_id=21; EXPECT(service_get_exam_answers(&services,&learner,&input,now+86400,&out,&events,NULL),APP_INVALID_SESSION);
     sql("UPDATE user_sessions SET revoked_at=created_at WHERE user_id=3");
-    EXPECT(exam_get_answers(&services,&learner,&input,now,&out,&events,NULL),APP_INVALID_SESSION); empty(&out); assert(!events.count);
+    EXPECT(service_get_exam_answers(&services,&learner,&input,now,&out,&events,NULL),APP_INVALID_SESSION); empty(&out); assert(!events.count);
 }
 
 /**
@@ -413,9 +413,9 @@ static void test_timeout_and_stale(void)
 {
     expired_room(); AnswerPage out={0}; EventBatch events={0}; AppError error={0};
     AnswerPageInput input={50,1,0,100};
-    EXPECT(exam_get_answers(&services,&learner,&input,now,&out,&events,NULL),APP_FORBIDDEN);
+    EXPECT(service_get_exam_answers(&services,&learner,&input,now,&out,&events,NULL),APP_FORBIDDEN);
     assert(!scalar("SELECT closed_at IS NOT NULL FROM exams WHERE id=50") && !events.count);
-    EXPECT(exam_get_answers(&services,&owner,&input,now,&out,&events,&error),APP_ANSWERS_CHANGED);
+    EXPECT(service_get_exam_answers(&services,&owner,&input,now,&out,&events,&error),APP_ANSWERS_CHANGED);
     assert(error.has_answers_revision && error.answers_revision==0); empty(&out); check_timeout_events(&events);
     assert(scalar("SELECT closed_at FROM exams WHERE id=50")==now); event_batch_free(&events);
     input.answers_revision=0; out=get(&owner,input); assert(!out.answer_count && !out.count); answer_page_free(&out);
@@ -456,11 +456,11 @@ static void test_timeout_failure_and_committed_events(void)
 {
     expired_room(); AnswerPage out={0}; EventBatch events={0}; AnswerPageInput input={50,0,0,100};
     sqlite3_commit_hook(services.db,veto_commit,NULL);
-    EXPECT(exam_get_answers(&services,&owner,&input,now,&out,&events,NULL),APP_INTERNAL_ERROR);
+    EXPECT(service_get_exam_answers(&services,&owner,&input,now,&out,&events,NULL),APP_INTERNAL_ERROR);
     sqlite3_commit_hook(services.db,NULL,NULL);
     empty(&out); assert(!events.count && !scalar("SELECT closed_at IS NOT NULL FROM exams WHERE id=50"));
     sqlite3_set_authorizer(services.db,authorizer,NULL); sqlite3_commit_hook(services.db,enable_read_failure,NULL);
-    EXPECT(exam_get_answers(&services,&owner,&input,now,&out,&events,NULL),APP_INTERNAL_ERROR);
+    EXPECT(service_get_exam_answers(&services,&owner,&input,now,&out,&events,NULL),APP_INTERNAL_ERROR);
     sqlite3_commit_hook(services.db,NULL,NULL); sqlite3_set_authorizer(services.db,NULL,NULL); deny_answers=false;
     empty(&out); check_timeout_events(&events); assert(scalar("SELECT closed_at FROM exams WHERE id=50")==now);
     event_batch_free(&events); out=get(&owner,input); answer_page_free(&out);
@@ -474,10 +474,10 @@ static void test_transaction_and_allocations(void)
 {
     sparse(); AnswerPageInput input={21,3,0,3}; AnswerPage out={0}; EventBatch events={0}; AppError error={0};
     OK(database_begin_immediate(services.db));
-    EXPECT(exam_get_answers(&services,&learner,&input,now,&out,&events,&error),APP_INVALID_STATE);
+    EXPECT(service_get_exam_answers(&services,&learner,&input,now,&out,&events,&error),APP_INVALID_STATE);
     assert(!sqlite3_get_autocommit(services.db)); OK(database_rollback(services.db));
     fail_page_allocation=true;
-    EXPECT(exam_get_answers(&services,&learner,&input,now,&out,&events,&error),APP_INTERNAL_ERROR);
+    EXPECT(service_get_exam_answers(&services,&learner,&input,now,&out,&events,&error),APP_INTERNAL_ERROR);
     fail_page_allocation=false; empty(&out); assert(!events.count && revision(21,3)==3);
     ProtocolRequest req=request(json_pack("{s:i,s:i}","exam_id",21,"answers_revision",3)); ProtocolResponse response={0};
     json_get_alloc_funcs(&json_malloc_original,&json_free_original); json_set_alloc_funcs(json_allocate,json_free_original);
@@ -534,13 +534,13 @@ static void test_wal_snapshot_and_reader_with_writer(void)
     sql_db(other,"BEGIN IMMEDIATE");
     AnswerPageInput input={21,3,0,1}; AnswerPage out=get(&learner,input); answer_page_free(&out);
     sql_db(other,"ROLLBACK"); OK(database_begin_read(file));
-    OK(answers_page_tx(file,3,&input,&out,NULL)); answer_page_free(&out);
+    OK(repo_get_exam_answers_tx(file,3,&input,&out,NULL)); answer_page_free(&out);
     sql_db(other,"DELETE FROM answers WHERE exam_id=21 AND user_id=3 AND position=5");
-    input.after_position=1; OK(answers_page_tx(file,3,&input,&out,NULL));
+    input.after_position=1; OK(repo_get_exam_answers_tx(file,3,&input,&out,NULL));
     assert(out.answers_revision==3 && out.answer_count==3 && out.items[0].position==3 && out.next_after_position.has_value);
     answer_page_free(&out); OK(database_commit(file));
     AppError error={0}; EventBatch events={0};
-    EXPECT(exam_get_answers(&services,&learner,&input,now,&out,&events,&error),APP_ANSWERS_CHANGED);
+    EXPECT(service_get_exam_answers(&services,&learner,&input,now,&out,&events,&error),APP_ANSWERS_CHANGED);
     assert(error.answers_revision==4 && error.has_answers_revision); empty(&out);
     assert(!sqlite3_close(other) && !sqlite3_close(file)); services.db=original; assert(!unlink(path));
 }
@@ -555,12 +555,12 @@ static void test_timeout_busy(void)
     assert(sqlite3_open(path,&file)==SQLITE_OK && sqlite3_open(path,&other)==SQLITE_OK); copy_db(file,original); services.db=file;
     AnswerPageInput input={50,0,0,100}; AnswerPage out={0}; EventBatch events={0};
     sql_db(other,"BEGIN IMMEDIATE");
-    EXPECT(exam_get_answers(&services,&owner,&input,now,&out,&events,NULL),APP_SERVER_BUSY);
+    EXPECT(service_get_exam_answers(&services,&owner,&input,now,&out,&events,NULL),APP_SERVER_BUSY);
     empty(&out); assert(!events.count && !scalar("SELECT closed_at IS NOT NULL FROM exams WHERE id=50"));
     sql_db(other,"ROLLBACK; BEGIN; SELECT * FROM users");
-    EXPECT(exam_get_answers(&services,&owner,&input,now,&out,&events,NULL),APP_SERVER_BUSY);
+    EXPECT(service_get_exam_answers(&services,&owner,&input,now,&out,&events,NULL),APP_SERVER_BUSY);
     empty(&out); assert(!events.count && !scalar("SELECT closed_at IS NOT NULL FROM exams WHERE id=50"));
-    sql_db(other,"ROLLBACK"); OK(exam_get_answers(&services,&owner,&input,now,&out,&events,NULL));
+    sql_db(other,"ROLLBACK"); OK(service_get_exam_answers(&services,&owner,&input,now,&out,&events,NULL));
     check_timeout_events(&events); answer_page_free(&out); event_batch_free(&events);
     assert(!sqlite3_close(other) && !sqlite3_close(file)); services.db=original; assert(!unlink(path));
 }
@@ -666,7 +666,7 @@ static void test_read_failure_and_no_mutation(void)
         && !scalar("SELECT count(*) FROM(SELECT * FROM prior_attempts EXCEPT SELECT * FROM attempts)"));
     deny_answers=true; sqlite3_set_authorizer(services.db,authorizer,NULL);
     EventBatch events={0}; AppError error={0};
-    EXPECT(exam_get_answers(&services,&learner,&(AnswerPageInput){21,3,0,100},now,&out,&events,&error),APP_INTERNAL_ERROR);
+    EXPECT(service_get_exam_answers(&services,&learner,&(AnswerPageInput){21,3,0,100},now,&out,&events,&error),APP_INTERNAL_ERROR);
     sqlite3_set_authorizer(services.db,NULL,NULL); deny_answers=false;
     empty(&out); assert(!events.count && error.message && !strstr(error.message,"SQL"));
 }

@@ -89,6 +89,7 @@ static AppErrorCode payload_fits(json_t *payload, const char *action)
     if (!envelope) return APP_INTERNAL_ERROR;
     size_t bytes = json_dumpb(envelope, NULL, 0, JSON_COMPACT);
     json_decref(envelope);
+    /* Không đo được JSON là lỗi nội bộ. Đo được nhưng vượt giới hạn thì báo lỗi kích thước để xử lý phân trang. */
     return !bytes ? APP_INTERNAL_ERROR : bytes > NQ_MAX_FRAME_BYTES ? APP_PAYLOAD_TOO_LARGE : APP_OK;
 }
 
@@ -156,6 +157,7 @@ static AppErrorCode text_column(sqlite3_stmt *stmt, int column, OwnedString *out
      */
     const char *text = (const char *)sqlite3_column_text(stmt, column);
     StringView view = {text, (size_t)sqlite3_column_bytes(stmt, column)};
+    /* Phân biệt chuỗi vượt giới hạn với cột văn bản bị hỏng trước khi cấp phát bản sao. */
     if (!bank_media_text(view)) return view.length > NQ_MAX_FRAME_BYTES ? APP_PAYLOAD_TOO_LARGE : APP_INTERNAL_ERROR;
     return bank_media_copy(view, out);
 }
@@ -179,6 +181,7 @@ static bool valid_metadata(const AssetMetadata *value)
         || (value->kind != ASSET_IMAGE && value->kind != ASSET_AUDIO)
         || value->byte_size < 1 || value->byte_size > NQ_MAX_SAFE_INTEGER || value->sha256[64]) return false;
     for (size_t i = 0; i < 64; ++i)
+        /* Chuỗi băm sai bảng ký tự sẽ không đối chiếu được với SHA-256 của client. */
         if (!((value->sha256[i] >= '0' && value->sha256[i] <= '9')
             || (value->sha256[i] >= 'a' && value->sha256[i] <= 'f'))) return false;
     const char *prefix = value->kind == ASSET_IMAGE ? "image/" : "audio/";
@@ -203,6 +206,7 @@ static AppErrorCode read_metadata(sqlite3_stmt *stmt, AssetMetadata *out)
     AssetMetadata result = {0};
     const char *kind = (const char *)sqlite3_column_text(stmt, 1);
     const char *hash = (const char *)sqlite3_column_text(stmt, 3);
+    /* Không suy đoán kiểu của tệp nếu giá trị trong kho không thuộc hai loại được hỗ trợ. */
     if (!kind || (strcmp(kind, "image") && strcmp(kind, "audio")) || !hash || sqlite3_column_bytes(stmt, 3) != 64)
         return APP_INTERNAL_ERROR;
     result.kind = !strcmp(kind, "image") ? ASSET_IMAGE : ASSET_AUDIO;
@@ -211,6 +215,7 @@ static AppErrorCode read_metadata(sqlite3_stmt *stmt, AssetMetadata *out)
     AppErrorCode code = text_column(stmt, 0, &result.id);
     if (code == APP_OK) code = text_column(stmt, 2, &result.media_type);
     if (code == APP_OK && !valid_metadata(&result)) code = APP_INTERNAL_ERROR;
+    /* Nếu có trường hỏng, dọn các chuỗi đã sao chép trước đó và bỏ bản metadata này. */
     if (code == APP_OK) *out = result;
     else asset_metadata_free(&result);
     return code;
@@ -219,6 +224,10 @@ static AppErrorCode read_metadata(sqlite3_stmt *stmt, AssetMetadata *out)
 /**
  * @brief Phân trang theo id tăng dần và rút ngắn trang nếu cần giữ nguyên frame, không cắt
  *   metadata.
+ *
+ * @par Luồng Client → Server — listBankAssets() → sendBankRequest() → BANK_LIST_ASSETS → handle_bank_list_assets() → service_bank_list_assets() → repo_bank_list_assets_tx()
+ * @par Luồng Client → Server — previewBankAsset() → previewAsset() → previewBankMedia() → BANK_LIST_ASSETS → handle_bank_list_assets() → service_bank_list_assets() → repo_bank_list_assets_tx()
+ *
  * @param[in] db Kết nối SQLite do tầng trên mở, dùng để thực hiện truy vấn của thao tác này.
  * @param[in] page Giới hạn số dòng và vị trí bắt đầu trang do bên gọi cung cấp.
  * @param[out] out Ô của bên gọi nhận kết quả của thao tác này.
@@ -228,7 +237,7 @@ static AppErrorCode read_metadata(sqlite3_stmt *stmt, AssetMetadata *out)
  *   cho phép; APP_INVALID_PAYLOAD khi tham số hoặc dữ liệu sai; APP_INTERNAL_ERROR khi không
  *   hoàn tất được bước nội bộ; mã từ bước được gọi nếu lỗi phát sinh ở đó.
  */
-AppErrorCode bank_assets_page_tx(sqlite3 *db, const Pagination *page, BankAssetPage *out, AppError *error)
+AppErrorCode repo_bank_list_assets_tx(sqlite3 *db, const Pagination *page, BankAssetPage *out, AppError *error)
 {
     if (!bank_tx(db)) return bank_error(error, APP_INVALID_STATE);
     if (!out || !bank_page_valid(page)) return bank_error(error, APP_INVALID_PAYLOAD);
@@ -251,6 +260,7 @@ AppErrorCode bank_assets_page_tx(sqlite3 *db, const Pagination *page, BankAssetP
             "limit", (json_int_t)page->limit, "offset", (json_int_t)page->offset, "has_more", 0) : NULL;
         if (code == APP_OK) code = payload_fits(payload, "BANK_LIST_ASSETS");
         json_decref(payload);
+        /* Nếu trang đã có dữ liệu, để mục quá lớn sang trang sau. Nếu ngay mục đầu không vừa thì giữ lỗi. */
         if (code == APP_PAYLOAD_TOO_LARGE && result.count) {
             asset_metadata_free(&item); result.has_more = true; code = APP_OK; break;
         }
@@ -267,6 +277,11 @@ AppErrorCode bank_assets_page_tx(sqlite3 *db, const Pagination *page, BankAssetP
 
 /**
  * @brief Tra metadata và storage_key nội bộ trong transaction bên gọi.
+ *
+ * @par Luồng Client → Server — previewBankAsset() → previewAsset() → previewBankMedia() → BANK_GET_ASSET_CHUNK → handle_bank_get_asset_chunk() → service_bank_get_asset_chunk() → repo_bank_find_asset_tx() → asset_read_chunk()
+ *
+ * BANK_UPLOAD_FINISH cũng đọc lại metadata sau khi chèn bản ghi.
+ *
  * @param[in] db Kết nối SQLite do tầng trên mở, dùng để thực hiện truy vấn của thao tác này.
  * @param[in] id ID của đối tượng được xác định bởi thao tác và bảng đang truy vấn.
  * @param[out] out Ô của bên gọi nhận kết quả của thao tác này.
@@ -276,7 +291,7 @@ AppErrorCode bank_assets_page_tx(sqlite3 *db, const Pagination *page, BankAssetP
  *   cho phép; APP_INVALID_PAYLOAD khi tham số hoặc dữ liệu sai; APP_ASSET_NOT_FOUND khi không
  *   tìm thấy tệp trong phạm vi truy cập; mã từ bước được gọi nếu lỗi phát sinh ở đó.
  */
-AppErrorCode bank_asset_find_tx(sqlite3 *db, StringView id, AssetAccess *out, AppError *error)
+AppErrorCode repo_bank_find_asset_tx(sqlite3 *db, StringView id, AssetAccess *out, AppError *error)
 {
     if (!bank_tx(db)) return bank_error(error, APP_INVALID_STATE);
     if (!out || !bank_media_text(id)) return bank_error(error, APP_INVALID_PAYLOAD);
@@ -300,6 +315,7 @@ AppErrorCode bank_asset_find_tx(sqlite3 *db, StringView id, AssetAccess *out, Ap
     if (code == APP_OK) code = text_column(stmt, 5, &result.storage_key);
     /* Bước 4: Giải phóng câu lệnh SQLite khi không còn đọc hoặc ghi thêm qua câu lệnh này. */
     sqlite3_finalize(stmt);
+    /* Dọn cả khóa lưu trữ khi không đọc hoàn chỉnh được thông tin truy cập tệp. */
     if (code == APP_OK) *out = result;
     else asset_access_free(&result);
     return bank_error(error, code);
@@ -308,6 +324,9 @@ AppErrorCode bank_asset_find_tx(sqlite3 *db, StringView id, AssetAccess *out, Ap
 /**
  * @brief INSERT duy nhất, không ghi đè; output đọc lại thuộc bên gọi và transaction chưa được
  *   commit.
+ *
+ * @par Luồng Client → Server — uploadBankAsset() → uploadAsset() → uploadBankMedia() → BANK_UPLOAD_FINISH → handle_bank_upload_finish() → upload_handler() → service_bank_upload_finish() → inspect_file() → publish_file() → repo_bank_insert_asset_tx() → repo_bank_find_asset_tx()
+ *
  * @param[in] db Kết nối SQLite do tầng trên mở, dùng để thực hiện truy vấn của thao tác này.
  * @param[in] value Giá trị <code>value</code> do bên gọi truyền vào.
  * @param[out] out Ô của bên gọi nhận kết quả của thao tác này.
@@ -317,13 +336,14 @@ AppErrorCode bank_asset_find_tx(sqlite3 *db, StringView id, AssetAccess *out, Ap
  *   cho phép; APP_INVALID_PAYLOAD khi tham số hoặc dữ liệu sai; mã từ bước được gọi nếu lỗi
  *   phát sinh ở đó.
  */
-AppErrorCode bank_asset_insert_tx(sqlite3 *db, const AssetAccess *value, AssetMetadata *out, AppError *error)
+AppErrorCode repo_bank_insert_asset_tx(sqlite3 *db, const AssetAccess *value, AssetMetadata *out, AppError *error)
 {
     if (!bank_tx(db)) return bank_error(error, APP_INVALID_STATE);
     if (!out || !value || !valid_metadata(&value->metadata)
         || !bank_media_text((StringView){value->storage_key.data, value->storage_key.length}))
         return bank_error(error, APP_INVALID_PAYLOAD);
     AppErrorCode code = bank_media_metadata_fits(&value->metadata);
+    /* Không tạo bản ghi nếu metadata không thể gửi lại qua một frame hợp lệ. */
     if (code != APP_OK) return bank_error(error, code);
     /* Bước 1: tách lỗi trùng phiên bản dự kiến khỏi lỗi trigger/SQL bất thường. */
     const AssetMetadata *m = &value->metadata;
@@ -332,6 +352,7 @@ AppErrorCode bank_asset_insert_tx(sqlite3 *db, const AssetAccess *value, AssetMe
     if (rc == SQLITE_OK) rc = sqlite3_bind_text64(stmt, 1, m->id.data, m->id.length, SQLITE_TRANSIENT, SQLITE_UTF8);
     if (rc == SQLITE_OK) rc = sqlite3_bind_text64(stmt, 2, value->storage_key.data, value->storage_key.length, SQLITE_TRANSIENT, SQLITE_UTF8);
     if (rc == SQLITE_OK) rc = sqlite3_step(stmt);
+    /* ID hoặc khóa lưu trữ trùng thì dừng trước INSERT để không ghi đè phiên bản cũ. */
     code = rc == SQLITE_ROW ? APP_INVALID_PAYLOAD : rc == SQLITE_DONE ? APP_OK : database_sqlite_error_code(rc);
     sqlite3_finalize(stmt); stmt = NULL;
     if (code != APP_OK) return bank_error(error, code);
@@ -351,7 +372,7 @@ AppErrorCode bank_asset_insert_tx(sqlite3 *db, const AssetAccess *value, AssetMe
     sqlite3_finalize(stmt);
     AssetAccess result = {0};
     /* Bước 3: chỉ bàn giao bản sao sở hữu, caller vẫn phải commit hoặc rollback toàn thao tác. */
-    if (code == APP_OK) code = bank_asset_find_tx(db, (StringView){m->id.data, m->id.length}, &result, error);
+    if (code == APP_OK) code = repo_bank_find_asset_tx(db, (StringView){m->id.data, m->id.length}, &result, error);
     if (code == APP_OK) { *out = result.metadata; result.metadata = (AssetMetadata){0}; }
     asset_access_free(&result);
     return bank_error(error, code);

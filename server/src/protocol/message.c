@@ -66,8 +66,10 @@ AppErrorCode protocol_parse_request(const unsigned char *bytes, size_t length, P
     AppErrorCode code = APP_INVALID_ENVELOPE;
     json_t *root = NULL;
     if (must_close != NULL) *must_close = true;
+    /* Giữ mã lỗi mặc định cho dữ liệu không đủ điều kiện phân tích. Mọi nhánh goto done cùng dọn cây JSON. */
     if (out == NULL || must_close == NULL || bytes == NULL || length == 0) goto done;
     if (length > NQ_MAX_FRAME_BYTES) { code = APP_PAYLOAD_TOO_LARGE; goto done; }
+    /* Loại NUL và BOM trước khi đọc JSON để bộ giải mã hai phía hiểu cùng một dãy byte. */
     if (memchr(bytes, 0, length) != NULL) goto done;
     if (length >= 3 && bytes[0] == 0xef && bytes[1] == 0xbb && bytes[2] == 0xbf) goto done;
     /* Bước 2: Parse đúng một object JSON, từ chối key trùng và kiểm tra dữ liệu Unicode bên trong. */
@@ -76,6 +78,7 @@ AppErrorCode protocol_parse_request(const unsigned char *bytes, size_t length, P
 
     /* Bước 3: Giữ ID/action hợp lệ để có thể ghép response lỗi; chưa cấp quyền cho request. */
     const json_t *id = json_object_get(root, "request_id"), *action = json_object_get(root, "action");
+    /* Chỉ sao chép ID và action sau khi kiểm tra độ dài, tránh ghép phản hồi với định danh bị cắt. */
     if (!json_is_string(id) || !json_is_string(action)
         || !protocol_identifier_valid(json_string_value(id), json_string_length(id), false)
         || !protocol_identifier_valid(json_string_value(action), json_string_length(action), true)) goto done;
@@ -86,6 +89,7 @@ AppErrorCode protocol_parse_request(const unsigned char *bytes, size_t length, P
     /* Bước 4: Kiểm tra phiên bản trước cấu trúc còn lại; sai phiên bản phải trả lỗi rồi đóng. */
     const json_t *version = json_object_get(root, "version"), *type = json_object_get(root, "type");
     if (!json_is_integer(version)) goto done;
+    /* Phiên bản khác có mã lỗi riêng. Không diễn giải payload theo quy tắc của phiên bản hiện tại. */
     if (json_integer_value(version) != NQ_PROTOCOL_VERSION) {
         code = APP_UNSUPPORTED_VERSION;
         *must_close = true;
@@ -95,6 +99,7 @@ AppErrorCode protocol_parse_request(const unsigned char *bytes, size_t length, P
         || !json_is_object(json_object_get(root, "payload"))) goto done;
     out->version = NQ_PROTOCOL_VERSION;
     /* Bước 5: Nhận diện lệnh và kiểm tra kiểu payload; các lỗi này có thể trả response mà không đóng. */
+    /* Tên action hợp lệ về cú pháp vẫn có thể chưa được hỗ trợ. Không chuyển yêu cầu đó vào handler. */
     if (out->action == ACTION_UNKNOWN) { code = APP_UNKNOWN_ACTION; goto done; }
     code = protocol_validate_request_payload(out->action, json_object_get(root, "payload"));
     if (code != APP_OK) goto done;
@@ -133,6 +138,7 @@ AppErrorCode protocol_build_success(const ProtocolRequest *request, const json_t
         || protocol_action_parse((StringView){request->action_name, strlen(request->action_name)}) == ACTION_UNKNOWN
         || !json_is_object(payload) || !protocol_json_wire_valid(payload)) goto done;
     json_t *copy = json_deep_copy(payload);
+    /* Sao chép thất bại thì giữ quyền sở hữu payload ở bên gọi và không trả phản hồi dở. */
     if (copy == NULL) { code = APP_INTERNAL_ERROR; goto done; }
     *out = (ProtocolResponse){ .ok = true, .server_time = now, .payload = copy };
     memcpy(out->request_id, request->request_id, sizeof out->request_id);
@@ -164,11 +170,13 @@ AppErrorCode protocol_build_error(const ProtocolRequest *request, const AppError
     ProtocolResponse response = { .server_time = now, .error = *failure };
     /* Message thuộc chuỗi tĩnh của service; không giữ SQL/lỗi thư viện. */
     /* Bước 2: Chuẩn hóa mã/thông báo lỗi; chỉ giữ revision cho ANSWERS_CHANGED và kiểm tra giá trị. */
+    /* Thay mã ngoài miền giao thức bằng lỗi nội bộ để client luôn nhận được mã đã định nghĩa. */
     if (failure->code < APP_UNSUPPORTED_VERSION || failure->code > APP_INTERNAL_ERROR) {
         app_error_set(&response.error, APP_INTERNAL_ERROR);
     }
     if (response.error.message == NULL) response.error.message = "Request failed";
     response.error.has_answers_revision = response.error.code == APP_ANSWERS_CHANGED && failure->has_answers_revision;
+    /* Nếu thiếu revision mới, client không thể tải lại đúng trang nên không phát lỗi ANSWERS_CHANGED thiếu dữ kiện. */
     if (response.error.code == APP_ANSWERS_CHANGED
         && (!response.error.has_answers_revision || !safe_nonnegative(response.error.answers_revision))) goto done;
     /* Bước 3: Sao chép thông tin ghép request và chỉ bàn giao response sau khi kiểm tra thành công. */
@@ -197,10 +205,12 @@ static AppErrorCode dump_json(const json_t *root, OwnedBytes *out)
      */
     if (out == NULL || !json_is_object(root) || !protocol_json_wire_valid(root)) return APP_INVALID_PAYLOAD;
     size_t length = json_dumpb(root, NULL, 0, JSON_COMPACT);
+    /* Kết quả đo bằng 0 là lỗi tuần tự hóa. Kết quả quá lớn phải bị chặn trước khi cấp phát. */
     if (length == 0) return APP_INTERNAL_ERROR;
     if (length > NQ_MAX_FRAME_BYTES) return APP_PAYLOAD_TOO_LARGE;
     unsigned char *bytes = malloc(length);
     if (bytes == NULL) return APP_INTERNAL_ERROR;
+    /* Nếu số byte thực ghi khác lần đo, bỏ bộ đệm để không gửi JSON bị cắt. */
     if (json_dumpb(root, (char *)bytes, length, JSON_COMPACT) != length) { free(bytes); return APP_INTERNAL_ERROR; }
     *out = (OwnedBytes){bytes, length};
     return APP_OK;
@@ -228,14 +238,17 @@ AppErrorCode protocol_response_encode(const ProtocolResponse *response, OwnedByt
     if (root == NULL) { code = APP_INTERNAL_ERROR; goto done; }
     /* Bước 3: Chọn đúng một nhánh: success chỉ có payload, error chỉ có code/message/details. */
     if (response->ok) {
+        /* Phản hồi thành công phải khớp loại thao tác và không được đồng thời mang lỗi. */
         if (response->error.code != APP_OK || !json_is_object(response->payload)
             || protocol_action_parse((StringView){response->action_name, strlen(response->action_name)}) == ACTION_UNKNOWN) goto done;
         if (json_object_set(root, "payload", response->payload) != 0) { code = APP_INTERNAL_ERROR; goto done; }
     } else {
+        /* Không gửi lẫn payload thành công với chi tiết lỗi trong cùng phản hồi. */
         if (response->payload != NULL || response->error.code == APP_OK) goto done;
         details = json_object();
         if (details == NULL) { code = APP_INTERNAL_ERROR; goto done; }
         if (response->error.code == APP_ANSWERS_CHANGED) {
+            /* Chỉ đưa revision hợp lệ vào details để client có thể bắt đầu lại việc đọc đáp án. */
             if (!response->error.has_answers_revision || !safe_nonnegative(response->error.answers_revision)) goto done;
             if (json_object_set_new(details, "answers_revision", json_integer(response->error.answers_revision)) != 0) {
                 code = APP_INTERNAL_ERROR; goto done;
@@ -373,6 +386,7 @@ AppErrorCode protocol_event_encode(const ProtocolEvent *event, OwnedBytes *out, 
     AppErrorCode code = APP_INVALID_PAYLOAD;
     json_t *payload = NULL, *root = NULL;
     const char *name = NULL;
+    /* Bỏ sự kiện sai phiên bản hoặc thời gian trước khi tạo JSON để tránh phát dữ liệu không hợp lệ. */
     if (event == NULL || out == NULL || event->version != NQ_PROTOCOL_VERSION || !safe_nonnegative(event->server_time)) goto done;
     payload = event_json(&event->payload, &name);
     if (payload == NULL) { if (name != NULL) code = APP_INTERNAL_ERROR; goto done; }

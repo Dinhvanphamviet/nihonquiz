@@ -15,6 +15,7 @@ enum {
  */
 sqlite3 *database_open(const char *path)
 {
+    /* Dừng khởi động nếu SQLite thiếu phiên bản tối thiểu mà schema và truy vấn yêu cầu. */
     if (sqlite3_libversion_number() < MIN_SQLITE_VERSION) {
         fprintf(stderr, "SQLite 3.38 or newer is required (found %s).\n",
                 sqlite3_libversion());
@@ -23,6 +24,7 @@ sqlite3 *database_open(const char *path)
 
     sqlite3 *db = NULL;
     int rc = sqlite3_open_v2(path, &db, SQLITE_OPEN_READWRITE, NULL);
+    /* Đóng cả handle mở dở hoặc chỉ đọc vì server cần cập nhật dữ liệu trên kết nối này. */
     if (rc != SQLITE_OK || sqlite3_db_readonly(db, "main") != 0) {
         fprintf(stderr, "Cannot open writable database '%s': %s\n", path,
                 rc == SQLITE_OK ? "read-only database" : sqlite3_errstr(rc));
@@ -32,6 +34,7 @@ sqlite3 *database_open(const char *path)
 
     int foreign_keys = 0;
     rc = sqlite3_db_config(db, SQLITE_DBCONFIG_ENABLE_FKEY, 1, &foreign_keys);
+    /* Từ chối kết nối nếu chưa bật được khóa ngoại để tránh ghi dữ liệu mất liên kết. */
     if (rc != SQLITE_OK || foreign_keys != 1) {
         fprintf(stderr, "Cannot enable SQLite foreign keys for '%s'.\n", path);
         sqlite3_close(db);
@@ -50,6 +53,7 @@ sqlite3 *database_open(const char *path)
     const int schema_version = rc == SQLITE_ROW ? sqlite3_column_int(version, 0) : -1;
     /* Bước 2: Giải phóng câu lệnh SQLite khi không còn đọc hoặc ghi thêm qua câu lệnh này. */
     sqlite3_finalize(version);
+    /* Không mở DB có schema khác phiên bản yêu cầu. Giá trị -1 biểu thị không đọc được phiên bản. */
     if (schema_version != SCHEMA_VERSION) {
         fprintf(stderr, "Database '%s' has schema version %d (expected %d).\n",
                 path, schema_version, SCHEMA_VERSION);
@@ -61,6 +65,7 @@ sqlite3 *database_open(const char *path)
      * Giữ chúng trong RAM, nhất là khi WSL mở DB ở /mnt/c.
      * cache_size âm đặt giới hạn theo KiB, ở đây là 32 MiB.
      * Cấu hình chỉ áp dụng cho kết nối này và giữ nguyên schema cùng cơ chế ghi bền vững. */
+    /* Nếu cấu hình bộ nhớ làm việc thất bại, đóng kết nối và báo lỗi khởi động. */
     if (sqlite3_exec(db, "PRAGMA cache_size=-32768; PRAGMA temp_store=MEMORY",
                      NULL, NULL, NULL) != SQLITE_OK) {
         fprintf(stderr, "Cannot configure SQLite working memory for '%s'.\n", path);
@@ -81,6 +86,7 @@ AppErrorCode database_sqlite_error_code(int rc)
 {
     switch (rc & 0xff) {
     case SQLITE_OK: return APP_OK;
+    /* SQLite đang bận hoặc bị khóa có thể thử lại sau. Không biến lỗi I/O thành trạng thái bận. */
     case SQLITE_BUSY:
     case SQLITE_LOCKED: return APP_SERVER_BUSY;
     default: return APP_INTERNAL_ERROR;
@@ -99,6 +105,7 @@ AppErrorCode database_sqlite_error_code(int rc)
 static AppErrorCode database_begin(sqlite3 *db, const char *sql)
 {
     if (db == NULL) return APP_INTERNAL_ERROR;
+    /* Không mở giao dịch lồng vì bên gọi có thể đang giữ các thay đổi chưa commit. */
     if (!sqlite3_get_autocommit(db)) return APP_INVALID_STATE;
     return database_sqlite_error_code(sqlite3_exec(db, sql, NULL, NULL, NULL));
 }
@@ -136,6 +143,7 @@ AppErrorCode database_begin_read(sqlite3 *db)
 AppErrorCode database_commit(sqlite3 *db)
 {
     if (db == NULL) return APP_INTERNAL_ERROR;
+    /* Không có giao dịch đang mở thì không báo commit thành công. */
     if (sqlite3_get_autocommit(db)) return APP_INVALID_STATE;
     return database_sqlite_error_code(sqlite3_exec(db, "COMMIT", NULL, NULL, NULL));
 }
@@ -150,6 +158,7 @@ AppErrorCode database_commit(sqlite3 *db)
 AppErrorCode database_rollback(sqlite3 *db)
 {
     if (db == NULL) return APP_INTERNAL_ERROR;
+    /* Nếu SQLite đã tự hủy giao dịch, không gửi ROLLBACK lần nữa làm che lỗi gốc. */
     if (sqlite3_get_autocommit(db)) return APP_OK;
     return database_sqlite_error_code(sqlite3_exec(db, "ROLLBACK", NULL, NULL, NULL));
 }

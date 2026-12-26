@@ -1,5 +1,6 @@
 /* T09.2.2 - Đinh Văn Phạm Việt: chuẩn hóa tên và kiểm tra kích thước DTO chủ đề. */
 #include "bank_internal.h"
+#include "name_whitespace.h"
 
 const char *const bank_categories[4] = {"vocabulary", "grammar", "reading", "listening"};
 const char *const bank_units[2] = {"question", "group"};
@@ -25,6 +26,7 @@ static bool codepoint(StringView text, size_t *offset, uint32_t *out)
     if (first < 0x80) { *out = first; return true; }
     size_t count = first >= 0xc2 && first <= 0xdf ? 1 : first >= 0xe0 && first <= 0xef ? 2
         : first >= 0xf0 && first <= 0xf4 ? 3 : 0;
+    /* Từ chối byte mở đầu sai hoặc chuỗi UTF-8 bị cắt trước khi đọc các byte còn lại. */
     if (!count || count > text.length - *offset) return false;
     uint32_t value = first & ((1u << (6u - count)) - 1u);
     const uint32_t minimum = count == 1 ? 0x80 : count == 2 ? 0x800 : 0x10000;
@@ -33,6 +35,7 @@ static bool codepoint(StringView text, size_t *offset, uint32_t *out)
         if ((next & 0xc0) != 0x80) return false;
         value = (value << 6) | (next & 0x3f);
     }
+    /* Loại mã hóa dài hơn cần thiết, vùng surrogate và giá trị ngoài miền Unicode. */
     if (value < minimum || value > 0x10ffff || (value >= 0xd800 && value <= 0xdfff)) return false;
     *out = value;
     return true;
@@ -60,24 +63,6 @@ bool bank_text_valid(StringView input)
 }
 
 /**
- * @brief Cùng tập khoảng trắng dùng khi trim tên tài khoản; giữ nguyên chữ và khoảng trắng
- *   giữa tên.
- * @param[in] value Giá trị <code>value</code> do bên gọi truyền vào.
- * @return true khi điều kiện kiểm tra trong hàm được thỏa; false khi điều kiện không đúng.
- */
-static bool whitespace(uint32_t value)
-{
-    /*
-     * Bước 1: Đối chiếu code point với khoảng trắng ASCII và các code point/range Unicode được liệt
-     * kê.
-     * Bước 2: Trả true nếu có một điều kiện khớp, false cho các giá trị còn lại.
-     */
-    return (value >= 9 && value <= 13) || value == 32 || value == 0xa0 || value == 0x1680
-        || (value >= 0x2000 && value <= 0x200a) || value == 0x2028 || value == 0x2029
-        || value == 0x202f || value == 0x205f || value == 0x3000 || value == 0xfeff;
-}
-
-/**
  * @brief Trả view đã trim; không thêm giới hạn ký tự khác với contract frame V1.
  * @param[in] input Chuỗi mượn gồm địa chỉ và số byte nội dung do bên gọi cung cấp.
  * @param[out] out Ô của bên gọi nhận chuỗi mượn gồm địa chỉ và số byte nội dung khi thao tác
@@ -94,39 +79,19 @@ AppErrorCode bank_name_normalize(StringView input, StringView *out)
      * Bước 3: Từ chối tên chỉ có khoảng trắng; trả StringView mượn phần tên đã cắt biên.
      */
     if (!out || !input.data || !input.length) return APP_INVALID_PAYLOAD;
+    /* Kiểm tra giới hạn theo byte trước khi duyệt UTF-8 để phân biệt tên quá lớn với tên sai định dạng. */
     if (input.length > NQ_MAX_FRAME_BYTES) return APP_PAYLOAD_TOO_LARGE;
     size_t start = input.length, end = 0;
     for (size_t offset = 0; offset < input.length;) {
         size_t begin = offset;
         uint32_t point;
         if (!codepoint(input, &offset, &point)) return APP_INVALID_PAYLOAD;
-        if (!whitespace(point)) { if (start == input.length) start = begin; end = offset; }
+        if (!name_whitespace(point)) { if (start == input.length) start = begin; end = offset; }
     }
+    /* Sau khi cắt khoảng trắng, tên không có ký tự nào thì không được lưu vào kho. */
     if (end <= start) return APP_INVALID_PAYLOAD;
     *out = (StringView){input.data + start, end - start};
     return APP_OK;
-}
-
-/**
- * @brief Đếm byte JSON_COMPACT, gồm escape ký tự điều khiển, không tạo JSON trong service.
- * @param[in] text Chuỗi có vùng nhớ riêng và độ dài nội dung do bên gọi cung cấp.
- * @return Kích thước hoặc số byte đã tính cho <code>quoted</code> kích thước.
- */
-static size_t quoted_size(const OwnedString *text)
-{
-    /*
-     * Bước 1: Khởi tạo kích thước bằng 2 cho cặp dấu nháy JSON.
-     * Bước 2: Duyệt từng byte và cộng số byte sau escape JSON; dừng sớm khi tổng đã vượt giới hạn
-     * frame.
-     */
-    size_t size = 2;
-    for (size_t i = 0; i < text->length; ++i) {
-        unsigned char value = (unsigned char)text->data[i];
-        size += value == '"' || value == '\\' || value == '\b' || value == '\f'
-            || value == '\n' || value == '\r' || value == '\t' ? 2 : value < 0x20 ? 6 : 1;
-        if (size > NQ_MAX_FRAME_BYTES) break;
-    }
-    return size;
 }
 
 /**
@@ -150,25 +115,15 @@ static size_t digits(int64_t value)
  */
 static size_t topic_size(const Topic *topic)
 {
-    /*
-     * Bước 1: Tính số byte cố định của object id/name và độ dài thập phân của ID.
-     * Bước 2: Cộng kích thước tên đã escape JSON qua quoted_size, trả tổng byte của một topic.
-     */
-    return sizeof("{\"id\":,\"name\":}") - 1 + digits(topic->id) + quoted_size(&topic->name);
-}
-
-/**
- * @brief Dự trù envelope với request ID/action dài nhất và server_time lớn nhất của V1.
- * @return Kích thước hoặc số byte đã tính cho <code>envelope</code> kích thước.
- */
-static size_t envelope_size(void)
-{
-    /*
-     * Bước 1: Lấy số byte cố định của envelope thành công với timestamp lớn nhất.
-     * Bước 2: Cộng độ dài tối đa request ID và action để dự phòng phần header JSON.
-     */
-    return sizeof("{\"version\":1,\"type\":\"response\",\"request_id\":\"\",\"action\":\"\",\"ok\":true,\"server_time\":9007199254740991,\"payload\":}") - 1
-        + NQ_MAX_REQUEST_ID_BYTES + NQ_MAX_ACTION_BYTES;
+    /* Tính cả hai dấu nháy và các byte escape JSON trong tên. */
+    size_t name_size = 2;
+    for (size_t i = 0; i < topic->name.length; ++i) {
+        unsigned char value = (unsigned char)topic->name.data[i];
+        name_size += value == '"' || value == '\\' || value == '\b' || value == '\f'
+            || value == '\n' || value == '\r' || value == '\t' ? 2 : value < 0x20 ? 6 : 1;
+        if (name_size > NQ_MAX_FRAME_BYTES) break;
+    }
+    return sizeof("{\"id\":,\"name\":}") - 1 + digits(topic->id) + name_size;
 }
 
 /**
@@ -183,7 +138,9 @@ AppErrorCode bank_topic_fits(const Topic *topic)
      * Bước 1: Cộng envelope dự phòng, wrapper topic và kích thước topic sau escape.
      * Bước 2: So tổng với NQ_MAX_FRAME_BYTES, trả APP_OK hoặc APP_PAYLOAD_TOO_LARGE.
      */
-    return envelope_size() + sizeof("{\"topic\":}") - 1 + topic_size(topic) <= NQ_MAX_FRAME_BYTES
+    const size_t envelope_size = sizeof("{\"version\":1,\"type\":\"response\",\"request_id\":\"\",\"action\":\"\",\"ok\":true,\"server_time\":9007199254740991,\"payload\":}") - 1
+        + NQ_MAX_REQUEST_ID_BYTES + NQ_MAX_ACTION_BYTES;
+    return envelope_size + sizeof("{\"topic\":}") - 1 + topic_size(topic) <= NQ_MAX_FRAME_BYTES
         ? APP_OK : APP_PAYLOAD_TOO_LARGE;
 }
 
@@ -204,6 +161,7 @@ AppErrorCode bank_topics_payload_fits(const TopicPage *page)
         + digits(page->page.limit) + digits(page->page.offset) + (page->has_more ? 4 : 5);
     for (size_t i = 0; i < page->count; ++i) {
         size += topic_size(&page->items[i]) + (i ? 1 : 0);
+        /* Dừng khi tổng kích thước có cả phần bao JSON vượt giới hạn, tránh tạo phản hồi không gửi được. */
         if (size > NQ_MAX_FRAME_BYTES) return APP_PAYLOAD_TOO_LARGE;
     }
     return APP_OK;
@@ -222,6 +180,7 @@ AppErrorCode bank_filter_validate(const BankFilter *filter)
      * Bước 2: Kiểm tra miền enum JLPT/question_type theo cờ hiện diện; mọi điều kiện hợp lệ thì trả
      * APP_OK.
      */
+    /* Không chạy truy vấn nếu các tham số phân trang hoặc điều kiện lọc mâu thuẫn. */
     if (!filter || !bank_page_valid(&filter->page)
         || filter->entry_kind < BANK_ENTRY_ANY || filter->entry_kind > BANK_ENTRY_GROUP
         || (filter->topic_id.has_value && !bank_id(filter->topic_id.value))

@@ -49,6 +49,7 @@ static AppErrorCode finish(sqlite3 *db, AppErrorCode code, AppError *error)
      * Bước 2: Rollback khi còn lỗi rồi trả mã cuối cùng.
      */
     if (code == APP_OK) code = history_error(error, database_commit(db));
+    /* Nếu đọc, ghi hoặc commit lỗi, trả DB về trạng thái trước giao dịch và giữ lỗi ban đầu. */
     if (code != APP_OK) database_rollback(db);
     return code;
 }
@@ -123,12 +124,15 @@ static AppErrorCode finalize_due_tx(ServiceContext *services, int64_t user, int6
     while (code == APP_OK && (rc = sqlite3_step(stmt)) == SQLITE_ROW) {
         if (count == capacity) {
             size_t next = capacity ? capacity * 2 : 16;
+            /* Chống tràn khi tăng kích thước mảng ID. Không chốt bài dựa trên danh sách chỉ đọc được một phần. */
             if (next < capacity || next > SIZE_MAX / sizeof *ids) { code = APP_INTERNAL_ERROR; break; }
             int64_t *grown = realloc(ids, next * sizeof *ids);
+            /* Nếu realloc thất bại, dừng thu thập ID. Con trỏ cũ vẫn còn để giải phóng khi thoát. */
             if (!grown) { code = APP_INTERNAL_ERROR; break; }
             ids = grown; capacity = next;
         }
         int64_t id = sqlite3_column_int64(stmt, 0);
+        /* ID không hợp lệ khiến danh sách cần chốt không đáng tin, dừng trước khi cập nhật bài thi. */
         if (id < 1 || id > NQ_MAX_SAFE_INTEGER) { code = APP_INTERNAL_ERROR; break; }
         ids[count++] = id;
     }
@@ -156,10 +160,10 @@ static AppErrorCode read_page(sqlite3 *db, int64_t user, bool history, const voi
                                void *out, AppError *error)
 {
     /*
-     * Bước 1: Chọn truy vấn history_page_tx hoặc my_exams_page_tx theo cờ history.
+     * Bước 1: Chọn truy vấn repo_get_history_tx hoặc repo_list_my_exams_tx theo cờ history.
      * Bước 2: Chuyển filter, user và đầu ra cho truy vấn đã chọn, trả nguyên mã kết quả.
      */
-    return history ? history_page_tx(db, user, filter, out, error) : my_exams_page_tx(db, user, filter, out, error);
+    return history ? repo_get_history_tx(db, user, filter, out, error) : repo_list_my_exams_tx(db, user, filter, out, error);
 }
 
 /**
@@ -191,6 +195,7 @@ static AppErrorCode list_personal(ServiceContext *services, const RequestContext
     AppError failure = {0}; int64_t user = 0; bool due = false;
     /* Bước 1: xác minh phiên/filter và đọc ngay trong snapshot đọc nếu không có bài quá hạn. */
     AppErrorCode code = history_error(&failure, database_begin_read(services->db));
+    /* Chưa mở được giao dịch thì chỉ dọn đầu ra tại done. Không rollback giao dịch của bên khác. */
     if (code != APP_OK) goto done;
     code = authorize_tx(services, context, now, &user, &failure);
     if (code == APP_OK && !(history ? history_filter_valid(filter) : my_exams_filter_valid(filter)))
@@ -199,6 +204,7 @@ static AppErrorCode list_personal(ServiceContext *services, const RequestContext
     if (code == APP_OK && !due) code = read_page(services->db, user, history, filter,
         history ? (void *)&page.history : (void *)&page.exams, &failure);
     code = finish(services->db, code, &failure);
+    /* Nếu lần đọc đầu lỗi, không chuyển sang giao dịch ghi để chốt bài. */
     if (code != APP_OK || !due) goto done;
 
     /* Bước 2: quyền được kiểm lại sau khi đổi snapshot; helper public của Quân đóng/chấm và tạo event. */
@@ -208,6 +214,7 @@ static AppErrorCode list_personal(ServiceContext *services, const RequestContext
     code = authorize_tx(services, context, now, &user, &failure);
     if (code == APP_OK) code = finalize_due_tx(services, user, now, &pending, &failure);
     code = finish(services->db, code, &failure);
+    /* Chưa commit được việc chốt bài thì bỏ sự kiện tạm để không thông báo kết quả chưa lưu. */
     if (code != APP_OK) { event_batch_free(&pending); goto done; }
     *events = pending;
 
@@ -219,6 +226,7 @@ static AppErrorCode list_personal(ServiceContext *services, const RequestContext
         history ? (void *)&page.history : (void *)&page.exams, &failure);
     code = finish(services->db, code, &failure);
 done:
+    /* Chỉ giải phóng đúng loại trang đang dùng khi lỗi. Các sự kiện đã commit trước đó vẫn có hiệu lực. */
     if (code == APP_OK) { if (history) *(HistoryPage *)out = page.history; else *(MyExamPage *)out = page.exams; }
     else if (history) history_page_free(&page.history);
     else my_exam_page_free(&page.exams);
@@ -229,6 +237,9 @@ done:
 /**
  * @brief Đọc lượt cá nhân, không trả lượt của người khác; ownership/transaction xem
  *   history.h.
+ *
+ * @par Luồng Client → Server — listMyExams() → sendHistoryRequest() → LIST_MY_EXAMS → handle_list_my_exams() → handle_page() → service_list_my_exams() → list_personal() → read_page() → repo_list_my_exams_tx()
+ *
  * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần
  *   server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
  * @param[in] context Ngữ cảnh do bên gọi chuyển xuống, dùng để xác định kết nối và quyền khi
@@ -243,7 +254,7 @@ done:
  * @return APP_OK khi hoàn thành; truyền mã lỗi từ bước kiểm tra hoặc thao tác được gọi nếu
  *   bước đó thất bại.
  */
-AppErrorCode history_list_my_exams(ServiceContext *services, const RequestContext *context, const MyExamsFilter *filter,
+AppErrorCode service_list_my_exams(ServiceContext *services, const RequestContext *context, const MyExamsFilter *filter,
                                   int64_t now, MyExamPage *out, EventBatch *events, AppError *error)
 {
     /*
@@ -255,6 +266,9 @@ AppErrorCode history_list_my_exams(ServiceContext *services, const RequestContex
 
 /**
  * @brief Đọc kết quả đã nộp của cá nhân, không thay đổi lý do/thời điểm nộp sớm.
+ *
+ * @par Luồng Client → Server — getHistory() → sendHistoryRequest() → GET_HISTORY → handle_get_history() → handle_page() → service_get_history() → list_personal() → read_page() → repo_get_history_tx()
+ *
  * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần
  *   server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
  * @param[in] context Ngữ cảnh do bên gọi chuyển xuống, dùng để xác định kết nối và quyền khi
@@ -269,7 +283,7 @@ AppErrorCode history_list_my_exams(ServiceContext *services, const RequestContex
  * @return APP_OK khi hoàn thành; truyền mã lỗi từ bước kiểm tra hoặc thao tác được gọi nếu
  *   bước đó thất bại.
  */
-AppErrorCode history_get(ServiceContext *services, const RequestContext *context, const HistoryFilter *filter,
+AppErrorCode service_get_history(ServiceContext *services, const RequestContext *context, const HistoryFilter *filter,
                           int64_t now, HistoryPage *out, EventBatch *events, AppError *error)
 {
     /*

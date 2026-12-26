@@ -21,15 +21,18 @@ AppErrorCode require_authenticated_tx(ServiceContext *services, const RequestCon
      * không hợp lệ.
      */
     if (!services || !context || !out || !services->sessions) return auth_error(error, APP_INVALID_STATE);
+    /* Chưa hoàn tất HELLO thì dừng trước khi tra phiên hoặc cấp quyền truy cập. */
     if (!context->hello_complete) return auth_error(error, APP_HANDSHAKE_REQUIRED);
     if (!auth_tx(services->db)) return auth_error(error, APP_INVALID_STATE);
     bool bound = false; SessionRecord session = {0};
     AppErrorCode code = session_binding_lookup(services->sessions, context->connection, &bound, &session, error);
     if (code != APP_OK) return code;
+    /* Tách trường hợp chưa đăng nhập khỏi trường hợp mất liên kết của phiên đã có. */
     if (!bound) return auth_error(error, context->has_session ? APP_INVALID_SESSION : APP_AUTH_REQUIRED);
-    code = session_check_bound_tx(services->db, services->sessions, context->connection, now, &session, error);
+    code = repo_check_bound_session_tx(services->db, services->sessions, context->connection, now, &session, error);
     bool found = false;
-    if (code == APP_OK) code = user_find_by_id_tx(services->db, session.user_id, &found, out, error);
+    if (code == APP_OK) code = repo_find_user_by_id_tx(services->db, session.user_id, &found, out, error);
+    /* Nếu không còn hồ sơ tương ứng, không dùng quyền cũ lưu ở kết nối. */
     return auth_error(error, code == APP_OK && !found ? APP_INVALID_SESSION : code);
 }
 
@@ -55,6 +58,7 @@ AppErrorCode require_authenticated(ServiceContext *services, const RequestContex
     if (code != APP_OK) return auth_error(error, code);
     code = require_authenticated_tx(services, context, now, out, error);
     if (code == APP_OK) code = database_commit(services->db);
+    /* Khi kiểm tra hoặc commit lỗi, loại hồ sơ tạm để tầng gọi không sử dụng quyền chưa xác nhận. */
     if (code != APP_OK) { database_rollback(services->db); user_free(out); }
     return auth_error(error, code);
 }
@@ -77,6 +81,7 @@ AppErrorCode require_admin_tx(ServiceContext *services, const RequestContext *co
      * thực.
      */
     AppErrorCode code = require_authenticated_tx(services, context, now, out, error);
+    /* Dọn hồ sơ vừa đọc khi người dùng không phải admin, tránh trả dữ liệu qua nhánh từ chối. */
     if (code == APP_OK && out->role != ROLE_ADMIN) { user_free(out); code = APP_FORBIDDEN; }
     return auth_error(error, code);
 }
@@ -111,6 +116,7 @@ static AppErrorCode require_resource(sqlite3 *db, int64_t user_id, int64_t exam_
      * câu lệnh đã chạy xong.
      */
     if (rc == SQLITE_OK) rc = sqlite3_step(stmt);
+    /* Phân biệt tài nguyên không tồn tại với tài nguyên có thật nhưng người dùng không có quyền. */
     AppErrorCode missing = kind == 2 ? APP_EXAM_NOT_FOUND : APP_ROOM_NOT_FOUND;
     AppErrorCode code = missing;
     if (rc == SQLITE_ROW) {

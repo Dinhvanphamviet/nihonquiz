@@ -23,40 +23,40 @@ function fixture() {
   const network = { state: 'connected', connectionGeneration: 1, sendRequest(action, input) {
     return new Promise((resolve, reject) => calls.push({ action, input, resolve, reject }))
   } }
-  const { HistoryController } = load('main/history/controller.ts')
+  const { HistoryController } = load('main/history/history-controller.ts')
   return { history: new HistoryController(network, auth), network, calls, failures, events,
-    RequestError: load('main/network/request.ts').RequestError, setAuth(next) { state = next; events.emit('auth', next) } }
+    RequestError: load('main/network/request-broker.ts').RequestError, setAuth(next) { state = next; events.emit('auth', next) } }
 }
 const page = { items: [], limit: 20, offset: 0, has_more: false }
 
 test('history Main validates authentication and pagination before sending', async () => {
   const e = fixture(); e.setAuth({ status: 'unauthenticated', user: null })
-  assert.equal((await e.history.call('GET_HISTORY', {})).error.code, 'AUTH_REQUIRED')
+  assert.equal((await e.history.sendHistoryRequest('GET_HISTORY', {})).error.code, 'AUTH_REQUIRED')
   e.setAuth({ status: 'authenticated', user })
   for (const input of [{ limit: 0 }, { limit: null }, { limit: 101 }, { offset: -1 }, { mode: 'bad' }, { offset: NaN }]) {
-    assert.equal((await e.history.call('GET_HISTORY', input)).error.code, 'INVALID_PAYLOAD')
+    assert.equal((await e.history.sendHistoryRequest('GET_HISTORY', input)).error.code, 'INVALID_PAYLOAD')
   }
-  assert.equal((await e.history.call('LIST_MY_EXAMS', { status: null })).error.code, 'INVALID_PAYLOAD')
+  assert.equal((await e.history.sendHistoryRequest('LIST_MY_EXAMS', { status: null })).error.code, 'INVALID_PAYLOAD')
   assert.equal(e.calls.length, 0); e.network.state = 'disconnected'
-  assert.equal((await e.history.call('LIST_MY_EXAMS', {})).error.code, 'CONNECTION_CLOSED'); e.history.dispose()
+  assert.equal((await e.history.sendHistoryRequest('LIST_MY_EXAMS', {})).error.code, 'CONNECTION_CLOSED'); e.history.dispose()
 })
 
 test('history Main preserves paging/filter payloads, nullable room code and early submitted running attempts', async () => {
   const e = fixture()
-  const read = e.history.call('LIST_MY_EXAMS', { status: 'running', limit: 1, offset: 0 })
+  const read = e.history.sendHistoryRequest('LIST_MY_EXAMS', { status: 'running', limit: 1, offset: 0 })
   assert.deepEqual(e.calls[0].input, { status: 'running', limit: 1, offset: 0 })
   const data = { ...page, items: [{ exam_id: 5, mode: 'practice', room_code: null, status: 'running', started_at: 1, deadline_at: 100, submitted_at: 2 }] }
   e.calls[0].resolve(data); assert.deepEqual(await read, { ok: true, data })
-  const next = e.history.call('GET_HISTORY', { mode: 'room', limit: 100, offset: 100 })
+  const next = e.history.sendHistoryRequest('GET_HISTORY', { mode: 'room', limit: 100, offset: 100 })
   assert.deepEqual(e.calls[1].input, { mode: 'room', limit: 100, offset: 100 })
   e.calls[1].resolve(page); assert.equal((await next).ok, true); e.history.dispose()
 })
 
 test('old history responses and failures cannot update a new connection or account', async () => {
   const e = fixture()
-  const first = e.history.call('GET_HISTORY', {}); ++e.network.connectionGeneration
+  const first = e.history.sendHistoryRequest('GET_HISTORY', {}); ++e.network.connectionGeneration
   e.calls[0].resolve(page); assert.equal((await first).error.code, 'CONNECTION_CLOSED')
-  const next = e.history.call('LIST_MY_EXAMS', {})
+  const next = e.history.sendHistoryRequest('LIST_MY_EXAMS', {})
   e.setAuth({ status: 'authenticated', user: { ...user, id: 2 } })
   e.calls[1].reject(new e.RequestError('INVALID_SESSION', 'old session'))
   assert.equal((await next).error.code, 'CONNECTION_CLOSED'); assert.equal(e.failures.length, 0); e.history.dispose()
@@ -65,7 +65,7 @@ test('old history responses and failures cannot update a new connection or accou
 test('history errors are sanitized and reads are not automatically retried', async () => {
   const e = fixture()
   for (const code of ['SERVER_BUSY', 'INVALID_SESSION', 'PAYLOAD_TOO_LARGE', 'REQUEST_TIMEOUT', 'UNKNOWN_FUTURE_ERROR']) {
-    const index = e.calls.length, read = e.history.call('GET_HISTORY', {})
+    const index = e.calls.length, read = e.history.sendHistoryRequest('GET_HISTORY', {})
     e.calls[index].reject(new e.RequestError(code, 'SQL at C:/private/token', true))
     const result = await read
     assert.equal(result.error.code, code === 'UNKNOWN_FUTURE_ERROR' ? 'INTERNAL_ERROR' : code)
@@ -76,10 +76,10 @@ test('history errors are sanitized and reads are not automatically retried', asy
 })
 
 test('history disposal drops in-flight results and auth subscriptions', async () => {
-  const e = fixture(), read = e.history.call('GET_HISTORY', {})
+  const e = fixture(), read = e.history.sendHistoryRequest('GET_HISTORY', {})
   e.history.dispose(); e.calls[0].resolve(page)
   assert.equal((await read).error.code, 'CONNECTION_CLOSED'); assert.equal(e.events.listenerCount('auth'), 0)
-  assert.equal((await e.history.call('GET_HISTORY', {})).error.code, 'CONNECTION_CLOSED')
+  assert.equal((await e.history.sendHistoryRequest('GET_HISTORY', {})).error.code, 'CONNECTION_CLOSED')
 })
 
 test('history IPC checks sender, argument count, filters and unregisters both channels', async () => {
@@ -88,8 +88,8 @@ test('history IPC checks sender, argument count, filters and unregisters both ch
   const webContents = { mainFrame: frame, isDestroyed: () => false, send() {} }
   const window = { isDestroyed: () => false, webContents }, event = { sender: webContents, senderFrame: frame }
   const load = loader({ electron: { app: { getVersion: () => '1' }, ipcMain: { handle: (name, fn) => handlers.set(name, fn), removeHandler: name => handlers.delete(name) } } })
-  const history = { async call(...args) { calls.push(args); return { ok: true, data: page } } }
-  const cleanup = load('main/ipc/handlers.ts').registerIpcHandlers({ onConnectionStatus: () => () => {} }, () => window, frame.url,
+  const history = { async sendHistoryRequest(...args) { calls.push(args); return { ok: true, data: page } } }
+  const cleanup = load('main/ipc/ipc-handlers.ts').registerIpcHandlers({ onConnectionStatus: () => () => {} }, () => window, frame.url,
     undefined, undefined, undefined, history)
   for (const channel of ['history:list-my-exams', 'history:get']) {
     assert.throws(() => handlers.get(channel)({ ...event, senderFrame: {} }, {}), /Invalid IPC sender/)

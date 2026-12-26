@@ -1,5 +1,6 @@
 /* T07 - Đinh Văn Phạm Việt: điều phối transaction, không thao tác socket. */
 #include "auth_internal.h"
+#include "name_whitespace.h"
 #include "clock.h"
 #include <sodium.h>
 
@@ -18,29 +19,16 @@ static AppErrorCode username_normalize(StringView input, char out[NQ_USERNAME_MA
      * dưới, gạch ngang.
      * Bước 3: Ghi ký tự kết thúc chuỗi vào buffer đầu ra rồi trả APP_OK.
      */
+    /* Kiểm tra số byte trước khi ghi vào bộ đệm có kích thước cố định. */
     if (!input.data || input.length < NQ_USERNAME_MIN_BYTES || input.length > NQ_USERNAME_MAX_BYTES) return APP_INVALID_PAYLOAD;
     for (size_t i = 0; i < input.length; ++i) {
         unsigned char c = (unsigned char)input.data[i];
         if (c >= 'A' && c <= 'Z') c = (unsigned char)(c + ('a' - 'A'));
+        /* Từ chối ký tự ngoài tập cho phép thay vì bỏ ký tự và vô tình đổi tên đăng nhập. */
         if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-')) return APP_INVALID_PAYLOAD;
         out[i] = (char)c;
     }
     out[input.length] = 0; return APP_OK;
-}
-
-/**
- * @brief Nhận diện Unicode White_Space và BOM theo quy tắc trim của client.
- * @param[in] c Giá trị <code>c</code> do bên gọi truyền vào.
- * @return true khi điều kiện kiểm tra trong hàm được thỏa; false khi điều kiện không đúng.
- */
-static bool whitespace(uint32_t c)
-{
-    /*
-     * Bước 1: Đối chiếu code point với các khoảng trắng ASCII và Unicode được liệt kê.
-     * Bước 2: Trả true nếu thuộc một trong các khoảng đó, false cho code point còn lại.
-     */
-    return (c >= 9 && c <= 13) || c == 32 || c == 0xa0 || c == 0x1680 || (c >= 0x2000 && c <= 0x200a)
-        || c == 0x2028 || c == 0x2029 || c == 0x202f || c == 0x205f || c == 0x3000 || c == 0xfeff;
 }
 
 /**
@@ -67,8 +55,9 @@ static AppErrorCode name_normalize(StringView input, StringView *out)
         size_t extra = c < 0x80 ? 0 : c < 0xe0 ? 1 : c < 0xf0 ? 2 : 3;
         if (extra) point = c & ((1u << (6u - extra)) - 1u);
         while (extra--) point = (point << 6) | ((unsigned char)input.data[i++] & 0x3f);
-        if (!whitespace(point)) { if (start == input.length) start = begin; end = i; }
+        if (!name_whitespace(point)) { if (start == input.length) start = begin; end = i; }
     }
+    /* Sau khi bỏ khoảng trắng, từ chối tên rỗng hoặc vượt giới hạn byte của cột lưu trữ. */
     if (end <= start || end - start > NQ_DISPLAY_NAME_MAX_BYTES) return APP_INVALID_PAYLOAD;
     *out = (StringView){input.data + start, end - start}; return APP_OK;
 }
@@ -93,14 +82,16 @@ AppErrorCode auth_require_unauthenticated(ServiceContext *services, const Reques
     bool found = false; SessionRecord record = {0};
     AppErrorCode code = session_binding_lookup(services->sessions, context->connection, &found, &record, error);
     if (code != APP_OK) return code;
+    /* Không có liên kết là bình thường trước đăng nhập, nhưng là lỗi nếu ngữ cảnh đang báo có phiên. */
     if (!found) return auth_error(error, context->has_session ? APP_INVALID_SESSION : APP_OK);
     /* Bước 1: binding chỉ xác định key; phải kiểm tra hạn/thu hồi/tài khoản từ DB. */
     const int64_t now = request_time ? *request_time : clock_unix_seconds();
     if (!auth_time(now)) return auth_error(error, APP_INTERNAL_ERROR);
     code = database_begin_read(services->db);
     if (code != APP_OK) return auth_error(error, code);
-    code = session_check_bound_tx(services->db, services->sessions, context->connection, now, &record, error);
+    code = repo_check_bound_session_tx(services->db, services->sessions, context->connection, now, &record, error);
     if (code == APP_OK) code = database_commit(services->db);
+    /* Không coi lỗi đọc phiên là trạng thái đã đăng xuất. Hoàn tác giao dịch và trả lỗi kiểm tra. */
     if (code != APP_OK) database_rollback(services->db);
     /* Bước 2: giữ map để net trả INVALID_SESSION rồi đóng/gỡ theo key; không tự đổi phiên. */
     return auth_error(error, code == APP_OK ? APP_ALREADY_AUTHENTICATED : code);
@@ -108,6 +99,9 @@ AppErrorCode auth_require_unauthenticated(ServiceContext *services, const Reques
 
 /**
  * @brief Chuẩn hóa username/tên, băm ngoài transaction rồi tạo user; không tự login.
+ *
+ * @par Luồng Client → Server — register() → sendAccountRequest() → REGISTER → handle_register() → service_register() → repo_register_user_tx() → repo_find_user_by_id_tx()
+ *
  * @param[in,out] services DB/registry mượn, service tự quản lý transaction ghi.
  * @param[in] context Kết nối đã HELLO, chưa gắn phiên.
  * @param[in] input Dữ liệu mượn; username ASCII lower, tên trim Unicode; password giữ nguyên.
@@ -115,7 +109,7 @@ AppErrorCode auth_require_unauthenticated(ServiceContext *services, const Reques
  * @param[out] error Lỗi tĩnh, có thể NULL.
  * @return APP_OK, USERNAME_TAKEN, INVALID_PAYLOAD, lỗi trạng thái/DB/mật mã.
  */
-AppErrorCode auth_register(ServiceContext *services, const RequestContext *context,
+AppErrorCode service_register(ServiceContext *services, const RequestContext *context,
     const RegisterInput *input, User *out, AppError *error)
 {
     /* Bước 1: Yêu cầu kết nối chưa đăng nhập, chuẩn hóa username/tên và kiểm tra mật khẩu. */
@@ -125,15 +119,17 @@ AppErrorCode auth_register(ServiceContext *services, const RequestContext *conte
     char username[NQ_USERNAME_MAX_BYTES + 1]; StringView name = {0}; OwnedString hash = {0};
     code = username_normalize(input->username, username);
     if (code == APP_OK) code = name_normalize(input->display_name, &name);
+    /* Mật khẩu không đạt chính sách thì dừng trước khi băm và mở giao dịch ghi. */
     if (code == APP_OK && !password_registration_valid(input->password)) code = APP_INVALID_PAYLOAD;
     /* Bước 2: Băm ngoài transaction để không giữ khóa ghi trong lúc tính Argon2id. */
     if (code == APP_OK) code = password_hash(input->password, &hash, error);
     /* Bước 3: Mở giao dịch ghi, INSERT User rồi commit; lỗi thì rollback và dọn User đầu ra. */
     if (code == APP_OK) code = database_begin_immediate(services->db);
     if (code == APP_OK) {
-        code = user_insert_tx(services->db, (StringView){username, input->username.length}, name,
+        code = repo_register_user_tx(services->db, (StringView){username, input->username.length}, name,
             (StringView){hash.data, hash.length}, out, error);
         if (code == APP_OK) code = database_commit(services->db);
+        /* INSERT hoặc COMMIT lỗi thì hủy toàn bộ thay đổi và bỏ hồ sơ chưa được xác nhận. */
         if (code != APP_OK) { database_rollback(services->db); user_free(out); }
     }
     /* Bước 4: Xóa hash tạm ở mọi kết quả và trả mã xử lý đăng ký. */
@@ -167,6 +163,7 @@ static AppErrorCode verify_credentials(StringView password, const UserAuthRecord
         && memcmp(record->password_hash.data, disabled_marker, sizeof disabled_marker - 1) == 0;
     const bool can_authenticate = found && !disabled;
     static OwnedString dummy;
+    /* Nếu không thể xác thực tài khoản, vẫn kiểm tra hash giả và buộc kết quả không khớp. */
     if (!can_authenticate && !dummy.data) {
         const char text[] = "dummy-password-not-an-account";
         AppErrorCode code = password_hash((StringView){text, sizeof text - 1}, &dummy, error);
@@ -213,6 +210,9 @@ static AppErrorCode finish_binding(ServiceContext *services, const RequestContex
 
 /**
  * @brief Xác thực mật khẩu, lưu phiên rồi bind; không trực tiếp gửi mạng.
+ *
+ * @par Luồng Client → Server — login() → sendAccountRequest() → LOGIN → handle_login() → service_login() → repo_find_user_by_username_tx() → verify_credentials() → repo_find_user_by_id_tx() → repo_create_session_tx()
+ *
  * @param[in,out] services DB/registry do app sở hữu; không mở transaction trước lời gọi.
  * @param[in] context Kết nối đã HELLO, chưa gắn phiên.
  * @param[in] input Username/password mượn, không ghi log.
@@ -223,7 +223,7 @@ static AppErrorCode finish_binding(ServiceContext *services, const RequestContex
  * @return APP_OK, INVALID_CREDENTIALS cho sai username/password hoặc marker demo, lỗi trạng
  *   thái/DB.
  */
-AppErrorCode auth_login(ServiceContext *services, const RequestContext *context, const LoginInput *input,
+AppErrorCode service_login(ServiceContext *services, const RequestContext *context, const LoginInput *input,
     int64_t now, LoginResult *out, EventBatch *events, AppError *error)
 {
     AppErrorCode code = auth_require_unauthenticated(services, context, &now, error);
@@ -237,22 +237,27 @@ AppErrorCode auth_login(ServiceContext *services, const RequestContext *context,
     code = database_begin_read(services->db);
     if (code != APP_OK) return auth_error(error, code);
     /* Bước 1: đọc hash rồi nhả snapshot trước khi xác minh mật khẩu. */
-    code = user_find_by_username_tx(services->db, (StringView){username, input->username.length}, &found, &record, error);
+    code = repo_find_user_by_username_tx(services->db, (StringView){username, input->username.length}, &found, &record, error);
     if (code == APP_OK) code = database_commit(services->db);
+    /* Dừng trước khi kiểm tra mật khẩu nếu giao dịch đọc lỗi. Nhãn done dọn bản ghi xác thực. */
     if (code != APP_OK) { database_rollback(services->db); goto done; }
     code = verify_credentials(input->password, &record, found, &matches, error);
     if (code != APP_OK) goto done;
+    /* Dùng cùng mã lỗi cho sai mật khẩu, tài khoản bị vô hiệu hóa và tên không tồn tại. */
     if (!matches) { code = APP_INVALID_CREDENTIALS; goto done; }
     code = session_reserve(services->sessions, error);
+    /* Không bắt đầu ghi phiên nếu không dành được chỗ trong bộ nhớ cho liên kết kết nối. */
     if (code != APP_OK) goto done;
     code = database_begin_immediate(services->db);
     if (code != APP_OK) goto done;
     /* Bước 2: đọc lại role/user ở transaction ghi, lưu phiên rồi mới chuyển map. */
-    code = user_find_by_id_tx(services->db, record.user.id, &found, &out->user, error);
+    code = repo_find_user_by_id_tx(services->db, record.user.id, &found, &out->user, error);
     SessionRecord session = {0};
+    /* Tài khoản có thể không còn hợp lệ sau giao dịch đọc. Không cấp phiên nếu bước đọc lại thất bại. */
     if (code == APP_OK && !found) code = APP_INVALID_CREDENTIALS;
-    if (code == APP_OK) code = session_create_tx(services->db, record.user.id, now, &session, &out->session, error);
+    if (code == APP_OK) code = repo_create_session_tx(services->db, record.user.id, now, &session, &out->session, error);
     if (code == APP_OK) code = database_commit(services->db);
+    /* Nếu tạo phiên hoặc commit thất bại, không gắn phiên vào socket và xóa kết quả tạm tại done. */
     if (code != APP_OK) { database_rollback(services->db); goto done; }
     SessionBindingChange change = {0};
     code = session_bind_connection(services->sessions, &session, context->connection, &change, error);
@@ -264,6 +269,9 @@ done:
 
 /**
  * @brief Khôi phục token cũ, không tạo bài/phòng/phiên mới hoặc gia hạn token.
+ *
+ * @par Luồng Client → Server — resumeSession() → RESUME_SESSION → handle_resume_session() → service_resume_session() → repo_lookup_valid_session_tx() → repo_find_user_by_id_tx() → finish_binding()
+ *
  * @param[in,out] services DB/registry mượn, tự mở transaction đọc.
  * @param[in] context Kết nối mới đã HELLO, chưa gắn phiên.
  * @param[in] token Chuỗi mượn gồm địa chỉ và số byte nội dung do bên gọi cung cấp.
@@ -273,7 +281,7 @@ done:
  * @param[out] error Lỗi tĩnh, có thể NULL.
  * @return APP_OK, INVALID_PAYLOAD, INVALID_SESSION hoặc lỗi trạng thái/DB.
  */
-AppErrorCode auth_resume(ServiceContext *services, const RequestContext *context, StringView token,
+AppErrorCode service_resume_session(ServiceContext *services, const RequestContext *context, StringView token,
     int64_t now, ResumeResult *out, EventBatch *events, AppError *error)
 {
     AppErrorCode code = auth_require_unauthenticated(services, context, &now, error);
@@ -284,13 +292,16 @@ AppErrorCode auth_resume(ServiceContext *services, const RequestContext *context
     DomainEvent *event = calloc(1, sizeof *event);
     if (!event) return auth_error(error, APP_INTERNAL_ERROR);
     code = database_begin_read(services->db);
+    /* Chưa mở được giao dịch nên chỉ giải phóng sự kiện đã cấp, không rollback giao dịch khác. */
     if (code != APP_OK) { free(event); return auth_error(error, code); }
     SessionRecord record = {0}; bool found = false;
     /* Bước 1: tra token và profile trong cùng snapshot, không tạo/gia hạn token. */
-    code = session_lookup_valid_tx(services->db, token, now, &record, error);
-    if (code == APP_OK) code = user_find_by_id_tx(services->db, record.user_id, &found, &out->user, error);
+    code = repo_lookup_valid_session_tx(services->db, token, now, &record, error);
+    if (code == APP_OK) code = repo_find_user_by_id_tx(services->db, record.user_id, &found, &out->user, error);
+    /* Token còn hạn nhưng không còn người dùng tương ứng thì không thể khôi phục phiên. */
     if (code == APP_OK && !found) code = APP_INVALID_SESSION;
     if (code == APP_OK) code = database_commit(services->db);
+    /* Hủy cả hồ sơ và sự kiện tạm để không báo thay đổi kết nối khi giao dịch thất bại. */
     if (code != APP_OK) { database_rollback(services->db); free(event); resume_result_free(out); return auth_error(error, code); }
     /* Bước 2: map cũ mất quyền trước khi trả SESSION_REPLACED cho net. */
     out->session.expires_at = record.expires_at;
@@ -301,13 +312,16 @@ AppErrorCode auth_resume(ServiceContext *services, const RequestContext *context
 
 /**
  * @brief Thu hồi phiên DB trước commit rồi mới gỡ map; không sửa bài/phòng.
+ *
+ * @par Luồng Client → Server — logout() → LOGOUT → handle_logout() → service_logout() → repo_check_bound_session_tx() → repo_revoke_session_tx() → session_detach_connection()
+ *
  * @param[in,out] services DB/registry mượn.
  * @param[in] context Kết nối hiện tại, danh tính lấy từ registry.
  * @param[in] now Thời điểm logout.
  * @param[out] error Lỗi tĩnh, có thể NULL.
  * @return APP_OK hoặc lỗi xác thực/DB; commit lỗi giữ binding và phiên cũ.
  */
-AppErrorCode auth_logout(ServiceContext *services, const RequestContext *context, int64_t now, AppError *error)
+AppErrorCode service_logout(ServiceContext *services, const RequestContext *context, int64_t now, AppError *error)
 {
     /*
      * Bước 1: Mở giao dịch ghi; xác minh danh tính và phiên thực sự gắn với kết nối.
@@ -319,9 +333,10 @@ AppErrorCode auth_logout(ServiceContext *services, const RequestContext *context
     if (code != APP_OK) return auth_error(error, code);
     User user = {0}; SessionRecord session = {0};
     code = require_authenticated_tx(services, context, now, &user, error);
-    if (code == APP_OK) code = session_check_bound_tx(services->db, services->sessions, context->connection, now, &session, error);
-    if (code == APP_OK) code = session_revoke_tx(services->db, session.id, now, error);
+    if (code == APP_OK) code = repo_check_bound_session_tx(services->db, services->sessions, context->connection, now, &session, error);
+    if (code == APP_OK) code = repo_revoke_session_tx(services->db, session.id, now, error);
     if (code == APP_OK) code = database_commit(services->db);
+    /* Chỉ gỡ liên kết trong RAM sau khi DB xác nhận thu hồi. Nếu commit lỗi, giữ liên kết cũ. */
     if (code != APP_OK) database_rollback(services->db);
     else session_detach_connection(services->sessions, context->connection);
     user_free(&user);
@@ -330,6 +345,9 @@ AppErrorCode auth_logout(ServiceContext *services, const RequestContext *context
 
 /**
  * @brief Đọc profile/role hiện tại, không trả hash hoặc token.
+ *
+ * @par Luồng Client → Server — getProfile() → sendAccountRequest() → GET_PROFILE → handle_get_profile() → service_get_profile() → require_authenticated() → require_authenticated_tx() → repo_find_user_by_id_tx()
+ *
  * @param[in,out] services DB/registry mượn, tự mở transaction đọc.
  * @param[in] context Snapshot kết nối hiện hành.
  * @param[in] now Thời điểm kiểm tra phiên.
@@ -337,7 +355,7 @@ AppErrorCode auth_logout(ServiceContext *services, const RequestContext *context
  * @param[out] error Lỗi tĩnh, có thể NULL.
  * @return APP_OK hoặc lỗi xác thực/DB.
  */
-AppErrorCode auth_get_profile(ServiceContext *services, const RequestContext *context, int64_t now, User *out, AppError *error)
+AppErrorCode service_get_profile(ServiceContext *services, const RequestContext *context, int64_t now, User *out, AppError *error)
 {
     /*
      * Bước 1: Chuyển services, context và thời gian kiểm tra cho require_authenticated.
@@ -348,6 +366,9 @@ AppErrorCode auth_get_profile(ServiceContext *services, const RequestContext *co
 
 /**
  * @brief Chỉ đổi tên chính mình; nếu đổi tên chủ phòng, tạo invalidation sau commit.
+ *
+ * @par Luồng Client → Server — updateProfile() → sendAccountRequest() → UPDATE_PROFILE → handle_update_profile() → service_update_profile() → repo_update_profile_tx() → repo_find_user_by_id_tx()
+ *
  * @param[in,out] services DB/registry mượn, tự mở transaction ghi.
  * @param[in] context Danh tính server xác minh, bỏ qua user_id/role từ payload.
  * @param[in] display_name Tên UTF-8 sau trim phải dài 1–200 byte.
@@ -357,7 +378,7 @@ AppErrorCode auth_get_profile(ServiceContext *services, const RequestContext *co
  * @param[out] error Lỗi tĩnh, có thể NULL.
  * @return APP_OK, INVALID_PAYLOAD hoặc lỗi xác thực/DB; rollback không trả sự kiện.
  */
-AppErrorCode auth_update_profile(ServiceContext *services, const RequestContext *context, StringView display_name,
+AppErrorCode service_update_profile(ServiceContext *services, const RequestContext *context, StringView display_name,
     int64_t now, User *out, EventBatch *events, AppError *error)
 {
     if (!services || !context || !out || !events || events->count || events->items) return auth_error(error, APP_INVALID_STATE);
@@ -367,6 +388,7 @@ AppErrorCode auth_update_profile(ServiceContext *services, const RequestContext 
     if (code != APP_OK) return auth_error(error, code);
     User current = {0}; bool found = false; DomainEvent *event = NULL;
     code = require_authenticated_tx(services, context, now, &current, error);
+    /* Nếu xác thực lỗi, đi thẳng tới nhánh hoàn tác, không cập nhật tên hay tạo sự kiện. */
     if (code != APP_OK) goto done;
     bool changed = current.display_name.length != name.length || memcmp(current.display_name.data, name.data, name.length);
     /* Bước 1: chỉ tạo invalidation khi tên đổi và user đang sở hữu phòng. */
@@ -379,10 +401,12 @@ AppErrorCode auth_update_profile(ServiceContext *services, const RequestContext 
         else if (rc != SQLITE_DONE) code = database_sqlite_error_code(rc);
         sqlite3_finalize(stmt);
     }
-    if (code == APP_OK) code = user_update_display_name_tx(services->db, current.id, name, &found, out, error);
+    if (code == APP_OK) code = repo_update_profile_tx(services->db, current.id, name, &found, out, error);
+    /* Không tìm thấy người dùng sau cập nhật thì phiên không còn xác định được chủ tài khoản. */
     if (code == APP_OK && !found) code = APP_INVALID_SESSION;
 done:
     if (code == APP_OK) code = database_commit(services->db);
+    /* Hủy cả hồ sơ trả về lẫn thông báo phòng nếu đổi tên chưa được commit. */
     if (code != APP_OK) { database_rollback(services->db); user_free(out); free(event); }
     else if (event) {
         /* Bước 2: bàn giao sự kiện sau commit; net gửi response trước event. */

@@ -32,7 +32,7 @@ typedef struct { Pagination page; bool has_mode; ExamMode mode; } HistoryFilter;
  * @param error Lỗi tĩnh an toàn. @return APP_OK hoặc lỗi phiên/input/DB/cấp phát.
  * Không giữ transaction xuyên các trang; BEGIN lỗi không rollback transaction caller.
  */
-AppErrorCode history_list_my_exams(ServiceContext *, const RequestContext *, const MyExamsFilter *,
+AppErrorCode service_list_my_exams(ServiceContext *, const RequestContext *, const MyExamsFilter *,
                                    int64_t now, MyExamPage *out, EventBatch *events, AppError *);
 /**
  * Đọc kết quả đã nộp từ attempt_history của chính người có phiên, kể cả nộp sớm trong phòng running.
@@ -42,7 +42,7 @@ AppErrorCode history_list_my_exams(ServiceContext *, const RequestContext *, con
  * @param events Sự kiện timeout đã commit vẫn được trả khi lần đọc sau lỗi; caller luôn xử lý/free.
  * @param error Lỗi tĩnh. @return APP_OK hoặc lỗi phiên/input/DB/cấp phát; out không đổi khi lỗi.
  */
-AppErrorCode history_get(ServiceContext *, const RequestContext *, const HistoryFilter *,
+AppErrorCode service_get_history(ServiceContext *, const RequestContext *, const HistoryFilter *,
                          int64_t now, HistoryPage *out, EventBatch *events, AppError *);
 /**
  * Đọc snapshot của caller theo exam_id DESC, limit+1 để xác định has_more.
@@ -51,14 +51,14 @@ AppErrorCode history_get(ServiceContext *, const RequestContext *, const History
  * @param out Trang sở hữu, chỉ gán khi thành công. @param error Lỗi tĩnh.
  * @return APP_OK, APP_INVALID_STATE, APP_INVALID_PAYLOAD hoặc lỗi DB/cấp phát/dữ liệu cũ hỏng.
  */
-AppErrorCode my_exams_page_tx(sqlite3 *, int64_t user_id, const MyExamsFilter *, MyExamPage *out, AppError *);
+AppErrorCode repo_list_my_exams_tx(sqlite3 *, int64_t user_id, const MyExamsFilter *, MyExamPage *out, AppError *);
 /**
  * Đọc view snapshot theo submitted_at DESC, exam_id DESC; không đọc đáp án từ ngân hàng hiện tại.
  * @param db Transaction caller. @param user_id Danh tính đã xác minh, không lấy từ request.
  * @param filter Phân trang hợp lệ và mode tùy chọn. @param out Trang sở hữu sau thành công.
  * @param error Lỗi tĩnh. @return APP_OK hoặc lỗi trạng thái/input/DB/cấp phát; lỗi không bàn giao trang dở.
  */
-AppErrorCode history_page_tx(sqlite3 *, int64_t user_id, const HistoryFilter *, HistoryPage *out, AppError *);
+AppErrorCode repo_get_history_tx(sqlite3 *, int64_t user_id, const HistoryFilter *, HistoryPage *out, AppError *);
 /** Giải phóng mã phòng/mảng và đặt trang về 0; NULL hoặc gọi lặp an toàn. @param value Trang sở hữu. */
 void my_exam_page_free(MyExamPage *value);
 /** Giải phóng từng Result và mảng, đặt trang về 0. @param value Trang sở hữu hoặc NULL. */

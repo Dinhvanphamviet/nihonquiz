@@ -8,7 +8,7 @@ import { dirname } from 'node:path'
 import type { ConnectionSettings } from '../shared/ipc'
 import { normalizeConnectionSettings } from '../shared/validation'
 import { loadConnectionConfig } from './config'
-import { RequestError } from './network/request'
+import { RequestError } from './network/request-broker'
 
 export class ConnectionSettingsStore {
   /**
@@ -47,6 +47,7 @@ export class ConnectionSettingsStore {
   save(input: ConnectionSettings): void {
     // Bước 1: Chuẩn hóa host/port, từ chối dữ liệu không hợp lệ.
     const result = normalizeConnectionSettings(input)
+    // Kiểm tra lại endpoint trước khi tạo thư mục hoặc đụng tới tệp cấu hình đang dùng.
     if (!result.ok) throw new RequestError('INVALID_PAYLOAD', 'Invalid endpoint')
     // Bước 2: Tạo thư mục cha và tên tệp tạm riêng cho lượt lưu.
     mkdirSync(dirname(this.file), { recursive: true })
@@ -69,9 +70,11 @@ export class ConnectionSettingsStore {
     // Bước 1: Đọc tệp tối đa 4096 byte; phân biệt chưa có tệp với lỗi đọc.
     let text: string
     try {
+      // Từ chối tệp cài đặt lớn bất thường trước khi đọc toàn bộ vào bộ nhớ.
       if (statSync(this.file).size > 4096) throw new Error('Invalid settings size')
       text = readFileSync(this.file, 'utf8')
     } catch (error) {
+      // Chưa có tệp thì dùng cấu hình mặc định. Các lỗi đọc khác cần được thông báo.
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
       throw new RequestError('CONFIGURATION_ERROR', 'Cannot read connection settings')
     }
@@ -80,6 +83,6 @@ export class ConnectionSettingsStore {
       const result = normalizeConnectionSettings(JSON.parse(text))
       if (!result.ok) throw new Error('Invalid settings')
       return result.value
-    } catch { throw new RequestError('CONFIGURATION_ERROR', 'Invalid stored connection settings') }
+    } catch { throw new RequestError('CONFIGURATION_ERROR', 'Invalid stored connection settings') } // Không sử dụng địa chỉ lấy từ JSON bị hỏng hoặc không vượt qua bước kiểm tra cấu hình.
   }
 }

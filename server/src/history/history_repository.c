@@ -68,6 +68,7 @@ static bool integer_column(sqlite3_stmt *stmt, int column, int64_t minimum, int6
      * Bước 1: Yêu cầu cột SQLite có kiểu INTEGER và đọc giá trị int64.
      * Bước 2: Kiểm tra minimum và giới hạn số an toàn; chỉ ghi out khi giá trị hợp lệ.
      */
+    /* Kiểm tra kiểu cột trước khi đọc vì SQLite có thể tự đổi NULL hoặc chuỗi sang số. */
     if (sqlite3_column_type(stmt, column) != SQLITE_INTEGER) return false;
     int64_t value = sqlite3_column_int64(stmt, column);
     if (value < minimum || value > NQ_MAX_SAFE_INTEGER) return false;
@@ -135,10 +136,12 @@ static AppErrorCode room_code_column(sqlite3_stmt *stmt, int column, ExamMode mo
      * Bước 2: Cấp phát bản sao kết thúc bằng NUL, ghi OwnedString; lỗi dữ liệu hoặc bộ nhớ trả lỗi nội
      * bộ.
      */
+    /* Bài luyện tập không có mã phòng. Nếu dữ liệu trái với chế độ thi, báo lỗi thay vì dựng mã giả. */
     if (mode == MODE_PRACTICE) return sqlite3_column_type(stmt, column) == SQLITE_NULL ? APP_OK : APP_INTERNAL_ERROR;
     if (sqlite3_column_type(stmt, column) != SQLITE_TEXT) return APP_INTERNAL_ERROR;
     const char *text = (const char *)sqlite3_column_text(stmt, column);
     size_t length = (size_t)sqlite3_column_bytes(stmt, column);
+    /* Không sao chép chuỗi rỗng hoặc chứa NUL ở giữa vì có thể làm mã phòng bị cắt. */
     if (!text || !length || memchr(text, 0, length)) return APP_INTERNAL_ERROR;
     char *copy = malloc(length + 1);
     if (!copy) return APP_INTERNAL_ERROR;
@@ -174,6 +177,9 @@ static int prepare_page(sqlite3 *db, const char *query, int64_t user, const char
 
 /**
  * @brief Đọc trang lượt sở hữu mới; không tự mở/kết thúc transaction, xem history.h.
+ *
+ * @par Luồng Client → Server — listMyExams() → sendHistoryRequest() → LIST_MY_EXAMS → handle_list_my_exams() → handle_page() → service_list_my_exams() → list_personal() → read_page() → repo_list_my_exams_tx()
+ *
  * @param[in] db Kết nối SQLite do tầng trên mở, dùng để thực hiện truy vấn của thao tác này.
  * @param[in] user Giá trị người dùng do bên gọi truyền vào.
  * @param[in] filter Giá trị bộ lọc do bên gọi truyền vào.
@@ -184,8 +190,9 @@ static int prepare_page(sqlite3 *db, const char *query, int64_t user, const char
  *   cho phép; APP_INVALID_PAYLOAD khi tham số hoặc dữ liệu sai; APP_INTERNAL_ERROR khi không
  *   hoàn tất được bước nội bộ; mã từ bước được gọi nếu lỗi phát sinh ở đó.
  */
-AppErrorCode my_exams_page_tx(sqlite3 *db, int64_t user, const MyExamsFilter *filter, MyExamPage *out, AppError *error)
+AppErrorCode repo_list_my_exams_tx(sqlite3 *db, int64_t user, const MyExamsFilter *filter, MyExamPage *out, AppError *error)
 {
+    /* Yêu cầu giao dịch đang mở để kết quả phân trang dùng đúng dữ liệu đã kiểm quyền. */
     if (!db || sqlite3_get_autocommit(db)) return history_error(error, APP_INVALID_STATE);
     if (!out || user < 1 || user > NQ_MAX_SAFE_INTEGER || !my_exams_filter_valid(filter))
         return history_error(error, APP_INVALID_PAYLOAD);
@@ -209,6 +216,7 @@ AppErrorCode my_exams_page_tx(sqlite3 *db, int64_t user, const MyExamsFilter *fi
         item->mode = (ExamMode)mode; item->status = (ExamStatus)status;
         code = room_code_column(stmt, 2, item->mode, &item->room_code);
     }
+    /* SQLITE_ROW có thể là dòng đọc dư để xác định còn trang sau. Chỉ báo lỗi với trạng thái khác ROW và DONE. */
     if (code == APP_OK && rc != SQLITE_DONE && rc != SQLITE_ROW) code = database_sqlite_error_code(rc);
     sqlite3_finalize(stmt);
     /* Bước 3: chỉ bàn giao trang đầy đủ; lỗi dọn toàn bộ chuỗi và giữ nguyên out. */
@@ -220,6 +228,9 @@ AppErrorCode my_exams_page_tx(sqlite3 *db, int64_t user, const MyExamsFilter *fi
 /**
  * @brief Đọc kết quả từ view snapshot hiện có; không chấm lại theo ngân hàng câu hỏi đang
  *   biên tập.
+ *
+ * @par Luồng Client → Server — getHistory() → sendHistoryRequest() → GET_HISTORY → handle_get_history() → handle_page() → service_get_history() → list_personal() → read_page() → repo_get_history_tx()
+ *
  * @param[in] db Kết nối SQLite do tầng trên mở, dùng để thực hiện truy vấn của thao tác này.
  * @param[in] user Giá trị người dùng do bên gọi truyền vào.
  * @param[in] filter Giá trị bộ lọc do bên gọi truyền vào.
@@ -230,8 +241,9 @@ AppErrorCode my_exams_page_tx(sqlite3 *db, int64_t user, const MyExamsFilter *fi
  *   cho phép; APP_INVALID_PAYLOAD khi tham số hoặc dữ liệu sai; APP_INTERNAL_ERROR khi không
  *   hoàn tất được bước nội bộ; mã từ bước được gọi nếu lỗi phát sinh ở đó.
  */
-AppErrorCode history_page_tx(sqlite3 *db, int64_t user, const HistoryFilter *filter, HistoryPage *out, AppError *error)
+AppErrorCode repo_get_history_tx(sqlite3 *db, int64_t user, const HistoryFilter *filter, HistoryPage *out, AppError *error)
 {
+    /* Không truy vấn khi thiếu giao dịch vì quyền và kết quả phải được đọc trong cùng một lần chụp dữ liệu. */
     if (!db || sqlite3_get_autocommit(db)) return history_error(error, APP_INVALID_STATE);
     if (!out || user < 1 || user > NQ_MAX_SAFE_INTEGER || !history_filter_valid(filter))
         return history_error(error, APP_INVALID_PAYLOAD);
@@ -257,6 +269,7 @@ AppErrorCode history_page_tx(sqlite3 *db, int64_t user, const HistoryFilter *fil
         item->mode = (ExamMode)mode; item->submit_reason = (SubmitReason)reason;
         code = room_code_column(stmt, 3, item->mode, &item->room_code);
     }
+    /* Phân biệt dừng sớm vì đủ trang với lỗi SQLite khi đang đọc kết quả. */
     if (code == APP_OK && rc != SQLITE_DONE && rc != SQLITE_ROW) code = database_sqlite_error_code(rc);
     sqlite3_finalize(stmt);
     /* Bước 3: lỗi không để lọt trang dở và statement không sống qua lời gọi. */

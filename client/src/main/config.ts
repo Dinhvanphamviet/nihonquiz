@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs'
 import { isIP } from 'node:net'
 import { dirname, resolve } from 'node:path'
 import { parseEnv } from 'node:util'
-import { RequestError } from './network/request'
+import { RequestError } from './network/request-broker'
 import type { ConnectionSettings } from '../shared/ipc'
 
 export interface ConnectionConfig {
@@ -40,6 +40,7 @@ function readSettings(env: NodeJS.ProcessEnv, envFilePath: string): NodeJS.Proce
   // Bước 1: Đọc và phân tích .env; bỏ qua tệp không tồn tại, báo lỗi đọc khác.
   let fileSettings: NodeJS.ProcessEnv = {}
   try { fileSettings = parseEnv(readFileSync(envFilePath, 'utf8')) } catch (error) {
+    // Chỉ chấp nhận thiếu tệp .env. Lỗi đọc khác phải được báo để tránh âm thầm dùng cấu hình sai.
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
       throw new RequestError('CONFIGURATION_ERROR', 'Cannot read the connection configuration file')
     }
@@ -85,6 +86,7 @@ export function loadConnectionConfig(
     for (const certificate of certificates) new X509Certificate(certificate)
     return { host, port, ca, serverName }
   } catch {
+    // Gom lỗi đọc tệp và lỗi chứng chỉ thành lỗi cấu hình, không hạ mức kiểm tra TLS.
     throw new RequestError('CONFIGURATION_ERROR', 'Cannot load the configured CA certificates')
   }
 }

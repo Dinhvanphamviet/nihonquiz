@@ -59,6 +59,7 @@ void bank_group_edit_free(BankGroupEdit *edit)
  */
 AppErrorCode bank_group_prepare_edit(const BankGroupDetail *group, BankGroupEdit *out, AppError *error)
 {
+    /* Kiểm tra kích thước các mảng trước khi nhân với kích thước từng phần tử để tránh tràn số. */
     if (!group || !out || out->stimuli || out->questions || out->options || out->input.stimuli || out->input.questions
         || (group->stimulus_count && !group->stimuli) || (group->question_count && !group->questions)
         || group->stimulus_count > NQ_MAX_SAFE_INTEGER || group->stimulus_count > SIZE_MAX / sizeof(BankStimulusInput)
@@ -87,6 +88,7 @@ AppErrorCode bank_group_prepare_edit(const BankGroupDetail *group, BankGroupEdit
     if (code == APP_OK && group->stimulus_count) {
         qsort(edit.stimuli, group->stimulus_count, sizeof *edit.stimuli, stimulus_order);
         for (size_t i = 1; i < group->stimulus_count; ++i)
+            /* Hai ngữ liệu trùng vị trí không có thứ tự duy nhất. Từ chối trước khi đánh số lại. */
             if (edit.stimuli[i-1].position == edit.stimuli[i].position) { code = APP_INVALID_PAYLOAD; break; }
         if (code == APP_OK)
             for (size_t i = 0; i < group->stimulus_count; ++i) edit.stimuli[i].position = (int64_t)i + 1;
@@ -109,6 +111,7 @@ AppErrorCode bank_group_prepare_edit(const BankGroupDetail *group, BankGroupEdit
         .difficulty=group->difficulty,.is_active=group->is_active,.stimuli=edit.stimuli,.stimulus_count=group->stimulus_count,
         .questions=edit.questions,.question_count=group->question_count};
     /* Bước 4: chỉ bàn giao mảng hoàn chỉnh; mọi nhánh lỗi giữ output rỗng và không động vào nguồn. */
+    /* Bản chỉnh sửa chưa hoàn chỉnh vẫn có thể sở hữu nhiều mảng đã cấp phát, phải giải phóng cùng lúc. */
     if (code == APP_OK) *out = edit;
     else bank_group_edit_free(&edit);
     return bank_error(error, code);
@@ -138,10 +141,12 @@ static AppErrorCode begin(ServiceContext *services, const RequestContext *contex
     if (!services || !services->db || !services->sessions || !context) return bank_error(error, APP_INVALID_STATE);
     if (now < 0 || now > NQ_MAX_SAFE_INTEGER) return bank_error(error, APP_INVALID_PAYLOAD);
     AppErrorCode code = write ? database_begin_immediate(services->db) : database_begin_read(services->db);
+    /* BEGIN lỗi thì chưa sở hữu giao dịch, không được rollback công việc của bên gọi. */
     if (code != APP_OK) return bank_error(error, code);
     User user = {0};
     code = require_admin_tx(services, context, now, &user, error);
     user_free(&user);
+    /* Nếu kiểm tra admin thất bại, kết thúc ngay giao dịch vừa mở để không giữ khóa DB. */
     if (code != APP_OK) database_rollback(services->db);
     return bank_error(error, code);
 }
@@ -162,6 +167,7 @@ static AppErrorCode finish(sqlite3 *db, AppErrorCode code, AppError *error)
      * Bước 2: Rollback khi còn lỗi hoặc commit thất bại, rồi cập nhật AppError và trả mã cuối.
      */
     if (code == APP_OK) code = database_commit(db);
+    /* COMMIT cũng có thể lỗi sau truy vấn thành công. Không chuyển kết quả ra ngoài khi đó. */
     if (code != APP_OK) database_rollback(db);
     return bank_error(error, code);
 }
@@ -169,6 +175,9 @@ static AppErrorCode finish(sqlite3 *db, AppErrorCode code, AppError *error)
 /**
  * @brief Tự mở transaction đọc, xác minh admin và chặn payload trang vượt trần V1. Handler
  *   kiểm tra toàn response bằng codec theo envelope thực tế của request.
+ *
+ * @par Luồng Client → Server — listBankTopics() → sendBankRequest() → BANK_LIST_TOPICS → handle_bank_list_topics() → service_bank_list_topics() → repo_bank_list_topics_tx()
+ *
  * @param[in,out] services DB/registry mượn; không có transaction bên gọi đang mở.
  * @param[in] context Key kết nối; không lấy quyền từ payload hoặc cache role.
  * @param[in] page Trang đã chuẩn hóa.
@@ -177,7 +186,7 @@ static AppErrorCode finish(sqlite3 *db, AppErrorCode code, AppError *error)
  * @param[out] error Lỗi tĩnh, có thể NULL.
  * @return APP_OK hoặc lỗi quyền/payload/DB/kích thước.
  */
-AppErrorCode bank_list_topics(ServiceContext *services, const RequestContext *context, const Pagination *page,
+AppErrorCode service_bank_list_topics(ServiceContext *services, const RequestContext *context, const Pagination *page,
                              int64_t now, TopicPage *out, AppError *error)
 {
     /*
@@ -189,9 +198,10 @@ AppErrorCode bank_list_topics(ServiceContext *services, const RequestContext *co
     AppErrorCode code = begin(services, context, now, false, error);
     if (code != APP_OK) return code;
     TopicPage result = {0};
-    code = bank_topics_page_tx(services->db, page, &result, error);
+    code = repo_bank_list_topics_tx(services->db, page, &result, error);
     if (code == APP_OK) code = bank_topics_payload_fits(&result);
     code = finish(services->db, code, error);
+    /* Hủy trang đã đọc nếu bước kiểm tra kích thước hoặc kết thúc giao dịch không thành công. */
     if (code == APP_OK) *out = result;
     else topic_page_free(&result);
     return code;
@@ -199,6 +209,9 @@ AppErrorCode bank_list_topics(ServiceContext *services, const RequestContext *co
 
 /**
  * @brief Tự mở transaction đọc, xác minh admin rồi lấy toàn bộ catalog dạng/cấp JLPT.
+ *
+ * @par Luồng Client → Server — getBankTypeCatalog() → sendBankRequest() → BANK_GET_TYPE_CATALOG → handle_bank_get_type_catalog() → service_bank_get_type_catalog() → repo_bank_get_type_catalog_tx()
+ *
  * @param[in,out] services DB/registry mượn, không có transaction đang mở.
  * @param[in] context Key phiên admin; role đọc lại từ DB.
  * @param[in] now Unix giây kiểm tra hạn/thu hồi phiên.
@@ -206,7 +219,7 @@ AppErrorCode bank_list_topics(ServiceContext *services, const RequestContext *co
  * @param[out] error Lỗi tĩnh, có thể NULL.
  * @return APP_OK hoặc lỗi quyền/trạng thái/DB.
  */
-AppErrorCode bank_get_type_catalog(ServiceContext *services, const RequestContext *context, int64_t now,
+AppErrorCode service_bank_get_type_catalog(ServiceContext *services, const RequestContext *context, int64_t now,
                                  BankTypeCatalog *out, AppError *error)
 {
     /*
@@ -218,8 +231,9 @@ AppErrorCode bank_get_type_catalog(ServiceContext *services, const RequestContex
     AppErrorCode code = begin(services, context, now, false, error);
     if (code != APP_OK) return code;
     BankTypeCatalog result = {0};
-    code = bank_type_catalog_tx(services->db, &result, error);
+    code = repo_bank_get_type_catalog_tx(services->db, &result, error);
     code = finish(services->db, code, error);
+    /* Không trả danh mục đọc từ giao dịch đã lỗi. Dọn các mảng cấp phát trong kết quả. */
     if (code == APP_OK) *out = result;
     else bank_type_catalog_free(&result);
     return code;
@@ -227,6 +241,9 @@ AppErrorCode bank_get_type_catalog(ServiceContext *services, const RequestContex
 
 /**
  * @brief Mở snapshot đọc và xác minh admin hiện tại trước khi lấy danh sách nhóm.
+ *
+ * @par Luồng Client → Server — listBankGroups() → sendBankRequest() → BANK_LIST_GROUPS → handle_bank_list_groups() → service_bank_list_groups() → repo_bank_list_groups_tx() → repo_bank_get_group_readiness_tx()
+ *
  * @param[in,out] services DB/registry mượn, không có transaction đang mở. @param context Key
  *   phiên hiện hành.
  * @param[in] context Ngữ cảnh do bên gọi chuyển xuống, dùng để xác định kết nối và quyền khi
@@ -239,7 +256,7 @@ AppErrorCode bank_get_type_catalog(ServiceContext *services, const RequestContex
  *   NULL.
  * @return APP_OK hoặc lỗi quyền/nhập/DB; lỗi không rollback transaction có sẵn của bên gọi.
  */
-AppErrorCode bank_list_groups(ServiceContext *services, const RequestContext *context, const BankFilter *filter,
+AppErrorCode service_bank_list_groups(ServiceContext *services, const RequestContext *context, const BankFilter *filter,
                              int64_t now, BankGroupPage *out, AppError *error)
 {
     if (!out) return bank_error(error, APP_INVALID_PAYLOAD);
@@ -247,9 +264,10 @@ AppErrorCode bank_list_groups(ServiceContext *services, const RequestContext *co
     AppErrorCode code = begin(services, context, now, false, error);
     if (code != APP_OK) return code;
     BankGroupPage result = {0};
-    code = bank_groups_page_tx(services->db, filter, &result, error);
+    code = repo_bank_list_groups_tx(services->db, filter, &result, error);
     code = finish(services->db, code, error);
     /* Bước 2: chỉ bàn giao kết quả sau COMMIT, lỗi luôn dọn DTO đọc dở. */
+    /* Không để giao diện hiển thị một phần danh sách nếu truy vấn hay commit thất bại. */
     if (code == APP_OK) *out = result;
     else bank_group_page_free(&result);
     return code;
@@ -257,6 +275,9 @@ AppErrorCode bank_list_groups(ServiceContext *services, const RequestContext *co
 
 /**
  * @brief Mở snapshot đọc đầy đủ nhóm dành cho admin, gồm transcript và đáp án đúng.
+ *
+ * @par Luồng Client → Server — getBankGroup() → sendBankRequest() → BANK_GET_GROUP → handle_bank_get_group() → service_bank_get_group() → repo_bank_get_group_tx() → repo_bank_group_is_referenced_tx() → repo_bank_get_group_readiness_tx()
+ *
  * @param[in,out] services DB/registry mượn, tự quản lý transaction. @param context Key phiên
  *   admin.
  * @param[in] context Ngữ cảnh do bên gọi chuyển xuống, dùng để xác định kết nối và quyền khi
@@ -269,7 +290,7 @@ AppErrorCode bank_list_groups(ServiceContext *services, const RequestContext *co
  *   NULL.
  * @return APP_OK, QUESTION_NOT_FOUND, PAYLOAD_TOO_LARGE hoặc lỗi quyền/nhập/DB.
  */
-AppErrorCode bank_get_group(ServiceContext *services, const RequestContext *context, int64_t id,
+AppErrorCode service_bank_get_group(ServiceContext *services, const RequestContext *context, int64_t id,
                            int64_t now, BankGroupDetail *out, AppError *error)
 {
     /*
@@ -281,8 +302,9 @@ AppErrorCode bank_get_group(ServiceContext *services, const RequestContext *cont
     AppErrorCode code = begin(services, context, now, false, error);
     if (code != APP_OK) return code;
     BankGroupDetail result = {0};
-    code = bank_group_load_tx(services->db, id, &result, error);
+    code = repo_bank_get_group_tx(services->db, id, &result, error);
     code = finish(services->db, code, error);
+    /* Khi lỗi, giải phóng cả câu hỏi, lựa chọn và media đã đọc vào nhóm tạm. */
     if (code == APP_OK) *out = result;
     else bank_group_detail_free(&result);
     return code;
@@ -313,16 +335,16 @@ static AppErrorCode write_group(ServiceContext *services, const RequestContext *
     bool referenced = false;
     BankValidation issues = {0};
     BankWriteResult result = {0};
-    if (update) code = bank_group_is_referenced_tx(services->db, id, &referenced, error);
+    if (update) code = repo_bank_group_is_referenced_tx(services->db, id, &referenced, error);
     if (code == APP_OK) code = bank_group_validate_links_tx(services->db, input, &issues, error);
     bank_validation_free(&issues);
     /* Bước 2: sửa tại chỗ hoặc tạo bản mới; không sửa nội dung nhóm đã được tham chiếu. */
     if (code == APP_OK && update && !referenced) {
         result.group_id = id;
-        code = bank_group_update_metadata_tx(services->db, id, input, error);
-        if (code == APP_OK) code = bank_group_replace_children_tx(services->db, id, input, error);
+        code = repo_bank_update_group_metadata_tx(services->db, id, input, error);
+        if (code == APP_OK) code = repo_bank_update_group_replace_children_tx(services->db, id, input, error);
     } else if (code == APP_OK) {
-        code = bank_group_insert_tx(services->db, input, &result.group_id, error);
+        code = repo_bank_create_group_tx(services->db, input, &result.group_id, error);
         if (code == APP_OK && referenced) {
             sqlite3_stmt *stmt = NULL;
             int rc = sqlite3_prepare_v2(services->db, "UPDATE question_groups SET is_active=0 WHERE id=?1", -1, &stmt, NULL);
@@ -335,15 +357,18 @@ static AppErrorCode write_group(ServiceContext *services, const RequestContext *
     }
     /* Bước 3: bản bật phải đủ điều kiện kho; bản tắt vẫn phải thỏa CHECK/FK và đọc lại được. */
     BankGroupDetail detail = {0};
-    if (code == APP_OK) code = bank_group_load_tx(services->db, result.group_id, &detail, error);
+    if (code == APP_OK) code = repo_bank_get_group_tx(services->db, result.group_id, &detail, error);
+    /* Bản đang bật phải dùng được ngay. Nếu không đạt, hoàn tác thay vì lưu một nhóm lỗi vào kho thi. */
     if (code == APP_OK && input->is_active && !detail.readiness.eligible_now) code = APP_INVALID_PAYLOAD;
     if (code == APP_OK) code = bank_group_readback_fits(&detail);
     bank_group_detail_free(&detail);
     /* Bước 4: FK hoãn được kiểm tra tại COMMIT. Chỉ lỗi FK là lỗi nhập, không giấu lỗi DB khác. */
     if (code == APP_OK) {
         code = database_commit(services->db);
+        /* Khóa ngoại có thể chỉ được kiểm tra lúc commit. Phân biệt liên kết không hợp lệ với lỗi DB khác. */
         if (code != APP_OK && sqlite3_extended_errcode(services->db) == SQLITE_CONSTRAINT_FOREIGNKEY) code = APP_INVALID_PAYLOAD;
     }
+    /* Một bước lỗi phải hủy cả thay đổi nhóm cũ và phiên bản mới, không trả ID chưa commit. */
     if (code != APP_OK) database_rollback(services->db);
     else *out = result;
     return bank_error(error, code);
@@ -352,6 +377,11 @@ static AppErrorCode write_group(ServiceContext *services, const RequestContext *
 /**
  * @brief Tạo nhóm admin nguyên tử, trả BankWriteResult sau COMMIT; contract đầy đủ ở
  *   question_bank.h.
+ *
+ * @par Luồng Client → Server — createBankGroup() → sendBankRequest() → BANK_CREATE_GROUP → handle_bank_create_group() → service_bank_create_group() → repo_bank_create_group_tx() → repo_bank_get_group_tx()
+ *
+ * Hai hàm write_group() trong bank_handler.c và bank_service.c lần lượt đọc và ghi nhóm.
+ *
  * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần
  *   server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
  * @param[in] context Ngữ cảnh do bên gọi chuyển xuống, dùng để xác định kết nối và quyền khi
@@ -364,7 +394,7 @@ static AppErrorCode write_group(ServiceContext *services, const RequestContext *
  * @return APP_OK khi hoàn thành; truyền mã lỗi từ bước kiểm tra hoặc thao tác được gọi nếu
  *   bước đó thất bại.
  */
-AppErrorCode bank_create_group(ServiceContext *services, const RequestContext *context, const BankGroupInput *input,
+AppErrorCode service_bank_create_group(ServiceContext *services, const RequestContext *context, const BankGroupInput *input,
     int64_t now, BankWriteResult *out, AppError *error)
 {
     /*
@@ -378,6 +408,14 @@ AppErrorCode bank_create_group(ServiceContext *services, const RequestContext *c
 /**
  * @brief Sửa hoặc tạo phiên bản mới trong cùng transaction, bảo toàn mọi snapshot/bài làm
  *   hiện có.
+ *
+ * @par Luồng Client → Server — updateBankGroup() → sendBankRequest() → BANK_UPDATE_GROUP → handle_bank_update_group() → service_bank_update_group() → repo_bank_group_is_referenced_tx()
+ *
+ * Hai hàm write_group() trong bank_handler.c và bank_service.c lần lượt đọc và ghi nhóm.
+ * Sửa tại chỗ → repo_bank_update_group_metadata_tx() → repo_bank_update_group_replace_children_tx().
+ * Đã được tham chiếu → repo_bank_create_group_tx() tạo phiên bản mới và service tắt bản cũ.
+ * Cả hai nhánh đều đọc lại bằng repo_bank_get_group_tx().
+ *
  * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần
  *   server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
  * @param[in] context Ngữ cảnh do bên gọi chuyển xuống, dùng để xác định kết nối và quyền khi
@@ -391,7 +429,7 @@ AppErrorCode bank_create_group(ServiceContext *services, const RequestContext *c
  * @return APP_OK khi hoàn thành; truyền mã lỗi từ bước kiểm tra hoặc thao tác được gọi nếu
  *   bước đó thất bại.
  */
-AppErrorCode bank_update_group(ServiceContext *services, const RequestContext *context, int64_t id,
+AppErrorCode service_bank_update_group(ServiceContext *services, const RequestContext *context, int64_t id,
     const BankGroupInput *input, int64_t now, BankWriteResult *out, AppError *error)
 {
     /*
@@ -405,6 +443,11 @@ AppErrorCode bank_update_group(ServiceContext *services, const RequestContext *c
 /**
  * @brief Bật/tắt nhóm nguyên tử và trả summary sau COMMIT; contract đầy đủ tại
  *   question_bank.h.
+ *
+ * @par Luồng Client → Server — setBankGroupActive() → sendBankRequest() → BANK_SET_GROUP_ACTIVE → handle_bank_set_group_active() → service_bank_set_group_active() → repo_bank_set_group_active_tx() → repo_bank_get_group_summary_tx() → repo_bank_get_group_readiness_tx()
+ *
+ * Khi bật nhóm, service còn gọi repo_bank_group_public_fits_tx() để kiểm tra kích thước.
+ *
  * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần
  *   server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
  * @param[in] context Ngữ cảnh do bên gọi chuyển xuống, dùng để xác định kết nối và quyền khi
@@ -418,7 +461,7 @@ AppErrorCode bank_update_group(ServiceContext *services, const RequestContext *c
  * @return APP_OK khi bước xử lý thành công; APP_INVALID_PAYLOAD khi tham số hoặc dữ liệu sai;
  *   mã từ bước được gọi nếu lỗi phát sinh ở đó.
  */
-AppErrorCode bank_set_group_active(ServiceContext *services, const RequestContext *context, int64_t id,
+AppErrorCode service_bank_set_group_active(ServiceContext *services, const RequestContext *context, int64_t id,
     bool active, int64_t now, BankGroupSummary *out, AppError *error)
 {
     if (!out) return bank_error(error, APP_INVALID_PAYLOAD);
@@ -426,12 +469,13 @@ AppErrorCode bank_set_group_active(ServiceContext *services, const RequestContex
     AppErrorCode code = begin(services, context, now, true, error);
     if (code != APP_OK) return code;
     BankGroupSummary result = {0};
-    code = bank_group_set_active_tx(services->db, id, active, error);
+    code = repo_bank_set_group_active_tx(services->db, id, active, error);
     /* Bước 2: đọc view sau khi đặt cờ, vì view loại nhóm tắt khỏi tập sẵn sàng. */
-    if (code == APP_OK) code = bank_group_summary_tx(services->db, id, &result, error);
+    if (code == APP_OK) code = repo_bank_get_group_summary_tx(services->db, id, &result, error);
+    /* Nếu nhóm chưa đủ điều kiện hoặc không vừa frame đề, giao dịch phải khôi phục cờ kích hoạt cũ. */
     if (code == APP_OK && active && !result.readiness.eligible_now) code = APP_INVALID_PAYLOAD;
     /* Bước 3: nhóm bật phải vừa frame công khai; transcript lớn không bị tính vào payload thí sinh. */
-    if (code == APP_OK && active) code = bank_group_public_fits_tx(services->db, id, error);
+    if (code == APP_OK && active) code = repo_bank_group_public_fits_tx(services->db, id, error);
     /* Bước 4: lỗi readiness/frame/DB/COMMIT rollback cả cờ; chỉ bàn giao summary đã commit. */
     code = finish(services->db, code, error);
     if (code == APP_OK) *out = result;

@@ -84,7 +84,7 @@ export class SessionStore {
         mkdirSync(this.directory, { recursive: true, mode: 0o700 })
         writeFileSync(temporary, encrypted, { mode: 0o600, flag: 'wx' })
         renameSync(temporary, file)
-      } catch { this.remove(temporary) }
+      } catch { this.remove(temporary) } // Mã hóa hoặc ghi thất bại thì dọn tệp tạm. Bản trong RAM vẫn dùng được trong phiên này.
     })
   }
 
@@ -104,10 +104,13 @@ export class SessionStore {
       const version = this.versions.get(identity)
       if (!await this.canPersist()) return null
       try {
+        // Giới hạn kích thước trước khi đọc và giải mã vì tệp lưu trên máy có thể bị thay đổi.
         if (statSync(file).size > 16384) throw new Error('Invalid session file')
         const decrypted = await this.encryption.decryptStringAsync(readFileSync(file))
+        // Trong lúc chờ giải mã, người dùng có thể đã đăng xuất. Không đưa token cũ trở lại bộ nhớ.
         if (this.disposed || version !== this.versions.get(identity)) return null
         const value = JSON.parse(decrypted.result)
+        // Dù giải mã được, vẫn từ chối token thuộc máy chủ khác hoặc sai định dạng.
         if (value?.identity !== identity || !credentialsValid(value.credentials)) throw new Error('Invalid session file')
         const copy = { resume_token: value.credentials.resume_token, expires_at: value.credentials.expires_at }
         this.memory.set(identity, copy)
@@ -116,7 +119,7 @@ export class SessionStore {
           try {
             const encrypted = await this.encryption.encryptStringAsync(JSON.stringify({ identity, credentials: copy }))
             if (!this.disposed && version === this.versions.get(identity)) writeFileSync(file, encrypted, { mode: 0o600 })
-          } catch {}
+          } catch {} // Lỗi mã hóa lại không làm mất hiệu lực của dữ liệu vừa giải mã và kiểm tra thành công.
         }
         return this.disposed || version !== this.versions.get(identity) ? null : { ...copy }
       } catch (error) {
@@ -186,6 +189,7 @@ export class SessionStore {
    */
   private file(identity: string): string {
     // Bước 1: Chỉ cho phép identity hex 64 ký tự trước khi ghép đường dẫn.
+    // Chỉ cho phép chuỗi định danh đã chuẩn hóa làm tên tệp để đường dẫn luôn nằm trong thư mục phiên.
     if (!/^[0-9a-f]{64}$/.test(identity)) throw new Error('Invalid server identity')
     // Bước 2: Trả đường dẫn tệp mã hóa theo identity.
     return join(this.directory, `${identity}.bin`)
@@ -200,7 +204,7 @@ export class SessionStore {
     try {
       return await this.encryption.isAsyncEncryptionAvailable() && (this.platform !== 'linux'
         || ['gnome_libsecret', 'kwallet', 'kwallet5', 'kwallet6'].includes(this.encryption.getSelectedStorageBackend()))
-    } catch { return false }
+    } catch { return false } // Nếu không xác định được khả năng mã hóa an toàn, chỉ lưu trong bộ nhớ.
   }
 
   /**
@@ -210,6 +214,7 @@ export class SessionStore {
   private remove(file: string): void {
     // Bước 1: Xóa tệp; bỏ ENOENT, còn lỗi khác báo không thể xóa phiên lưu.
     try { unlinkSync(file) } catch (error) {
+      // ENOENT đã đạt mục tiêu xóa. Lỗi khác phải báo vì token có thể vẫn còn trên đĩa.
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw new Error('Cannot clear stored session')
     }
   }

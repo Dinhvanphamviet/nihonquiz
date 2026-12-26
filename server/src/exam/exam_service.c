@@ -266,6 +266,7 @@ AppErrorCode exam_require_review_tx(ServiceContext *services, int64_t user, int6
     AttemptRecord attempt = {0};
     AppErrorCode code = exam_find_tx(services, id, &exam, NULL);
     if (code == APP_OK) code = attempt_find_tx(services, id, user, &attempt, NULL);
+    /* Chặn xem lại trước khi đóng đề hoặc nộp bài. Với luyện tập, người xem còn phải là chủ lượt thi. */
     if (code == APP_OK && ((exam.mode == MODE_PRACTICE && exam.owner_id != user) || !exam.closed_at.has_value ||
         !attempt.state.submitted_at.has_value)) code = APP_FORBIDDEN;
     exam_record_free(&exam);

@@ -65,7 +65,9 @@ static bool unlink_owned(int directory, const char *name, const BankUpload *uplo
      */
     struct stat info;
     if (directory < 0 || !*name) return true;
+    /* ENOENT nghĩa là tệp đã biến mất. Nếu không kiểm tra được vì lý do khác, báo lỗi để bên gọi quyết định giữ lượt tải. */
     if (fstatat(directory, name, &info, AT_SYMLINK_NOFOLLOW)) return errno == ENOENT;
+    /* Tên có thể đã được dùng lại cho tệp khác. Chỉ xóa khi cả thiết bị và inode khớp với tệp đã mở. */
     if (!S_ISREG(info.st_mode) || info.st_dev != upload->device || info.st_ino != upload->inode) return true;
     return !unlinkat(directory, name, 0) || errno == ENOENT;
 }
@@ -81,6 +83,7 @@ static void release_upload(BankUpload *upload)
      * Bước 2: Đóng từng descriptor file/thư mục còn mở rồi đặt toàn bộ BankUpload về 0.
      */
     if (!upload->id[0]) return;
+    /* Khi hủy lượt tải, vẫn phải đóng các descriptor dù không gỡ được tên tệp tạm. */
     (void)unlink_owned(upload->temporary, upload->id, upload);
     if (upload->file >= 0) close(upload->file);
     if (upload->temporary >= 0) close(upload->temporary);
@@ -107,14 +110,17 @@ AppErrorCode bank_upload_registry_create(const BankUploadLimits *limits, BankUpl
      * Bước 2: Cấp phát registry và mảng slot bằng calloc; lỗi mảng thì free registry đã tạo.
      * Bước 3: Sao chép limits và chỉ bàn giao registry khi cả hai cấp phát thành công.
      */
+    /* Kiểm tra giới hạn số lượt trước khi nhân với kích thước mỗi phần tử để tránh tràn số. */
     if (!limits || !out || *out || limits->maximum_file_bytes < 1 || limits->maximum_file_bytes > NQ_MAX_SAFE_INTEGER
         || limits->idle_timeout_seconds < 1 || limits->idle_timeout_seconds > NQ_MAX_SAFE_INTEGER
         || !limits->maximum_uploads || limits->maximum_uploads > SIZE_MAX / sizeof(BankUpload))
         return bank_error(error, APP_INVALID_PAYLOAD);
+    /* Không tạo registry nếu chưa khởi tạo được nguồn sinh ID ngẫu nhiên. */
     if (sodium_init() < 0) return bank_error(error, APP_INTERNAL_ERROR);
     BankUploadRegistry *registry = calloc(1, sizeof *registry);
     if (!registry) return bank_error(error, APP_INTERNAL_ERROR);
     registry->items = calloc(limits->maximum_uploads, sizeof *registry->items);
+    /* Mảng lượt tải chưa cấp được nên phải trả lại cả vùng nhớ của registry. */
     if (!registry->items) { free(registry); return bank_error(error, APP_INTERNAL_ERROR); }
     registry->limits = *limits; *out = registry;
     return bank_error(error, APP_OK);
@@ -151,6 +157,7 @@ void bank_upload_expire(BankUploadRegistry *registry, int64_t now)
      */
     if (!registry || now < 0 || now > NQ_MAX_SAFE_INTEGER) return;
     for (size_t i = 0; i < registry->limits.maximum_uploads; ++i)
+        /* Nếu xóa tệp tạm thất bại, giữ thông tin lượt tải để lần quét sau thử lại. */
         if (registry->items[i].id[0] && now >= registry->items[i].expires_at
             && unlink_owned(registry->items[i].temporary, registry->items[i].id, &registry->items[i]))
             release_upload(&registry->items[i]);
@@ -197,6 +204,7 @@ static int media_directory(int root, const char *name)
      * Bước 1: Tạo thư mục con quyền 0700 nếu chưa có; chỉ bỏ qua lỗi EEXIST.
      * Bước 2: Mở descriptor thư mục bằng openat với O_NOFOLLOW/O_CLOEXEC, trả -1 nếu mở lỗi.
      */
+    /* EEXIST có thể do thư mục đã được tạo trước đó. Lệnh mở bên dưới sẽ kiểm tra lại loại tệp. */
     if (mkdirat(root, name, 0700) && errno != EEXIST) return -1;
     return openat(root, name, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
 }
@@ -219,6 +227,7 @@ static AppErrorCode open_upload(const ServerConfig *config, BankUpload *upload)
      * Bước 3: Đọc device/inode bằng fstat và lưu vào upload để các bước dọn/xuất bản kiểm tra đúng
      * tệp.
      */
+    /* Thiếu đường dẫn lưu trữ là lỗi cấu hình. Nếu có đường dẫn nhưng mở thất bại, báo lỗi I/O. */
     if (!config || !bank_media_text((StringView){config->media_root.data, config->media_root.length})) return APP_INVALID_STATE;
     int root = open(config->media_root.data, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     if (root < 0) return APP_INTERNAL_ERROR;
@@ -227,14 +236,18 @@ static AppErrorCode open_upload(const ServerConfig *config, BankUpload *upload)
     /* Đồng bộ entry thư mục con trước khi nhận upload, kể cả thư mục còn lại từ BEGIN lỗi trước. */
     const int synced = upload->temporary >= 0 && upload->assets >= 0 ? fsync(root) : -1;
     close(root);
+    /* Dừng trước khi tạo tệp nếu thiếu thư mục hoặc chưa đồng bộ được thư mục gốc. */
     if (synced != 0) return APP_INTERNAL_ERROR;
     for (int attempt = 0; attempt < 8; ++attempt) {
         random_id(upload->id);
         upload->file = openat(upload->temporary, upload->id, O_CREAT | O_EXCL | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0600);
+        /* Chỉ sinh lại ID khi trùng tên. Thử lại với ID khác không khắc phục được lỗi quyền hoặc lỗi đĩa. */
         if (upload->file >= 0 || errno != EEXIST) break;
     }
+    /* Khi hết lượt thử hoặc gặp lỗi khác trùng tên, trả lỗi để bên gọi dọn tài nguyên đã mở. */
     if (upload->file < 0) return APP_INTERNAL_ERROR;
     struct stat info;
+    /* Cần lưu thiết bị và inode để nhận diện đúng tệp khi công bố hoặc dọn dẹp. */
     if (fstat(upload->file, &info)) return APP_INTERNAL_ERROR;
     upload->device = info.st_dev; upload->inode = info.st_ino;
     return APP_OK;
@@ -288,6 +301,7 @@ static AppErrorCode authorize_upload(ServiceContext *services, const RequestCont
      */
     if (!registry) return bank_error(error, APP_INVALID_STATE);
     AppErrorCode code = bank_media_authorize(services, context, now, write, session, error);
+    /* Nếu cộng thời gian chờ sẽ vượt giới hạn số của giao thức, hoàn tác giao dịch vừa mở. */
     if (code == APP_OK && now > NQ_MAX_SAFE_INTEGER - registry->limits.idle_timeout_seconds) {
         code = APP_INVALID_PAYLOAD; database_rollback(services->db);
     }
@@ -316,10 +330,12 @@ static AppErrorCode find_upload(BankUploadRegistry *registry, StringView id, con
      * trạng thái.
      */
     bank_upload_expire(registry, now);
+    /* Từ chối ID sai độ dài trước khi so sánh đúng UPLOAD_ID_CHARS byte. */
     if (!id.data || id.length != UPLOAD_ID_CHARS) return APP_INVALID_STATE;
     for (size_t i = 0; i < registry->limits.maximum_uploads; ++i) {
         BankUpload *upload = &registry->items[i];
         if (upload->id[0] && !memcmp(upload->id, id.data, id.length)) {
+            /* ID hết hạn không còn dùng được. Cả người dùng và phiên phải trùng để một lần đăng nhập khác không thể ghi tiếp. */
             if (now >= upload->expires_at) return APP_INVALID_STATE;
             if (upload->user_id != session->user_id || upload->session_id != session->id) return APP_FORBIDDEN;
             *out = upload; return APP_OK;
@@ -331,6 +347,11 @@ static AppErrorCode find_upload(BankUploadRegistry *registry, StringView id, con
 /**
  * @brief BEGIN xác minh quyền, dung lượng và slot trước khi tạo tệp; không nhận tên
  *   file/đường dẫn client.
+ *
+ * @par Luồng Client → Server — uploadBankAsset() → uploadAsset() → uploadBankMedia() → BANK_UPLOAD_BEGIN → handle_bank_upload_begin() → upload_handler() → service_bank_upload_begin() → open_upload()
+ *
+ * Mở tệp tạm sau khi xác minh phiên admin. Metadata được ghi ở BANK_UPLOAD_FINISH.
+ *
  * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần
  *   server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
  * @param[in] context Ngữ cảnh do bên gọi chuyển xuống, dùng để xác định kết nối và quyền khi
@@ -345,14 +366,16 @@ static AppErrorCode find_upload(BankUploadRegistry *registry, StringView id, con
  *   APP_PAYLOAD_TOO_LARGE khi dữ liệu vượt giới hạn; APP_SERVER_BUSY khi server hoặc DB đang
  *   bận; mã từ bước được gọi nếu lỗi phát sinh ở đó.
  */
-AppErrorCode bank_upload_begin(ServiceContext *services, const RequestContext *context, BankUploadRegistry *registry,
+AppErrorCode service_bank_upload_begin(ServiceContext *services, const RequestContext *context, BankUploadRegistry *registry,
     const BankUploadInput *input, int64_t now, BankUploadState *out, AppError *error)
 {
     if (!out) return bank_error(error, APP_INVALID_PAYLOAD);
     SessionRecord session = {0};
     AppErrorCode code = authorize_upload(services, context, registry, now, false, &session, error);
+    /* Dừng trước khi đặt chỗ hoặc tạo tệp nếu bước kiểm tra quyền thất bại. */
     if (code != APP_OK) return code;
     const char *mime = input ? supported_mime(input->kind, input->media_type) : NULL;
+    /* Phân biệt khai báo sai với tệp hợp lệ nhưng vượt giới hạn dung lượng của server. */
     if (!input || !mime || input->byte_size < 1 || input->byte_size > NQ_MAX_SAFE_INTEGER) code = APP_INVALID_PAYLOAD;
     else if (input->byte_size > registry->limits.maximum_file_bytes) code = APP_PAYLOAD_TOO_LARGE;
     code = bank_media_end(services->db, code, error);
@@ -361,6 +384,7 @@ AppErrorCode bank_upload_begin(ServiceContext *services, const RequestContext *c
     BankUpload *slot = NULL;
     for (size_t i = 0; i < registry->limits.maximum_uploads; ++i)
         if (!registry->items[i].id[0]) { slot = &registry->items[i]; break; }
+    /* Không ghi đè lượt tải đang chạy. Client có thể thử lại sau khi một vị trí được giải phóng. */
     if (!slot) return bank_error(error, APP_SERVER_BUSY);
     BankUpload upload = {.file = -1, .temporary = -1, .assets = -1, .user_id = session.user_id,
         .session_id = session.id, .byte_size = input->byte_size, .kind = input->kind,
@@ -379,6 +403,11 @@ AppErrorCode bank_upload_begin(ServiceContext *services, const RequestContext *c
 /**
  * @brief CHUNK nhận byte đã giải mã; đúng offset, không giữ cả file trong RAM và chỉ gia hạn
  *   khi ghi đủ.
+ *
+ * @par Luồng Client → Server — uploadBankAsset() → uploadAsset() → uploadBankMedia() → BANK_UPLOAD_CHUNK → handle_bank_upload_chunk() → upload_handler() → service_bank_upload_chunk() → find_upload() → pwrite()
+ *
+ * Ghi từng phần vào tệp tạm sau khi kiểm tra phiên, chủ tải lên và offset.
+ *
  * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần
  *   server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
  * @param[in] context Ngữ cảnh do bên gọi chuyển xuống, dùng để xác định kết nối và quyền khi
@@ -396,31 +425,40 @@ AppErrorCode bank_upload_begin(ServiceContext *services, const RequestContext *c
  *   APP_INTERNAL_ERROR khi không hoàn tất được bước nội bộ; mã từ bước được gọi nếu lỗi phát
  *   sinh ở đó.
  */
-AppErrorCode bank_upload_write_chunk(ServiceContext *services, const RequestContext *context, BankUploadRegistry *registry,
+AppErrorCode service_bank_upload_chunk(ServiceContext *services, const RequestContext *context, BankUploadRegistry *registry,
     StringView id, int64_t offset, const unsigned char *bytes, size_t length, int64_t now,
     BankUploadState *out, AppError *error)
 {
+    /* Thiếu nơi nhận tiến độ thì dừng trước khi đụng đến tệp, tránh ghi thành công mà không trả được offset. */
     if (!out) return bank_error(error, APP_INVALID_PAYLOAD);
     SessionRecord session = {0}; BankUpload *upload = NULL;
     AppErrorCode code = authorize_upload(services, context, registry, now, false, &session, error);
+    /* Không có quyền hoặc phiên không hợp lệ thì trả lỗi trước khi tra cứu lượt tải. */
     if (code != APP_OK) return code;
     code = find_upload(registry, id, &session, now, &upload);
+    /* Chỉ đọc con trỏ upload khi tìm thấy lượt tải. Từ chối phần rỗng, quá lớn, sai vị trí hoặc vượt số byte còn lại. */
     if (code == APP_OK && (!bytes || !length || length > NQ_MAX_ASSET_CHUNK_BYTES || offset != upload->next_offset
         || (int64_t)length > upload->byte_size - upload->next_offset)) code = APP_INVALID_PAYLOAD;
+    /* Đóng giao dịch kiểm tra quyền trước khi ghi đĩa. Nếu kiểm tra hoặc kết thúc giao dịch lỗi, giữ nguyên tệp và offset. */
     code = bank_media_end(services->db, code, error);
     if (code != APP_OK) return code;
     BankUploadState result = {0};
     code = upload_state(upload, &result);
+    /* Chưa ghi byte nào nên lỗi tạo kết quả tạm không làm thay đổi offset hoặc hủy lượt tải. */
     if (code != APP_OK) return bank_error(error, code);
     /* Bước 1: xử lý EINTR/ghi một phần; lỗi I/O hủy slot vì byte trên đĩa có thể đã thay đổi. */
     size_t written = 0;
     while (written < length) {
         ssize_t count = pwrite(upload->file, bytes + written, length - written, (off_t)(offset + (int64_t)written));
+        /* EINTR cho biết lần gọi này chưa ghi byte nào. Thử lại tại cùng vị trí, giữ phần đã ghi ở các lần trước. */
         if (count < 0 && errno == EINTR) continue;
+        /* Giá trị âm là lỗi khác, còn 0 nghĩa là không tiến thêm được. Dừng để tránh lặp vô hạn. */
         if (count <= 0) { code = APP_INTERNAL_ERROR; break; }
+        /* pwrite có thể chỉ ghi một phần. Lần sau chỉ ghi số byte còn thiếu, dịch cả con trỏ dữ liệu và vị trí ghi. */
         written += (size_t)count;
     }
     /* Bước 2: tiến độ/thời hạn chỉ đổi sau ghi đủ; không tự retry chunk đã được xác nhận. */
+    /* Nếu ghi lỗi sau một phần chunk, phải bỏ kết quả tạm và hủy lượt tải để không dùng lại tệp dở. */
     if (code == APP_OK) {
         upload->next_offset += (int64_t)length;
         upload->expires_at = now + registry->limits.idle_timeout_seconds;
@@ -448,6 +486,7 @@ static AppErrorCode header_at(int fd, off_t offset, unsigned char *buffer, size_
     size_t used = 0;
     while (used < length) {
         ssize_t count = pread(fd, buffer + used, length - used, offset + (off_t)used);
+        /* Khi bị ngắt, đọc lại từ byte còn thiếu. EOF sớm hoặc lỗi khác khiến phần đầu tệp không đủ để nhận diện. */
         if (count < 0 && errno == EINTR) continue;
         if (count <= 0) return APP_INTERNAL_ERROR;
         used += (size_t)count;
@@ -492,6 +531,7 @@ static AppErrorCode detect_mime(const BankUpload *upload, const char **out)
     unsigned char p[32] = {0};
     size_t count = upload->byte_size < (int64_t)sizeof p ? (size_t)upload->byte_size : sizeof p;
     AppErrorCode code = header_at(upload->file, 0, p, count);
+    /* Phân biệt lỗi đọc với trường hợp đọc được nhưng không nhận diện được định dạng. */
     if (code != APP_OK) return code;
     if (count >= 24 && !memcmp(p, "\x89PNG\r\n\x1a\n", 8) && !memcmp(p + 8, "\0\0\0\rIHDR", 8)
         && (p[16] || p[17] || p[18] || p[19]) && (p[20] || p[21] || p[22] || p[23])) *out = "image/png";
@@ -537,15 +577,18 @@ static AppErrorCode inspect_file(const BankUpload *upload, AssetMetadata *metada
 {
     /* Bước 1: kiểm tra inode/kích thước thật rồi đối chiếu MIME đã nhận diện từ header. */
     struct stat info;
+    /* Từ chối tệp đã bị thay thế. Sai độ dài khai báo là lỗi dữ liệu đầu vào. */
     if (fstat(upload->file, &info) || !S_ISREG(info.st_mode) || info.st_dev != upload->device || info.st_ino != upload->inode)
         return APP_INTERNAL_ERROR;
     if (info.st_size != upload->byte_size) return APP_INVALID_PAYLOAD;
     const char *mime = NULL;
     AppErrorCode code = detect_mime(upload, &mime);
     if (code != APP_OK) return code;
+    /* Không chấp nhận MIME client tự khai nếu nội dung tệp không xác nhận được loại đó. */
     if (!mime || strcmp(mime, upload->mime)) return APP_INVALID_PAYLOAD;
     unsigned char buffer[49152], hash[crypto_hash_sha256_BYTES];
     crypto_hash_sha256_state state;
+    /* Nếu khởi tạo, cập nhật hoặc kết thúc băm thất bại, không công bố metadata thiếu giá trị kiểm tra. */
     if (crypto_hash_sha256_init(&state)) return APP_INTERNAL_ERROR;
     int64_t offset = 0;
     /* Bước 2: đọc từng block cố định để băm cả tệp, kể cả file lớn, không cấp phát theo byte_size. */
@@ -578,14 +621,17 @@ static AppErrorCode publish_file(BankUpload *upload)
      * Bước 3: Sau tạo link, fsync thư mục assets; trả lỗi nếu đồng bộ thất bại hoặc không tạo được
      * tên.
      */
+    /* Dừng trước khi tạo liên kết công khai nếu dữ liệu tệp chưa được đồng bộ xuống đĩa. */
     if (fsync(upload->file)) return APP_INTERNAL_ERROR;
     struct stat source;
+    /* Kiểm tra lại tên tệp tạm ngay trước khi tạo liên kết để tránh công bố nhầm tệp đã bị thay thế. */
     if (fstatat(upload->temporary, upload->id, &source, AT_SYMLINK_NOFOLLOW) || !S_ISREG(source.st_mode)
         || source.st_dev != upload->device || source.st_ino != upload->inode) return APP_INTERNAL_ERROR;
     for (int attempt = 0; attempt < 8; ++attempt) {
         random_id(upload->name);
         if (!linkat(upload->temporary, upload->id, upload->assets, upload->name, 0))
             return fsync(upload->assets) ? APP_INTERNAL_ERROR : APP_OK;
+        /* Chỉ thử tên khác khi đích đã tồn tại. Xóa tên bị trùng khỏi trạng thái để không dọn nhầm tệp của lượt khác. */
         if (errno != EEXIST) return APP_INTERNAL_ERROR;
         upload->name[0] = 0;
     }
@@ -595,6 +641,9 @@ static AppErrorCode publish_file(BankUpload *upload)
 /**
  * @brief FINISH giữ transaction ghi trong phép kiểm tra/đăng ký; mọi lỗi sau tra upload sẽ
  *   hủy file mới.
+ *
+ * @par Luồng Client → Server — uploadBankAsset() → uploadAsset() → uploadBankMedia() → BANK_UPLOAD_FINISH → handle_bank_upload_finish() → upload_handler() → service_bank_upload_finish() → inspect_file() → publish_file() → repo_bank_insert_asset_tx() → repo_bank_find_asset_tx()
+ *
  * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần
  *   server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
  * @param[in] context Ngữ cảnh do bên gọi chuyển xuống, dùng để xác định kết nối và quyền khi
@@ -609,7 +658,7 @@ static AppErrorCode publish_file(BankUpload *upload)
  *   APP_INVALID_STATE khi trạng thái hiện tại không cho phép; mã từ bước được gọi nếu lỗi
  *   phát sinh ở đó.
  */
-AppErrorCode bank_upload_finish(ServiceContext *services, const RequestContext *context, BankUploadRegistry *registry,
+AppErrorCode service_bank_upload_finish(ServiceContext *services, const RequestContext *context, BankUploadRegistry *registry,
     StringView id, int64_t now, AssetMetadata *out, AppError *error)
 {
     if (!out) return bank_error(error, APP_INVALID_PAYLOAD);
@@ -630,7 +679,7 @@ AppErrorCode bank_upload_finish(ServiceContext *services, const RequestContext *
         code = bank_media_copy((StringView){upload->name, strlen(upload->name)}, &version.metadata.id);
         if (code == APP_OK) code = bank_media_copy((StringView){key, (size_t)length}, &version.storage_key);
     }
-    if (code == APP_OK) code = bank_asset_insert_tx(services->db, &version, &result, error);
+    if (code == APP_OK) code = repo_bank_insert_asset_tx(services->db, &version, &result, error);
     code = bank_media_end(services->db, code, error);
     /* Bước 3: rollback dọn đúng file mới; COMMIT thành công giữ phiên bản mãi, hủy registry không đụng nó. */
     if (code != APP_OK) { (void)unlink_owned(upload->assets, upload->name, upload); asset_metadata_free(&result); }
@@ -642,6 +691,11 @@ AppErrorCode bank_upload_finish(ServiceContext *services, const RequestContext *
 /**
  * @brief ABORT chỉ chủ phiên upload, giữ nguyên asset đã đăng ký; ID đã hoàn tất/hết hạn trả
  *   INVALID_STATE.
+ *
+ * @par Luồng Client → Server — uploadBankAsset() → uploadAsset() → uploadBankMedia() → BANK_UPLOAD_ABORT → handle_bank_upload_abort() → upload_handler() → service_bank_upload_abort() → find_upload() → unlink_owned() → release_upload()
+ *
+ * Hủy tệp tạm và giải phóng lượt tải sau khi kiểm tra phiên và quyền sở hữu.
+ *
  * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần
  *   server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
  * @param[in] context Ngữ cảnh do bên gọi chuyển xuống, dùng để xác định kết nối và quyền khi
@@ -654,7 +708,7 @@ AppErrorCode bank_upload_finish(ServiceContext *services, const RequestContext *
  * @return APP_OK khi bước xử lý thành công; APP_INTERNAL_ERROR khi không hoàn tất được bước
  *   nội bộ; mã từ bước được gọi nếu lỗi phát sinh ở đó.
  */
-AppErrorCode bank_upload_abort(ServiceContext *services, const RequestContext *context, BankUploadRegistry *registry,
+AppErrorCode service_bank_upload_abort(ServiceContext *services, const RequestContext *context, BankUploadRegistry *registry,
     StringView id, int64_t now, AppError *error)
 {
     /*
@@ -667,6 +721,7 @@ AppErrorCode bank_upload_abort(ServiceContext *services, const RequestContext *c
     if (code != APP_OK) return code;
     code = find_upload(registry, id, &session, now, &upload);
     code = bank_media_end(services->db, code, error);
+    /* Nếu chưa xóa được tệp, giữ lượt tải để còn thông tin dọn lại và báo lỗi cho client. */
     if (code == APP_OK && !unlink_owned(upload->temporary, upload->id, upload)) code = APP_INTERNAL_ERROR;
     if (code == APP_OK) release_upload(upload);
     return bank_error(error, code);

@@ -27,8 +27,8 @@ function loader(mocks = {}) {
 
 function setup(t, config = () => ({ host: 'private-host', ca: Buffer.from('private-ca') })) {
   const load = loader()
-  const { ConnectionController } = load('main/network/connection.ts')
-  const { RequestError } = load('main/network/request.ts')
+  const { ConnectionController } = load('main/network/connection-controller.ts')
+  const { RequestError } = load('main/network/request-broker.ts')
   const listeners = new Set(), opens = []
   let closed = 0
   const emit = (state, error) => { for (const listener of [...listeners]) listener(state, error) }
@@ -158,7 +158,7 @@ function ipcSetup(t) {
     removeHandler(channel) { handlers.delete(channel) },
   }
   const load = loader({ electron: { app: { getVersion: () => 'test' }, ipcMain } })
-  const { registerIpcHandlers } = load('main/ipc/handlers.ts')
+  const { registerIpcHandlers } = load('main/ipc/ipc-handlers.ts')
   const cleanup = registerIpcHandlers(env.controller, () => currentWindow, frame.url)
   t.after(cleanup)
   return { ...env, handlers, sends, frame, webContents, window,

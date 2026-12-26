@@ -116,7 +116,7 @@ static void load(const char *path)
 static void bind_user(int64_t id,RequestContext *context)
 {
     SessionRecord record={0}; SessionCredentials credentials={0}; SessionBindingChange change={0};
-    OK(database_begin_immediate(services.db)); OK(session_create_tx(services.db,id,now,&record,&credentials,NULL));
+    OK(database_begin_immediate(services.db)); OK(repo_create_session_tx(services.db,id,now,&record,&credentials,NULL));
     OK(database_commit(services.db)); OK(session_bind_connection(services.sessions,&record,context->connection,&change,NULL));
     session_credentials_clear(&credentials); context->has_session=true;
 }
@@ -148,7 +148,7 @@ static void teardown(void)
  * @return Giá trị kiểu <code>BankWriteResult</code> tương ứng với kết quả xử lý.
  */
 static BankWriteResult create(void)
-{ BankWriteResult out={0}; OK(bank_create_group(&services,&admin,&input,now,&out,NULL)); return out; }
+{ BankWriteResult out={0}; OK(service_bank_create_group(&services,&admin,&input,now,&out,NULL)); return out; }
 /**
  * @brief Tính hoặc chuyển không hợp lệ dùng trong bank_write_test.
  * @param[in] expected Giá trị dự kiến để so với kết quả thực tế.
@@ -156,7 +156,7 @@ static BankWriteResult create(void)
 static void invalid(AppErrorCode expected)
 {
     int64_t before=scalar("SELECT count(*) FROM question_groups"); BankWriteResult out={0};
-    EXPECT(bank_create_group(&services,&admin,&input,now,&out,NULL),expected);
+    EXPECT(service_bank_create_group(&services,&admin,&input,now,&out,NULL),expected);
     assert(!out.group_id && scalar("SELECT count(*) FROM question_groups")==before && sqlite3_get_autocommit(services.db));
 }
 
@@ -166,7 +166,7 @@ static void invalid(AppErrorCode expected)
 static void test_create_replace(void)
 {
     BankWriteResult result=create(); assert(result.group_id>34 && !result.created_version && !result.previous_group_id.has_value);
-    BankGroupDetail group={0}; OK(bank_get_group(&services,&admin,result.group_id,now,&group,NULL));
+    BankGroupDetail group={0}; OK(service_bank_get_group(&services,&admin,result.group_id,now,&group,NULL));
     assert(group.question_count==1 && group.readiness.eligible_now && !group.is_referenced && group.questions[0].correct_option_position==2);
     bank_group_detail_free(&group);
     input.transcript=VIEW(""); input.difficulty=(NullableInt){true,5}; question.topic_id=2;
@@ -175,9 +175,9 @@ static void test_create_replace(void)
     BankOptionInput swap=options[0]; options[0]=options[2]; options[2]=swap;
     BankStimulusInput stimuli[]={{2,VIEW(""),VIEW(doc)},{1,{0},VIEW(doc)}};
     input.stimuli=stimuli; input.stimulus_count=2;
-    BankWriteResult updated={0}; OK(bank_update_group(&services,&admin,result.group_id,&input,now,&updated,NULL));
+    BankWriteResult updated={0}; OK(service_bank_update_group(&services,&admin,result.group_id,&input,now,&updated,NULL));
     assert(updated.group_id==result.group_id && !updated.created_version && !updated.previous_group_id.has_value);
-    OK(bank_get_group(&services,&admin,result.group_id,now,&group,NULL));
+    OK(service_bank_get_group(&services,&admin,result.group_id,now,&group,NULL));
     assert(group.transcript.data && !group.transcript.length && group.difficulty.value==5 && group.stimulus_count==2);
     assert(group.stimuli[0].position==1 && !group.stimuli[0].label.data && group.stimuli[1].label.data);
     assert(group.questions[0].option_count==3 && group.questions[0].options[0].position==1 && group.questions[0].topic_id==2);
@@ -185,8 +185,8 @@ static void test_create_replace(void)
     /* Xóa lựa chọn cũ cùng đổi đáp án đúng, không để lại options/câu mồ côi. */
     question.correct_option_position=1; question.option_count=1; options[0].position=1; input.is_active=false;
     input.stimuli=NULL; input.stimulus_count=0;
-    OK(bank_update_group(&services,&admin,result.group_id,&input,now,&updated,NULL));
-    OK(bank_get_group(&services,&admin,result.group_id,now,&group,NULL));
+    OK(service_bank_update_group(&services,&admin,result.group_id,&input,now,&updated,NULL));
+    OK(service_bank_get_group(&services,&admin,result.group_id,now,&group,NULL));
     assert(!group.is_active && !group.readiness.eligible_now && group.questions[0].option_count==1 && !group.stimulus_count);
     bank_group_detail_free(&group); assert(!scalar("SELECT count(*) FROM pragma_foreign_key_check"));
 }
@@ -201,7 +201,7 @@ static void test_drafts_and_readiness(void)
     input.questions=&question; input.question_count=1;
     question.jlpt_level=LEVEL_N5; question.question_type=QUESTION_KANJI_READING;
     BankWriteResult result=create(); BankGroupDetail group={0};
-    OK(bank_get_group(&services,&admin,result.group_id,now,&group,NULL));
+    OK(service_bank_get_group(&services,&admin,result.group_id,now,&group,NULL));
     assert(group.readiness.eligible_now && group.readiness.jlpt_options_valid.has_value && !group.readiness.jlpt_options_valid.value);
     bank_group_detail_free(&group);
     question.question_type=QUESTION_LISTENING_QUICK; question.prompt_json=VIEW("{\"blocks\":[]}");
@@ -211,7 +211,7 @@ static void test_drafts_and_readiness(void)
     question.prompt_json=input.instructions_json; create();
     question.option_count=3;
     for(size_t i=0;i<3;++i) { options[i].presentation=OPTION_NUMBER_ONLY; options[i].content_json=(StringView){0}; }
-    result=create(); OK(bank_get_group(&services,&admin,result.group_id,now,&group,NULL));
+    result=create(); OK(service_bank_get_group(&services,&admin,result.group_id,now,&group,NULL));
     assert(group.readiness.jlpt_options_valid.has_value && group.readiness.jlpt_options_valid.value); bank_group_detail_free(&group);
     question.option_count=2;
     for(size_t i=0;i<3;++i) { options[i].presentation=OPTION_CONTENT; options[i].content_json=VIEW(doc); }
@@ -251,7 +251,7 @@ static void test_v1_extensions(void)
 {
     question.prompt_json=VIEW("{\"extra\":{\"metadata\":1},\"blocks\":[{\"type\":\"paragraph\",\"extra\":{\"future\":true},"
         "\"children\":[{\"type\":\"text\",\"text\":\"kept\",\"extra\":{\"data\":1}}]}]}");
-    BankWriteResult out=create(); BankGroupDetail detail={0}; OK(bank_get_group(&services,&admin,out.group_id,now,&detail,NULL));
+    BankWriteResult out=create(); BankGroupDetail detail={0}; OK(service_bank_get_group(&services,&admin,out.group_id,now,&detail,NULL));
     assert(detail.readiness.eligible_now && strstr(detail.questions[0].prompt.json.data,"kept"));
     assert(!strstr(detail.questions[0].prompt.json.data,"extra")); bank_group_detail_free(&detail);
 }
@@ -294,12 +294,12 @@ static void test_star(void)
 static void test_permissions(void)
 {
     BankWriteResult out={0};
-    EXPECT(bank_create_group(&services,&anonymous,NULL,now,&out,NULL),APP_AUTH_REQUIRED);
-    EXPECT(bank_update_group(&services,&user,999,NULL,now,&out,NULL),APP_FORBIDDEN);
-    EXPECT(bank_update_group(&services,&admin,999,&input,now,&out,NULL),APP_QUESTION_NOT_FOUND);
-    sql("UPDATE users SET role='user' WHERE id=1;"); EXPECT(bank_create_group(&services,&admin,&input,now,&out,NULL),APP_FORBIDDEN);
+    EXPECT(service_bank_create_group(&services,&anonymous,NULL,now,&out,NULL),APP_AUTH_REQUIRED);
+    EXPECT(service_bank_update_group(&services,&user,999,NULL,now,&out,NULL),APP_FORBIDDEN);
+    EXPECT(service_bank_update_group(&services,&admin,999,&input,now,&out,NULL),APP_QUESTION_NOT_FOUND);
+    sql("UPDATE users SET role='user' WHERE id=1;"); EXPECT(service_bank_create_group(&services,&admin,&input,now,&out,NULL),APP_FORBIDDEN);
     sql("UPDATE users SET role='admin' WHERE id=1; UPDATE user_sessions SET revoked_at=created_at WHERE user_id=1;");
-    EXPECT(bank_create_group(&services,&admin,&input,now,&out,NULL),APP_INVALID_SESSION);
+    EXPECT(service_bank_create_group(&services,&admin,&input,now,&out,NULL),APP_INVALID_SESSION);
 }
 
 /**
@@ -309,13 +309,13 @@ static void test_permissions(void)
 static void test_expiry_and_nested(void)
 {
     BankWriteResult out={0};
-    EXPECT(bank_create_group(&services,&admin,&input,now+86400,&out,NULL),APP_INVALID_SESSION);
+    EXPECT(service_bank_create_group(&services,&admin,&input,now+86400,&out,NULL),APP_INVALID_SESSION);
     OK(database_begin_immediate(services.db));
-    EXPECT(bank_create_group(&services,&admin,&input,now,&out,NULL),APP_INVALID_STATE);
+    EXPECT(service_bank_create_group(&services,&admin,&input,now,&out,NULL),APP_INVALID_STATE);
     assert(!sqlite3_get_autocommit(services.db)); OK(database_rollback(services.db));
-    int64_t id=0; EXPECT(bank_group_insert_tx(services.db,&input,&id,NULL),APP_INVALID_STATE);
-    EXPECT(bank_group_update_metadata_tx(services.db,999,&input,NULL),APP_INVALID_STATE);
-    EXPECT(bank_group_replace_children_tx(services.db,999,&input,NULL),APP_INVALID_STATE);
+    int64_t id=0; EXPECT(repo_bank_create_group_tx(services.db,&input,&id,NULL),APP_INVALID_STATE);
+    EXPECT(repo_bank_update_group_metadata_tx(services.db,999,&input,NULL),APP_INVALID_STATE);
+    EXPECT(repo_bank_update_group_replace_children_tx(services.db,999,&input,NULL),APP_INVALID_STATE);
 }
 
 /**
@@ -327,10 +327,10 @@ static void test_referenced_versions(void)
         "CREATE TEMP TABLE history_before AS SELECT * FROM attempt_history;"
         "CREATE TEMP TABLE questions_before AS SELECT * FROM questions;");
     int64_t finished=scalar("SELECT group_id FROM exam_groups WHERE exam_id=10 LIMIT 1");
-    BankWriteResult out={0}; OK(bank_update_group(&services,&admin,finished,&input,now,&out,NULL));
+    BankWriteResult out={0}; OK(service_bank_update_group(&services,&admin,finished,&input,now,&out,NULL));
     assert(out.created_version && out.previous_group_id.value==finished && out.group_id!=finished);
     assert(!scalar("SELECT count(*) FROM question_groups g WHERE g.is_active=1 AND g.id IN(SELECT group_id FROM exam_groups WHERE exam_id=10 LIMIT 1)"));
-    OK(bank_update_group(&services,&admin,30,&input,now,&out,NULL)); assert(out.created_version && out.previous_group_id.value==30);
+    OK(service_bank_update_group(&services,&admin,30,&input,now,&out,NULL)); assert(out.created_version && out.previous_group_id.value==30);
     assert(!scalar("SELECT is_active FROM question_groups WHERE id=30"));
     assert(!scalar("SELECT count(*) FROM (SELECT * FROM exam_groups EXCEPT SELECT * FROM snapshots_before)"));
     assert(!scalar("SELECT count(*) FROM (SELECT * FROM snapshots_before EXCEPT SELECT * FROM exam_groups)"));
@@ -338,8 +338,8 @@ static void test_referenced_versions(void)
     assert(!scalar("SELECT count(*) FROM (SELECT * FROM history_before EXCEPT SELECT * FROM attempt_history)"));
     assert(!scalar("SELECT count(*) FROM (SELECT * FROM questions_before EXCEPT SELECT * FROM questions)"));
     OK(database_begin_immediate(services.db));
-    EXPECT(bank_group_update_metadata_tx(services.db,30,&input,NULL),APP_INVALID_STATE);
-    EXPECT(bank_group_replace_children_tx(services.db,30,&input,NULL),APP_INVALID_STATE); OK(database_rollback(services.db));
+    EXPECT(repo_bank_update_group_metadata_tx(services.db,30,&input,NULL),APP_INVALID_STATE);
+    EXPECT(repo_bank_update_group_replace_children_tx(services.db,30,&input,NULL),APP_INVALID_STATE); OK(database_rollback(services.db));
 }
 
 /**
@@ -356,19 +356,19 @@ static void test_commit_and_write_rollback(void)
     BankWriteResult original=create(), out={0};
     int64_t before=scalar("SELECT count(*) FROM question_groups");
     sql("CREATE TRIGGER fail_options BEFORE INSERT ON question_options BEGIN SELECT RAISE(ABORT,'test write failure'); END;");
-    question.topic_id=2; EXPECT(bank_update_group(&services,&admin,original.group_id,&input,now,&out,NULL),APP_INVALID_PAYLOAD);
-    BankGroupDetail detail={0}; OK(bank_get_group(&services,&admin,original.group_id,now,&detail,NULL));
+    question.topic_id=2; EXPECT(service_bank_update_group(&services,&admin,original.group_id,&input,now,&out,NULL),APP_INVALID_PAYLOAD);
+    BankGroupDetail detail={0}; OK(service_bank_get_group(&services,&admin,original.group_id,now,&detail,NULL));
     assert(detail.questions[0].topic_id==1 && detail.questions[0].option_count==2); bank_group_detail_free(&detail);
     sql("DROP TRIGGER fail_options;");
     /* FK hoãn: xóa lựa chọn đúng bằng trigger sau INSERT, chỉ COMMIT mới phát hiện. */
     sql("CREATE TRIGGER lose_correct AFTER INSERT ON question_options WHEN NEW.position=2 BEGIN "
         "DELETE FROM question_options WHERE question_id=NEW.question_id AND position=2; END;");
     input.is_active=false; invalid(APP_INVALID_PAYLOAD);
-    EXPECT(bank_update_group(&services,&admin,30,&input,now,&out,NULL),APP_INVALID_PAYLOAD);
+    EXPECT(service_bank_update_group(&services,&admin,30,&input,now,&out,NULL),APP_INVALID_PAYLOAD);
     assert(scalar("SELECT is_active FROM question_groups WHERE id=30")==1);
     assert(scalar("SELECT count(*) FROM question_groups")==before); sql("DROP TRIGGER lose_correct;");
     sqlite3_commit_hook(services.db,veto_commit,NULL);
-    EXPECT(bank_update_group(&services,&admin,30,&input,now,&out,NULL),APP_INTERNAL_ERROR);
+    EXPECT(service_bank_update_group(&services,&admin,30,&input,now,&out,NULL),APP_INTERNAL_ERROR);
     sqlite3_commit_hook(services.db,NULL,NULL);
     assert(!out.group_id && scalar("SELECT is_active FROM question_groups WHERE id=30")==1);
     assert(scalar("SELECT count(*) FROM question_groups")==before);
@@ -384,15 +384,15 @@ static void test_frame_limit(void)
     /* Tìm đúng biên chấp nhận, gồm metadata và envelope đọc lại, thay vì đo riêng transcript. */
     while(low<high) {
         size_t mid=low+(high-low+1)/2; input.transcript=(StringView){text,mid}; BankWriteResult out={0};
-        AppErrorCode code=bank_update_group(&services,&admin,original.group_id,&input,now,&out,NULL);
+        AppErrorCode code=service_bank_update_group(&services,&admin,original.group_id,&input,now,&out,NULL);
         if(code==APP_OK) low=mid;
         else { assert(code==APP_PAYLOAD_TOO_LARGE && !out.group_id); high=mid-1; }
     }
     assert(low>size-2000 && low<size);
     input.transcript=(StringView){text,low+1}; BankValidation issues={0};
     OK(bank_group_validate_input(&input,&issues,NULL)); bank_validation_free(&issues); /* Input vẫn vừa; output đọc mới chạm trần. */
-    BankWriteResult out={0}; EXPECT(bank_update_group(&services,&admin,original.group_id,&input,now,&out,NULL),APP_PAYLOAD_TOO_LARGE);
-    BankGroupDetail detail={0}; OK(bank_get_group(&services,&admin,original.group_id,now,&detail,NULL));
+    BankWriteResult out={0}; EXPECT(service_bank_update_group(&services,&admin,original.group_id,&input,now,&out,NULL),APP_PAYLOAD_TOO_LARGE);
+    BankGroupDetail detail={0}; OK(service_bank_get_group(&services,&admin,original.group_id,now,&detail,NULL));
     assert(detail.transcript.length==low); bank_group_detail_free(&detail);
     ProtocolRequest request={.version=1,.action=ACTION_BANK_GET_GROUP};
     memset(request.request_id,'x',NQ_MAX_REQUEST_ID_BYTES); strcpy(request.action_name,"BANK_GET_GROUP");
@@ -402,7 +402,7 @@ static void test_frame_limit(void)
     OwnedBytes encoded={0}; OK(protocol_response_encode(&response,&encoded,NULL)); assert(encoded.length==NQ_MAX_FRAME_BYTES);
     owned_bytes_free(&encoded); protocol_response_free(&response); protocol_request_free(&request); assert(!events.count);
     int64_t before=scalar("SELECT count(*) FROM question_groups"); input.transcript.length=size;
-    BankWriteResult rejected={0}; EXPECT(bank_update_group(&services,&admin,30,&input,now,&rejected,NULL),APP_PAYLOAD_TOO_LARGE);
+    BankWriteResult rejected={0}; EXPECT(service_bank_update_group(&services,&admin,30,&input,now,&rejected,NULL),APP_PAYLOAD_TOO_LARGE);
     assert(!rejected.group_id && scalar("SELECT is_active FROM question_groups WHERE id=30")==1);
     assert(scalar("SELECT count(*) FROM question_groups")==before); free(text);
 }
@@ -415,7 +415,7 @@ static void test_large_group(void)
     size_t count=501; BankQuestionInput *questions=calloc(count,sizeof *questions); assert(questions);
     for(size_t i=0;i<count;++i) { questions[i]=question; questions[i].position=(int64_t)i+1; }
     input.questions=questions; input.question_count=count; BankWriteResult out=create();
-    BankGroupDetail detail={0}; OK(bank_get_group(&services,&admin,out.group_id,now,&detail,NULL));
+    BankGroupDetail detail={0}; OK(service_bank_get_group(&services,&admin,out.group_id,now,&detail,NULL));
     assert(detail.question_count==count && detail.questions[count-1].position==(int64_t)count);
     bank_group_detail_free(&detail); free(questions);
 }
@@ -431,9 +431,9 @@ static void test_busy(void)
     assert(sqlite3_backup_step(copy,-1)==SQLITE_DONE); assert(sqlite3_backup_finish(copy)==SQLITE_OK);
     assert(sqlite3_open(path,&other)==SQLITE_OK); sql_db(file,"PRAGMA foreign_keys=ON;");
     sql_db(other,"BEGIN IMMEDIATE;"); ServiceContext target=services; target.db=file; BankWriteResult out={0};
-    EXPECT(bank_create_group(&target,&admin,&input,now,&out,NULL),APP_SERVER_BUSY);
+    EXPECT(service_bank_create_group(&target,&admin,&input,now,&out,NULL),APP_SERVER_BUSY);
     assert(!out.group_id && sqlite3_get_autocommit(file)); sql_db(other,"ROLLBACK;");
-    OK(bank_create_group(&target,&admin,&input,now,&out,NULL)); assert(out.group_id);
+    OK(service_bank_create_group(&target,&admin,&input,now,&out,NULL)); assert(out.group_id);
     assert(sqlite3_close(other)==SQLITE_OK && sqlite3_close(file)==SQLITE_OK); assert(!unlink(path));
 }
 
@@ -488,15 +488,15 @@ static void test_allocation_errors(void)
     }
     /* Service cũng giữ đúng mã lỗi, không ghi nhóm khi allocation đầu tiên thất bại. */
     BankWriteResult out={0}; int64_t before=scalar("SELECT count(*) FROM question_groups");
-    json_fault_start(1); code=bank_create_group(&services,&admin,&input,now,&out,NULL); json_fault_stop();
+    json_fault_start(1); code=service_bank_create_group(&services,&admin,&input,now,&out,NULL); json_fault_stop();
     EXPECT(code,APP_INTERNAL_ERROR); assert(!out.group_id && sqlite3_get_autocommit(services.db));
     assert(scalar("SELECT count(*) FROM question_groups")==before);
     /* Quét thêm service để bao phủ cả bind document, đọc lại và encoder trước COMMIT. */
-    json_fault_start(SIZE_MAX); code=bank_create_group(&services,&admin,&input,now,&out,NULL);
+    json_fault_start(SIZE_MAX); code=service_bank_create_group(&services,&admin,&input,now,&out,NULL);
     allocations=json_calls; json_fault_stop(); EXPECT(code,APP_OK); ++before;
     for(size_t fail_at=1;fail_at<=allocations;++fail_at) {
         out=(BankWriteResult){0}; json_fault_start(fail_at);
-        code=bank_create_group(&services,&admin,&input,now,&out,NULL); size_t failures=json_failures;
+        code=service_bank_create_group(&services,&admin,&input,now,&out,NULL); size_t failures=json_failures;
         json_fault_stop();
         if(failures) {
             if(code!=APP_INTERNAL_ERROR) fprintf(stderr,"Service JSON allocation failure at %zu/%zu\n",fail_at,allocations);
@@ -507,7 +507,7 @@ static void test_allocation_errors(void)
     out=(BankWriteResult){0};
     /* Lỗi sau khi đã tạo bản mới/tắt bản cũ phải rollback cả hai thay đổi. */
     sqlite3_update_hook(services.db,fail_after_old_group_disabled,NULL); json_fault_start(SIZE_MAX);
-    code=bank_update_group(&services,&admin,30,&input,now,&out,NULL); size_t failures=json_failures;
+    code=service_bank_update_group(&services,&admin,30,&input,now,&out,NULL); size_t failures=json_failures;
     json_fault_stop(); sqlite3_update_hook(services.db,NULL,NULL);
     assert(failures); EXPECT(code,APP_INTERNAL_ERROR);
     assert(!out.group_id && scalar("SELECT is_active FROM question_groups WHERE id=30")==1);
@@ -562,12 +562,12 @@ static void test_nested_draft_roundtrip(void)
         seed_document("UPDATE question_options SET content_json=?2 WHERE position=1 AND question_id IN "
             "(SELECT id FROM questions WHERE group_id=?1)",original.group_id,media);
         OK(database_commit(services.db));
-        BankGroupDetail group={0}; OK(bank_get_group(&services,&admin,original.group_id,now,&group,NULL));
+        BankGroupDetail group={0}; OK(service_bank_get_group(&services,&admin,original.group_id,now,&group,NULL));
         assert(group.stimulus_count==1 && group.question_count==1 && group.asset_count==1);
         BankGroupEdit edit={0}; OK(bank_group_prepare_edit(&group,&edit,NULL));
-        BankWriteResult updated={0}; OK(bank_update_group(&services,&admin,original.group_id,&edit.input,now,&updated,NULL));
+        BankWriteResult updated={0}; OK(service_bank_update_group(&services,&admin,original.group_id,&edit.input,now,&updated,NULL));
         assert(updated.group_id==original.group_id && !updated.created_version && !updated.previous_group_id.has_value);
-        BankGroupDetail reread={0}; OK(bank_get_group(&services,&admin,updated.group_id,now,&reread,NULL));
+        BankGroupDetail reread={0}; OK(service_bank_get_group(&services,&admin,updated.group_id,now,&reread,NULL));
         assert(!reread.is_active && reread.asset_count==1 && reread.question_count==1 && reread.stimulus_count==1);
         assert(!strcmp(reread.instructions.json.data,text) && !strcmp(reread.stimuli[0].content.json.data,text));
         assert(!strcmp(reread.questions[0].prompt.json.data,prompt));
@@ -575,7 +575,7 @@ static void test_nested_draft_roundtrip(void)
         assert(!strcmp(reread.questions[0].target_ref_id.data,"deep-target") && reread.questions[0].correct_option_position==2);
         /* Không bỏ kiểm tra target chỉ để chấp nhận document lồng sâu. */
         edit.questions[0].target_ref_id=VIEW("missing-target"); BankWriteResult rejected={0};
-        EXPECT(bank_update_group(&services,&admin,original.group_id,&edit.input,now,&rejected,NULL),APP_INVALID_PAYLOAD);
+        EXPECT(service_bank_update_group(&services,&admin,original.group_id,&edit.input,now,&rejected,NULL),APP_INVALID_PAYLOAD);
         assert(!rejected.group_id && sqlite3_get_autocommit(services.db));
         bank_group_edit_free(&edit); bank_group_detail_free(&reread); bank_group_detail_free(&group); free(media); free(prompt); free(text);
     }
@@ -623,7 +623,7 @@ static void test_gapped_stimuli_roundtrip(void)
     sql("UPDATE stimuli SET position=2 WHERE group_id=30 AND position=1;"
         "CREATE TEMP TABLE gap_snapshots AS SELECT * FROM exam_groups;"
         "CREATE TEMP TABLE gap_history AS SELECT * FROM attempt_history;");
-    BankGroupDetail group={0}; OK(bank_get_group(&services,&admin,30,now,&group,NULL));
+    BankGroupDetail group={0}; OK(service_bank_get_group(&services,&admin,30,now,&group,NULL));
     assert(group.readiness.eligible_now && group.is_referenced && group.stimulus_count==1 && group.stimuli[0].position==2);
     BankGroupEdit edit={0}; OK(bank_group_prepare_edit(&group,&edit,NULL));
     assert(group.stimuli[0].position==2 && edit.input.stimuli[0].position==1);
@@ -632,9 +632,9 @@ static void test_gapped_stimuli_roundtrip(void)
     edit.stimuli[0].position=2; EXPECT(bank_group_validate_input(&edit.input,&issues,NULL),APP_INVALID_PAYLOAD);
     bank_validation_free(&issues); edit.stimuli[0].position=1;
     edit.input.transcript=VIEW("Only edit transcript");
-    BankWriteResult updated={0}; OK(bank_update_group(&services,&admin,30,&edit.input,now,&updated,NULL));
+    BankWriteResult updated={0}; OK(service_bank_update_group(&services,&admin,30,&edit.input,now,&updated,NULL));
     assert(updated.created_version && updated.previous_group_id.value==30 && updated.group_id!=30);
-    BankGroupDetail reread={0}; OK(bank_get_group(&services,&admin,updated.group_id,now,&reread,NULL));
+    BankGroupDetail reread={0}; OK(service_bank_get_group(&services,&admin,updated.group_id,now,&reread,NULL));
     assert(reread.readiness.eligible_now && reread.stimulus_count==1 && reread.stimuli[0].position==1);
     assert(!strcmp(reread.transcript.data,"Only edit transcript"));
     assert_document_unchanged(&reread.instructions,&group.instructions);
@@ -653,14 +653,14 @@ static void test_gapped_stimuli_roundtrip(void)
     input.stimuli=stimuli; input.stimulus_count=2; question.target_ref_id=VIEW("gap-target"); BankWriteResult original=create();
     char query[256]; snprintf(query,sizeof query,"UPDATE stimuli SET position=7 WHERE group_id=%lld AND position=2; "
         "UPDATE stimuli SET position=2 WHERE group_id=%lld AND position=1;",(long long)original.group_id,(long long)original.group_id); sql(query);
-    OK(bank_get_group(&services,&admin,original.group_id,now,&group,NULL));
+    OK(service_bank_get_group(&services,&admin,original.group_id,now,&group,NULL));
     assert(group.readiness.eligible_now && !group.is_referenced && group.stimuli[0].position==2 && group.stimuli[1].position==7);
     OK(bank_group_prepare_edit(&group,&edit,NULL));
     assert(edit.stimuli[0].position==1 && edit.stimuli[1].position==2);
     assert(!strcmp(edit.stimuli[0].label.data,"first") && !strcmp(edit.stimuli[1].label.data,"second"));
-    updated=(BankWriteResult){0}; OK(bank_update_group(&services,&admin,original.group_id,&edit.input,now,&updated,NULL));
+    updated=(BankWriteResult){0}; OK(service_bank_update_group(&services,&admin,original.group_id,&edit.input,now,&updated,NULL));
     assert(updated.group_id==original.group_id && !updated.created_version);
-    OK(bank_get_group(&services,&admin,updated.group_id,now,&reread,NULL));
+    OK(service_bank_get_group(&services,&admin,updated.group_id,now,&reread,NULL));
     assert(reread.stimuli[0].position==1 && reread.stimuli[1].position==2 && reread.readiness.eligible_now);
     assert(!strcmp(reread.stimuli[1].content.json.data,group.stimuli[1].content.json.data));
     assert_question_unchanged(&group.questions[0],&reread.questions[0]);
@@ -675,7 +675,7 @@ static void test_prepare_edit_lifecycle(void)
 {
     sql("INSERT INTO stimuli(group_id,position,label,content_json) "
         "SELECT group_id,9,'last',content_json FROM stimuli WHERE group_id=30;");
-    BankGroupDetail group={0}; OK(bank_get_group(&services,&admin,30,now,&group,NULL));
+    BankGroupDetail group={0}; OK(service_bank_get_group(&services,&admin,30,now,&group,NULL));
     Stimulus swap=group.stimuli[0]; group.stimuli[0]=group.stimuli[1]; group.stimuli[1]=swap;
     BankGroupEdit edit={0}; OK(bank_group_prepare_edit(&group,&edit,NULL));
     assert(edit.stimuli[0].content_json.data==group.stimuli[1].content.json.data && edit.stimuli[1].content_json.data==group.stimuli[0].content.json.data);

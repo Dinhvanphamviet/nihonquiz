@@ -98,7 +98,7 @@ test('settings IPC validates sender/payload, saves before reconnect and rejects 
   const load = loader({ electron: { app: { getVersion: () => 'test' }, ipcMain: {
     handle: (channel, handler) => handlers.set(channel, handler), removeHandler: channel => handlers.delete(channel),
   } } })
-  t.after(load('main/ipc/handlers.ts').registerIpcHandlers(connection, () => window, 'file:///app/index.html', auth, settings))
+  t.after(load('main/ipc/ipc-handlers.ts').registerIpcHandlers(connection, () => window, 'file:///app/index.html', auth, settings))
   const get = handlers.get('connection:get-settings'), save = handlers.get('connection:save-and-connect')
   assert.deepEqual(get(event), { ok: true, data: { host: 'localhost', port: 8443 } })
   assert.throws(() => get({ ...event, sender: {} }), /Invalid IPC sender/)
