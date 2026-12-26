@@ -1,5 +1,5 @@
 import { topicCategory, type BankTopic } from './questionClassification'
-import type { BankGroupInput, BankQuestionInput, BankType, ContentDocument, ContentNode, JlptLevel } from '@shared/models'
+import type { BankEntryInput, BankQuestionInput, BankType, ContentDocument, ContentNode, JlptLevel } from '@shared/models'
 import { plainTextContent, textDocument } from './editor'
 import { authoringPolicy } from './authoringPolicy'
 
@@ -23,10 +23,10 @@ export function setQuestionType(question: BankQuestionInput, level: JlptLevel | 
   }
   return next
 }
-export function referenceChoices(group: BankGroupInput, question: BankQuestionInput) {
-  const sources = question.question_type === 'text_grammar' ? group.stimuli.map((s, i) => ({ document: s.content, label: `Đoạn ${i + 1}` }))
+export function referenceChoices(entry: BankEntryInput, question: BankQuestionInput) {
+  const sources = question.question_type === 'text_grammar' ? entry.stimuli.map((s, i) => ({ document: s.content, label: `Đoạn ${i + 1}` }))
     : question.question_type === 'sentence_composition' ? [{ document: question.prompt, label: 'Câu hỏi' }]
-    : [{ document: question.prompt, label: 'Câu hỏi' }, ...group.stimuli.map((s, i) => ({ document: s.content, label: `Ngữ liệu ${i + 1}` }))]
+    : [{ document: question.prompt, label: 'Câu hỏi' }, ...entry.stimuli.map((s, i) => ({ document: s.content, label: `Ngữ liệu ${i + 1}` }))]
   return sources.flatMap(source => documentNodes(source.document).filter(node =>
     question.question_type === 'sentence_composition' ? node.type === 'star'
       : question.question_type === 'text_grammar' ? node.type === 'blank' : ['blank', 'star', 'marked_text'].includes(node.type)
@@ -57,35 +57,31 @@ export function chooseStar(prompt: ContentDocument, id: string): ContentDocument
   return { ...prompt, blocks: map(prompt.blocks) }
 }
 export type AuthoringIssue = { field: string; message: string }
-export function authoringIssues(group: BankGroupInput, types: readonly BankType[], topics?: readonly BankTopic[]): AuthoringIssue[] {
+export function authoringIssues(entry: BankEntryInput, types: readonly BankType[], topics?: readonly BankTopic[]): AuthoringIssue[] {
   const issues: AuthoringIssue[] = [], seen = new Set<string>()
   const add = (field: string, message: string) => issues.push({ field, message })
-  if (group.is_active && !group.questions.length) add('shared', 'Thêm ít nhất một câu hỏi trước khi dùng cho đề mới.')
-  const documents = [group.instructions, ...group.stimuli.map(s => s.content), ...group.questions.flatMap(q => [q.prompt, ...q.options.flatMap(o => o.presentation === 'content' ? [o.content] : [])])]
-  // Theo view chuẩn, media chính có thể nằm trong đề bài hoặc ngữ liệu chung,
-  // kể cả ở nhóm cũ gắn đoạn ghi âm chung vào câu đầu tiên.
-  const primaryNodes = [...group.stimuli.flatMap(s => documentNodes(s.content)), ...group.questions.flatMap(q => documentNodes(q.prompt))]
+  const documents = [entry.instructions, ...entry.stimuli.map(s => s.content), entry.question.prompt, ...entry.question.options.flatMap(o => o.presentation === 'content' ? [o.content] : [])]
+  // Media có thể gắn trong đề bài hoặc ngữ liệu của câu.
+  const primaryNodes = [...entry.stimuli.flatMap(s => documentNodes(s.content)), ...documentNodes(entry.question.prompt)]
   for (const document of documents) for (const node of documentNodes(document)) if ('id' in node) {
     if (!node.id.trim() || seen.has(node.id)) add('shared', 'Có vị trí đánh dấu trùng hoặc chưa có mã. Kiểm tra nội dung được đánh dấu.')
     seen.add(node.id)
   }
-  for (const [index, question] of group.questions.entries()) {
-    const prefix = `q-${index}`, type = types.find(item => item.code === question.question_type)
-    if (!Number.isSafeInteger(question.topic_id) || question.topic_id < 1) add(`${prefix}-topic`, `Câu ${index + 1}: hãy chọn chủ đề.`)
-    if (question.options.length < (group.is_active ? 2 : 1)) add(`${prefix}-options`, `Câu ${index + 1}: ${group.is_active ? 'cần ít nhất hai lựa chọn' : 'thêm ít nhất một lựa chọn để lưu nháp'}.`)
-    if (!question.options.some(option => option.position === question.correct_option_position)) add(`${prefix}-options`, `Câu ${index + 1}: hãy chọn đáp án đúng.`)
-    if (topics && type && type.category !== topicCategory(topics.find(topic => topic.id === question.topic_id)?.name)) add(`${prefix}-topic`, `Câu ${index + 1}: dạng câu không thuộc chủ đề đã chọn. Hãy chọn lại chủ đề hoặc dạng câu.`)
-    if (question.jlpt_level && (!type || !type.levels.includes(question.jlpt_level))) add(`${prefix}-type`, `Câu ${index + 1}: dạng bài không có ở trình độ này.`)
-    if (group.is_active && !question.is_active) add(`${prefix}-prompt`, `Câu ${index + 1} đang tắt. Bật câu này hoặc tắt cả nhóm để lưu nháp.`)
-    if (group.is_active && group.questions.some(other => other.jlpt_level !== question.jlpt_level || other.question_type !== question.question_type)) add(`${prefix}-type`, `Câu ${index + 1}: các câu trong nhóm cần cùng trình độ và dạng bài để ra đề.`)
-    if (question.target_ref_id && !referenceChoices(group, question).some(ref => ref.value === question.target_ref_id)) add(`${prefix}-target`, `Câu ${index + 1}: vị trí được hỏi không còn tồn tại. Hãy chọn lại.`)
-    if (group.is_active && type?.code === 'sentence_composition' && (!question.target_ref_id || compositionSlots(question.prompt).length !== 4 || documentNodes(question.prompt).filter(node => node.type === 'star').length !== 1)) add(`${prefix}-prompt`, `Câu ${index + 1}: cần bốn vị trí, trong đó có một dấu ★ được hỏi.`)
-    if (group.is_active && type?.code === 'text_grammar' && !question.target_ref_id) add(`${prefix}-target`, `Câu ${index + 1}: hãy chọn ô trống trong đoạn văn.`)
-    if (group.is_active && question.is_active) {
-      if (type?.category === 'reading' && group.stimuli.length < (type.code === 'reading_integrated' ? 2 : 1)) add('shared', type.code === 'reading_integrated' ? 'Đọc tổng hợp cần ít nhất hai đoạn đọc.' : 'Hãy thêm đoạn đọc dùng chung.')
-      if (type?.category === 'listening' && !primaryNodes.some(node => node.type === 'audio' && node.asset_version_id)) add('shared', 'Hãy chọn âm thanh cho bài nghe.')
-      if (type?.code === 'listening_utterance' && !primaryNodes.some(node => node.type === 'image' && node.asset_version_id)) add('shared', 'Dạng nghe chọn lời nói cần có ảnh.')
-    }
+  const question = entry.question, index = 0
+  const prefix = `q-${index}`, type = types.find(item => item.code === question.question_type)
+  if (!Number.isSafeInteger(question.topic_id) || question.topic_id < 1) add(`${prefix}-topic`, `Câu ${index + 1}: hãy chọn chủ đề.`)
+  if (question.options.length < (entry.is_active ? 2 : 1)) add(`${prefix}-options`, `Câu ${index + 1}: ${entry.is_active ? 'cần ít nhất hai lựa chọn' : 'thêm ít nhất một lựa chọn để lưu nháp'}.`)
+  if (!question.options.some(option => option.position === question.correct_option_position)) add(`${prefix}-options`, `Câu ${index + 1}: hãy chọn đáp án đúng.`)
+  if (topics && type && type.category !== topicCategory(topics.find(topic => topic.id === question.topic_id)?.name)) add(`${prefix}-topic`, `Câu ${index + 1}: dạng câu không thuộc chủ đề đã chọn. Hãy chọn lại chủ đề hoặc dạng câu.`)
+  if (question.jlpt_level && (!type || !type.levels.includes(question.jlpt_level))) add(`${prefix}-type`, `Câu ${index + 1}: dạng bài không có ở trình độ này.`)
+  if (entry.is_active && !question.is_active) add(`${prefix}-prompt`, `Câu ${index + 1} đang tắt. Bật câu này hoặc lưu nháp.`)
+  if (question.target_ref_id && !referenceChoices(entry, question).some(ref => ref.value === question.target_ref_id)) add(`${prefix}-target`, `Câu ${index + 1}: vị trí được hỏi không còn tồn tại. Hãy chọn lại.`)
+  if (entry.is_active && type?.code === 'sentence_composition' && (!question.target_ref_id || compositionSlots(question.prompt).length !== 4 || documentNodes(question.prompt).filter(node => node.type === 'star').length !== 1)) add(`${prefix}-prompt`, `Câu ${index + 1}: cần bốn vị trí, trong đó có một dấu ★ được hỏi.`)
+  if (entry.is_active && type?.code === 'text_grammar' && !question.target_ref_id) add(`${prefix}-target`, `Câu ${index + 1}: hãy chọn ô trống trong đoạn văn.`)
+  if (entry.is_active && question.is_active) {
+    if (type?.category === 'reading' && entry.stimuli.length < (type.code === 'reading_integrated' ? 2 : 1)) add('shared', type.code === 'reading_integrated' ? 'Đọc tổng hợp cần ít nhất hai đoạn đọc.' : 'Hãy thêm đoạn đọc.')
+    if (type?.category === 'listening' && !primaryNodes.some(node => node.type === 'audio' && node.asset_version_id)) add('shared', 'Hãy chọn âm thanh cho bài nghe.')
+    if (type?.code === 'listening_utterance' && !primaryNodes.some(node => node.type === 'image' && node.asset_version_id)) add('shared', 'Dạng nghe chọn lời nói cần có ảnh.')
   }
   return issues
 }

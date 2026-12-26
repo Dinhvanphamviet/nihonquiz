@@ -16,7 +16,7 @@ import unittest
 
 
 from network_fixture import (
-    BINARY, HELLO, PASSWORD, local_tls_server, local_tls_workspace, make_frame, receive_frame, seed_room_stock,
+    BINARY, HELLO, PASSWORD, local_tls_server, local_tls_workspace, create_question_key, make_frame, receive_frame, seed_room_stock,
 )
 from tls_load_test import request as request_with_events
 
@@ -121,8 +121,8 @@ class NetworkTests(unittest.TestCase):
             slow.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 16 * 1024)
             slow.settimeout(10)
             payload = {"group_id": group_id}
-            slow.sendall(make_frame("first", "BANK_GET_GROUP", payload)
-                         + make_frame("second", "BANK_GET_GROUP", payload)
+            slow.sendall(make_frame("first", "BANK_GET_QUESTION", payload)
+                         + make_frame("second", "BANK_GET_QUESTION", payload)
                          + make_frame("after-groups", "PING"))
             # Wait until the response is readable, then leave it unread while the other client uses TLS.
             readable, _, _ = select.select([slow], [], [], 3)
@@ -130,7 +130,7 @@ class NetworkTests(unittest.TestCase):
             self.assertEqual(self.request(other, "while-unread", "PING"), {})
 
             for request_id in ("first", "second"):
-                group = self.assert_reply(slow, request_id, "BANK_GET_GROUP")["payload"]["group"]
+                group = self.assert_reply(slow, request_id, "BANK_GET_QUESTION")["payload"]["group"]
                 self.assertEqual(group["id"], group_id)
                 self.assertTrue(group["transcript"] == transcript, "Large transcript changed in transit")
             self.assertEqual(self.assert_reply(slow, "after-groups", "PING")["payload"], {})
@@ -324,9 +324,7 @@ class NetworkTests(unittest.TestCase):
         with closing(sqlite3.connect(self.database)) as db, db:
             db.execute("PRAGMA foreign_keys=ON")
             topic_id = db.execute("INSERT INTO topics(name) VALUES('Chủ đề đọc nhóm TLS')").lastrowid
-            group_id = db.execute(
-                "INSERT INTO question_groups(transcript,is_active) VALUES(?,0)", ("Ngữ liệu thử",),
-            ).lastrowid
+            group_id = create_question_key(db, transcript="Ngữ liệu thử", active=False)
             document = json.dumps({"blocks": [{"type": "text", "text": "Nội dung thử"}]})
             question_id = db.execute(
                 "INSERT INTO questions(group_id,position,topic_id,difficulty,prompt_json,correct_option_position) "
@@ -338,41 +336,41 @@ class NetworkTests(unittest.TestCase):
             )
 
         group_filter = {"topic_id": topic_id, "is_active": False, "limit": 1}
-        group_lookup = {"group_id": group_id}
+        group_lookup = {"question_id": group_id}
         with self.client() as peer:
-            self.request(peer, "early-list", "BANK_LIST_GROUPS", group_filter, failure="HANDSHAKE_REQUIRED")
-            self.request(peer, "early-detail", "BANK_GET_GROUP", group_lookup, failure="HANDSHAKE_REQUIRED")
+            self.request(peer, "early-list", "BANK_LIST_QUESTIONS", group_filter, failure="HANDSHAKE_REQUIRED")
+            self.request(peer, "early-detail", "BANK_GET_QUESTION", group_lookup, failure="HANDSHAKE_REQUIRED")
             self.request(peer, "hello", "HELLO", HELLO)
-            self.request(peer, "anonymous-list", "BANK_LIST_GROUPS", group_filter, failure="AUTH_REQUIRED")
-            self.request(peer, "anonymous-detail", "BANK_GET_GROUP", group_lookup, failure="AUTH_REQUIRED")
+            self.request(peer, "anonymous-list", "BANK_LIST_QUESTIONS", group_filter, failure="AUTH_REQUIRED")
+            self.request(peer, "anonymous-detail", "BANK_GET_QUESTION", group_lookup, failure="AUTH_REQUIRED")
 
             user = self.register(peer, "tls_bank_group")
             self.login(peer, user["username"])
-            self.request(peer, "user-list", "BANK_LIST_GROUPS", group_filter, failure="FORBIDDEN")
-            self.request(peer, "user-detail", "BANK_GET_GROUP", group_lookup, failure="FORBIDDEN")
+            self.request(peer, "user-list", "BANK_LIST_QUESTIONS", group_filter, failure="FORBIDDEN")
+            self.request(peer, "user-detail", "BANK_GET_QUESTION", group_lookup, failure="FORBIDDEN")
 
             self.update_db("UPDATE users SET role='admin' WHERE id=?", (user["id"],))
-            page = self.request(peer, "admin-list", "BANK_LIST_GROUPS", group_filter)
+            page = self.request(peer, "admin-list", "BANK_LIST_QUESTIONS", group_filter)
             self.assertEqual((page["limit"], page["has_more"]), (1, False))
             self.assertEqual([(item["id"], item["is_active"], item["question_count"]) for item in page["items"]],
                              [(group_id, False, 1)])
-            detail = self.request(peer, "admin-detail", "BANK_GET_GROUP", group_lookup)["group"]
+            detail = self.request(peer, "admin-detail", "BANK_GET_QUESTION", group_lookup)["entry"]
             self.assertEqual((detail["id"], detail["is_active"], detail["transcript"]),
                              (group_id, False, "Ngữ liệu thử"))
-            self.assertEqual(len(detail["questions"]), 1)
-            question = detail["questions"][0]
+            self.assertNotIn("questions", detail)
+            question = detail["question"]
             self.assertEqual(question["correct_option_position"], 2)
             self.assertEqual([item["position"] for item in question["options"]], [1, 2])
 
             missing_id = 9007199254740991
-            self.request(peer, "missing-topic", "BANK_LIST_GROUPS", {"topic_id": missing_id},
+            self.request(peer, "missing-topic", "BANK_LIST_QUESTIONS", {"topic_id": missing_id},
                          failure="INVALID_PAYLOAD")
-            self.request(peer, "missing-group", "BANK_GET_GROUP", {"group_id": missing_id},
+            self.request(peer, "missing-group", "BANK_GET_QUESTION", {"question_id": missing_id},
                          failure="QUESTION_NOT_FOUND")
 
             self.update_db("UPDATE users SET role='user' WHERE id=?", (user["id"],))
-            self.request(peer, "demoted-list", "BANK_LIST_GROUPS", group_filter, failure="FORBIDDEN")
-            self.request(peer, "demoted-detail", "BANK_GET_GROUP", group_lookup, failure="FORBIDDEN")
+            self.request(peer, "demoted-list", "BANK_LIST_QUESTIONS", group_filter, failure="FORBIDDEN")
+            self.request(peer, "demoted-detail", "BANK_GET_QUESTION", group_lookup, failure="FORBIDDEN")
 
     def test_profile_update_response_precedes_authenticated_event(self):
         with self.ready_client() as owner, self.ready_client() as other:
@@ -402,7 +400,7 @@ class NetworkTests(unittest.TestCase):
                 db.execute("PRAGMA foreign_keys=ON")
                 db.execute("BEGIN IMMEDIATE")
                 db.execute("INSERT INTO topics(id,name) VALUES(900,'TLS test')")
-                db.execute("INSERT INTO question_groups(id) VALUES(900)")
+                create_question_key(db, key=900)
                 db.execute(
                     "INSERT INTO questions(id,group_id,position,topic_id,difficulty,prompt_json,correct_option_position) "
                     "VALUES(900,900,1,900,1,?,1)",
@@ -624,7 +622,7 @@ class NetworkTests(unittest.TestCase):
         topic, template_group = seed_room_stock(self.database, "Distinct room draws")
         with closing(sqlite3.connect(self.database)) as db, db:
             question = db.execute("SELECT id FROM questions WHERE group_id=?", (template_group,)).fetchone()[0]
-            group = db.execute("INSERT INTO question_groups DEFAULT VALUES").lastrowid
+            group = create_question_key(db)
             alternate = db.execute(
                 "INSERT INTO questions(group_id,position,topic_id,difficulty,prompt_json,correct_option_position) "
                 "VALUES(?,1,?,1,?,2)",

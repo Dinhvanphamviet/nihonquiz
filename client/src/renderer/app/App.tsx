@@ -21,7 +21,7 @@ const BankPage = lazy(() => import('@/features/bank/pages/bankPage').then(module
 
 const AssetsPage = lazy(() => import('@/features/bank/pages/assetsPage').then(module => ({ default: module.AssetsPage })))
 
-const GroupEditorPage = lazy(() => import('@/features/bank/pages/groupEditorPage').then(module => ({ default: module.GroupEditorPage })))
+const QuestionEditorPage = lazy(() => import('@/features/bank/pages/questionEditorPage').then(module => ({ default: module.QuestionEditorPage })))
 
 const WelcomePage = lazy(() => import('@/features/auth/pages/welcomePage').then(module => ({ default: module.WelcomePage })))
 
@@ -57,9 +57,8 @@ export default function App() {
         <Route index element={<Suspense fallback={<PageSkeleton layout="list" />}><BankPage /></Suspense>} />
         <Route path="topics" element={<Navigate to="/app/bank" replace />} />
         <Route path="assets" element={<Suspense fallback={<PageSkeleton layout="list" />}><AssetsPage /></Suspense>} />
-        <Route path="questions/new" element={<Suspense fallback={<PageSkeleton layout="form" />}><GroupEditorPage key="single" initialMode="single" /></Suspense>} />
-        <Route path="groups/new" element={<Suspense fallback={<PageSkeleton layout="form" />}><GroupEditorPage key="group" /></Suspense>} />
-        <Route path="groups/:groupId" element={<Suspense fallback={<PageSkeleton layout="form" />}><GroupEditorPage /></Suspense>} />
+        <Route path="questions/new" element={<Suspense fallback={<PageSkeleton layout="form" />}><QuestionEditorPage key="single" /></Suspense>} />
+        <Route path="questions/:questionId" element={<Suspense fallback={<PageSkeleton layout="form" />}><QuestionEditorPage /></Suspense>} />
       </Route>
       <Route path="history" element={<Suspense fallback={<PageSkeleton layout="history" />}><ExamHistoryPage /></Suspense>} />
     </Route>

@@ -2,7 +2,7 @@ const assert=require('node:assert/strict')
 const fs=require('node:fs'),path=require('node:path')
 module.exports=async({js,wait,button,route,fill,chooseEditor,mouseClick,key,window,server,root})=>{
   const instructions='[data-slot="bank-instructions"]',guide=`${instructions} textarea[aria-label="Hướng dẫn văn bản 1"]`
-  const read=async id=>(await js(`window.desktop.getBankGroup({group_id:${id}})`)).data.group
+  const read=async id=>((await js(`window.desktop.getBankQuestion({question_id:${id}})`)).data.entry)
   const settled=()=>wait('!!document.querySelector(`[data-slot="text-save-actions"] button`) && !document.querySelector(`[data-slot="text-save-actions"] button`).disabled')
   await route('/app/bank/questions/new');await wait(`!!document.querySelector('${instructions}')`)
   assert.equal(await js(`document.querySelector('${instructions}').open`),false)
@@ -17,16 +17,16 @@ module.exports=async({js,wait,button,route,fill,chooseEditor,mouseClick,key,wind
   await chooseEditor('Trình độ câu 1','N5');await chooseEditor('Chủ đề câu 1','Ngữ pháp');await chooseEditor('Dạng câu 1','Sắp xếp câu, chọn mảnh tại ★','Đổi dạng và xóa nội dung')
   await mouseClick(`${instructions} > summary`);await fill(guide,'並べ替えて、★に入るものを選んでください。')
   await fill('textarea[aria-label="Đầu câu 1 văn bản 1"]','わたしは')
-  const writes=server.count('BANK_CREATE_GROUP')
+  const writes=server.count('BANK_CREATE_QUESTION')
   assert.equal(await js('[...document.querySelectorAll("button")].some(n=>n.textContent.includes("Chuyển thành nhóm")||n.textContent.includes("Dùng form câu đơn"))'),false)
-  assert.equal(server.count('BANK_CREATE_GROUP'),writes)
+  assert.equal(server.count('BANK_CREATE_QUESTION'),writes)
   assert.equal(await js('document.querySelector(`textarea[aria-label="Đầu câu 1 văn bản 1"]`).value'),'わたしは')
   await button('Lưu nháp')
-  await wait('new RegExp("bank/groups/[0-9]+$").test(location.hash) && document.body.textContent.includes("Đã lưu câu hỏi")')
+  await wait('new RegExp("bank/questions/[0-9]+$").test(location.hash) && document.body.textContent.includes("Đã lưu câu hỏi")')
   const id=Number(await js('location.hash.split("/").pop()'))
   let saved=await read(id)
   assert.deepEqual(saved.instructions,{blocks:[{type:'text',text:'並べ替えて、★に入るものを選んでください。'}]})
-  assert.deepEqual(saved.stimuli,[]);assert.equal(saved.transcript,null);assert.equal(saved.questions[0].question_type,'sentence_composition')
+  assert.deepEqual(saved.stimuli,[]);assert.equal(saved.transcript,null);assert.equal(saved.question.question_type,'sentence_composition')
   await window.reload();await settled()
   assert.equal(await js(`document.querySelector('${instructions}').open`),false)
   assert.equal(await js(`document.querySelector('${instructions} > summary').textContent.includes('Đã có nội dung')`),true)
@@ -45,11 +45,11 @@ module.exports=async({js,wait,button,route,fill,chooseEditor,mouseClick,key,wind
   }
   const table={type:'table',children:[{type:'table_row',children:[{type:'table_cell',children:[{type:'text',text:'Keep table'}]}]}]}
   const rich={blocks:[{type:'text',text:'Legacy instructions'},{type:'marked_text',id:'guide-word',text:'学校',underline:true},{type:'ruby',base:'日本',reading:'にほん'},table,{type:'image',asset_version_id:assets.image,alt:'Keep image'},{type:'audio',asset_version_id:assets.audio}]}
-  const legacy={instructions:rich,transcript:'PRIVATE LEGACY TRANSCRIPT',difficulty:5,is_active:false,stimuli:[{position:1,label:'Legacy material',content:{blocks:[{type:'text',text:'Keep material'},table,{type:'image',asset_version_id:assets.image}]}},{position:2,label:'Audio',content:{blocks:[{type:'audio',asset_version_id:assets.audio}]}}],questions:[{...saved.questions[0]}]}
-  delete legacy.questions[0].id
-  const created=await js(`window.desktop.createBankGroup({group:${JSON.stringify(legacy)}})`)
-  assert.equal(created.ok,true,JSON.stringify(created));const legacyId=created.data.group_id
-  await route(`/app/bank/groups/${legacyId}`);await settled()
+  const legacy={instructions:rich,transcript:'PRIVATE LEGACY TRANSCRIPT',difficulty:5,is_active:false,stimuli:[{position:1,label:'Legacy material',content:{blocks:[{type:'text',text:'Keep material'},table,{type:'image',asset_version_id:assets.image}]}},{position:2,label:'Audio',content:{blocks:[{type:'audio',asset_version_id:assets.audio}]}}],question:{...saved.question}}
+  delete legacy.question.id
+  const created=await js(`window.desktop.createBankQuestion({entry:${JSON.stringify((legacy))}})`)
+  assert.equal(created.ok,true,JSON.stringify(created));const legacyId=created.data.question_id
+  await route(`/app/bank/questions/${legacyId}`);await settled()
   assert.equal(await js('document.querySelector(`h1,h2`).textContent'),`Câu đơn #${legacyId}`)
   assert.equal(await js('document.querySelector(`[data-slot="single-attached-materials"] > summary`).textContent.includes("(2)")'),true)
   assert.equal(await js('document.querySelector(`[data-slot="shared-materials"]`).closest(`[data-slot="bank-instructions"]`)'),null)
@@ -70,7 +70,7 @@ module.exports=async({js,wait,button,route,fill,chooseEditor,mouseClick,key,wind
   actual=await read(legacyId)
   assert.deepEqual(actual.instructions,{blocks:[{type:'text',text:'Edited legacy instructions'},...rich.blocks.slice(1)]})
   assert.deepEqual(actual.stimuli,[{...legacy.stimuli[0],label:'Edited material label'},legacy.stimuli[1]])
-  assert.deepEqual(actual.questions[0].prompt,saved.questions[0].prompt);assert.equal(actual.questions[0].correct_option_position,saved.questions[0].correct_option_position)
+  assert.deepEqual(actual.question.prompt,saved.question.prompt);assert.equal(actual.question.correct_option_position,saved.question.correct_option_position)
   assert.equal(actual.transcript,legacy.transcript);assert.equal(actual.difficulty,5)
   await window.reload();await settled()
   assert.equal(await js('document.querySelector(`[aria-label="Lời thoại"]`)'),null)

@@ -12,10 +12,7 @@ struct SessionRegistry { Binding *items; size_t count, capacity; };
  * @return true khi giống nhau khóa; false khi không thỏa điều kiện đó.
  */
 static bool same_key(ConnectionKey a, ConnectionKey b) {
-    /*
-     * Bước 1: So sánh ID của hai khóa kết nối.
-     * Bước 2: Chỉ trả true khi cả ID và generation đều bằng nhau, tránh nhầm kết nối dùng lại ID.
-     */
+    /* Bước 1: So sánh ID của hai khóa kết nối. Chỉ trả true khi cả ID và generation đều bằng nhau, tránh nhầm kết nối dùng lại ID. */
     return a.id == b.id && a.generation == b.generation;
 }
 
@@ -27,12 +24,10 @@ static bool same_key(ConnectionKey a, ConnectionKey b) {
  */
 AppErrorCode session_registry_create(SessionRegistry **out, AppError *error)
 {
-    /*
-     * Bước 1: Kiểm tra ô nhận registry và cấp phát cấu trúc được điền bằng 0.
-     * Bước 2: Trả APP_OK khi cấp phát được, nếu không trả APP_INTERNAL_ERROR.
-     */
+    /* Bước 1: Kiểm tra ô nhận registry và cấp phát cấu trúc được điền bằng 0. */
     if (!out) return auth_error(error, APP_INVALID_PAYLOAD);
     *out = calloc(1, sizeof **out);
+    /* Bước 2: Trả APP_OK khi cấp phát được, nếu không trả APP_INTERNAL_ERROR. */
     return auth_error(error, *out ? APP_OK : APP_INTERNAL_ERROR);
 }
 
@@ -43,11 +38,9 @@ AppErrorCode session_registry_create(SessionRegistry **out, AppError *error)
  */
 void session_registry_destroy(SessionRegistry **registry)
 {
-    /*
-     * Bước 1: Bỏ qua registry NULL hoặc registry đã được hủy.
-     * Bước 2: Free mảng binding, free registry và đặt con trỏ của caller về NULL.
-     */
+    /* Bước 1: Bỏ qua registry NULL hoặc registry đã được hủy. */
     if (!registry || !*registry) return;
+    /* Bước 2: Free mảng binding, free registry và đặt con trỏ của caller về NULL. */
     free((*registry)->items); free(*registry); *registry = NULL;
 }
 
@@ -63,18 +56,16 @@ void session_registry_destroy(SessionRegistry **registry)
  */
 AppErrorCode session_reserve(SessionRegistry *registry, AppError *error)
 {
-    /*
-     * Bước 1: Kiểm tra registry và trả ngay nếu mảng còn chỗ; kiểm tra tràn trước khi tăng dung lượng.
-     * Bước 2: Tăng capacity gấp đôi hoặc khởi tạo 16 phần tử, realloc vào biến tạm.
-     * Bước 3: Chỉ cập nhật items/capacity sau cấp phát thành công để giữ nguyên registry khi lỗi.
-     */
+    /* Bước 1: Kiểm tra registry và trả ngay nếu mảng còn chỗ; kiểm tra tràn trước khi tăng dung lượng. */
     if (!registry) return auth_error(error, APP_INVALID_STATE);
     if (registry->count < registry->capacity) return auth_error(error, APP_OK);
     /* Kiểm tra tràn số trước khi nhân đôi sức chứa và đổi số phần tử thành số byte. */
     if (registry->capacity > SIZE_MAX / 2 / sizeof(Binding)) return auth_error(error, APP_INTERNAL_ERROR);
+    /* Bước 2: Tăng capacity gấp đôi hoặc khởi tạo 16 phần tử, realloc vào biến tạm. */
     size_t capacity = registry->capacity ? registry->capacity * 2 : 16;
     Binding *items = realloc(registry->items, capacity * sizeof *items);
     /* Nếu realloc thất bại, con trỏ cũ vẫn còn hiệu lực nên giữ nguyên danh sách phiên. */
+    /* Bước 3: Chỉ cập nhật items/capacity sau cấp phát thành công để giữ nguyên registry khi lỗi. */
     if (!items) return auth_error(error, APP_INTERNAL_ERROR);
     registry->items = items; registry->capacity = capacity;
     return auth_error(error, APP_OK);
@@ -129,13 +120,11 @@ AppErrorCode session_bind_connection(SessionRegistry *registry, const SessionRec
  */
 void session_detach_connection(SessionRegistry *registry, ConnectionKey key)
 {
-    /*
-     * Bước 1: Bỏ qua registry NULL; duyệt các binding và so sánh cả ID lẫn generation.
-     * Bước 2: Khi tìm thấy, đưa phần tử cuối vào vị trí bị gỡ, giảm count rồi kết thúc.
-     */
+    /* Bước 1: Bỏ qua registry NULL; duyệt các binding và so sánh cả ID lẫn generation. */
     if (!registry) return;
     for (size_t i = 0; i < registry->count; ++i) {
         if (same_key(registry->items[i].key, key)) {
+            /* Bước 2: Khi tìm thấy, đưa phần tử cuối vào vị trí bị gỡ, giảm count rồi kết thúc. */
             registry->items[i] = registry->items[--registry->count]; return;
         }
     }
@@ -153,13 +142,11 @@ void session_detach_connection(SessionRegistry *registry, ConnectionKey key)
 AppErrorCode session_binding_lookup(const SessionRegistry *registry, ConnectionKey key,
     bool *found, SessionRecord *out, AppError *error)
 {
-    /*
-     * Bước 1: Xóa đầu ra found/out và kiểm tra registry cùng khóa kết nối.
-     * Bước 2: Duyệt binding; gặp đúng khóa thì sao chép SessionRecord, đặt found=true và trả APP_OK.
-     */
+    /* Bước 1: Xóa đầu ra found/out và kiểm tra registry cùng khóa kết nối. */
     if (found) *found = false;
     if (out) *out = (SessionRecord){0};
     if (!registry || !found || !out || !key.id || !key.generation) return auth_error(error, APP_INVALID_STATE);
+    /* Bước 2: Duyệt binding; gặp đúng khóa thì sao chép SessionRecord, đặt found=true và trả APP_OK. */
     for (size_t i = 0; i < registry->count; ++i) {
         if (same_key(registry->items[i].key, key)) { *found = true; *out = registry->items[i].session; break; }
     }
@@ -174,10 +161,7 @@ AppErrorCode session_binding_lookup(const SessionRegistry *registry, ConnectionK
  */
 static SessionRecord read_session(sqlite3_stmt *stmt)
 {
-    /*
-     * Bước 1: Đọc bốn cột số nguyên theo thứ tự ID phiên, ID tài khoản, thời điểm tạo và hết hạn.
-     * Bước 2: Ghép các giá trị thành SessionRecord và trả theo giá trị cho caller.
-     */
+    /* Bước 1: Đọc bốn cột số nguyên theo thứ tự ID phiên, ID tài khoản, thời điểm tạo và hết hạn. Ghép các giá trị thành SessionRecord và trả theo giá trị cho caller. */
     return (SessionRecord){sqlite3_column_int64(stmt, 0), sqlite3_column_int64(stmt, 1),
         sqlite3_column_int64(stmt, 2), sqlite3_column_int64(stmt, 3)};
 }
@@ -334,18 +318,16 @@ AppErrorCode repo_check_bound_session_tx(sqlite3 *db, const SessionRegistry *reg
  */
 AppErrorCode repo_revoke_session_tx(sqlite3 *db, int64_t id, int64_t now, AppError *error)
 {
-    /*
-     * Bước 1: Kiểm tra giao dịch, ID phiên và thời gian thu hồi.
-     * Bước 2: Bind now/ID vào UPDATE chỉ áp dụng cho phiên chưa thu hồi và đã được tạo, rồi step.
-     * Bước 3: Ghi nhận số dòng đổi và finalize; trả APP_INVALID_SESSION nếu không đổi đúng một dòng.
-     */
+    /* Bước 1: Kiểm tra giao dịch, ID phiên và thời gian thu hồi. */
     if (!auth_tx(db)) return auth_error(error, APP_INVALID_STATE);
     if (id <= 0 || id > NQ_MAX_SAFE_INTEGER || !auth_time(now)) return auth_error(error, APP_INVALID_PAYLOAD);
+    /* Bước 2: Bind now/ID vào UPDATE chỉ áp dụng cho phiên chưa thu hồi và đã được tạo, rồi step. */
     sqlite3_stmt *stmt = NULL;
     int rc = sqlite3_prepare_v2(db, "UPDATE user_sessions SET revoked_at=?1 WHERE id=?2 AND revoked_at IS NULL AND created_at<=?1", -1, &stmt, NULL);
     if (rc == SQLITE_OK) rc = sqlite3_bind_int64(stmt, 1, now);
     if (rc == SQLITE_OK) rc = sqlite3_bind_int64(stmt, 2, id);
     if (rc == SQLITE_OK) rc = sqlite3_step(stmt);
+    /* Bước 3: Ghi nhận số dòng đổi và finalize; trả APP_INVALID_SESSION nếu không đổi đúng một dòng. */
     bool changed = sqlite3_changes(db) == 1;
     sqlite3_finalize(stmt);
     /* UPDATE chạy xong nhưng không đổi dòng nào thì không xác nhận đã thu hồi phiên. */

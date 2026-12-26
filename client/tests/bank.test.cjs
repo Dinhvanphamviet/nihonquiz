@@ -29,26 +29,26 @@ function fixture(t, send = async()=>({})) {
 test('admin calls require current auth/role and valid payload; errors never expose private details',async t=>{
   const e=fixture(t)
   e.setAuth({status:'unauthenticated',user:null})
-  assert.equal((await e.controller.sendBankRequest('BANK_LIST_GROUPS',{})).error.code,'AUTH_REQUIRED')
+  assert.equal((await e.controller.sendBankRequest('BANK_LIST_QUESTIONS',{})).error.code,'AUTH_REQUIRED')
   e.setAuth({status:'authenticated',user:{...user,role:'user'}})
-  assert.equal((await e.controller.sendBankRequest('BANK_LIST_GROUPS',{})).error.code,'FORBIDDEN')
+  assert.equal((await e.controller.sendBankRequest('BANK_LIST_QUESTIONS',{})).error.code,'FORBIDDEN')
   e.setAuth({status:'authenticated',user})
-  assert.equal((await e.controller.sendBankRequest('BANK_LIST_GROUPS',{limit:null})).error.code,'INVALID_PAYLOAD')
+  assert.equal((await e.controller.sendBankRequest('BANK_LIST_QUESTIONS',{limit:null})).error.code,'INVALID_PAYLOAD')
   assert.equal(e.calls.length,0)
   e.network.sendRequest=async()=>{throw new RequestError('SERVER_BUSY','SQL password /private/root')}
-  const result=await e.controller.sendBankRequest('BANK_LIST_GROUPS',{})
+  const result=await e.controller.sendBankRequest('BANK_LIST_QUESTIONS',{})
   assert.equal(result.error.code,'SERVER_BUSY');assert.equal(JSON.stringify(result).includes('private'),false)
 })
 
 test('writes serialize, retain nullable filters, and distinguish stale reads from uncertain writes',async t=>{
   const pending=deferred(),e=fixture(t,()=>pending.promise)
-  const first=e.controller.sendBankRequest('BANK_SET_GROUP_ACTIVE',{group_id:1,is_active:false})
-  assert.equal((await e.controller.sendBankRequest('BANK_SET_GROUP_ACTIVE',{group_id:2,is_active:false})).error.code,'INVALID_STATE')
+  const first=e.controller.sendBankRequest('BANK_SET_QUESTION_ACTIVE',{question_id:1,is_active:false})
+  assert.equal((await e.controller.sendBankRequest('BANK_SET_QUESTION_ACTIVE',{question_id:2,is_active:false})).error.code,'INVALID_STATE')
   e.network.connectionGeneration++
   pending.resolve({group:{id:1}})
   assert.equal((await first).error.code,'OUTCOME_UNKNOWN')
   const read=deferred();e.network.sendRequest=()=>read.promise
-  const loading=e.controller.sendBankRequest('BANK_LIST_GROUPS',{jlpt_level:null,question_type:null,group_difficulty:null})
+  const loading=e.controller.sendBankRequest('BANK_LIST_QUESTIONS',{jlpt_level:null,question_type:null})
   e.setAuth({status:'unauthenticated',user:null});read.resolve({items:[],limit:20,offset:0,has_more:false})
   assert.equal((await loading).error.code,'CONNECTION_CLOSED')
 })
@@ -57,7 +57,7 @@ test('known authentication rejection keeps its code even when the failure hook c
   const e=fixture(t,async()=>{throw new RequestError('INVALID_SESSION','secret')})
   // Main session handling may synchronously change auth while processing this response.
   e.controller.auth.handleAuthenticatedRequestFailure=()=>e.setAuth({status:'unauthenticated',user:null})
-  assert.equal((await e.controller.sendBankRequest('BANK_SET_GROUP_ACTIVE',{group_id:1,is_active:false})).error.code,'INVALID_SESSION')
+  assert.equal((await e.controller.sendBankRequest('BANK_SET_QUESTION_ACTIVE',{question_id:1,is_active:false})).error.code,'INVALID_SESSION')
 })
 
 test('upload sends bounded sequential chunks, verifies the result and cleans progress listeners',async t=>{
@@ -124,14 +124,14 @@ test('oversized IPC bytes and unauthenticated preview are rejected before transp
 })
 
 test('read-to-edit normalizes only legacy stimulus positions and leaves the source snapshot intact',()=>{
-  const {prepareGroupEdit,referenceIds,reorder,validEditorInput}=load('renderer/features/bank/model/editor.ts')
-  const source={id:9,is_active:false,difficulty:null,transcript:'private',instructions:{blocks:[]},stimuli:[{position:5,label:null,content:{blocks:[{type:'marked_text',id:'target',text:'漢字'}]}},{position:2,label:'old',content:{blocks:[]}}],questions:[{id:8,position:1,topic_id:1,difficulty:1,jlpt_level:null,question_type:null,prompt:{blocks:[]},target_ref_id:'target',correct_option_position:1,is_active:true,options:[{position:1,presentation:'number_only',content:null}]}],eligible_now:false,jlpt_options_valid:null,is_referenced:true,assets:[]}
-  const old=JSON.stringify(source),input=prepareGroupEdit(source)
+  const {prepareEntryEdit,referenceIds,reorder,validEditorInput}=load('renderer/features/bank/model/editor.ts')
+  const source={id:9,is_active:false,difficulty:null,transcript:'private',instructions:{blocks:[]},stimuli:[{position:5,label:null,content:{blocks:[{type:'marked_text',id:'target',text:'漢字'}]}},{position:2,label:'old',content:{blocks:[]}}],question:{id:8,position:1,topic_id:1,difficulty:1,jlpt_level:null,question_type:null,prompt:{blocks:[]},target_ref_id:'target',correct_option_position:1,is_active:true,options:[{position:1,presentation:'number_only',content:null}]},eligible_now:false,jlpt_options_valid:null,is_referenced:true,assets:[]}
+  const old=JSON.stringify(source),input=prepareEntryEdit(source)
   assert.deepEqual(input.stimuli.map(item=>item.position),[1,2]);assert.equal(input.stimuli[1].content.blocks[0].id,'target')
-  assert.equal(input.questions[0].id,undefined);assert.equal(input.questions[0].target_ref_id,'target')
+  assert.equal(input.question.id,undefined);assert.equal(input.question.target_ref_id,'target')
   assert.equal(JSON.stringify(source),old);assert.equal(validEditorInput(input),true)
   assert.deepEqual(referenceIds(input.stimuli.map(item=>item.content)),['target'])
-  assert.deepEqual(reorder([1,2],0,1),[2,1]);assert.equal(validEditorInput({...input,questions:[{...input.questions[0],topic_id:0}]}),false)
+  assert.deepEqual(reorder([1,2],0,1),[2,1]);assert.equal(validEditorInput({...input,question:{...input.question,topic_id:0}}),false)
 })
 
 
@@ -144,133 +144,40 @@ test('unmounted admin page neither starts a late write nor navigates from its co
   new Function('require','module','exports',source)(name=>name==='react'?react:name.startsWith('@/')||name==='../components/bankConfirm'?{}:require(name),module,module.exports)
   const scoped=module.exports.useBank(), running=scoped.write(()=>pending.promise)
   cleanups.forEach(stop=>stop())
-  pending.resolve({group_id:42})
+  pending.resolve({question_id:42})
   assert.equal(await running,undefined)
-  assert.equal(await scoped.write(async()=>({group_id:43})),undefined)
+  assert.equal(await scoped.write(async()=>({question_id:43})),undefined)
   assert.equal(calls,1)
 })
 
 
-test('single-question UI classification and compact documents preserve the aggregate and rich content',()=>{
-  const {bankEntryLabel,hasSharedContent,plainTextContent,newGroup,prepareGroupEdit}=load('renderer/features/bank/model/editor.ts')
-  assert.equal(bankEntryLabel(7,'single'),'Câu đơn #7')
-  assert.equal(bankEntryLabel(7,'group'),'Nhóm #7')
-  assert.equal(bankEntryLabel(7,'group'),'Nhóm #7')
-  const group=newGroup(3)
-  assert.equal(group.questions.length,1);assert.equal(hasSharedContent(group),false)
-  assert.equal(plainTextContent(group.questions[0].prompt),'')
-  for(const patch of [{difficulty:2},{instructions:{blocks:[{type:'text',text:'Guide'}]}},{transcript:''},{stimuli:[{position:9,label:'Old',content:{blocks:[]}}]}])assert.equal(hasSharedContent({...group,...patch}),true)
-  const rich={blocks:[{type:'paragraph',children:[{type:'ruby',base:'字',reading:'じ'}]},{type:'image',asset_version_id:'v1'}]}
-  assert.equal(plainTextContent(rich),null)
-  assert.equal(plainTextContent({blocks:[]}),null)
-  assert.equal(plainTextContent({blocks:[{type:'text',text:'A'},{type:'text',text:'B'}]}),null)
-  const source={...group,instructions:rich,transcript:'Keep transcript',stimuli:[{position:9,label:'Old',content:rich}]}
-  const before=JSON.stringify(source),edit=prepareGroupEdit(source)
-  assert.deepEqual(edit.instructions,rich);assert.deepEqual(edit.stimuli[0].content,rich)
-  assert.equal(edit.transcript,'Keep transcript');assert.equal(edit.stimuli[0].position,1)
-  assert.equal(JSON.stringify(source),before)
-})
-
-
-const classification=load('renderer/features/bank/model/classification.ts')
-const catalogTypes=[
-  {code:'kanji_reading',selection_unit:'question',levels:['N5']},
-  {code:'grammar_form',selection_unit:'question',levels:['N5']},
-  ...['text_grammar','reading_short','listening_quick'].map(code=>({code,selection_unit:'group',levels:['N5']})),
-]
 function oneTyped(code='text_grammar',id=7){
-  const {newGroup}=load('renderer/features/bank/model/editor.ts'),group=newGroup(1)
-  return {...group,id,questions:group.questions.map(question=>({...question,jlpt_level:'N5',question_type:code}))}
+  const {newEntry}=load('renderer/features/bank/model/editor.ts'),entry=newEntry(1)
+  return {...entry,id,question:{...entry.question,jlpt_level:'N5',question_type:code}}
 }
-test('catalog unit, not question count or type name, distinguishes singleton groups from single questions',()=>{
-  const {classifyBankEntry,bankEntryLabel}=classification
-  for(const code of ['text_grammar','reading_short','listening_quick'])assert.equal(classifyBankEntry(oneTyped(code),catalogTypes),'group')
-  for(const code of ['kanji_reading','grammar_form'])assert.equal(classifyBankEntry(oneTyped(code),catalogTypes),'single')
-  assert.equal(classifyBankEntry(oneTyped('grammar_form'),catalogTypes.map(type=>({...type,selection_unit:'group'}))),'group')
-  assert.equal(classifyBankEntry(oneTyped(),[]),'unknown')
-  assert.equal(bankEntryLabel(7,'unknown'),'Nội dung #7')
-  const custom=oneTyped(null);custom.questions[0].jlpt_level=null
-  assert.equal(classifyBankEntry(custom,catalogTypes),'single')
-  assert.equal(classifyBankEntry({...custom,stimuli:[{position:1,label:null,content:{blocks:[]}}]},catalogTypes),'group')
-  assert.equal(classifyBankEntry({...custom,questions:[]},catalogTypes),'group')
-  assert.equal(classifyBankEntry({...custom,questions:[...custom.questions,...custom.questions]},catalogTypes),'group')
-})
-
-test('classification uses at most three detail reads, preserves pages, and never guesses when detail is unavailable',async()=>{
-  const {classifyBankPage}=classification,pending=[],calls=[],signal=new AbortController().signal
-  const page={limit:8,offset:16,has_more:true,items:Array.from({length:8},(_,i)=>({id:i+1,question_count:i===7?2:1}))}
-  const work=classifyBankPage(page,catalogTypes,async id=>{calls.push(id);const gate=deferred();pending.push({id,gate});return gate.promise},signal)
-  assert.deepEqual(calls,[1,2,3])
-  for(let index=0;index<7;index++){
-    await flush();const {id,gate}=pending[index]
-    if(id===2)gate.reject(Object.assign(new Error('too big'),{code:'PAYLOAD_TOO_LARGE'}))
-    else if(id===3)gate.reject(Object.assign(new Error('gone'),{code:'QUESTION_NOT_FOUND'}))
-    else gate.resolve(oneTyped(id===4?'grammar_form':'text_grammar',id===5?999:id))
-  }
-  const result=await work
-  assert.deepEqual(result.items.map(item=>item.entryKind),['group','unknown','unknown','single','unknown','group','group','group'])
-  assert.equal(result.offset,16);assert.equal(result.limit,8);assert.equal(result.has_more,true)
-  assert.deepEqual(result.items.map(item=>item.id),page.items.map(item=>item.id))
-  assert.equal(calls.includes(8),false);assert.equal('entryKind' in page.items[0],false)
-  await assert.rejects(classifyBankPage({...page,items:page.items.slice(0,1)},catalogTypes,async()=>{throw Object.assign(new Error('auth'),{code:'FORBIDDEN'})},signal),/auth/)
-})
-
-test('leaving the page cancels queued classification reads and never publishes a stale page',async()=>{
-  const controller=new AbortController(),gates=[],calls=[]
-  const page={limit:10,offset:0,has_more:false,items:Array.from({length:10},(_,i)=>({id:i+1,question_count:1}))}
-  const work=classification.classifyBankPage(page,catalogTypes,async id=>{calls.push(id);const gate=deferred();gates.push(gate);return gate.promise},controller.signal)
-  const rejected=assert.rejects(work,/cancelled/)
-  controller.abort();gates.forEach((gate,i)=>gate.resolve(oneTyped('text_grammar',i+1)))
-  await rejected;assert.deepEqual(calls,[1,2,3])
-})
-
-test('server-filtered single/group pages need no detail reads and preserve server pagination',async()=>{
-  const page={limit:2,offset:12,has_more:true,items:[{id:8,question_count:1},{id:9,question_count:1}]}
-  for(const kind of ['single','group']){
-    const result=await classification.classifyBankPage(page,catalogTypes,async()=>{assert.fail('Unnecessary detail read')},new AbortController().signal,kind)
-    assert.deepEqual(result.items.map(item=>item.entryKind),[kind,kind])
-    assert.deepEqual(result.items.map(item=>item.id),[8,9])
-    assert.equal(result.offset,12);assert.equal(result.limit,2);assert.equal(result.has_more,true)
-    assert.equal('entryKind' in page.items[0],false)
-  }
-  const controller=new AbortController();controller.abort()
-  await assert.rejects(classification.classifyBankPage(page,catalogTypes,async()=>assert.fail(),controller.signal,'single'),/cancelled/)
-})
-
-
-test('entry_kind passes unchanged through Main and rejects invalid known values before transport',async t=>{
+test('question filters are forwarded; removed group filters are rejected before transport',async t=>{
   const e=fixture(t,async()=>({items:[],limit:1,offset:2,has_more:false}))
-  for(const entry_kind of ['single','group']){
-    assert.equal((await e.controller.sendBankRequest('BANK_LIST_GROUPS',{entry_kind,limit:1,offset:2})).ok,true)
-    assert.deepEqual(e.calls.at(-1).input,{entry_kind,limit:1,offset:2})
-  }
-  assert.equal((await e.controller.sendBankRequest('BANK_LIST_GROUPS',{})).ok,true)
-  for(const entry_kind of [null,undefined,'all','Group',0,true,[],{}])assert.equal((await e.controller.sendBankRequest('BANK_LIST_GROUPS',{entry_kind})).error.code,'INVALID_PAYLOAD')
-  assert.equal(e.calls.length,3)
+  const input={topic_id:1,question_difficulty:2,jlpt_level:null,limit:1,offset:2}
+  assert.equal((await e.controller.sendBankRequest('BANK_LIST_QUESTIONS',input)).ok,true)
+  assert.deepEqual(e.calls[0].input,input)
+  for(const entry_kind of ['single','group',null,undefined,'all',0])assert.equal((await e.controller.sendBankRequest('BANK_LIST_QUESTIONS',{entry_kind})).error.code,'INVALID_PAYLOAD')
+  assert.equal((await e.controller.sendBankRequest('BANK_LIST_QUESTIONS',{group_difficulty:1})).error.code,'INVALID_PAYLOAD')
+  assert.equal(e.calls.length,1)
 })
 
 
-test('changing entry kind clears hidden difficulty filters without restoring them or mutating the draft',()=>{
+test('resetting question filters omits undefined values and preserves explicit null without mutation',()=>{
   const {updateBankFilter}=load('renderer/features/bank/model/filters.ts')
-  const source={topic_id:4,jlpt_level:null,question_type:null,is_active:false,question_difficulty:2,group_difficulty:3}
-  const before=JSON.stringify(source),single=updateBankFilter(source,{entry_kind:'single'})
-  assert.equal(single.question_difficulty,2);assert.equal(Object.hasOwn(single,'group_difficulty'),false)
-  const group=updateBankFilter(single,{entry_kind:'group'})
-  assert.equal(Object.hasOwn(group,'question_difficulty'),false);assert.equal(Object.hasOwn(group,'group_difficulty'),false)
-  const all=updateBankFilter(group,{entry_kind:undefined})
-  assert.equal(Object.hasOwn(all,'entry_kind'),false)
-  assert.equal(all.jlpt_level,null);assert.equal(all.question_type,null);assert.equal(all.topic_id,4);assert.equal(all.is_active,false)
+  const source={topic_id:2,jlpt_level:'N5',question_difficulty:3},before=JSON.stringify(source)
+  assert.deepEqual(updateBankFilter(source,{question_difficulty:undefined,jlpt_level:null}),{topic_id:2,jlpt_level:null})
+  assert.deepEqual(updateBankFilter({question_type:null}),{question_type:null})
   assert.equal(JSON.stringify(source),before)
-  assert.deepEqual(updateBankFilter({entry_kind:'single',group_difficulty:null}),{entry_kind:'single'})
-  assert.deepEqual(updateBankFilter({entry_kind:'group',question_difficulty:1}),{entry_kind:'group'})
-  assert.deepEqual(updateBankFilter({group_difficulty:null}),{group_difficulty:null})
-  assert.deepEqual(updateBankFilter({entry_kind:'single',question_difficulty:4},{entry_kind:undefined}),{question_difficulty:4})
 })
 
 const authoring=load('renderer/features/bank/model/authoring.ts')
 test('catalog authoring normalizes only empty options and preserves existing rich choices/targets across type changes',()=>{
   const {newQuestion}=load('renderer/features/bank/model/editor.ts')
-  const types=[{code:'grammar_form',option_count:4,selection_unit:'question',levels:['N5']},{code:'listening_quick',option_count:3,selection_unit:'group',levels:['N5']}]
+  const types=[{code:'grammar_form',option_count:4,levels:['N5']},{code:'listening_quick',option_count:3,levels:['N5']}]
   const empty=newQuestion(1),four=authoring.setQuestionType(empty,'N5',types[0]),three=authoring.setQuestionType(empty,'N5',types[1])
   assert.equal(empty.options.length,2);assert.equal(four.options.length,4)
   assert.equal(three.options.length,3);assert.ok(three.options.every(o=>o.presentation==='number_only'&&o.content===null))
@@ -292,7 +199,7 @@ test('composition visual controls keep rich prompt and reference IDs intact and 
   assert.throws(()=>authoring.addCompositionSlots(source,['a','a','b','c']))
 })
 test('target picker limits text grammar to stimulus blanks and composition to the current prompt star',()=>{
-  const group=oneTyped('text_grammar'),q=group.questions[0]
+  const group=oneTyped('text_grammar'),q=group.question
   group.stimuli=[{position:1,label:null,content:{blocks:[{type:'text',text:'本文'},{type:'blank',id:'stim-gap'},{type:'marked_text',id:'word',text:'語'},{type:'star',id:'shared-star'}]}}]
   q.prompt={blocks:[{type:'blank',id:'prompt-gap'},{type:'star',id:'star'}]}
   assert.deepEqual(authoring.referenceChoices(group,q).map(x=>x.value),['stim-gap'])
@@ -337,7 +244,7 @@ test('attachment append/replace/remove edits only the selected nested media and 
 
 test('option presentation conversion is explicit and ordering keeps the correct answer attached to content',()=>{
   const {applyOptionTemplate,reorderChoices}=load('renderer/features/bank/model/authoringOptions.ts')
-  const q=oneTyped('listening_integrated').questions[0]
+  const q=oneTyped('listening_integrated').question
   q.options=[1,2,3,4].map(position=>({position,presentation:'content',content:{blocks:[{type:'image',asset_version_id:`p${position}`}]}}));q.correct_option_position=2
   const before=JSON.stringify(q),changed=reorderChoices(q,[q.options[1],q.options[0],q.options[2],q.options[3]])
   assert.equal(changed.correct_option_position,1);assert.equal(changed.options[0].content.blocks[0].asset_version_id,'p2')
@@ -348,16 +255,12 @@ test('option presentation conversion is explicit and ordering keeps the correct 
   assert.equal(JSON.stringify(q),before)
 })
 
-test('existing groups with audio in the first prompt and one-choice inactive drafts keep the same wire semantics',()=>{
-  const group=oneTyped('listening_quick');group.is_active=true
-  group.questions[0].prompt={blocks:[{type:'audio',asset_version_id:'shared-in-first-prompt'}]}
-  group.questions.push({...structuredClone(group.questions[0]),position:2,prompt:{blocks:[]}})
-  const types=[{code:'listening_quick',category:'listening',levels:['N5']}]
-  assert.equal(authoring.authoringIssues(group,types).length,0)
-  group.questions[0].prompt={blocks:[]}
-  assert.ok(authoring.authoringIssues(group,types).some(i=>i.message.includes('âm thanh')))
-  group.is_active=false;group.questions=group.questions.slice(0,1);group.questions[0].options=group.questions[0].options.slice(0,1)
-  assert.equal(authoring.authoringIssues(group,types).length,0)
+test('single listening question keeps prompt audio and draft answer content',()=>{
+  const {authoringIssues}=load('renderer/features/bank/model/authoring.ts')
+  const entry=oneTyped('listening_quick')
+  entry.is_active=false
+  entry.question.prompt={blocks:[{type:'audio',asset_version_id:'audio'}]}
+  assert.deepEqual(authoringIssues(entry,[{code:"listening_quick",category:"listening",levels:["N5"]}]),[])
 })
 test('authoring feedback covers all catalog families, private transcript, active media/reading requirements and draft semantics',()=>{
   const types=[{code:'reading_integrated',category:'reading',levels:['N1']},{code:'listening_utterance',category:'listening',levels:['N5']},{code:'sentence_composition',category:'grammar',levels:['N5']}]
@@ -366,17 +269,15 @@ test('authoring feedback covers all catalog families, private transcript, active
   assert.ok(issues.some(i=>i.message.includes('âm thanh')));assert.ok(issues.some(i=>i.message.includes('ảnh')))
   group.stimuli=[{position:1,label:null,content:{blocks:[{type:'audio',asset_version_id:'a'},{type:'image',asset_version_id:'i'}]}}]
   assert.equal(authoring.authoringIssues(group,types).length,0)
-  group.questions[0]={...group.questions[0],question_type:'reading_integrated',jlpt_level:'N1'}
+  group.question={...group.question,question_type:'reading_integrated',jlpt_level:'N1'}
   assert.ok(authoring.authoringIssues(group,types).some(i=>i.message.includes('hai đoạn')))
   group.is_active=false;assert.equal(authoring.authoringIssues(group,types).length,0)
-  group.questions[0].target_ref_id='missing'
+  group.question.target_ref_id='missing'
   assert.ok(authoring.authoringIssues(group,types).some(i=>i.field.endsWith('target')))
-  group.questions[0].target_ref_id=null;group.questions[0].topic_id=0
+  group.question.target_ref_id=null;group.question.topic_id=0
   assert.ok(authoring.authoringIssues(group,types).some(i=>i.field.endsWith('topic')))
-  group.is_active=true;group.questions[0].is_active=false
+  group.is_active=true;group.question.is_active=false
   assert.ok(authoring.authoringIssues(group,types).some(i=>i.message.includes('đang tắt')))
-  group.questions.push({...group.questions[0],question_type:'listening_utterance',jlpt_level:'N5',position:2})
-  assert.ok(authoring.authoringIssues(group,types).some(i=>i.message.includes('cùng trình độ')))
 })
 
 
@@ -399,7 +300,7 @@ test('type choices intersect level and selected topic; catalog owns the supporte
 })
 test('changing level/topic clears incompatible paired metadata without selecting a fallback or losing content',()=>{
   const {changeQuestionSelection}=load('renderer/features/bank/model/questionClassification.ts')
-  const q={...oneTyped('kanji_reading').questions[0],topic_id:81,target_ref_id:'keep',prompt:{blocks:[{type:'marked_text',id:'keep',text:'日本'},{type:'audio',asset_version_id:'audio'}]},correct_option_position:2}
+  const q={...oneTyped('kanji_reading').question,topic_id:81,target_ref_id:'keep',prompt:{blocks:[{type:'marked_text',id:'keep',text:'日本'},{type:'audio',asset_version_id:'audio'}]},correct_option_position:2}
   const types=[{code:'kanji_reading',category:'vocabulary',levels:['N5','N1']},{code:'grammar_form',category:'grammar',levels:['N5']}]
   const topics=[{id:81,name:'Từ vựng'},{id:24,name:'Ngữ pháp'}],before=JSON.stringify(q)
   const retained=changeQuestionSelection(q,{jlpt_level:'N1'},types,topics)
@@ -414,10 +315,10 @@ test('changing level/topic clears incompatible paired metadata without selecting
 test('save feedback rejects an old type/topic mismatch while custom questions remain valid',()=>{
   const group=oneTyped('kanji_reading')
   const types=[{code:'kanji_reading',category:'vocabulary',levels:['N5']}]
-  const topics=[{id:group.questions[0].topic_id,name:'Ngữ pháp'}]
+  const topics=[{id:group.question.topic_id,name:'Ngữ pháp'}]
   assert.ok(authoring.authoringIssues(group,types,topics).some(issue=>issue.field==='q-0-topic'))
   topics[0].name='Từ vựng'
   assert.equal(authoring.authoringIssues(group,types,topics).length,0)
-  group.questions[0]={...group.questions[0],jlpt_level:null,question_type:null}
+  group.question={...group.question,jlpt_level:null,question_type:null}
   topics[0].name='Ngữ pháp';assert.equal(authoring.authoringIssues(group,types,topics).length,0)
 })

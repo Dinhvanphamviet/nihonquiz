@@ -7,7 +7,7 @@ import type { QuestionEditorProps } from './types'
 
 export function ListeningChoiceEditor(props: QuestionEditorProps) {
   const confirm = useBankConfirm()
-  const { group, index, type, policy, onChange } = props, q = group.questions[index]
+  const { entry, index, type, policy, onChange } = props, q = entry.question
   const mode = q.options.every(option => option.presentation === 'number_only') ? 'number_only' : q.options.every(option => option.presentation === 'content') ? 'content' : 'mixed'
   return <>
     <QuestionPrompt {...props} heading="Câu hỏi và âm thanh" tools={[]} />

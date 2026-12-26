@@ -95,7 +95,7 @@ test('draft allows empty fragments; using the question requires four filled cont
   assert.ok(contentOptionIssues({...full,options:[{position:1,presentation:'number_only',content:null},...full.options.slice(1)]},0,4,true).some(e=>e.field==='q-0-options'))
 })
 test('existing save validation rejects duplicate IDs, multiple stars and a target outside the actual ★',()=>{
-  const q=prepare(question()),group=question=>({instructions:{blocks:[]},stimuli:[],transcript:null,difficulty:null,is_active:true,questions:[question]})
+  const q=prepare(question()),group=question=>({instructions:{blocks:[]},stimuli:[],transcript:null,difficulty:null,is_active:true,question:question})
   const types=[{code:'sentence_composition',category:'grammar',levels:['N5']}],topics=[{id:3,name:'Ngữ pháp'}]
   assert.deepEqual(authoringIssues(group(q),types,topics),[])
   assert.ok(authoringIssues(group({...q,target_ref_id:'a'}),types,topics).some(e=>e.field==='q-0-target'))

@@ -18,10 +18,7 @@ const char *const history_reasons[] = {"", "manual", "timeout", "room_closed"};
  */
 static bool page_valid(Pagination page)
 {
-    /*
-     * Bước 1: Kiểm tra limit nằm trong khoảng 1 đến 100.
-     * Bước 2: Kiểm tra offset không âm, không vượt miền số an toàn và trả kết quả kết hợp.
-     */
+    /* Bước 1: Kiểm tra limit nằm trong khoảng 1 đến 100. Kiểm tra offset không âm, không vượt miền số an toàn và trả kết quả kết hợp. */
     return page.limit >= 1 && page.limit <= 100 && page.offset >= 0 && page.offset <= NQ_MAX_SAFE_INTEGER;
 }
 
@@ -32,10 +29,7 @@ static bool page_valid(Pagination page)
  */
 bool my_exams_filter_valid(const MyExamsFilter *filter)
 {
-    /*
-     * Bước 1: Kiểm tra filter tồn tại và phân trang hợp lệ.
-     * Bước 2: Nếu có lọc status, yêu cầu giá trị enum không vượt STATUS_FINISHED.
-     */
+    /* Bước 1: Kiểm tra filter tồn tại và phân trang hợp lệ. Nếu có lọc status, yêu cầu giá trị enum không vượt STATUS_FINISHED. */
     return filter && page_valid(filter->page) && (!filter->has_status || (unsigned)filter->status <= STATUS_FINISHED);
 }
 
@@ -46,10 +40,7 @@ bool my_exams_filter_valid(const MyExamsFilter *filter)
  */
 bool history_filter_valid(const HistoryFilter *filter)
 {
-    /*
-     * Bước 1: Kiểm tra filter tồn tại và phân trang hợp lệ.
-     * Bước 2: Nếu có lọc mode, yêu cầu giá trị enum không vượt MODE_PRACTICE.
-     */
+    /* Bước 1: Kiểm tra filter tồn tại và phân trang hợp lệ. Nếu có lọc mode, yêu cầu giá trị enum không vượt MODE_PRACTICE. */
     return filter && page_valid(filter->page) && (!filter->has_mode || (unsigned)filter->mode <= MODE_PRACTICE);
 }
 
@@ -64,13 +55,11 @@ bool history_filter_valid(const HistoryFilter *filter)
  */
 static bool integer_column(sqlite3_stmt *stmt, int column, int64_t minimum, int64_t *out)
 {
-    /*
-     * Bước 1: Yêu cầu cột SQLite có kiểu INTEGER và đọc giá trị int64.
-     * Bước 2: Kiểm tra minimum và giới hạn số an toàn; chỉ ghi out khi giá trị hợp lệ.
-     */
     /* Kiểm tra kiểu cột trước khi đọc vì SQLite có thể tự đổi NULL hoặc chuỗi sang số. */
+    /* Bước 1: Yêu cầu cột SQLite có kiểu INTEGER và đọc giá trị int64. */
     if (sqlite3_column_type(stmt, column) != SQLITE_INTEGER) return false;
     int64_t value = sqlite3_column_int64(stmt, column);
+    /* Bước 2: Kiểm tra minimum và giới hạn số an toàn; chỉ ghi out khi giá trị hợp lệ. */
     if (value < minimum || value > NQ_MAX_SAFE_INTEGER) return false;
     *out = value; return true;
 }
@@ -86,12 +75,10 @@ static bool integer_column(sqlite3_stmt *stmt, int column, int64_t minimum, int6
  */
 static bool nullable_column(sqlite3_stmt *stmt, int column, NullableInt *out)
 {
-    /*
-     * Bước 1: Xóa NullableInt đầu ra; cột SQL NULL được chấp nhận với has_value=false.
-     * Bước 2: Với cột có giá trị, đặt has_value và dùng integer_column kiểm tra số không âm.
-     */
+    /* Bước 1: Xóa NullableInt đầu ra; cột SQL NULL được chấp nhận với has_value=false. */
     *out = (NullableInt){0};
     if (sqlite3_column_type(stmt, column) == SQLITE_NULL) return true;
+    /* Bước 2: Với cột có giá trị, đặt has_value và dùng integer_column kiểm tra số không âm. */
     out->has_value = true; return integer_column(stmt, column, 0, &out->value);
 }
 
@@ -106,12 +93,10 @@ static bool nullable_column(sqlite3_stmt *stmt, int column, NullableInt *out)
  */
 static int enum_column(sqlite3_stmt *stmt, int column, const char *const *names, int count)
 {
-    /*
-     * Bước 1: Đọc con trỏ và số byte của cột chuỗi SQLite.
-     * Bước 2: Đối chiếu cả độ dài và nội dung với từng tên enum; trả chỉ số khớp hoặc -1.
-     */
+    /* Bước 1: Đọc con trỏ và số byte của cột chuỗi SQLite. */
     const char *value = (const char *)sqlite3_column_text(stmt, column);
     int length = sqlite3_column_bytes(stmt, column);
+    /* Bước 2: Đối chiếu cả độ dài và nội dung với từng tên enum; trả chỉ số khớp hoặc -1. */
     for (int i = 0; value && i < count; ++i)
         if (strlen(names[i]) == (size_t)length && memcmp(value, names[i], (size_t)length) == 0) return i;
     return -1;
@@ -130,19 +115,15 @@ static int enum_column(sqlite3_stmt *stmt, int column, const char *const *names,
  */
 static AppErrorCode room_code_column(sqlite3_stmt *stmt, int column, ExamMode mode, OwnedString *out)
 {
-    /*
-     * Bước 1: Với luyện tập, chỉ chấp nhận mã phòng SQL NULL; với thi phòng, yêu cầu TEXT không rỗng
-     * và không chứa NUL.
-     * Bước 2: Cấp phát bản sao kết thúc bằng NUL, ghi OwnedString; lỗi dữ liệu hoặc bộ nhớ trả lỗi nội
-     * bộ.
-     */
     /* Bài luyện tập không có mã phòng. Nếu dữ liệu trái với chế độ thi, báo lỗi thay vì dựng mã giả. */
+    /* Bước 1: Với luyện tập, chỉ chấp nhận mã phòng SQL NULL; với thi phòng, yêu cầu TEXT không rỗng và không chứa NUL. */
     if (mode == MODE_PRACTICE) return sqlite3_column_type(stmt, column) == SQLITE_NULL ? APP_OK : APP_INTERNAL_ERROR;
     if (sqlite3_column_type(stmt, column) != SQLITE_TEXT) return APP_INTERNAL_ERROR;
     const char *text = (const char *)sqlite3_column_text(stmt, column);
     size_t length = (size_t)sqlite3_column_bytes(stmt, column);
     /* Không sao chép chuỗi rỗng hoặc chứa NUL ở giữa vì có thể làm mã phòng bị cắt. */
     if (!text || !length || memchr(text, 0, length)) return APP_INTERNAL_ERROR;
+    /* Bước 2: Cấp phát bản sao kết thúc bằng NUL, ghi OwnedString; lỗi dữ liệu hoặc bộ nhớ trả lỗi nội bộ. */
     char *copy = malloc(length + 1);
     if (!copy) return APP_INTERNAL_ERROR;
     memcpy(copy, text, length); copy[length] = 0; *out = (OwnedString){copy, length}; return APP_OK;
@@ -163,13 +144,11 @@ static AppErrorCode room_code_column(sqlite3_stmt *stmt, int column, ExamMode mo
 static int prepare_page(sqlite3 *db, const char *query, int64_t user, const char *filter,
                         Pagination page, sqlite3_stmt **out)
 {
-    /*
-     * Bước 1: Prepare SQL, bind user và filter dạng chuỗi hoặc SQL NULL.
-     * Bước 2: Bind limit+1 để phát hiện has_more và offset để phân trang, trả mã SQLite cuối cùng.
-     */
+    /* Bước 1: Prepare SQL, bind user và filter dạng chuỗi hoặc SQL NULL. */
     int rc = sqlite3_prepare_v2(db, query, -1, out, NULL);
     if (rc == SQLITE_OK) rc = sqlite3_bind_int64(*out, 1, user);
     if (rc == SQLITE_OK) rc = filter ? sqlite3_bind_text(*out, 2, filter, -1, SQLITE_STATIC) : sqlite3_bind_null(*out, 2);
+    /* Bước 2: Bind limit+1 để phát hiện has_more và offset để phân trang, trả mã SQLite cuối cùng. */
     if (rc == SQLITE_OK) rc = sqlite3_bind_int64(*out, 3, page.limit + 1);
     if (rc == SQLITE_OK) rc = sqlite3_bind_int64(*out, 4, page.offset);
     return rc;
@@ -226,8 +205,8 @@ AppErrorCode repo_list_my_exams_tx(sqlite3 *db, int64_t user, const MyExamsFilte
 }
 
 /**
- * @brief Đọc kết quả từ view snapshot hiện có; không chấm lại theo ngân hàng câu hỏi đang
- *   biên tập.
+ * @brief Đọc kết quả từ attempt_history tính trên nguồn câu đơn attempt_questions;
+ *   không tách nhóm hoặc chấm lại theo ngân hàng câu hỏi đang biên tập.
  *
  * @par Luồng Client → Server — getHistory() → sendHistoryRequest() → GET_HISTORY → handle_get_history() → handle_page() → service_get_history() → list_personal() → read_page() → repo_get_history_tx()
  *

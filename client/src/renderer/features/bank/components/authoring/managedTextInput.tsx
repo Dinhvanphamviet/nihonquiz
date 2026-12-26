@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button'
 import type { PickMedia } from '../contentEditor'
 import { SimpleContentInput } from './simpleContentInput'
 import { annotateSimpleText, simpleText } from '../../model/simpleText'
-import { managedText } from '../../model/groupAuthoring'
+import { managedText } from '../../model/questionAuthoring'
 
 export function ManagedTextInput({ value, onChange, label, onPick, rows = 3, mark = false, onBlank }: {
   value: ContentDocument; onChange: (doc: ContentDocument) => void; label: string; onPick: PickMedia; rows?: number; mark?: boolean

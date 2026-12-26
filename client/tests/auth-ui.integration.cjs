@@ -46,7 +46,7 @@ async function fixture() {
   await new Promise(resolve => probe.close(resolve))
   const folder = linuxPath(directory), workspace = linuxPath(root)
   const serverBinary = linuxPath(path.resolve(root, process.env.NIHONQUIZ_TEST_SERVER ?? 'server/build/nihonquiz-server'))
-  shell(`set -e; openssl req -x509 -newkey rsa:2048 -nodes -keyout ${quote(`${folder}/key.pem`)} -out ${quote(`${folder}/cert.pem`)} -days 1 -subj '/CN=localhost' -addext 'subjectAltName=DNS:localhost,IP:127.0.0.1' 2>/dev/null; sqlite3 ${quote(`${folder}/test.sqlite`)} < ${quote(`${workspace}/server/sql/schema.sql`)}`)
+  shell(`set -e; openssl req -x509 -newkey rsa:2048 -nodes -keyout ${quote(`${folder}/key.pem`)} -out ${quote(`${folder}/cert.pem`)} -days 1 -subj '/CN=localhost' -addext 'subjectAltName=DNS:localhost,IP:127.0.0.1' 2>/dev/null; python3 -B ${quote(`${workspace}/server/sql/init_db.py`)} ${quote(`${folder}/test.sqlite`)}`)
   const command = `echo NQ_PID:$$; cd ${quote(workspace)}; exec ${quote(serverBinary)} --host 127.0.0.1 --port ${port} --db ${quote(`${folder}/test.sqlite`)} --tls-cert ${quote(`${folder}/cert.pem`)} --tls-key ${quote(`${folder}/key.pem`)}`
   const child = process.platform === 'win32'
     ? spawn('wsl.exe', ['-d', process.env.NIHONQUIZ_TEST_WSL ?? 'Ubuntu', '--', 'bash', '-lc', command], { windowsHide: true })

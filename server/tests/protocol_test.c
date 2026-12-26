@@ -134,7 +134,11 @@ static void test_requests(void)
     expect_parse("{\"version\":2,\"type\":\"request\",\"request_id\":\"r\",\"action\":\"PING\",\"payload\":{}}", APP_UNSUPPORTED_VERSION, true);
     expect_parse("{\"version\":2,\"request_id\":\"r\",\"action\":\"PING\"}", APP_UNSUPPORTED_VERSION, true);
     expect_parse("{\"version\":1,\"type\":\"request\",\"request_id\":\"r\",\"action\":\"NEW_ACTION\",\"payload\":{}}", APP_UNKNOWN_ACTION, false);
+    expect_parse("{\"version\":1,\"type\":\"request\",\"request_id\":\"r\",\"action\":\"BANK_LIST_GROUPS\",\"payload\":{}}", APP_UNKNOWN_ACTION, false);
     expect_parse("{\"version\":1,\"type\":\"request\",\"request_id\":\"r\",\"action\":\"GET_EXAM\",\"payload\":{\"exam_id\":\"1\"}}", APP_INVALID_PAYLOAD, false);
+    expect_parse("{\"version\":1,\"type\":\"request\",\"request_id\":\"r\",\"action\":\"BANK_CREATE_QUESTION\","
+                 "\"payload\":{\"group\":{\"instructions\":{\"blocks\":[]},\"transcript\":null,"
+                 "\"difficulty\":null,\"is_active\":false,\"stimuli\":[],\"questions\":[]}}}", APP_INVALID_PAYLOAD, false);
     expect_parse("{\"version\":1,\"type\":\"request\",\"request_id\":\"r\",\"action\":\"PING\",\"payload\":{\"future\":1.5}}", APP_OK, false);
     expect_parse("{\"version\":1.0000000000000001,\"type\":\"request\",\"request_id\":\"r\",\"action\":\"PING\",\"payload\":{}}", APP_INVALID_ENVELOPE, false);
     expect_parse("{\"version\":1,\"type\":\"request\",\"request_id\":\"r\",\"action\":\"GET_EXAM\",\"payload\":{\"exam_id\":1.0000000000000001}}", APP_INVALID_PAYLOAD, false);

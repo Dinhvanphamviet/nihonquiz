@@ -13,14 +13,10 @@
  */
 static AppErrorCode username_normalize(StringView input, char out[NQ_USERNAME_MAX_BYTES + 1])
 {
-    /*
-     * Bước 1: Kiểm tra con trỏ và giới hạn byte của username.
-     * Bước 2: Duyệt từng byte, đổi chữ hoa ASCII sang thường và từ chối ký tự ngoài chữ, số, gạch
-     * dưới, gạch ngang.
-     * Bước 3: Ghi ký tự kết thúc chuỗi vào buffer đầu ra rồi trả APP_OK.
-     */
     /* Kiểm tra số byte trước khi ghi vào bộ đệm có kích thước cố định. */
+    /* Bước 1: Kiểm tra con trỏ và giới hạn byte của username. */
     if (!input.data || input.length < NQ_USERNAME_MIN_BYTES || input.length > NQ_USERNAME_MAX_BYTES) return APP_INVALID_PAYLOAD;
+    /* Bước 2: Duyệt từng byte, đổi chữ hoa ASCII sang thường và từ chối ký tự ngoài chữ, số, gạch dưới, gạch ngang. */
     for (size_t i = 0; i < input.length; ++i) {
         unsigned char c = (unsigned char)input.data[i];
         if (c >= 'A' && c <= 'Z') c = (unsigned char)(c + ('a' - 'A'));
@@ -28,6 +24,7 @@ static AppErrorCode username_normalize(StringView input, char out[NQ_USERNAME_MA
         if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-')) return APP_INVALID_PAYLOAD;
         out[i] = (char)c;
     }
+    /* Bước 3: Ghi ký tự kết thúc chuỗi vào buffer đầu ra rồi trả APP_OK. */
     out[input.length] = 0; return APP_OK;
 }
 
@@ -41,12 +38,9 @@ static AppErrorCode username_normalize(StringView input, char out[NQ_USERNAME_MA
  */
 static AppErrorCode name_normalize(StringView input, StringView *out)
 {
-    /*
-     * Bước 1: Kiểm tra giới hạn frame và tính hợp lệ của chuỗi đầu vào.
-     * Bước 2: Giải mã từng code point UTF-8, ghi nhận biên byte đầu và cuối không phải khoảng trắng.
-     * Bước 3: Từ chối tên rỗng hoặc quá dài sau cắt biên; trả StringView mượn phần tên còn lại.
-     */
+    /* Bước 1: Kiểm tra giới hạn frame và tính hợp lệ của chuỗi đầu vào. */
     if (input.length > NQ_MAX_FRAME_BYTES || !auth_text(input)) return APP_INVALID_PAYLOAD;
+    /* Bước 2: Giải mã từng code point UTF-8, ghi nhận biên byte đầu và cuối không phải khoảng trắng. */
     size_t start = input.length, end = 0;
     for (size_t i = 0; i < input.length;) {
         size_t begin = i;
@@ -58,6 +52,7 @@ static AppErrorCode name_normalize(StringView input, StringView *out)
         if (!name_whitespace(point)) { if (start == input.length) start = begin; end = i; }
     }
     /* Sau khi bỏ khoảng trắng, từ chối tên rỗng hoặc vượt giới hạn byte của cột lưu trữ. */
+    /* Bước 3: Từ chối tên rỗng hoặc quá dài sau cắt biên; trả StringView mượn phần tên còn lại. */
     if (end <= start || end - start > NQ_DISPLAY_NAME_MAX_BYTES) return APP_INVALID_PAYLOAD;
     *out = (StringView){input.data + start, end - start}; return APP_OK;
 }
@@ -151,17 +146,12 @@ AppErrorCode service_register(ServiceContext *services, const RequestContext *co
  */
 static AppErrorCode verify_credentials(StringView password, const UserAuthRecord *record, bool found, bool *matches, AppError *error)
 {
-    /*
-     * Bước 1: Xác định tài khoản có tồn tại và có bị đánh dấu disabled-demo-account hay không.
-     * Bước 2: Với tài khoản không thể đăng nhập, tạo hash giả dùng lại để vẫn thực hiện bước xác minh
-     * mật khẩu.
-     * Bước 3: Chọn hash thật hoặc giả, gọi password_verify; ép matches=false cho tài khoản không thể
-     * đăng nhập.
-     */
+    /* Bước 1: Xác định tài khoản có tồn tại và có bị đánh dấu disabled-demo-account hay không. */
     const char disabled_marker[] = "disabled-demo-account";
     const bool disabled = found && record->password_hash.length == sizeof disabled_marker - 1
         && memcmp(record->password_hash.data, disabled_marker, sizeof disabled_marker - 1) == 0;
     const bool can_authenticate = found && !disabled;
+    /* Bước 2: Với tài khoản không thể đăng nhập, tạo hash giả dùng lại để vẫn thực hiện bước xác minh mật khẩu. */
     static OwnedString dummy;
     /* Nếu không thể xác thực tài khoản, vẫn kiểm tra hash giả và buộc kết quả không khớp. */
     if (!can_authenticate && !dummy.data) {
@@ -169,6 +159,7 @@ static AppErrorCode verify_credentials(StringView password, const UserAuthRecord
         AppErrorCode code = password_hash((StringView){text, sizeof text - 1}, &dummy, error);
         if (code != APP_OK) return code;
     }
+    /* Bước 3: Chọn hash thật hoặc giả, gọi password_verify; ép matches=false cho tài khoản không thể đăng nhập. */
     const OwnedString *hash = can_authenticate ? &record->password_hash : &dummy;
     AppErrorCode code = password_verify(password, (StringView){hash->data, hash->length}, matches, error);
     if (!can_authenticate) *matches = false;
@@ -193,13 +184,10 @@ static AppErrorCode verify_credentials(StringView password, const UserAuthRecord
 static AppErrorCode finish_binding(ServiceContext *services, const RequestContext *context, const SessionRecord *record,
     EventBatch *events, DomainEvent *event, AppError *error)
 {
-    /*
-     * Bước 1: Gắn SessionRecord vào kết nối hiện tại và nhận thông tin binding bị thay thế.
-     * Bước 2: Nếu có kết nối cũ, bàn giao SESSION_REPLACED vào EventBatch; nếu không cần sự kiện hoặc
-     * có lỗi thì free vùng event đã cấp.
-     */
+    /* Bước 1: Gắn SessionRecord vào kết nối hiện tại và nhận thông tin binding bị thay thế. */
     SessionBindingChange change = {0};
     AppErrorCode code = session_bind_connection(services->sessions, record, context->connection, &change, error);
+    /* Bước 2: Nếu có kết nối cũ, bàn giao SESSION_REPLACED vào EventBatch; nếu không cần sự kiện hoặc có lỗi thì free vùng event đã cấp. */
     if (code == APP_OK && change.had_previous) {
         *event = (DomainEvent){ .audience = AUDIENCE_CONNECTION, .connection = change.previous,
             .payload = {.type = EVENT_SESSION_ENDED, .data.session_ended.reason = SESSION_REPLACED} };
@@ -323,21 +311,19 @@ AppErrorCode service_resume_session(ServiceContext *services, const RequestConte
  */
 AppErrorCode service_logout(ServiceContext *services, const RequestContext *context, int64_t now, AppError *error)
 {
-    /*
-     * Bước 1: Mở giao dịch ghi; xác minh danh tính và phiên thực sự gắn với kết nối.
-     * Bước 2: Thu hồi phiên trong DB rồi commit; lỗi ở bất kỳ bước nào thì rollback.
-     * Bước 3: Chỉ detach registry sau commit thành công, dọn User tạm và trả mã lỗi.
-     */
+    /* Bước 1: Mở giao dịch ghi; xác minh danh tính và phiên thực sự gắn với kết nối. */
     if (!services || !context) return auth_error(error, APP_INVALID_STATE);
     AppErrorCode code = database_begin_immediate(services->db);
     if (code != APP_OK) return auth_error(error, code);
     User user = {0}; SessionRecord session = {0};
     code = require_authenticated_tx(services, context, now, &user, error);
     if (code == APP_OK) code = repo_check_bound_session_tx(services->db, services->sessions, context->connection, now, &session, error);
+    /* Bước 2: Thu hồi phiên trong DB rồi commit; lỗi ở bất kỳ bước nào thì rollback. */
     if (code == APP_OK) code = repo_revoke_session_tx(services->db, session.id, now, error);
     if (code == APP_OK) code = database_commit(services->db);
     /* Chỉ gỡ liên kết trong RAM sau khi DB xác nhận thu hồi. Nếu commit lỗi, giữ liên kết cũ. */
     if (code != APP_OK) database_rollback(services->db);
+    /* Bước 3: Chỉ detach registry sau commit thành công, dọn User tạm và trả mã lỗi. */
     else session_detach_connection(services->sessions, context->connection);
     user_free(&user);
     return auth_error(error, code);
@@ -357,10 +343,7 @@ AppErrorCode service_logout(ServiceContext *services, const RequestContext *cont
  */
 AppErrorCode service_get_profile(ServiceContext *services, const RequestContext *context, int64_t now, User *out, AppError *error)
 {
-    /*
-     * Bước 1: Chuyển services, context và thời gian kiểm tra cho require_authenticated.
-     * Bước 2: Trả nguyên kết quả xác minh phiên và User do helper điền vào out.
-     */
+    /* Bước 1: Chuyển services, context và thời gian kiểm tra cho require_authenticated. Trả nguyên kết quả xác minh phiên và User do helper điền vào out. */
     return require_authenticated(services, context, now, out, error);
 }
 

@@ -45,7 +45,7 @@ async function fixture() {
   const port = probe.address().port
   await new Promise(resolve => probe.close(resolve))
   const folder = linuxPath(directory), workspace = linuxPath(root)
-  shell(`set -e; openssl req -x509 -newkey rsa:2048 -nodes -keyout ${quote(`${folder}/key.pem`)} -out ${quote(`${folder}/cert.pem`)} -days 1 -subj '/CN=localhost' -addext 'subjectAltName=DNS:localhost,IP:127.0.0.1' 2>/dev/null; sqlite3 ${quote(`${folder}/test.sqlite`)} < ${quote(`${workspace}/server/sql/schema.sql`)}`)
+  shell(`set -e; openssl req -x509 -newkey rsa:2048 -nodes -keyout ${quote(`${folder}/key.pem`)} -out ${quote(`${folder}/cert.pem`)} -days 1 -subj '/CN=localhost' -addext 'subjectAltName=DNS:localhost,IP:127.0.0.1' 2>/dev/null; python3 -B ${quote(`${workspace}/server/sql/init_db.py`)} ${quote(`${folder}/test.sqlite`)}`)
   const command = `echo NQ_PID:$$; cd ${quote(workspace)}; exec ./server/build/nihonquiz-server --host 127.0.0.1 --port ${port} --db ${quote(`${folder}/test.sqlite`)} --tls-cert ${quote(`${folder}/cert.pem`)} --tls-key ${quote(`${folder}/key.pem`)}`
   const child = process.platform === 'win32'
     ? spawn('wsl.exe', ['-d', process.env.NIHONQUIZ_TEST_WSL ?? 'Ubuntu', '--', 'bash', '-lc', command], { windowsHide: true })
@@ -112,7 +112,7 @@ async function run() {
     // Populate only this disposable fixture, with enough real results to cross an API page.
     server.sql(`PRAGMA foreign_keys=ON; BEGIN IMMEDIATE;
       INSERT INTO topics(id,name) VALUES(900,'UI history');
-      INSERT INTO question_groups(id) VALUES(900);
+      INSERT INTO bank_question_ids(id) VALUES(900); INSERT INTO bank_question_details(id) VALUES(900);
       INSERT INTO questions(id,group_id,position,topic_id,difficulty,prompt_json,correct_option_position)
         VALUES(900,900,1,900,1,'{"blocks":[{"type":"text","text":"Test"}]}',1);
       INSERT INTO question_options(question_id,position,content_json) VALUES

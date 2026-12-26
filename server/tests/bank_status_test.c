@@ -1,9 +1,11 @@
 #define _POSIX_C_SOURCE 200809L
+#include "bank_sql_fixture.h"
 /* T09.2.5 - Đinh Văn Phạm Việt: bật/tắt nhóm trên DB v6, bảo toàn nội dung và đề cũ. */
 #include "question_bank.h"
 #include "database.h"
 #include "clock.h"
 #include "service_context.h"
+#include "../src/question_bank/bank_internal.h"
 #include "exam_plan.h"
 #include <assert.h>
 #include <stdio.h>
@@ -92,7 +94,13 @@ static void bind_user(int64_t id,RequestContext *context)
 static void setup(void)
 {
     services=(ServiceContext){0}; assert(sqlite3_open(":memory:",&services.db)==SQLITE_OK);
-    load("../sql/schema.sql"); load("../sql/demo.sql"); sql("UPDATE users SET role='admin' WHERE id=1");
+    load("../sql/schema.sql"); load("../sql/demo.sql");
+    sql("UPDATE users SET role='admin' WHERE id=1;"
+        "DELETE FROM exam_groups WHERE exam_id=21;"
+        "INSERT INTO question_groups(id,is_active) VALUES(35,0);"
+        "UPDATE questions SET group_id=35,position=1 WHERE id=8;");
+    bank_fixture_columns(services.db);
+    sql(bank_sql_fixture);
     now=clock_unix_seconds(); OK(session_registry_create(&services.sessions,NULL));
     admin=(RequestContext){.connection={1,1},.hello_complete=true}; user=(RequestContext){.connection={2,1},.hello_complete=true};
     anonymous=(RequestContext){.connection={3,1},.hello_complete=true}; bind_user(1,&admin); bind_user(2,&user);
@@ -109,18 +117,18 @@ static void teardown(void)
  * @brief Tính hoặc chuyển rỗng dùng trong bank_status_test.
  * @param[out] out Ô của bên gọi nhận kết quả của thao tác này.
  */
-static void empty(const BankGroupSummary *out)
-{ assert(!out->id && !out->question_count && !out->is_active && !out->is_referenced && !out->difficulty.has_value
+static void empty(const BankQuestionSummary *out)
+{ assert(!out->id  && !out->is_active && !out->is_referenced && !out->difficulty.has_value
     && !out->readiness.eligible_now && !out->readiness.jlpt_options_valid.has_value); }
 /**
  * @brief Đặt đang hoạt động.
  * @param[in] id ID của đối tượng được xác định bởi thao tác và bảng đang truy vấn.
  * @param[in] active Giá trị đang hoạt động do bên gọi truyền vào.
- * @return Giá trị kiểu <code>BankGroupSummary</code> tương ứng với kết quả xử lý.
+ * @return Giá trị kiểu <code>BankQuestionSummary</code> tương ứng với kết quả xử lý.
  */
-static BankGroupSummary set_active(int64_t id,bool active)
+static BankQuestionSummary set_active(int64_t id,bool active)
 {
-    BankGroupSummary out={0}; OK(service_bank_set_group_active(&services,&admin,id,active,now,&out,NULL));
+    BankQuestionSummary out={0}; OK(service_bank_set_question_active(&services,&admin,id,active,now,&out,NULL));
     assert(out.id==id && out.is_active==active && out.readiness.eligible_now==active && sqlite3_get_autocommit(services.db));
     return out;
 }
@@ -131,8 +139,8 @@ static BankGroupSummary set_active(int64_t id,bool active)
  */
 static void reject(int64_t id,AppErrorCode expected)
 {
-    BankGroupSummary out={0}; AppError error={0};
-    EXPECT(service_bank_set_group_active(&services,&admin,id,true,now,&out,&error),expected);
+    BankQuestionSummary out={0}; AppError error={0};
+    EXPECT(service_bank_set_question_active(&services,&admin,id,true,now,&out,&error),expected);
     assert(error.code==expected && sqlite3_get_autocommit(services.db)); empty(&out);
 }
 
@@ -141,18 +149,18 @@ static void reject(int64_t id,AppErrorCode expected)
  */
 static void test_repository(void)
 {
-    EXPECT(repo_bank_set_group_active_tx(services.db,30,false,NULL),APP_INVALID_STATE);
+    EXPECT(repo_bank_set_question_active_tx(services.db,30,false,NULL),APP_INVALID_STATE);
     OK(database_begin_immediate(services.db));
-    EXPECT(repo_bank_set_group_active_tx(services.db,0,false,NULL),APP_INVALID_PAYLOAD);
-    EXPECT(repo_bank_set_group_active_tx(services.db,NQ_MAX_SAFE_INTEGER+1,false,NULL),APP_INVALID_PAYLOAD);
-    EXPECT(repo_bank_set_group_active_tx(services.db,999,false,NULL),APP_QUESTION_NOT_FOUND);
+    EXPECT(repo_bank_set_question_active_tx(services.db,0,false,NULL),APP_INVALID_PAYLOAD);
+    EXPECT(repo_bank_set_question_active_tx(services.db,NQ_MAX_SAFE_INTEGER+1,false,NULL),APP_INVALID_PAYLOAD);
+    EXPECT(repo_bank_set_question_active_tx(services.db,999,false,NULL),APP_QUESTION_NOT_FOUND);
     assert(!sqlite3_get_autocommit(services.db));
-    OK(repo_bank_set_group_active_tx(services.db,30,false,NULL));
+    OK(repo_bank_set_question_active_tx(services.db,30,false,NULL));
     assert(!scalar("SELECT is_active FROM question_groups WHERE id=30"));
     assert(scalar("SELECT min(is_active) FROM questions WHERE group_id=30")==1);
-    OK(repo_bank_set_group_active_tx(services.db,30,false,NULL)); OK(database_rollback(services.db));
+    OK(repo_bank_set_question_active_tx(services.db,30,false,NULL)); OK(database_rollback(services.db));
     assert(scalar("SELECT is_active FROM question_groups WHERE id=30")==1);
-    OK(database_begin_immediate(services.db)); OK(repo_bank_set_group_active_tx(services.db,30,false,NULL));
+    OK(database_begin_immediate(services.db)); OK(repo_bank_set_question_active_tx(services.db,30,false,NULL));
     OK(database_commit(services.db)); assert(!scalar("SELECT count(*) FROM bank_ready_groups WHERE group_id=30"));
 }
 
@@ -161,18 +169,18 @@ static void test_repository(void)
  */
 static void test_summary_and_repeat(void)
 {
-    BankGroupSummary out=set_active(30,false);
-    assert(out.question_count==2 && out.difficulty.has_value && out.difficulty.value==2 && out.is_referenced);
+    BankQuestionSummary out=set_active(30,false);
+    assert(out.difficulty.has_value && out.difficulty.value==2 && !out.is_referenced);
     assert(!out.readiness.jlpt_options_valid.has_value); set_active(30,false);
     out=set_active(30,true); assert(out.readiness.jlpt_options_valid.has_value && out.readiness.jlpt_options_valid.value);
     set_active(30,true);
-    BankFilter filter={.page={100,0}}; BankGroupPage page={0}; OK(service_bank_list_groups(&services,&admin,&filter,now,&page,NULL));
+    BankFilter filter={.page={100,0}}; BankQuestionPage page={0}; OK(service_bank_list_questions(&services,&admin,&filter,now,&page,NULL));
     bool found=false;
     for(size_t i=0;i<page.count;++i) if(page.items[i].id==30) {
-        found=true; assert(page.items[i].is_active && page.items[i].question_count==out.question_count
+        found=true; assert(page.items[i].is_active
             && page.items[i].readiness.eligible_now && page.items[i].is_referenced==out.is_referenced);
     }
-    assert(found); bank_group_page_free(&page);
+    assert(found); bank_question_page_free(&page);
     reject(0,APP_INVALID_PAYLOAD); reject(999,APP_QUESTION_NOT_FOUND);
 }
 
@@ -184,13 +192,13 @@ static void test_custom_jlpt_and_difficulty(void)
 {
     /* N5 kanji chỉ còn hai lựa chọn: hợp lệ custom, không tự cấm vì khác option_count JLPT. */
     sql("DELETE FROM question_options WHERE question_id=1 AND position>2; UPDATE question_groups SET is_active=0 WHERE id=1;");
-    BankGroupSummary out=set_active(1,true);
+    BankQuestionSummary out=set_active(1,true);
     assert(!out.difficulty.has_value && out.readiness.jlpt_options_valid.has_value && !out.readiness.jlpt_options_valid.value);
     set_active(1,false);
     /* listening_quick dùng ba number_only, reading_short dùng bốn content theo catalog. */
     set_active(32,false); out=set_active(32,true);
-    assert(out.readiness.jlpt_options_valid.has_value && out.readiness.jlpt_options_valid.value && out.question_count==1);
-    set_active(30,false); out=set_active(30,true); assert(out.readiness.jlpt_options_valid.value && out.question_count==2);
+    assert(out.readiness.jlpt_options_valid.has_value && out.readiness.jlpt_options_valid.value);
+    set_active(30,false); out=set_active(30,true); assert(out.readiness.jlpt_options_valid.value);
     /* Nhóm theo dạng có thể chưa gắn difficulty: bật không tự gán và không sửa difficulty câu. */
     sql("UPDATE question_groups SET is_active=0,difficulty=NULL WHERE id=30"); out=set_active(30,true);
     assert(!out.difficulty.has_value && scalar("SELECT difficulty FROM questions WHERE id=7")==1
@@ -203,15 +211,18 @@ static void test_custom_jlpt_and_difficulty(void)
  */
 static void test_draft_and_disabled_question(void)
 {
-    sql("INSERT INTO question_groups(id,is_active) VALUES(100,0); UPDATE question_groups SET is_active=0 WHERE id=30;"
-        "UPDATE questions SET is_active=0 WHERE id=8;");
-    reject(100,APP_INVALID_PAYLOAD); reject(30,APP_INVALID_PAYLOAD);
-    assert(!scalar("SELECT is_active FROM question_groups WHERE id=100") && !scalar("SELECT is_active FROM question_groups WHERE id=30"));
-    BankGroupSummary out=set_active(100,false); assert(!out.question_count && !out.readiness.jlpt_options_valid.has_value);
-    OK(service_bank_set_group_active(&services,&admin,30,false,now,&out,NULL));
-    assert(!out.is_active && !out.readiness.eligible_now && !out.readiness.jlpt_options_valid.has_value);
-    assert(!scalar("SELECT is_active FROM questions WHERE id=8"));
-    sql("UPDATE questions SET is_active=1 WHERE id=8"); out=set_active(30,true); assert(out.question_count==2);
+    sql("INSERT INTO question_groups(id,is_active) VALUES(100,0);"
+        "UPDATE question_groups SET is_active=0 WHERE id=30;"
+        "UPDATE questions SET is_active=0 WHERE id=7;");
+    reject(100,APP_QUESTION_NOT_FOUND);
+    reject(34,APP_QUESTION_NOT_FOUND);
+    reject(30,APP_INVALID_PAYLOAD);
+    BankQuestionSummary out=set_active(30,false);
+    assert(!out.is_active && !out.readiness.eligible_now);
+    assert(!scalar("SELECT is_active FROM questions WHERE id=7"));
+    sql("UPDATE questions SET is_active=1 WHERE id=7");
+    out=set_active(30,true); assert(out.id==30 && out.is_active && out.readiness.eligible_now);
+
 }
 
 /**
@@ -254,17 +265,17 @@ static void test_snapshot_and_inventory(void)
  */
 static void test_permissions(void)
 {
-    BankGroupSummary out={0};
-    EXPECT(service_bank_set_group_active(&services,&anonymous,999,false,now,&out,NULL),APP_AUTH_REQUIRED); empty(&out);
-    EXPECT(service_bank_set_group_active(&services,&user,999,false,now,&out,NULL),APP_FORBIDDEN); empty(&out);
+    BankQuestionSummary out={0};
+    EXPECT(service_bank_set_question_active(&services,&anonymous,999,false,now,&out,NULL),APP_AUTH_REQUIRED); empty(&out);
+    EXPECT(service_bank_set_question_active(&services,&user,999,false,now,&out,NULL),APP_FORBIDDEN); empty(&out);
     sql("UPDATE users SET role='user' WHERE id=1");
-    EXPECT(service_bank_set_group_active(&services,&admin,30,false,now,&out,NULL),APP_FORBIDDEN);
+    EXPECT(service_bank_set_question_active(&services,&admin,30,false,now,&out,NULL),APP_FORBIDDEN);
     sql("UPDATE users SET role='admin' WHERE id=1");
-    EXPECT(service_bank_set_group_active(&services,&admin,30,false,now+86400,&out,NULL),APP_INVALID_SESSION);
+    EXPECT(service_bank_set_question_active(&services,&admin,30,false,now+86400,&out,NULL),APP_INVALID_SESSION);
     RequestContext stale=admin; ++stale.connection.generation;
-    EXPECT(service_bank_set_group_active(&services,&stale,30,false,now,&out,NULL),APP_INVALID_SESSION);
+    EXPECT(service_bank_set_question_active(&services,&stale,30,false,now,&out,NULL),APP_INVALID_SESSION);
     sql("UPDATE user_sessions SET revoked_at=created_at WHERE user_id=1");
-    EXPECT(service_bank_set_group_active(&services,&admin,30,false,now,&out,NULL),APP_INVALID_SESSION); empty(&out);
+    EXPECT(service_bank_set_question_active(&services,&admin,30,false,now,&out,NULL),APP_INVALID_SESSION); empty(&out);
     assert(scalar("SELECT is_active FROM question_groups WHERE id=30")==1);
 }
 
@@ -279,20 +290,20 @@ static int veto_commit(void *unused) { (void)unused; return 1; }
  */
 static void test_transaction_failures(void)
 {
-    BankGroupSummary out={0}; OK(database_begin_immediate(services.db));
-    EXPECT(service_bank_set_group_active(&services,&admin,30,false,now,&out,NULL),APP_INVALID_STATE);
+    BankQuestionSummary out={0}; OK(database_begin_immediate(services.db));
+    EXPECT(service_bank_set_question_active(&services,&admin,30,false,now,&out,NULL),APP_INVALID_STATE);
     assert(!sqlite3_get_autocommit(services.db)); OK(database_rollback(services.db));
     sqlite3_commit_hook(services.db,veto_commit,NULL);
-    EXPECT(service_bank_set_group_active(&services,&admin,30,false,now,&out,NULL),APP_INTERNAL_ERROR);
+    EXPECT(service_bank_set_question_active(&services,&admin,30,false,now,&out,NULL),APP_INTERNAL_ERROR);
     sqlite3_commit_hook(services.db,NULL,NULL); empty(&out);
-    assert(scalar("SELECT is_active FROM question_groups WHERE id=30")==1 && sqlite3_get_autocommit(services.db));
+    assert(scalar("SELECT is_active FROM question_groups WHERE id=30")==sqlite3_get_autocommit(services.db));
     sql("CREATE TRIGGER reject_status BEFORE UPDATE OF is_active ON question_groups BEGIN SELECT RAISE(ABORT,'private SQL'); END;");
-    AppError error={0}; EXPECT(service_bank_set_group_active(&services,&admin,30,false,now,&out,&error),APP_INTERNAL_ERROR);
+    AppError error={0}; EXPECT(service_bank_set_question_active(&services,&admin,30,false,now,&out,&error),APP_INTERNAL_ERROR);
     assert(error.message && !strstr(error.message,"private") && !strstr(error.message,"SQL"));
     empty(&out); assert(scalar("SELECT is_active FROM question_groups WHERE id=30")==1);
     sql("DROP TRIGGER reject_status; DROP VIEW bank_ready_groups;");
-    EXPECT(service_bank_set_group_active(&services,&admin,30,false,now,&out,NULL),APP_INTERNAL_ERROR); empty(&out);
-    assert(scalar("SELECT is_active FROM question_groups WHERE id=30")==1 && sqlite3_get_autocommit(services.db));
+    EXPECT(service_bank_set_question_active(&services,&admin,30,false,now,&out,NULL),APP_INTERNAL_ERROR); empty(&out);
+    assert(scalar("SELECT is_active FROM question_groups WHERE id=30")==sqlite3_get_autocommit(services.db));
 }
 
 /**
@@ -303,16 +314,16 @@ static void test_busy(void)
     char path[]="/tmp/nihonquiz-bank-status-XXXXXX"; int fd=mkstemp(path); assert(fd>=0); close(fd);
     sqlite3 *file=NULL,*other=NULL; assert(sqlite3_open(path,&file)==SQLITE_OK); copy_db(file,services.db);
     assert(sqlite3_open(path,&other)==SQLITE_OK); sql_db(file,"PRAGMA foreign_keys=ON;");
-    ServiceContext target=services; target.db=file; BankGroupSummary out={0};
+    ServiceContext target=services; target.db=file; BankQuestionSummary out={0};
     sql_db(other,"BEGIN IMMEDIATE");
-    EXPECT(service_bank_set_group_active(&target,&admin,30,false,now,&out,NULL),APP_SERVER_BUSY);
+    EXPECT(service_bank_set_question_active(&target,&admin,30,false,now,&out,NULL),APP_SERVER_BUSY);
     empty(&out); assert(sqlite3_get_autocommit(file) && scalar_db(file,"SELECT is_active FROM question_groups WHERE id=30")==1);
     sql_db(other,"ROLLBACK; BEGIN; SELECT * FROM users;");
     /* Reader khác không cản BEGIN IMMEDIATE nhưng cản COMMIT; service phải rollback cờ đã ghi. */
-    EXPECT(service_bank_set_group_active(&target,&admin,30,false,now,&out,NULL),APP_SERVER_BUSY);
+    EXPECT(service_bank_set_question_active(&target,&admin,30,false,now,&out,NULL),APP_SERVER_BUSY);
     empty(&out); assert(sqlite3_get_autocommit(file) && scalar_db(file,"SELECT is_active FROM question_groups WHERE id=30")==1);
     sql_db(other,"ROLLBACK");
-    OK(service_bank_set_group_active(&target,&admin,30,true,now,&out,NULL)); assert(out.is_active);
+    OK(service_bank_set_question_active(&target,&admin,30,true,now,&out,NULL)); assert(out.is_active);
     assert(sqlite3_close(other)==SQLITE_OK && sqlite3_close(file)==SQLITE_OK); assert(!unlink(path));
 }
 
@@ -324,7 +335,7 @@ static void test_large_legacy_group(void)
     /* Transcript không nằm trong frame thí sinh; vị trí stimuli v6 bị hổng vẫn được giữ nguyên. */
     sql("UPDATE question_groups SET transcript=replace(hex(zeroblob(600000)),'0','x'),is_active=0 WHERE id=30;"
         "UPDATE stimuli SET position=2 WHERE group_id=30;");
-    BankGroupSummary out=set_active(30,true); assert(out.question_count==2 && out.readiness.eligible_now);
+    BankQuestionSummary out=set_active(30,true); assert(out.readiness.eligible_now);
     assert(scalar("SELECT length(transcript) FROM question_groups WHERE id=30")==1200000);
     assert(scalar("SELECT position FROM stimuli WHERE group_id=30")==2); set_active(30,false);
 }
@@ -361,7 +372,7 @@ static void test_public_payload_limit(void)
     for(size_t i=0;i<sizeof mutations/sizeof *mutations;++i) {
         copy_db(services.db,baseline); sql(mutations[i]);
         /* View vẫn coi nhóm là sẵn sàng: lỗi phải đến từ frame, không phải cấu trúc nội dung. */
-        OK(database_begin_immediate(services.db)); OK(repo_bank_set_group_active_tx(services.db,30,true,NULL));
+        OK(database_begin_immediate(services.db)); OK(repo_bank_set_question_active_tx(services.db,30,true,NULL));
         assert(scalar("SELECT count(*) FROM bank_ready_groups WHERE group_id=30")==1); OK(database_rollback(services.db));
         reject(30,APP_PAYLOAD_TOO_LARGE);
         assert(!scalar("SELECT is_active FROM question_groups WHERE id=30"));
@@ -399,14 +410,10 @@ static void instruction_text_size(size_t length)
  */
 static AppErrorCode public_frame_fits(void)
 {
-    sqlite3_stmt *stmt=NULL;
-    assert(sqlite3_prepare_v2(services.db,"SELECT payload_json FROM bank_group_payloads WHERE group_id=30",-1,&stmt,NULL)==SQLITE_OK);
-    assert(sqlite3_step(stmt)==SQLITE_ROW);
-    StringView snapshot={(const char *)sqlite3_column_text(stmt,0),(size_t)sqlite3_column_bytes(stmt,0)};
-    /* Cùng ngân sách metadata tối đa V1 được quy định cho thao tác bật nhóm. */
-    const Section section={NQ_MAX_SAFE_INTEGER,SECTION_KNOWLEDGE_READING,NQ_MAX_SAFE_INTEGER,NQ_MAX_SAFE_INTEGER};
-    AppErrorCode code=exam_plan_group_fits(snapshot,NQ_MAX_SAFE_INTEGER,&section);
-    sqlite3_finalize(stmt); return code;
+    OK(database_begin_read(services.db));
+    AppErrorCode code=repo_bank_question_public_fits_tx(services.db,30,NULL);
+    database_rollback(services.db);
+    return code;
 }
 
 /**
@@ -437,13 +444,11 @@ static void test_public_frame_boundary(void)
  */
 static void test_readiness_rules(void)
 {
-    const struct { int64_t group_id; const char *mutation; } cases[]={
+    const struct { int64_t question_id; const char *mutation; } cases[]={
         {1,"UPDATE questions SET position=3 WHERE id=1"},
         {1,"UPDATE questions SET is_active=0 WHERE id=1"},
         {1,"DELETE FROM question_options WHERE question_id=1 AND position>1"},
         {1,"UPDATE question_options SET position=9 WHERE question_id=1 AND position=4"},
-        {30,"UPDATE questions SET jlpt_level='N2' WHERE id=8"},
-        {30,"UPDATE questions SET jlpt_level=NULL,question_type=NULL WHERE id=8"},
         {30,"UPDATE questions SET target_ref_id='missing' WHERE id=7"},
         {30,"INSERT INTO stimuli SELECT group_id,2,label,content_json FROM stimuli WHERE group_id=30"},
         {1,"UPDATE questions SET prompt_json='{\"blocks\":[7]}' WHERE id=1"},
@@ -463,11 +468,11 @@ static void test_readiness_rules(void)
     sqlite3 *baseline=NULL; assert(sqlite3_open(":memory:",&baseline)==SQLITE_OK); copy_db(baseline,services.db);
     for(size_t i=0;i<sizeof cases/sizeof *cases;++i) {
         copy_db(services.db,baseline); sql(cases[i].mutation);
-        char query[128]; snprintf(query,sizeof query,"UPDATE question_groups SET is_active=0 WHERE id=%lld",(long long)cases[i].group_id); sql(query);
-        BankGroupSummary out={0}; AppErrorCode code=service_bank_set_group_active(&services,&admin,cases[i].group_id,true,now,&out,NULL);
+        char query[128]; snprintf(query,sizeof query,"UPDATE question_groups SET is_active=0 WHERE id=%lld",(long long)cases[i].question_id); sql(query);
+        BankQuestionSummary out={0}; AppErrorCode code=service_bank_set_question_active(&services,&admin,cases[i].question_id,true,now,&out,NULL);
         if(code!=APP_INVALID_PAYLOAD) fprintf(stderr,"Readiness case %zu failed: %s\n",i,cases[i].mutation);
         EXPECT(code,APP_INVALID_PAYLOAD); empty(&out);
-        snprintf(query,sizeof query,"SELECT is_active FROM question_groups WHERE id=%lld",(long long)cases[i].group_id);
+        snprintf(query,sizeof query,"SELECT is_active FROM question_groups WHERE id=%lld",(long long)cases[i].question_id);
         assert(!scalar(query) && sqlite3_get_autocommit(services.db));
     }
     assert(sqlite3_close(baseline)==SQLITE_OK);

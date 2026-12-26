@@ -10,6 +10,7 @@ function load(name) {
   const module = { exports: {} }
   const localRequire = name => name.startsWith('@shared/')
     ? load(path.resolve(__dirname, '../src/shared', `${name.slice(8)}.ts`))
+    : name.startsWith('@/') ? load(path.resolve(__dirname, '../src/renderer', `${name.slice(2)}.ts`))
     : name.startsWith('.') ? load(path.resolve(path.dirname(file), `${name}.ts`)) : require(name)
   new Function('module', 'exports', 'require', source)(module, module.exports, localRequire)
   return module.exports
@@ -18,6 +19,7 @@ const { HistoryStore } = load('model/store.ts')
 const { filterHistory, summarizeHistory, buildHistorySeries } = load('model/history-statistics.ts')
 const { resultReason, formatDuration, formatResultDate } = load('lib/format-result.ts')
 const { responseChecks } = load(path.resolve(__dirname, '../src/main/network/wire-validation.ts'))
+const { loadPracticeReview } = load('model/loadPracticeReview.ts')
 const flush = async () => { for (let i = 0; i < 30; ++i) await Promise.resolve() }
 const deferred = () => { let resolve; const promise = new Promise(yes => { resolve = yes }); return { promise, resolve } }
 const user = { id: 1, username: 'viet', display_name: 'Việt', role: 'user' }
@@ -25,6 +27,64 @@ const row = (id, extra = {}) => ({ exam_id: id, user_id: 1, mode: 'room', room_c
   started_at: 1000, submitted_at: 1060 + id, submit_reason: 'manual', correct_count: 1, question_count: 2, ...extra })
 const ok = data => ({ ok: true, data })
 const page = (items, offset = 0, has_more = false) => ok({ items, offset, limit: 100, has_more })
+
+test('review exposes standalone questions with their material and selected answer', async () => {
+  const instructions = { blocks: [{ type: 'text', text: 'Read' }] }
+  const stimuli = [{ position: 1, label: null, content: { blocks: [{ type: 'text', text: 'Passage' }] } }]
+  const question = position => ({ position, correct_option_position: 1,
+    options: [{ position: 1, presentation: 'content', content: { blocks: [] } }] })
+  const result = row(7)
+  const api = {
+    getExam: async () => ok({ exam: { exam_id: 7, status: 'finished', result,
+      attempt: { submitted_at: 1067, answers_revision: 1 }, sections: [{ position: 1 }] } }),
+    getExamAnswers: async () => ok({ exam_id: 7, answers_revision: 1,
+      items: [{ position: 2, selected_option_position: 1 }], next_after_position: null }),
+    getExamSection: async input => {
+      assert.deepEqual(input,{exam_id:7,section_position:1,review:true,after_position:0});
+      return ok({ exam_id: 7, section: { position: 1 },
+      items: [question(1), question(2)].map(q=>({...q,instructions,stimuli,assets:[]})),
+      next_after_position: null });
+    },
+  }
+  const review = await loadPracticeReview(api, '7')
+  assert.equal(review.items.length, 2)
+  assert.equal(review.items[0].selected, undefined)
+  assert.equal(review.items[1].selected, 1)
+  for (const item of review.items) {
+    assert.deepEqual(item.instructions, instructions)
+    assert.deepEqual(item.stimuli, stimuli)
+    assert.equal('group' in item, false)
+    assert.equal('questions' in item, false)
+  }
+  assert.deepEqual(review.result, result)
+  api.getExamSection = async () => ok({ exam_id: 7, section: { position: 1 },
+    items: [{ ...question(1), instructions, stimuli, assets: [], correct_option_position: 9 }],
+    next_after_position: null })
+  await assert.rejects(loadPracticeReview(api, '7'), /đáp án đúng/)
+})
+test('review uses question cursors across sections and rejects the old grouped response', async () => {
+  const requests=[]
+  const q=position=>({position,correct_option_position:1,options:[{position:1,presentation:'number_only',content:null}],instructions:{blocks:[]},stimuli:[],assets:[]})
+  const api={
+    getExam:async()=>ok({exam:{exam_id:7,status:'finished',result:row(7,{question_count:3}),attempt:{submitted_at:1067,answers_revision:2},sections:[{position:1},{position:2}]}}),
+    getExamAnswers:async()=>ok({exam_id:7,answers_revision:2,items:[],next_after_position:null}),
+    getExamSection:async input=>{
+      requests.push(input)
+      const position=input.section_position===2?3:input.after_position+1
+      return ok({exam_id:7,section:{position:input.section_position},items:[q(position)],next_after_position:position===1?1:null})
+    },
+  }
+  assert.deepEqual((await loadPracticeReview(api,'7')).items.map(q=>q.position),[1,2,3])
+  assert.deepEqual(requests.map(r=>[r.section_position,r.after_position]),[[1,0],[1,1],[2,0]])
+  assert.ok(requests.every(r=>r.review===true && !('after_group_position' in r)))
+  api.getExamSection=async()=>ok({exam_id:7,section:{position:1},groups:[],next_after_group_position:null})
+  await assert.rejects(loadPracticeReview(api,'7'),/chưa hỗ trợ/)
+  api.getExamSection=async()=>ok({exam_id:7,section:{position:1},items:[q(1)],next_after_position:2})
+  await assert.rejects(loadPracticeReview(api,'7'),/Không thể đọc tiếp/)
+  api.getExamSection=async()=>ok({exam_id:7,section:{position:1},items:[q(2)],next_after_position:null})
+  await assert.rejects(loadPracticeReview(api,'7'),/đầy đủ câu hỏi/)
+})
+
 function fixture(t, overrides = {}) {
   const events = new EventEmitter(), requests = []
   const api = {

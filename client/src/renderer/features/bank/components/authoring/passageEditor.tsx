@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button'
 import { type PickMedia } from '../contentEditor'
 import { MediaAttachmentField } from '../mediaAttachmentField'
 import { documentMedia } from '../../model/documentMedia'
-import { managedText } from '../../model/groupAuthoring'
+import { managedText } from '../../model/questionAuthoring'
 import { simpleText } from '../../model/simpleText'
 import { ManagedTextInput } from './managedTextInput'
 import { editableTable, emptyTable, TableEditor } from './tableEditor'
@@ -23,7 +23,7 @@ export function PassageEditor({ value, onChange, onPick, label, image = false, a
   const imageControl = showImage && <MediaAttachmentField kind="image" label={`${label} · Ảnh tài liệu`} addLabel="Thêm ảnh tài liệu" optional={textFirst} value={value} onChange={onChange} onPick={onPick} />
   return <div className="space-y-4">
     {textFirst && textControl}
-    {showAudio && <MediaAttachmentField kind="audio" label={`${label} · Âm thanh dùng chung`} addLabel="Thêm âm thanh dùng chung" value={value} onChange={onChange} onPick={onPick} />}
+    {showAudio && <MediaAttachmentField kind="audio" label={`${label} · Âm thanh ngữ liệu`} addLabel="Thêm âm thanh vào ngữ liệu" value={value} onChange={onChange} onPick={onPick} />}
     {!textFirst && imageControl}
     {!textFirst && textControl}
     {(table || tables.length > 0) && <Button type="button" size="sm" variant="outline" onClick={() => onChange({ ...value, blocks: [...value.blocks, emptyTable()] })}>Thêm bảng</Button>}

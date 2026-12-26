@@ -169,8 +169,8 @@ const option = either(shape({ position: positive, presentation: literal('content
 const questionLevel = either(shape({ jlpt_level: level, question_type: questionType }), shape({ jlpt_level: literal(null), question_type: literal(null) }))
 const bankQuestion = all(shape({ position: positive, topic_id: positive, difficulty, prompt: document,
   target_ref_id: nullable(string), correct_option_position: positive, is_active: bool, options: array(option) }), questionLevel)
-const bankGroup = shape({ instructions: document, transcript: nullable(string), difficulty: nullable(difficulty),
-  is_active: bool, stimuli: array(stimulus), questions: array(bankQuestion) })
+const bankEntry = shape({ instructions: document, transcript: nullable(string), difficulty: nullable(difficulty),
+  is_active: bool, stimuli: array(stimulus), question: all(bankQuestion, shape({ position: literal(1) })) })
 const asset = shape({ id: text(), kind: literal('image', 'audio'), media_type: text(), sha256: hex, byte_size: positive })
 const topic = shape({ id: positive, name: text() })
 const user = shape({ id: positive, username: string, display_name: string, role: literal('user', 'admin') })
@@ -251,13 +251,12 @@ const base64: Check = v => {
 }
 const chunk = shape({ asset_id: text(), offset: nonnegative, byte_size: positive, data_base64: base64, eof: bool })
 const readiness = shape({ eligible_now: bool, jlpt_options_valid: nullable(bool) })
-const bankSummary = all(shape({ id: positive, question_count: nonnegative, difficulty: nullable(difficulty), is_active: bool, is_referenced: bool }, { question_difficulty: nullable(difficulty) }), readiness,
-  value => record(value) && (!has(value, 'question_difficulty') || (value.question_count === 1 ? value.question_difficulty !== null : value.question_difficulty === null)))
+const bankSummary = all(shape({ id: positive, difficulty: nullable(difficulty), is_active: bool, is_referenced: bool }, { question_difficulty: nullable(difficulty) }), readiness)
 const bankDetail = all(shape({ id: positive, instructions: document, transcript: nullable(string), difficulty: nullable(difficulty), is_active: bool,
-  is_referenced: bool, stimuli: array(stimulus), questions: array(all(bankQuestion, shape({ id: positive }))), assets: array(asset) }), readiness)
-const bankWrite = shape({ group_id: positive, previous_group_id: nullable(positive), created_version: bool })
+  is_referenced: bool, stimuli: array(stimulus), question: all(bankQuestion, shape({ id: positive })), assets: array(asset) }), readiness)
+const bankWrite = shape({ question_id: positive, previous_question_id: nullable(positive), created_version: bool })
 const uploadState = shape({ upload_id: text(), next_offset: nonnegative, byte_size: positive, expires_at: nonnegative })
-const bankType = shape({ code: questionType, category, position: positive, option_count: literal(3, 4), selection_unit: literal('question', 'group'), levels: array(level) })
+const bankType = shape({ code: questionType, category, position: positive, option_count: literal(3, 4), levels: array(level) })
 const uploadId = shape({ upload_id: text() })
 const assetInput = shape({ asset_id: text(), offset: nonnegative }, { length: integer(1, 49152) })
 const credentials = shape({ username: pattern(/^[A-Za-z0-9_-]{3,32}$/), password: text(8, 128) })
@@ -273,15 +272,17 @@ export const requestChecks: Record<Action, Check> = {
   LEAVE_ROOM: examId, START_ROOM: examId, CLOSE_ROOM: examId, GET_ROOM_RESULTS: all(examId, pageInput),
   START_PRACTICE: shape({ config: config(true) }), LIST_MY_EXAMS: all(pageInput, shape({}, { status })), GET_EXAM: examId,
   GET_EXAM_ANSWERS: all(examId, shape({ answers_revision: nonnegative }, { after_position: nonnegative, limit: integer(1, 100) })),
-  GET_EXAM_SECTION: all(examId, shape({ section_position: positive }, { after_group_position: nonnegative, limit: integer(1, 10), review: bool })),
+  GET_EXAM_SECTION: v => record(v) && (v.review === true
+    ? !has(v, 'after_group_position') && all(examId, shape({ section_position: positive, review: literal(true) }, { after_position: nonnegative, limit: integer(1, 100) }))(v)
+    : !has(v, 'after_position') && all(examId, shape({ section_position: positive }, { after_group_position: nonnegative, limit: integer(1, 10), review: literal(false) }))(v)),
   GET_ASSET: all(examId, assetInput, shape({}, { review: bool })), UPDATE_ANSWER: all(examId, savedAnswer),
   CLEAR_ANSWER: all(examId, shape({ position: positive })), SUBMIT_EXAM: examId,
   GET_HISTORY: all(pageInput, shape({}, { mode })), BANK_LIST_TOPICS: pageInput,
   BANK_GET_TYPE_CATALOG: empty,
-  BANK_LIST_GROUPS: all(pageInput, shape({}, { entry_kind: literal('single', 'group'), is_active: bool, topic_id: positive, jlpt_level: nullable(level),
-    question_type: nullable(questionType), question_difficulty: difficulty, group_difficulty: nullable(difficulty) })),
-  BANK_GET_GROUP: shape({ group_id: positive }), BANK_CREATE_GROUP: shape({ group: bankGroup }),
-  BANK_UPDATE_GROUP: shape({ group_id: positive, group: bankGroup }), BANK_SET_GROUP_ACTIVE: shape({ group_id: positive, is_active: bool }),
+  BANK_LIST_QUESTIONS: all(v => record(v) && !has(v, 'entry_kind') && !has(v, 'group_difficulty'), pageInput, shape({}, { is_active: bool, topic_id: positive, jlpt_level: nullable(level),
+    question_type: nullable(questionType), question_difficulty: difficulty })),
+  BANK_GET_QUESTION: shape({ question_id: positive }), BANK_CREATE_QUESTION: shape({ entry: bankEntry }),
+  BANK_UPDATE_QUESTION: shape({ question_id: positive, entry: bankEntry }), BANK_SET_QUESTION_ACTIVE: shape({ question_id: positive, is_active: bool }),
   BANK_LIST_ASSETS: pageInput, BANK_GET_ASSET_CHUNK: assetInput,
   BANK_UPLOAD_BEGIN: shape({ kind: literal('image', 'audio'), media_type: text(), byte_size: positive }),
   BANK_UPLOAD_CHUNK: all(uploadId, shape({ offset: nonnegative, data_base64: all(text(4, 65536), base64) })),
@@ -299,13 +300,18 @@ export const responseChecks: Record<Action, Check> = {
   GET_ROOM_RESULTS: all(page(roomResult), shape({ exam_id: positive, question_count: positive })), START_PRACTICE: shape({ exam: startedExam('practice') }),
   LIST_MY_EXAMS: page(shape({ exam_id: positive, mode, room_code: nullable(text()), status, started_at: nullable(nonnegative), deadline_at: nullable(nonnegative), submitted_at: nullable(nonnegative) })),
   GET_EXAM: shape({ exam }), GET_EXAM_ANSWERS: shape({ exam_id: positive, answers_revision: nonnegative, answer_count: nonnegative, items: array(savedAnswer), next_after_position: nullable(positive) }),
-  GET_EXAM_SECTION: shape({ exam_id: positive, section, groups: array(group), next_after_group_position: nullable(positive) }),
+  GET_EXAM_SECTION: v => (shape({ exam_id: positive, section, groups: array(group), next_after_group_position: nullable(positive) }))(v) || shape({ exam_id: positive, section,
+    items: array(shape({ position: positive, jlpt_level: nullable(level), question_type: nullable(questionType), prompt: document,
+      target_ref_id: nullable(string), options: array(option), correct_option_position: positive,
+      instructions: document, stimuli: array(stimulus), assets: array(asset) }, { explanation: string })),
+    next_after_position: nullable(positive) })(v),
   GET_ASSET: all(examId, chunk), UPDATE_ANSWER: all(examId, savedAnswer, shape({ answers_revision: nonnegative })),
   CLEAR_ANSWER: shape({ exam_id: positive, position: positive, selected_option_position: literal(null), answers_revision: nonnegative }),
-  SUBMIT_EXAM: shape({ result }), GET_HISTORY: page(result), BANK_LIST_TOPICS: page(topic),
+  SUBMIT_EXAM: shape({ result }), GET_HISTORY: page(result),
+  BANK_LIST_TOPICS: page(topic),
   BANK_GET_TYPE_CATALOG: shape({ items: array(bankType) }),
-  BANK_LIST_GROUPS: page(bankSummary), BANK_GET_GROUP: shape({ group: bankDetail }), BANK_CREATE_GROUP: bankWrite,
-  BANK_UPDATE_GROUP: bankWrite, BANK_SET_GROUP_ACTIVE: shape({ group: bankSummary }), BANK_LIST_ASSETS: page(asset),
+  BANK_LIST_QUESTIONS: page(bankSummary), BANK_GET_QUESTION: shape({ entry: bankDetail }), BANK_CREATE_QUESTION: bankWrite,
+  BANK_UPDATE_QUESTION: bankWrite, BANK_SET_QUESTION_ACTIVE: shape({ entry: bankSummary }), BANK_LIST_ASSETS: page(asset),
   BANK_GET_ASSET_CHUNK: chunk, BANK_UPLOAD_BEGIN: uploadState, BANK_UPLOAD_CHUNK: uploadState,
   BANK_UPLOAD_FINISH: shape({ asset }), BANK_UPLOAD_ABORT: empty
 }

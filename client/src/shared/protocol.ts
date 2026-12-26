@@ -1,9 +1,9 @@
 import type {
   PageRequest, Page, User, SessionCredentials, SessionInfo, Topic, AvailableQuestionType,
   RoomSummary, Member, RoomResult, ExamConfig, ExamState, MyExamSummary, AnswerPage,
-  SectionPage, AssetChunk, AssetMetadata, SavedAnswer, Result, Timestamp, PositiveInt,
-  NonNegativeInt, BankFilter, BankGroupInput, BankUploadInput, BankType, BankGroupSummary,
-  BankGroupDetail, BankWriteResult, BankAssetChunk, BankUploadState
+  HistorySectionPage, SectionPage, AssetChunk, AssetMetadata, SavedAnswer, Result, Timestamp, PositiveInt,
+  NonNegativeInt, BankFilter, BankEntryInput, BankUploadInput, BankType, BankQuestionSummary,
+  BankEntryDetail, BankWriteResult, BankAssetChunk, BankUploadState
 } from './models'
 import type { AppError } from './errors'
 
@@ -49,7 +49,7 @@ export interface RequestPayloads {
   LIST_MY_EXAMS: PageRequest & { status?: ExamState['status'] }
   GET_EXAM: ExamIdInput
   GET_EXAM_ANSWERS: ExamIdInput & { answers_revision: NonNegativeInt; after_position?: NonNegativeInt; limit?: PositiveInt }
-  GET_EXAM_SECTION: ExamIdInput & { section_position: PositiveInt; after_group_position?: NonNegativeInt; limit?: PositiveInt; review?: boolean }
+  GET_EXAM_SECTION: ExamIdInput & { section_position: PositiveInt; after_group_position?: NonNegativeInt; after_position?: NonNegativeInt; limit?: PositiveInt; review?: boolean }
   GET_ASSET: ExamIdInput & { asset_id: string; offset: NonNegativeInt; length?: PositiveInt; review?: boolean }
   UPDATE_ANSWER: ExamIdInput & SavedAnswer
   CLEAR_ANSWER: ExamIdInput & { position: PositiveInt }
@@ -57,11 +57,11 @@ export interface RequestPayloads {
   GET_HISTORY: PageRequest & { mode?: Result['mode'] }
   BANK_LIST_TOPICS: PageRequest
   BANK_GET_TYPE_CATALOG: Record<string, never>
-  BANK_LIST_GROUPS: BankFilter
-  BANK_GET_GROUP: { group_id: PositiveInt }
-  BANK_CREATE_GROUP: { group: BankGroupInput }
-  BANK_UPDATE_GROUP: { group_id: PositiveInt; group: BankGroupInput }
-  BANK_SET_GROUP_ACTIVE: { group_id: PositiveInt; is_active: boolean }
+  BANK_LIST_QUESTIONS: BankFilter
+  BANK_GET_QUESTION: { question_id: PositiveInt }
+  BANK_CREATE_QUESTION: { entry: BankEntryInput }
+  BANK_UPDATE_QUESTION: { question_id: PositiveInt; entry: BankEntryInput }
+  BANK_SET_QUESTION_ACTIVE: { question_id: PositiveInt; is_active: boolean }
   BANK_LIST_ASSETS: PageRequest
   BANK_GET_ASSET_CHUNK: { asset_id: string; offset: NonNegativeInt; length?: PositiveInt }
   BANK_UPLOAD_BEGIN: BankUploadInput
@@ -105,7 +105,7 @@ export interface ResponsePayloads {
   LIST_MY_EXAMS: Page<MyExamSummary>
   GET_EXAM: { exam: ExamState }
   GET_EXAM_ANSWERS: AnswerPage
-  GET_EXAM_SECTION: SectionPage
+  GET_EXAM_SECTION: SectionPage | HistorySectionPage
   GET_ASSET: AssetChunk
   UPDATE_ANSWER: SavedAnswer & { exam_id: PositiveInt; answers_revision: NonNegativeInt }
   CLEAR_ANSWER: { exam_id: PositiveInt; position: PositiveInt;
@@ -114,11 +114,11 @@ export interface ResponsePayloads {
   GET_HISTORY: Page<Result>
   BANK_LIST_TOPICS: Page<Topic>
   BANK_GET_TYPE_CATALOG: { items: BankType[] }
-  BANK_LIST_GROUPS: Page<BankGroupSummary>
-  BANK_GET_GROUP: { group: BankGroupDetail }
-  BANK_CREATE_GROUP: BankWriteResult
-  BANK_UPDATE_GROUP: BankWriteResult
-  BANK_SET_GROUP_ACTIVE: { group: BankGroupSummary }
+  BANK_LIST_QUESTIONS: Page<BankQuestionSummary>
+  BANK_GET_QUESTION: { entry: BankEntryDetail }
+  BANK_CREATE_QUESTION: BankWriteResult
+  BANK_UPDATE_QUESTION: BankWriteResult
+  BANK_SET_QUESTION_ACTIVE: { entry: BankQuestionSummary }
   BANK_LIST_ASSETS: Page<AssetMetadata>
   BANK_GET_ASSET_CHUNK: BankAssetChunk
   BANK_UPLOAD_BEGIN: BankUploadState

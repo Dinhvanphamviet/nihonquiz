@@ -10,7 +10,7 @@ const {ContentView,ContentEditor}=source('components/contentEditor.tsx',name=>{
  if(name==='./editorSelect')return {EditorSelect:({label,options})=>React.createElement('select',{'aria-label':label},options.map(o=>React.createElement('option',{key:o.value,value:o.value},o.label)))}
  return {}
 })
-const {GroupPreview}=source('components/groupPreview.tsx',name=>name==='./contentEditor'?{ContentView}:require(name))
+const {QuestionPreview}=source('components/questionPreview.tsx',name=>name==='./contentEditor'?{ContentView}:require(name))
 const text=text=>({type:'text',text}),doc=text=>({blocks:[{type:'text',text}]})
 const slots=()=>['a','b','c','d'].map((id,i)=>({type:i===2?'star':'blank',id}))
 const render=(document,composition=false)=>renderToStaticMarkup(React.createElement(ContentView,{document,composition}))
@@ -47,12 +47,12 @@ test('composition renders a slots-only paragraph inline while preserving explici
   const paragraphs={blocks:[{type:'paragraph',children:[text('Paragraph one')]},{type:'paragraph',children:[text('Paragraph two')]}]}
   assert.equal((render(paragraphs,true).match(/my-1 whitespace-pre-wrap/g)||[]).length,2,'authored paragraphs are preserved')
 })
-test('GroupPreview uses inline slots only for composition prompts; options/materials keep document layout',()=>{
+test('QuestionPreview uses inline slots only for composition prompts; options/materials keep document layout',()=>{
   const prompt={blocks:[text('前'),{type:'paragraph',children:slots()},text('後')]}
   const question={prompt,question_type:'sentence_composition',options:[{position:1,presentation:'content',content:{blocks:[{type:'paragraph',children:[text('Choice')]}]}}]}
-  const group={instructions:{blocks:[]},stimuli:[],transcript:'PRIVATE',questions:[question]}
-  const renderGroup=group=>renderToStaticMarkup(React.createElement(GroupPreview,{group,index:0}))
+  const group={instructions:{blocks:[]},stimuli:[],transcript:'PRIVATE',question:question}
+  const renderGroup=group=>renderToStaticMarkup(React.createElement(QuestionPreview,{entry:group,index:0}))
   const html=renderGroup(group)
   assert.match(html,/data-slot="composition-slots"/);assert.match(html,/<div class="my-1 whitespace-pre-wrap"><span>Choice/);assert.doesNotMatch(html,/PRIVATE/)
-  assert.doesNotMatch(renderGroup({...group,questions:[{...question,question_type:'text_grammar'}]}),/data-slot="composition-slots"/)
+  assert.doesNotMatch(renderGroup({...group,question:{...question,question_type:'text_grammar'}}),/data-slot="composition-slots"/)
 })

@@ -4,7 +4,7 @@ module.exports=async({js,wait,button,route,fill,chooseEditor,mouseClick,key,wind
   const beginning='textarea[aria-label="Đầu câu 1 văn bản 1"]',ending='textarea[aria-label="Cuối câu 1 văn bản 1"]'
   const answer=i=>`textarea[aria-label="Câu 1 lựa chọn ${i} văn bản 1"]`
   const settled=()=>wait('!!document.querySelector(`[data-slot="text-save-actions"] button`) && !document.querySelector(`[data-slot="text-save-actions"] button`).disabled')
-  const read=async id=>(await js(`window.desktop.getBankGroup({group_id:${id}})`)).data.group
+  const read=async id=>((await js(`window.desktop.getBankQuestion({question_id:${id}})`)).data.entry)
   const getSlots=prompt=>prompt.blocks.flatMap(n=>'children'in n?n.children:[n]).filter(n=>n.type==='blank'||n.type==='star')
   await route('/app/bank/questions/new')
   await wait('!!document.querySelector(`[aria-label="Trình độ câu 1"]`)')
@@ -36,20 +36,20 @@ module.exports=async({js,wait,button,route,fill,chooseEditor,mouseClick,key,wind
   await fill(answer(1),'図書館で');await fill(answer(2),'昨日')
   await mouseClick('input[aria-label="Câu 1 đáp án đúng 3"]')
   await button('Lưu nháp')
-  await wait('new RegExp("bank/groups/[0-9]+$").test(location.hash) && document.body.textContent.includes("Đã lưu câu hỏi")')
+  await wait('new RegExp("bank/questions/[0-9]+$").test(location.hash) && document.body.textContent.includes("Đã lưu câu hỏi")')
   const id=Number(await js('location.hash.split("/").pop()'))
-  let saved=await read(id),q=saved.questions[0],slots=getSlots(q.prompt),ids=slots.map(n=>n.id)
+  let saved=await read(id),q=saved.question,slots=getSlots(q.prompt),ids=slots.map(n=>n.id)
   assert.equal(saved.is_active,false);assert.equal(q.is_active,false);assert.equal(q.correct_option_position,3)
   assert.deepEqual(slots.map(n=>n.type),['star','blank','blank','blank']);assert.equal(q.target_ref_id,ids[0])
   await window.reload();await wait(`document.querySelector(${JSON.stringify(beginning)})?.value==="わたしは"`)
   assert.equal(await js(`document.querySelector(${JSON.stringify(ending)}).value`),'。')
-  let writes=server.count('BANK_UPDATE_GROUP')
+  let writes=server.count('BANK_UPDATE_QUESTION')
   await button('Lưu và sử dụng')
   await wait('!!document.querySelector(`#q-0-option-2-error`) && document.activeElement?.id==="q-0-option-2"')
-  assert.equal(server.count('BANK_UPDATE_GROUP'),writes)
+  assert.equal(server.count('BANK_UPDATE_QUESTION'),writes)
   await fill(answer(3),'本を');await fill(answer(4),'読みました')
   await button('Lưu và sử dụng');await settled()
-  saved=await read(id);q=saved.questions[0]
+  saved=await read(id);q=saved.question
   assert.equal(saved.is_active,true);assert.equal(q.is_active,true);assert.equal(q.target_ref_id,ids[0])
   await js('document.querySelector(`[aria-label="Đặt dấu sao ở vị trí 4"]`).focus();void 0')
   await key(' ','Space',32)
@@ -59,7 +59,7 @@ module.exports=async({js,wait,button,route,fill,chooseEditor,mouseClick,key,wind
   await wait(`document.querySelector(${JSON.stringify(beginning)})?.value==="わたしは"`)
   assert.equal(await js('document.querySelector(`[aria-label="Đặt dấu sao ở vị trí 4"]`).getAttribute("aria-pressed")'),'true')
   await button('Lưu và sử dụng');await settled()
-  q=(await read(id)).questions[0]
+  q=(await read(id)).question
   assert.deepEqual(getSlots(q.prompt).map(n=>n.id),ids);assert.equal(q.target_ref_id,ids[3]);assert.equal(q.correct_option_position,3)
   assert.equal(q.options[2].content.blocks[0].text,'本を')
   await window.reload();await wait('document.querySelector(`[aria-label="Đặt dấu sao ở vị trí 4"]`)?.getAttribute("aria-pressed")==="true"')
@@ -79,44 +79,44 @@ module.exports=async({js,wait,button,route,fill,chooseEditor,mouseClick,key,wind
   await network.sendRequest('START_ROOM',{exam_id:room.exam_id})
   const snapshot=server.sql(`SELECT payload_json FROM exam_groups WHERE exam_id=${room.exam_id};`)
   await fill(beginning,'田中さんは');await button('Lưu và sử dụng')
-  await wait(`new RegExp("bank/groups/[0-9]+$").test(location.hash) && location.hash!=="#/app/bank/groups/${id}"`)
+  await wait(`new RegExp("bank/questions/[0-9]+$").test(location.hash) && location.hash!=="#/app/bank/questions/${id}"`)
   const version=Number(await js('location.hash.split("/").pop()'))
-  assert.notEqual(version,id);assert.equal(server.sql(`SELECT is_active FROM question_groups WHERE id=${id};`),'0')
+  assert.notEqual(version,id);assert.equal(server.sql(`SELECT is_active FROM bank_question_details WHERE id=${id};`),'0')
   assert.equal(server.sql(`SELECT payload_json FROM exam_groups WHERE exam_id=${room.exam_id};`),snapshot)
-  assert.deepEqual(getSlots((await read(version)).questions[0].prompt).map(n=>n.id),ids)
+  assert.deepEqual(getSlots((await read(version)).question.prompt).map(n=>n.id),ids)
   // Legacy root slots with ruby, rich choices and an extra choice remain editable without truncation.
   const doc=text=>({blocks:[{type:'text',text}]})
   const rootSlots=['a','b','c','d'].map((id,i)=>({type:i===1?'star':'blank',id,...(i===1?{label:'★'}:{})}))
-  const legacy={instructions:doc('Keep'),transcript:null,difficulty:null,is_active:false,stimuli:[],questions:[{position:1,topic_id:topic,difficulty:2,jlpt_level:'N5',question_type:'sentence_composition',prompt:{blocks:[{type:'ruby',base:'日本',reading:'にほん'},...rootSlots,{type:'text',text:'です。'}]},target_ref_id:'b',is_active:false,correct_option_position:5,options:[1,2,3,4,5].map(position=>({position,presentation:'content',content:doc('語'+position)}))}]}
-  legacy.questions[0].options[4].content={blocks:[{type:'table',children:[{type:'table_row',children:[{type:'table_cell',children:[{type:'text',text:'Keep table'}]}]}]}]}
-  const created=await js(`window.desktop.createBankGroup({group:${JSON.stringify(legacy)}})`)
-  assert.equal(created.ok,true,JSON.stringify(created));const legacyId=created.data.group_id
-  await route(`/app/bank/groups/${legacyId}`);await settled()
+  const legacy={instructions:doc('Keep'),transcript:null,difficulty:null,is_active:false,stimuli:[],question:{position:1,topic_id:topic,difficulty:2,jlpt_level:'N5',question_type:'sentence_composition',prompt:{blocks:[{type:'ruby',base:'日本',reading:'にほん'},...rootSlots,{type:'text',text:'です。'}]},target_ref_id:'b',is_active:false,correct_option_position:5,options:[1,2,3,4,5].map(position=>({position,presentation:'content',content:doc('語'+position)}))}}
+  legacy.question.options[4].content={blocks:[{type:'table',children:[{type:'table_row',children:[{type:'table_cell',children:[{type:'text',text:'Keep table'}]}]}]}]}
+  const created=await js(`window.desktop.createBankQuestion({entry:${JSON.stringify((legacy))}})`)
+  assert.equal(created.ok,true,JSON.stringify(created));const legacyId=created.data.question_id
+  await route(`/app/bank/questions/${legacyId}`);await settled()
   assert.equal(await js('document.querySelectorAll(`[data-slot="composition-editor"] input[type="radio"]`).length'),5)
   await fill(beginning,'日本語');await mouseClick('[aria-label="Đặt dấu sao ở vị trí 1"]')
   await button('Dùng 4 lựa chọn nhập chữ');await button('Hủy')
   await wait('!document.querySelector(`[data-slot="alert-dialog-content"]`)')
   await button('Lưu nháp');await settled()
-  q=(await read(legacyId)).questions[0]
+  q=(await read(legacyId)).question
   assert.equal(q.prompt.blocks[0].reading,'にほん');assert.equal(q.prompt.blocks.at(-1).text,'です。')
   assert.equal(q.target_ref_id,'a');assert.equal(q.correct_option_position,5);assert.equal(q.options.length,5)
   assert.equal(getSlots(q.prompt).some(n=>n.type==='blank'&&n.label==='★'),false)
-  assert.deepEqual(q.options[4],legacy.questions[0].options[4]);assert.deepEqual(getSlots(q.prompt).map(n=>n.id),['a','b','c','d'])
-  writes=server.count('BANK_UPDATE_GROUP');await button('Lưu và sử dụng')
+  assert.deepEqual(q.options[4],legacy.question.options[4]);assert.deepEqual(getSlots(q.prompt).map(n=>n.id),['a','b','c','d'])
+  writes=server.count('BANK_UPDATE_QUESTION');await button('Lưu và sử dụng')
   await wait('!!document.querySelector(`#q-0-options-error`) && document.activeElement?.id==="q-0-options"')
-  assert.equal(server.count('BANK_UPDATE_GROUP'),writes)
+  assert.equal(server.count('BANK_UPDATE_QUESTION'),writes)
   // A malformed legacy draft can still be preserved, but cannot be used as a ready question.
-  const malformed={...legacy,questions:[{...legacy.questions[0],prompt:{blocks:rootSlots.slice(0,3)},options:legacy.questions[0].options.slice(0,4),correct_option_position:1}]}
-  const bad=await js(`window.desktop.createBankGroup({group:${JSON.stringify(malformed)}})`)
+  const malformed={...legacy,question:{...legacy.question,prompt:{blocks:rootSlots.slice(0,3)},options:legacy.question.options.slice(0,4),correct_option_position:1}}
+  const bad=await js(`window.desktop.createBankQuestion({entry:${JSON.stringify((malformed))}})`)
   assert.equal(bad.ok,true,JSON.stringify(bad))
-  await route(`/app/bank/groups/${bad.data.group_id}`);await settled()
+  await route(`/app/bank/questions/${bad.data.question_id}`);await settled()
   assert.equal(await js(`!!document.querySelector(${JSON.stringify(beginning)})`),false)
   assert.equal(await js('!!document.querySelector(`[data-slot="composition-advanced"]`)'),false)
   await button('Lưu nháp');await settled()
-  assert.deepEqual((await read(bad.data.group_id)).questions[0].prompt,malformed.questions[0].prompt)
-  writes=server.count('BANK_UPDATE_GROUP');await button('Lưu và sử dụng')
+  assert.deepEqual((await read(bad.data.question_id)).question.prompt,malformed.question.prompt)
+  writes=server.count('BANK_UPDATE_QUESTION');await button('Lưu và sử dụng')
   await wait('document.activeElement?.id==="q-0-prompt" && !!document.querySelector(`#q-0-prompt-error`)')
-  assert.equal(server.count('BANK_UPDATE_GROUP'),writes)
+  assert.equal(server.count('BANK_UPDATE_QUESTION'),writes)
   assert.equal(await js('[...document.querySelectorAll("button")].some(n=>n.textContent.includes("Định dạng và sắp xếp"))'),false)
   console.log('Composition legacy/snapshot: existing server accepts ready composition, version keeps snapshot/IDs, ruby/labels/table/excess options retained, cancelled trim and malformed draft/publish guard OK')
 }

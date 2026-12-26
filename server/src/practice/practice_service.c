@@ -47,7 +47,7 @@ AppErrorCode service_start_practice(ServiceContext *services, const RequestConte
     int64_t id = 0;
     code = require_authenticated_tx(services, context, now, &user, NULL);
     if (code == APP_OK) code = exam_config_validate_tx(services, input, &config, NULL);
-    /* Bước 2: Chọn ứng viên theo cấu hình hiện tại, giữ nhóm câu theo quy tắc của kho. */
+    /* Bước 2: Gọi bộ ghép đề dùng chung theo cấu hình đã kiểm tra, rồi lưu snapshot và khởi động lượt luyện tập. */
     if (code == APP_OK) code = exam_plan_build_tx(services, &config, &plan, NULL);
     if (code == APP_OK) code = repo_start_practice_insert_exam_tx(services->db, user.id, &config, now, &id, NULL);
     if (code == APP_OK) code = exam_plan_store_tx(services, id, &plan, NULL);

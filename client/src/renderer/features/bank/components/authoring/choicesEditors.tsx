@@ -10,9 +10,9 @@ import { FieldFeedback } from './feedback'
 import type { QuestionEditorProps } from './types'
 
 type ChoicesProps = QuestionEditorProps & { preferred?: 'content' | 'number_only'; images?: boolean; heading?: string }
-function ChoiceList({ group, index, onChange, onPick, type, policy, issues, preferred = 'content', images = false, heading = 'Lựa chọn và đáp án đúng' }: ChoicesProps) {
+function ChoiceList({ entry, index, onChange, onPick, type, policy, issues, preferred = 'content', images = false, heading = 'Lựa chọn và đáp án đúng' }: ChoicesProps) {
   const confirm = useBankConfirm()
-  const expected = type?.option_count, q = prepareTextQuestion(group.questions[index], preferred === 'content' ? expected : undefined)
+  const expected = type?.option_count, q = prepareTextQuestion(entry.question, preferred === 'content' ? expected : undefined)
   const textFirst = policy.family === 'reading'
   const numbered = q.options.every(option => option.presentation === 'number_only')
   const mismatch = expected && (q.options.length !== expected || (preferred === 'number_only' && q.options.some(option => option.presentation !== 'number_only')))

@@ -25,10 +25,6 @@ export class PracticeStartRecovery {
     return JSON.stringify([settings?.host ?? null, settings?.port ?? null, auth.user.id]);
   }
 
-  private list() {
-    return allPages(offset => unwrap(this.api.listMyExams({ offset, limit: 100 })), () => true);
-  }
-
   private async assertScope(scope: string) {
     if (await this.scope() !== scope) throw new Error('Phiên làm việc đã thay đổi. Vui lòng mở lại luyện tập.');
   }
@@ -65,7 +61,7 @@ export class PracticeStartRecovery {
     if (this.busy.has(scope)) throw new Error('Đang kiểm tra bài luyện tập. Vui lòng chờ.');
     this.busy.add(scope);
     try {
-      const items = await this.list();
+      const items = await allPages(offset => unwrap(this.api.listMyExams({ offset, limit: 100 })), () => true);
       await this.assertScope(scope);
       this.pending.delete(scope);
       return { checked: true, items: items.filter(exam => exam.mode === 'practice' && exam.exam_id > before) };

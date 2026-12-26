@@ -36,11 +36,11 @@ export const IPC_CHANNELS = {
   getHistory: 'history:get',
   listBankTopics: 'bank:list-topics',
   getBankTypeCatalog: 'bank:get-type-catalog',
-  listBankGroups: 'bank:list-groups',
-  getBankGroup: 'bank:get-group',
-  createBankGroup: 'bank:create-group',
-  updateBankGroup: 'bank:update-group',
-  setBankGroupActive: 'bank:set-group-active',
+  listBankQuestions: 'bank:list-questions',
+  getBankQuestion: 'bank:get-question',
+  createBankQuestion: 'bank:create-question',
+  updateBankQuestion: 'bank:update-question',
+  setBankQuestionActive: 'bank:set-question-active',
   listBankAssets: 'bank:list-assets',
   uploadBankAsset: 'bank:upload-asset',
   previewBankAsset: 'bank:preview-asset',
@@ -81,7 +81,7 @@ export const ROOM_EVENTS = {
 
 export const BANK_METHODS = {
   listBankTopics: 'BANK_LIST_TOPICS',
-  getBankTypeCatalog: 'BANK_GET_TYPE_CATALOG', listBankGroups: 'BANK_LIST_GROUPS', getBankGroup: 'BANK_GET_GROUP',
-  createBankGroup: 'BANK_CREATE_GROUP', updateBankGroup: 'BANK_UPDATE_GROUP', setBankGroupActive: 'BANK_SET_GROUP_ACTIVE',
+  getBankTypeCatalog: 'BANK_GET_TYPE_CATALOG', listBankQuestions: 'BANK_LIST_QUESTIONS', getBankQuestion: 'BANK_GET_QUESTION',
+  createBankQuestion: 'BANK_CREATE_QUESTION', updateBankQuestion: 'BANK_UPDATE_QUESTION', setBankQuestionActive: 'BANK_SET_QUESTION_ACTIVE',
   listBankAssets: 'BANK_LIST_ASSETS',
 } as const

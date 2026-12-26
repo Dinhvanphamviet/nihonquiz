@@ -23,12 +23,10 @@
 static AppErrorCode authorize_tx(ServiceContext *services, const RequestContext *context,
                                  int64_t now, int64_t *id, AppError *error)
 {
-    /*
-     * Bước 1: Xác minh phiên trong giao dịch và nhận User hiện tại.
-     * Bước 2: Nếu thành công, ghi ID đã xác minh cho caller; luôn giải phóng User tạm.
-     */
+    /* Bước 1: Xác minh phiên trong giao dịch và nhận User hiện tại. */
     User user = {0};
     AppErrorCode code = require_authenticated_tx(services, context, now, &user, error);
+    /* Bước 2: Nếu thành công, ghi ID đã xác minh cho caller; luôn giải phóng User tạm. */
     if (code == APP_OK) *id = user.id;
     user_free(&user); return code;
 }
@@ -44,12 +42,10 @@ static AppErrorCode authorize_tx(ServiceContext *services, const RequestContext 
  */
 static AppErrorCode finish(sqlite3 *db, AppErrorCode code, AppError *error)
 {
-    /*
-     * Bước 1: Commit nếu nghiệp vụ thành công và cập nhật AppError theo kết quả commit.
-     * Bước 2: Rollback khi còn lỗi rồi trả mã cuối cùng.
-     */
+    /* Bước 1: Commit nếu nghiệp vụ thành công và cập nhật AppError theo kết quả commit. */
     if (code == APP_OK) code = history_error(error, database_commit(db));
     /* Nếu đọc, ghi hoặc commit lỗi, trả DB về trạng thái trước giao dịch và giữ lỗi ban đầu. */
+    /* Bước 2: Rollback khi còn lỗi rồi trả mã cuối cùng. */
     if (code != APP_OK) database_rollback(db);
     return code;
 }
@@ -66,13 +62,11 @@ static AppErrorCode finish(sqlite3 *db, AppErrorCode code, AppError *error)
  */
 static int due_query(sqlite3 *db, int64_t user, int64_t now, sqlite3_stmt **out)
 {
-    /*
-     * Bước 1: Prepare truy vấn các bài của user đã bắt đầu, chưa đóng và hết hạn, sắp theo ID.
-     * Bước 2: Bind user và thời gian now, trả mã SQLite để caller tiếp tục đọc statement.
-     */
+    /* Bước 1: Prepare truy vấn các bài của user đã bắt đầu, chưa đóng và hết hạn, sắp theo ID. */
     int rc = sqlite3_prepare_v2(db, "SELECT e.id FROM attempts a JOIN exams e ON e.id=a.exam_id "
         "WHERE a.user_id=?1 AND e.started_at IS NOT NULL AND e.closed_at IS NULL AND e.deadline_at<=?2 "
         "ORDER BY e.id", -1, out, NULL);
+    /* Bước 2: Bind user và thời gian now, trả mã SQLite để caller tiếp tục đọc statement. */
     if (rc == SQLITE_OK) rc = sqlite3_bind_int64(*out, 1, user);
     if (rc == SQLITE_OK) rc = sqlite3_bind_int64(*out, 2, now);
     return rc;
@@ -89,12 +83,10 @@ static int due_query(sqlite3 *db, int64_t user, int64_t now, sqlite3_stmt **out)
  */
 static AppErrorCode has_due_tx(sqlite3 *db, int64_t user, int64_t now, bool *due)
 {
-    /*
-     * Bước 1: Chuẩn bị truy vấn bài quá hạn rồi đọc một dòng để kiểm tra tồn tại.
-     * Bước 2: Đặt due theo SQLITE_ROW, phân loại lỗi và finalize statement trước khi trả.
-     */
+    /* Bước 1: Chuẩn bị truy vấn bài quá hạn rồi đọc một dòng để kiểm tra tồn tại. */
     sqlite3_stmt *stmt = NULL; int rc = due_query(db, user, now, &stmt);
     if (rc == SQLITE_OK) rc = sqlite3_step(stmt);
+    /* Bước 2: Đặt due theo SQLITE_ROW, phân loại lỗi và finalize statement trước khi trả. */
     AppErrorCode code = rc == SQLITE_ROW || rc == SQLITE_DONE ? APP_OK : database_sqlite_error_code(rc);
     *due = rc == SQLITE_ROW; sqlite3_finalize(stmt); return code;
 }
@@ -159,10 +151,7 @@ static AppErrorCode finalize_due_tx(ServiceContext *services, int64_t user, int6
 static AppErrorCode read_page(sqlite3 *db, int64_t user, bool history, const void *filter,
                                void *out, AppError *error)
 {
-    /*
-     * Bước 1: Chọn truy vấn repo_get_history_tx hoặc repo_list_my_exams_tx theo cờ history.
-     * Bước 2: Chuyển filter, user và đầu ra cho truy vấn đã chọn, trả nguyên mã kết quả.
-     */
+    /* Bước 1: Chọn truy vấn repo_get_history_tx hoặc repo_list_my_exams_tx theo cờ history. Chuyển filter, user và đầu ra cho truy vấn đã chọn, trả nguyên mã kết quả. */
     return history ? repo_get_history_tx(db, user, filter, out, error) : repo_list_my_exams_tx(db, user, filter, out, error);
 }
 
@@ -257,10 +246,7 @@ done:
 AppErrorCode service_list_my_exams(ServiceContext *services, const RequestContext *context, const MyExamsFilter *filter,
                                   int64_t now, MyExamPage *out, EventBatch *events, AppError *error)
 {
-    /*
-     * Bước 1: Chọn chế độ danh sách bài thi cá nhân với history=false.
-     * Bước 2: Gọi list_personal để điều phối phiên, giao dịch, sự kiện và dữ liệu trang.
-     */
+    /* Bước 1: Chọn chế độ danh sách bài thi cá nhân với history=false. Gọi list_personal để điều phối phiên, giao dịch, sự kiện và dữ liệu trang. */
     return list_personal(services, context, filter, false, now, out, events, error);
 }
 
@@ -286,9 +272,6 @@ AppErrorCode service_list_my_exams(ServiceContext *services, const RequestContex
 AppErrorCode service_get_history(ServiceContext *services, const RequestContext *context, const HistoryFilter *filter,
                           int64_t now, HistoryPage *out, EventBatch *events, AppError *error)
 {
-    /*
-     * Bước 1: Chọn chế độ lịch sử kết quả với history=true.
-     * Bước 2: Gọi list_personal để điều phối phiên, giao dịch, sự kiện và dữ liệu trang.
-     */
+    /* Bước 1: Chọn chế độ lịch sử kết quả với history=true. Gọi list_personal để điều phối phiên, giao dịch, sự kiện và dữ liệu trang. */
     return list_personal(services, context, filter, true, now, out, events, error);
 }

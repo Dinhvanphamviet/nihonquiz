@@ -7,9 +7,7 @@ export function ExamConfigurationSummary({ model: m, purpose, showSubmit }: { mo
   const { draft } = m;
   const topic = m.catalog?.topics.find(t => String(t.id) === draft.topic)?.name;
   const quantities = draft.rows.map(row => ({ row, type: m.types.find(t => t.question_type === row.type) }));
-  const questions = quantities.filter(item => item.type?.selection_unit === "question")
-    .reduce((n, item) => n + Math.max(0, Number(item.row.quantity) || 0), 0);
-  const groups = quantities.filter(item => item.type?.selection_unit === "group")
+  const questions = quantities.filter(item => item.type)
     .reduce((n, item) => n + Math.max(0, Number(item.row.quantity) || 0), 0);
 
   return (
@@ -21,8 +19,7 @@ export function ExamConfigurationSummary({ model: m, purpose, showSubmit }: { mo
         {draft.mode === "total"
           ? <p className="mt-5 text-3xl font-bold tabular-nums text-[#91363a]">{m.total}<span className="ml-2 text-sm font-medium text-[#746f69]">câu hỏi</span></p>
           : <div className="mt-5 flex flex-wrap gap-x-5 gap-y-2 text-lg font-bold tabular-nums text-[#91363a]">
-              <span>{questions} <span className="text-sm font-medium text-[#746f69]">câu độc lập</span></span>
-              <span>{groups} <span className="text-sm font-medium text-[#746f69]">nhóm bài</span></span>
+              <span>{questions} <span className="text-sm font-medium text-[#746f69]">câu hỏi</span></span>
             </div>}
         {topic && <p className="mt-3 break-words text-xs leading-5 text-[#817b75]">Chủ đề: {topic}</p>}
       </div>
@@ -41,7 +38,7 @@ export function ExamConfigurationSummary({ model: m, purpose, showSubmit }: { mo
                 <div className="min-w-0"><p className="break-words text-[#45413e]">{getQuestionPresentation(type!.question_type).title}</p>
                   <p className="mt-0.5 text-xs text-[#817b75]">{row.difficulty === "any" ? "Bất kỳ độ khó" : `Mức ${row.difficulty}`}</p>
                 </div>
-                <span className="shrink-0 text-right font-semibold tabular-nums">{row.quantity || "0"} {type!.selection_unit === "group" ? "nhóm" : "câu"}</span>
+                <span className="shrink-0 text-right font-semibold tabular-nums">{row.quantity || "0"} câu</span>
               </li>)}
             {!quantities.some(item => item.type) && <li className="text-xs text-[#817b75]">Chưa chọn dạng bài.</li>}
           </ul>

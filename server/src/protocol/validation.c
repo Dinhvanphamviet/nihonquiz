@@ -14,10 +14,7 @@
  */
 AppErrorCode validate_safe_integer(int64_t value, int64_t min, int64_t max)
 {
-    /*
-     * Bước 1: Kiểm tra hai cận thuộc miền số an toàn và min không lớn hơn max.
-     * Bước 2: Trả APP_INVALID_PAYLOAD nếu value ngoài khoảng, nếu không trả APP_OK.
-     */
+    /* Bước 1: Kiểm tra hai cận thuộc miền số an toàn và min không lớn hơn max. Trả APP_INVALID_PAYLOAD nếu value ngoài khoảng, nếu không trả APP_OK. */
     if (min < -NQ_MAX_SAFE_INTEGER || max > NQ_MAX_SAFE_INTEGER || min > max ||
         value < min || value > max) return APP_INVALID_PAYLOAD;
     return APP_OK;
@@ -38,21 +35,18 @@ AppErrorCode validate_safe_integer(int64_t value, int64_t min, int64_t max)
 AppErrorCode protocol_read_integer(const json_t *object, const char *field, bool required,
                                    int64_t min, int64_t max, bool *present, int64_t *out)
 {
-    /*
-     * Bước 1: Xóa present/out và kiểm tra object, tên trường cùng các con trỏ đầu ra.
-     * Bước 2: Đọc trường; phân biệt trường bắt buộc bị thiếu với trường tùy chọn, yêu cầu kiểu
-     * INTEGER.
-     * Bước 3: Kiểm tra miền giá trị rồi mới đặt present=true và ghi số vào out.
-     */
+    /* Bước 1: Xóa present/out và kiểm tra object, tên trường cùng các con trỏ đầu ra. */
     if (present != NULL) *present = false;
     if (out != NULL) *out = 0;
     /* Không đọc trường khi thiếu đầu ra hoặc đối tượng JSON sai kiểu. */
     if (!json_is_object(object) || field == NULL || present == NULL || out == NULL)
         return APP_INVALID_PAYLOAD;
+    /* Bước 2: Đọc trường; phân biệt trường bắt buộc bị thiếu với trường tùy chọn, yêu cầu kiểu INTEGER. */
     const json_t *value = json_object_get(object, field);
     /* Trường tùy chọn có thể vắng mặt. Nếu đã gửi thì giá trị vẫn phải là số nguyên, kể cả khi client gửi null. */
     if (value == NULL) return required ? APP_INVALID_PAYLOAD : APP_OK;
     if (!json_is_integer(value)) return APP_INVALID_PAYLOAD;
+    /* Bước 3: Kiểm tra miền giá trị rồi mới đặt present=true và ghi số vào out. */
     int64_t number = json_integer_value(value);
     AppErrorCode code = validate_safe_integer(number, min, max);
     if (code != APP_OK) return code;
@@ -71,15 +65,13 @@ AppErrorCode protocol_read_integer(const json_t *object, const char *field, bool
  */
 AppErrorCode validate_pagination(const PaginationInput *input, Pagination *out)
 {
-    /*
-     * Bước 1: Xóa đầu ra, kiểm tra con trỏ và chọn mặc định limit=20, offset=0 cho trường vắng.
-     * Bước 2: Kiểm tra limit 1..100 và offset trong miền an toàn; chỉ ghi Pagination khi hợp lệ.
-     */
+    /* Bước 1: Xóa đầu ra, kiểm tra con trỏ và chọn mặc định limit=20, offset=0 cho trường vắng. */
     if (out != NULL) *out = (Pagination){0};
     if (input == NULL || out == NULL) return APP_INVALID_PAYLOAD;
     int64_t limit = input->has_limit ? input->limit : 20;
     int64_t offset = input->has_offset ? input->offset : 0;
     /* Kiểm tra cả giới hạn trang và offset trước khi chuyển chúng sang truy vấn SQLite. */
+    /* Bước 2: Kiểm tra limit 1..100 và offset trong miền an toàn; chỉ ghi Pagination khi hợp lệ. */
     if (validate_safe_integer(limit, 1, 100) != APP_OK ||
         validate_safe_integer(offset, 0, NQ_MAX_SAFE_INTEGER) != APP_OK)
         return APP_INVALID_PAYLOAD;
@@ -103,21 +95,19 @@ AppErrorCode validate_cursor_page(bool has_cursor, int64_t cursor, bool has_limi
                                   int64_t default_limit, int64_t maximum_limit,
                                   int64_t *out_cursor, int64_t *out_limit)
 {
-    /*
-     * Bước 1: Xóa đầu ra và kiểm tra các con trỏ cùng quan hệ default_limit/maximum_limit.
-     * Bước 2: Chọn cursor=0 và limit mặc định nếu caller không cung cấp, kiểm tra miền của cả hai.
-     * Bước 3: Chỉ bàn giao cursor/limit khi tất cả kiểm tra thành công.
-     */
+    /* Bước 1: Xóa đầu ra và kiểm tra các con trỏ cùng quan hệ default_limit/maximum_limit. */
     if (out_cursor != NULL) *out_cursor = 0;
     if (out_limit != NULL) *out_limit = 0;
     if (out_cursor == NULL || out_limit == NULL ||
         validate_safe_integer(maximum_limit, 1, NQ_MAX_SAFE_INTEGER) != APP_OK ||
         validate_safe_integer(default_limit, 1, maximum_limit) != APP_OK) return APP_INVALID_PAYLOAD;
+    /* Bước 2: Chọn cursor=0 và limit mặc định nếu caller không cung cấp, kiểm tra miền của cả hai. */
     int64_t chosen_cursor = has_cursor ? cursor : 0;
     int64_t chosen_limit = has_limit ? limit : default_limit;
     /* Kiểm tra lại cặp giá trị sau khi áp dụng mặc định để không truyền cursor âm hoặc trang quá lớn. */
     if (validate_safe_integer(chosen_cursor, 0, NQ_MAX_SAFE_INTEGER) != APP_OK ||
         validate_safe_integer(chosen_limit, 1, maximum_limit) != APP_OK) return APP_INVALID_PAYLOAD;
+    /* Bước 3: Chỉ bàn giao cursor/limit khi tất cả kiểm tra thành công. */
     *out_cursor = chosen_cursor;
     *out_limit = chosen_limit;
     return APP_OK;
@@ -132,13 +122,11 @@ AppErrorCode validate_cursor_page(bool has_cursor, int64_t cursor, bool has_limi
  */
 bool protocol_identifier_valid(const char *text, size_t length, bool action)
 {
-    /*
-     * Bước 1: Kiểm tra con trỏ, độ dài 1..64; action phải bắt đầu bằng chữ hoa ASCII.
-     * Bước 2: Duyệt từng byte theo tập ký tự cho ID hoặc action, trả false ngay khi gặp ký tự cấm.
-     */
     /* Từ chối định danh rỗng hoặc quá dài trước khi truy cập ký tự đầu. */
+    /* Bước 1: Kiểm tra con trỏ, độ dài 1..64; action phải bắt đầu bằng chữ hoa ASCII. */
     if (text == NULL || length == 0 || length > 64) return false;
     if (action && (text[0] < 'A' || text[0] > 'Z')) return false;
+    /* Bước 2: Duyệt từng byte theo tập ký tự cho ID hoặc action, trả false ngay khi gặp ký tự cấm. */
     for (size_t i = 0; i < length; ++i) {
         unsigned char c = (unsigned char)text[i];
         if (!((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'
@@ -195,10 +183,7 @@ bool protocol_json_wire_valid(const json_t *value)
  */
 static bool integer(const json_t *value, int64_t minimum, int64_t maximum)
 {
-    /*
-     * Bước 1: Yêu cầu giá trị JSON là số nguyên trước khi đọc.
-     * Bước 2: Chấp nhận khi số nằm trong khoảng minimum..maximum.
-     */
+    /* Bước 1: Yêu cầu giá trị JSON là số nguyên trước khi đọc. Chấp nhận khi số nằm trong khoảng minimum..maximum. */
     return json_is_integer(value) && json_integer_value(value) >= minimum
         && json_integer_value(value) <= maximum;
 }
@@ -212,10 +197,7 @@ static bool integer(const json_t *value, int64_t minimum, int64_t maximum)
  */
 static bool text(const json_t *value, size_t minimum, size_t maximum)
 {
-    /*
-     * Bước 1: Yêu cầu giá trị JSON là chuỗi trước khi lấy độ dài.
-     * Bước 2: So sánh số byte chuỗi với minimum và maximum, trả kết quả kiểm tra.
-     */
+    /* Bước 1: Yêu cầu giá trị JSON là chuỗi trước khi lấy độ dài. So sánh số byte chuỗi với minimum và maximum, trả kết quả kiểm tra. */
     return json_is_string(value) && json_string_length(value) >= minimum
         && json_string_length(value) <= maximum;
 }
@@ -228,10 +210,7 @@ static bool text(const json_t *value, size_t minimum, size_t maximum)
  */
 static bool equals(const json_t *value, const char *expected)
 {
-    /*
-     * Bước 1: Yêu cầu giá trị có kiểu chuỗi JSON.
-     * Bước 2: So sánh nội dung với expected và trả true khi bằng nhau.
-     */
+    /* Bước 1: Yêu cầu giá trị có kiểu chuỗi JSON. So sánh nội dung với expected và trả true khi bằng nhau. */
     return json_is_string(value) && strcmp(json_string_value(value), expected) == 0;
 }
 
@@ -241,10 +220,7 @@ static bool equals(const json_t *value, const char *expected)
  * @return true khi hợp lệ.
  */
 static bool positive(const json_t *value) {
-    /*
-     * Bước 1: Chọn miền số nguyên dương từ 1 đến NQ_MAX_SAFE_INTEGER.
-     * Bước 2: Ủy quyền kiểm tra kiểu JSON và khoảng giá trị cho integer.
-     */
+    /* Bước 1: Chọn miền số nguyên dương từ 1 đến NQ_MAX_SAFE_INTEGER. Ủy quyền kiểm tra kiểu JSON và khoảng giá trị cho integer. */
     return integer(value, 1, NQ_MAX_SAFE_INTEGER);
 }
 /**
@@ -253,10 +229,7 @@ static bool positive(const json_t *value) {
  * @return true khi hợp lệ.
  */
 static bool nonnegative(const json_t *value) {
-    /*
-     * Bước 1: Chọn miền số nguyên từ 0 đến NQ_MAX_SAFE_INTEGER.
-     * Bước 2: Ủy quyền kiểm tra kiểu JSON và khoảng giá trị cho integer.
-     */
+    /* Bước 1: Chọn miền số nguyên từ 0 đến NQ_MAX_SAFE_INTEGER. Ủy quyền kiểm tra kiểu JSON và khoảng giá trị cho integer. */
     return integer(value, 0, NQ_MAX_SAFE_INTEGER);
 }
 /**
@@ -265,10 +238,7 @@ static bool nonnegative(const json_t *value) {
  * @return true khi là null hoặc số nguyên dương an toàn.
  */
 static bool nullable_id(const json_t *value) {
-    /*
-     * Bước 1: Chấp nhận ngay JSON null cho trường ID tùy chọn.
-     * Bước 2: Với giá trị còn lại, yêu cầu ID là số nguyên dương qua positive.
-     */
+    /* Bước 1: Chấp nhận ngay JSON null cho trường ID tùy chọn. Với giá trị còn lại, yêu cầu ID là số nguyên dương qua positive. */
     return json_is_null(value) || positive(value);
 }
 /**
@@ -277,10 +247,7 @@ static bool nullable_id(const json_t *value) {
  * @return true khi là null hoặc chuỗi JSON.
  */
 static bool nullable_text(const json_t *value) {
-    /*
-     * Bước 1: Chấp nhận JSON null cho trường chuỗi tùy chọn.
-     * Bước 2: Nếu không null, yêu cầu kiểu JSON string và trả kết quả.
-     */
+    /* Bước 1: Chấp nhận JSON null cho trường chuỗi tùy chọn. Nếu không null, yêu cầu kiểu JSON string và trả kết quả. */
     return json_is_null(value) || json_is_string(value);
 }
 /**
@@ -290,11 +257,9 @@ static bool nullable_text(const json_t *value) {
  */
 static bool level(const json_t *value)
 {
-    /*
-     * Bước 1: Lấy chuỗi JSON và yêu cầu đúng hai byte.
-     * Bước 2: Kiểm tra ký tự đầu là N, ký tự sau từ 1 đến 5 để nhận cấp JLPT.
-     */
+    /* Bước 1: Lấy chuỗi JSON và yêu cầu đúng hai byte. */
     const char *s = json_string_value(value);
+    /* Bước 2: Kiểm tra ký tự đầu là N, ký tự sau từ 1 đến 5 để nhận cấp JLPT. */
     return s != NULL && json_string_length(value) == 2 && s[0] == 'N' && s[1] >= '1' && s[1] <= '5';
 }
 /**
@@ -304,11 +269,9 @@ static bool level(const json_t *value)
  */
 static bool question_type(const json_t *value)
 {
-    /*
-     * Bước 1: Từ chối giá trị không phải chuỗi JSON.
-     * Bước 2: Đối chiếu từng tên wire trong NQ_QUESTION_TYPES; trả false nếu không tên nào khớp.
-     */
+    /* Bước 1: Từ chối giá trị không phải chuỗi JSON. */
     if (!json_is_string(value)) return false;
+    /* Bước 2: Đối chiếu từng tên wire trong NQ_QUESTION_TYPES; trả false nếu không tên nào khớp. */
 #define MATCH_TYPE(symbol, wire) if (equals(value, #wire)) return true;
     NQ_QUESTION_TYPES(MATCH_TYPE)
 #undef MATCH_TYPE
@@ -324,11 +287,9 @@ static bool question_type(const json_t *value)
  */
 static bool optional_integer(const json_t *object, const char *key, int64_t min, int64_t max)
 {
-    /*
-     * Bước 1: Lấy giá trị của key từ object.
-     * Bước 2: Cho phép trường vắng; nếu có thì kiểm tra kiểu và khoảng số nguyên bằng integer.
-     */
+    /* Bước 1: Lấy giá trị của key từ object. */
     const json_t *v = json_object_get(object, key);
+    /* Bước 2: Cho phép trường vắng; nếu có thì kiểm tra kiểu và khoảng số nguyên bằng integer. */
     return v == NULL || integer(v, min, max);
 }
 /**
@@ -338,10 +299,7 @@ static bool optional_integer(const json_t *object, const char *key, int64_t min,
  */
 static bool paging(const json_t *p)
 {
-    /*
-     * Bước 1: Kiểm tra trường limit tùy chọn trong khoảng 1..100.
-     * Bước 2: Kiểm tra offset tùy chọn trong khoảng 0..NQ_MAX_SAFE_INTEGER và kết hợp hai kết quả.
-     */
+    /* Bước 1: Kiểm tra trường limit tùy chọn trong khoảng 1..100. Kiểm tra offset tùy chọn trong khoảng 0..NQ_MAX_SAFE_INTEGER và kết hợp hai kết quả. */
     return optional_integer(p, "limit", 1, 100)
         && optional_integer(p, "offset", 0, NQ_MAX_SAFE_INTEGER);
 }
@@ -404,11 +362,9 @@ static bool content_node(const json_t *p);
  */
 static bool nodes(const json_t *array)
 {
-    /*
-     * Bước 1: Yêu cầu đầu vào là mảng JSON.
-     * Bước 2: Duyệt và kiểm tra từng phần tử bằng content_node; dừng ngay khi có node không hợp lệ.
-     */
+    /* Bước 1: Yêu cầu đầu vào là mảng JSON. */
     if (!json_is_array(array)) return false;
+    /* Bước 2: Duyệt và kiểm tra từng phần tử bằng content_node; dừng ngay khi có node không hợp lệ. */
     size_t i; json_t *item;
     json_array_foreach(array, i, item) if (!content_node(item)) return false;
     return true;
@@ -419,10 +375,7 @@ static bool nodes(const json_t *array)
  * @return true khi cấu trúc hợp lệ.
  */
 static bool document(const json_t *p) {
-    /*
-     * Bước 1: Yêu cầu tài liệu là JSON object.
-     * Bước 2: Lấy blocks và kiểm tra toàn bộ mảng node bằng nodes.
-     */
+    /* Bước 1: Yêu cầu tài liệu là JSON object. Lấy blocks và kiểm tra toàn bộ mảng node bằng nodes. */
     return json_is_object(p) && nodes(json_object_get(p, "blocks"));
 }
 /**
@@ -432,17 +385,12 @@ static bool document(const json_t *p) {
  */
 static bool content_node(const json_t *p)
 {
-    /*
-     * Bước 1: Yêu cầu object và đọc type; các node chứa children được kiểm tra đệ quy qua nodes.
-     * Bước 2: Kiểm tra label tùy chọn và các trường bắt buộc của text, marked_text, blank, star hoặc
-     * ruby.
-     * Bước 3: Với image/audio, kiểm tra asset_version_id và alt; loại còn lại chỉ chấp nhận
-     * line_break.
-     */
+    /* Bước 1: Yêu cầu object và đọc type; các node chứa children được kiểm tra đệ quy qua nodes. */
     if (!json_is_object(p)) return false;
     const json_t *type = json_object_get(p, "type");
     if (equals(type, "paragraph") || equals(type, "table") || equals(type, "table_row") || equals(type, "table_cell"))
         return nodes(json_object_get(p, "children"));
+    /* Bước 2: Kiểm tra label tùy chọn và các trường bắt buộc của text, marked_text, blank, star hoặc ruby. */
     const json_t *label = json_object_get(p, "label");
     if ((equals(type, "marked_text") || equals(type, "blank") || equals(type, "star"))
         && label != NULL && !json_is_string(label)) return false;
@@ -455,6 +403,7 @@ static bool content_node(const json_t *p)
     }
     if (equals(type, "blank") || equals(type, "star")) return text(json_object_get(p, "id"), 1, NQ_MAX_FRAME_BYTES);
     if (equals(type, "ruby")) return json_is_string(json_object_get(p, "base")) && json_is_string(json_object_get(p, "reading"));
+    /* Bước 3: Với image/audio, kiểm tra asset_version_id và alt; loại còn lại chỉ chấp nhận line_break. */
     if (equals(type, "image") || equals(type, "audio")) {
         const json_t *alt = json_object_get(p, "alt");
         return text(json_object_get(p, "asset_version_id"), 1, NQ_MAX_FRAME_BYTES)
@@ -496,23 +445,21 @@ static bool bank_question(const json_t *p)
  * @param[in] p Nhóm JSON được mượn; không quyết định nhóm có đủ điều kiện ghép đề.
  * @return true khi các trường và dữ liệu lồng nhau đúng kiểu.
  */
-static bool bank_group(const json_t *p)
+static bool bank_entry(const json_t *p)
 {
     /* Bước 1: Kiểm tra metadata nhóm, tài liệu hướng dẫn, transcript và độ khó nullable. */
     const json_t *difficulty = json_object_get(p, "difficulty");
     if (!document(json_object_get(p, "instructions")) || !nullable_text(json_object_get(p, "transcript"))
         || !(json_is_null(difficulty) || integer(difficulty, 1, 5))
         || !json_is_boolean(json_object_get(p, "is_active"))) return false;
-    /* Bước 2: Tư liệu và câu hỏi phải là mảng, kể cả khi chưa có phần tử. */
-    const json_t *stimuli = json_object_get(p, "stimuli"), *questions = json_object_get(p, "questions");
-    if (!json_is_array(stimuli) || !json_is_array(questions)) return false;
+    const json_t *stimuli = json_object_get(p, "stimuli"), *question = json_object_get(p, "question");
+    if (!json_is_array(stimuli) || json_object_get(p, "questions")
+        || json_integer_value(json_object_get(question, "position")) != 1 || !bank_question(question)) return false;
     size_t i; json_t *item;
-    /* Bước 3: Kiểm tra cấu trúc từng tư liệu/câu hỏi; liên kết DB và độ sẵn sàng do service kiểm tra sau. */
     json_array_foreach(stimuli, i, item) {
         if (!positive(json_object_get(item, "position")) || !nullable_text(json_object_get(item, "label"))
             || !document(json_object_get(item, "content"))) return false;
     }
-    json_array_foreach(questions, i, item) if (!bank_question(item)) return false;
     return true;
 }
 /**
@@ -594,18 +541,16 @@ AppErrorCode protocol_validate_request_payload(ProtocolAction action, const json
     case ACTION_UPDATE_ANSWER: case ACTION_CLEAR_ANSWER: valid = positive(FIELD("exam_id")) && positive(FIELD("position"))
         && (action != ACTION_UPDATE_ANSWER || positive(FIELD("selected_option_position"))); break;
     /* Nhóm admin ngân hàng: kiểm tra DTO nhóm/câu hỏi, bộ lọc và các bước upload. */
-    case ACTION_BANK_LIST_GROUPS: valid = paging(p)
-        && (FIELD("entry_kind") == NULL || equals(FIELD("entry_kind"), "single") || equals(FIELD("entry_kind"), "group"))
+    case ACTION_BANK_LIST_QUESTIONS: valid = FIELD("entry_kind") == NULL && FIELD("group_difficulty") == NULL && paging(p)
         && (FIELD("is_active") == NULL || json_is_boolean(FIELD("is_active")))
         && (FIELD("topic_id") == NULL || positive(FIELD("topic_id")))
         && (FIELD("jlpt_level") == NULL || json_is_null(FIELD("jlpt_level")) || level(FIELD("jlpt_level")))
         && (FIELD("question_type") == NULL || json_is_null(FIELD("question_type")) || question_type(FIELD("question_type")))
-        && optional_integer(p, "question_difficulty", 1, 5)
-        && (FIELD("group_difficulty") == NULL || json_is_null(FIELD("group_difficulty")) || integer(FIELD("group_difficulty"), 1, 5)); break;
-    case ACTION_BANK_GET_GROUP: valid = positive(FIELD("group_id")); break;
-    case ACTION_BANK_CREATE_GROUP: case ACTION_BANK_UPDATE_GROUP: valid = bank_group(FIELD("group"))
-        && (action != ACTION_BANK_UPDATE_GROUP || positive(FIELD("group_id"))); break;
-    case ACTION_BANK_SET_GROUP_ACTIVE: valid = positive(FIELD("group_id")) && json_is_boolean(FIELD("is_active")); break;
+        && optional_integer(p, "question_difficulty", 1, 5); break;
+    case ACTION_BANK_GET_QUESTION: valid = positive(FIELD("question_id")); break;
+    case ACTION_BANK_CREATE_QUESTION: case ACTION_BANK_UPDATE_QUESTION: valid = bank_entry(FIELD("entry"))
+        && (action != ACTION_BANK_UPDATE_QUESTION || positive(FIELD("question_id"))); break;
+    case ACTION_BANK_SET_QUESTION_ACTIVE: valid = positive(FIELD("question_id")) && json_is_boolean(FIELD("is_active")); break;
     case ACTION_BANK_UPLOAD_BEGIN: valid = (equals(FIELD("kind"), "image") || equals(FIELD("kind"), "audio"))
         && text(FIELD("media_type"), 1, NQ_MAX_FRAME_BYTES) && positive(FIELD("byte_size")); break;
     case ACTION_BANK_UPLOAD_CHUNK: valid = text(FIELD("upload_id"), 1, NQ_MAX_FRAME_BYTES)

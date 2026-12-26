@@ -102,9 +102,9 @@ const maximumChunk = Buffer.alloc(49152, 1).toString('base64')
 assert.doesNotThrow(() => encodeFrame(request('BANK_UPLOAD_CHUNK', { upload_id: 'u', offset: 0, data_base64: maximumChunk })))
 invalid(() => encodeFrame(request('START_PRACTICE', { config: { ...cases.START_PRACTICE.config, duration_seconds: 1 } })))
 
-for(const entry_kind of ['single','group'])assert.doesNotThrow(()=>encodeFrame(request('BANK_LIST_GROUPS',{entry_kind,limit:1,offset:1})))
-for(const entry_kind of [null,undefined,'all','SINGLE','',1,true,[],{},'group\0'])invalid(()=>encodeFrame(request('BANK_LIST_GROUPS',{entry_kind})))
-assert.doesNotThrow(()=>encodeFrame(request('BANK_LIST_GROUPS',{})))
+for(const entry_kind of ['single','group'])invalid(()=>encodeFrame(request('BANK_LIST_QUESTIONS',{entry_kind,limit:1,offset:1})))
+for(const entry_kind of [null,undefined,'all','SINGLE','',1,true,[],{},'group\0'])invalid(()=>encodeFrame(request('BANK_LIST_QUESTIONS',{entry_kind})))
+assert.doesNotThrow(()=>encodeFrame(request('BANK_LIST_QUESTIONS',{})))
 
 const byTypeConfig = { exam_format: 'custom', selection_mode: 'by_type', topic_id: null, jlpt_level: 'N3',
   duration_seconds: 900, type_quotas: [{ question_type: 'reading_short', difficulty: null, quantity: 1 }] }
@@ -117,8 +117,8 @@ for (const bad of [NaN, Infinity, -Infinity]) {
       type_quotas: [{ ...byTypeConfig.type_quotas[0], difficulty: bad }] } })))
   }
   invalid(() => encodeFrame(request('LIST_QUESTION_TYPES', { jlpt_level: 'N5', topic_id: bad })))
-  invalid(() => encodeFrame(request('BANK_LIST_GROUPS', { group_difficulty: bad })))
-  invalid(() => encodeFrame(request('BANK_CREATE_GROUP', { group: { ...cases.BANK_CREATE_GROUP.group, difficulty: bad } })))
+  invalid(() => encodeFrame(request('BANK_LIST_QUESTIONS', { group_difficulty: bad })))
+  invalid(() => encodeFrame(request('BANK_CREATE_QUESTION', { entry: { ...cases.BANK_CREATE_QUESTION.entry, difficulty: bad } })))
 }
 for (const action of ['CREATE_ROOM', 'START_PRACTICE']) {
   const nullableRequest = request(action, { config: structuredClone(byTypeConfig) })
@@ -146,21 +146,26 @@ const exam = { exam_id: 1, mode: 'practice', status: 'running', config: cfg, que
 const runningRoom = { ...exam, mode: 'room' }
 const asset = { id: 'asset-v1', kind: 'image', media_type: 'image/png', sha256: 'a'.repeat(64), byte_size: 1 }
 const chunk = { asset_id: asset.id, offset: 0, byte_size: 1, data_base64: 'YQ==', eof: true }
-const bankGroup = cases.BANK_CREATE_GROUP.group
-const summary = { id: 1, question_count: 1, difficulty: null, is_active: false, is_referenced: false, eligible_now: false, jlpt_options_valid: null }
-const write = { group_id: 1, previous_group_id: null, created_version: false }
+const bankGroup = cases.BANK_CREATE_QUESTION.entry
+const summary = { id: 1, question_difficulty: 1, difficulty: null, is_active: false, is_referenced: false, eligible_now: false, jlpt_options_valid: null }
+const write = { question_id: 1, previous_question_id: null, created_version: false }
 const upload = { upload_id: 'upload-1', next_offset: 0, byte_size: 1, expires_at: 220 }
 const page = item => ({ items: [item], limit: 20, offset: 0, has_more: false })
-// New summaries carry the sole question's difficulty without redefining group difficulty.
-for (const action of ['BANK_LIST_GROUPS','BANK_SET_GROUP_ACTIVE']) {
-  const wrap = item => action === 'BANK_LIST_GROUPS' ? page(item) : {group:item}
+// Summary của kho câu đơn giữ độ khó câu và các cờ trạng thái.
+for (const action of ['BANK_LIST_QUESTIONS','BANK_SET_QUESTION_ACTIVE']) {
+  const wrap = item => action === 'BANK_LIST_QUESTIONS' ? page(item) : {entry:item}
   const check = item => parse(response(action,wrap(item)))
-  check(summary) // Older servers may omit the extension.
+  check(summary)
   check({...summary,difficulty:5,question_difficulty:1})
-  for(const count of [0,2])check({...summary,question_count:count,question_difficulty:null})
-  for(const question_difficulty of [null,0,6,'1',true])invalid(()=>check({...summary,question_difficulty}))
-  invalid(()=>check({...summary,question_count:2,question_difficulty:1}))
+  check({...summary,question_difficulty:null})
+  for(const question_difficulty of [0,6,'1',true])invalid(()=>check({...summary,question_difficulty}))
+  invalid(()=>check({...summary,is_active:1}))
 }
+const reviewQuestion={position:1,jlpt_level:null,question_type:null,prompt:{blocks:[]},target_ref_id:null,
+  options:[{position:1,presentation:'number_only',content:null}],correct_option_position:1,instructions:{blocks:[]},stimuli:[],assets:[]}
+assert.doesNotThrow(()=>encodeFrame(request('GET_EXAM_SECTION',{exam_id:1,section_position:1,review:true,after_position:0,limit:100})))
+invalid(()=>encodeFrame(request('GET_EXAM_SECTION',{exam_id:1,section_position:1,review:true,after_group_position:0})))
+
 const responses = {
   HELLO: { protocol_version: 1, max_frame_bytes: 1048576, heartbeat_interval_seconds: 20, idle_timeout_seconds: 60 }, PING: {},
   REGISTER: { user }, LOGIN: { user, session: { resume_token: cases.RESUME_SESSION.resume_token, expires_at: 86500 } },
@@ -174,18 +179,22 @@ const responses = {
   LIST_MY_EXAMS: page({ exam_id: 1, mode: 'practice', room_code: null, status: 'running', started_at: 100, deadline_at: 1000, submitted_at: null }),
   GET_EXAM: { exam }, GET_EXAM_ANSWERS: { exam_id: 1, answers_revision: 0, answer_count: 1, items: [{ position: 1, selected_option_position: 1 }], next_after_position: null },
   GET_EXAM_SECTION: { exam_id: 1, section, groups: [{ group_position: 1, instructions: bankGroup.instructions, stimuli: [], assets: [asset],
-    questions: [{ position: 1, position_in_group: 1, jlpt_level: null, question_type: null, prompt: bankGroup.questions[0].prompt, target_ref_id: null,
+    questions: [{ position: 1, position_in_group: 1, jlpt_level: null, question_type: null, prompt: bankGroup.question.prompt, target_ref_id: null,
       options: [{ position: 1, presentation: 'number_only', content: null }] }] }], next_after_group_position: null },
   GET_ASSET: { exam_id: 1, ...chunk }, UPDATE_ANSWER: { exam_id: 1, position: 1, selected_option_position: 1, answers_revision: 1 },
   CLEAR_ANSWER: { exam_id: 1, position: 1, selected_option_position: null, answers_revision: 1 }, SUBMIT_EXAM: { result }, GET_HISTORY: page(result),
   BANK_LIST_TOPICS: page(topic),
-  BANK_GET_TYPE_CATALOG: { items: [{ code: 'reading_short', category: 'reading', position: 1, option_count: 4, selection_unit: 'group', levels: ['N5'] }] },
-  BANK_LIST_GROUPS: page(summary), BANK_GET_GROUP: { group: { ...bankGroup, id: 1, is_referenced: false, eligible_now: false, jlpt_options_valid: null,
-    questions: bankGroup.questions.map(q => ({ ...q, id: 1 })), assets: [asset] } },
-  BANK_CREATE_GROUP: write, BANK_UPDATE_GROUP: write, BANK_SET_GROUP_ACTIVE: { group: summary }, BANK_LIST_ASSETS: page(asset),
+  BANK_GET_TYPE_CATALOG: { items: [{ code: 'reading_short', category: 'reading', position: 1, option_count: 4, levels: ['N5'] }] },
+  BANK_LIST_QUESTIONS: page(summary), BANK_GET_QUESTION: { entry: { ...bankGroup, id: 1, is_referenced: false, eligible_now: false, jlpt_options_valid: null,
+    question: { ...bankGroup.question, id: 1 }, assets: [asset] } },
+  BANK_CREATE_QUESTION: write, BANK_UPDATE_QUESTION: write, BANK_SET_QUESTION_ACTIVE: { entry: summary }, BANK_LIST_ASSETS: page(asset),
   BANK_GET_ASSET_CHUNK: chunk, BANK_UPLOAD_BEGIN: upload, BANK_UPLOAD_CHUNK: upload, BANK_UPLOAD_FINISH: { asset }, BANK_UPLOAD_ABORT: {}
 }
 assert.deepEqual(Object.keys(responses).sort(), Object.keys(cases).sort())
+const flatReview={exam_id:1,section:responses.GET_EXAM_SECTION.section,items:[reviewQuestion],next_after_position:null}
+assert.doesNotThrow(()=>parse(response('GET_EXAM_SECTION',flatReview)))
+invalid(()=>parse(response('GET_EXAM_SECTION',{...flatReview,items:[{...reviewQuestion,correct_option_position:undefined}]})))
+
 for (const [action, payload] of Object.entries(responses)) {
   assert.deepEqual(parse(response(action, payload)), response(action, payload))
   for (const key of Object.keys(payload)) {
@@ -329,7 +338,7 @@ const integerFields = [
   [response('LIST_TOPICS', responses.LIST_TOPICS), 'id'],
   [response('GET_EXAM_ANSWERS', responses.GET_EXAM_ANSWERS), 'position'],
   [response('GET_ASSET', responses.GET_ASSET), 'offset'],
-  [response('BANK_GET_GROUP', responses.BANK_GET_GROUP), 'correct_option_position'],
+  [response('BANK_GET_QUESTION', responses.BANK_GET_QUESTION), 'correct_option_position'],
   [response('BANK_UPLOAD_BEGIN', responses.BANK_UPLOAD_BEGIN), 'byte_size'],
   [{ ...failure, error: { code: 'ANSWERS_CHANGED', message: 'Changed', details: { answers_revision: 1 } } }, 'answers_revision']
 ]

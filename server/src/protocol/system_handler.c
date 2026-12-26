@@ -59,11 +59,7 @@ AppErrorCode handle_ping(ServiceContext *services, const RequestContext *context
                          const ProtocolRequest *request, int64_t now,
                          ProtocolResponse *out, EventBatch *events, AppError *error)
 {
-    /*
-     * Bước 1: Tạo payload JSON rỗng; lỗi cấp phát thì đặt AppError và trả lỗi nội bộ.
-     * Bước 2: Dựng response mang request ID/action và thời gian server, giảm tham chiếu payload tạm
-     * rồi trả mã kết quả.
-     */
+    /* Bước 1: Tạo payload JSON rỗng; lỗi cấp phát thì đặt AppError và trả lỗi nội bộ. */
     (void)services;
     (void)context;
     (void)events;
@@ -75,6 +71,7 @@ AppErrorCode handle_ping(ServiceContext *services, const RequestContext *context
         app_error_set(error, APP_INTERNAL_ERROR);
         return APP_INTERNAL_ERROR;
     }
+    /* Bước 2: Dựng response mang request ID/action và thời gian server, giảm tham chiếu payload tạm rồi trả mã kết quả. */
     const AppErrorCode code = protocol_build_success(request, payload, now, out, error);
     json_decref(payload);
     return code;

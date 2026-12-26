@@ -39,11 +39,9 @@ struct BankUploadRegistry {
  */
 static void random_id(char out[UPLOAD_ID_CHARS + 1])
 {
-    /*
-     * Bước 1: Sinh UPLOAD_ID_BYTES byte ngẫu nhiên bằng randombytes_buf.
-     * Bước 2: Mã hóa sang hex bằng sodium_bin2hex vào buffer đủ chỗ cho UPLOAD_ID_CHARS và NUL.
-     */
+    /* Bước 1: Sinh UPLOAD_ID_BYTES byte ngẫu nhiên bằng randombytes_buf. */
     unsigned char bytes[UPLOAD_ID_BYTES]; randombytes_buf(bytes, sizeof bytes);
+    /* Bước 2: Mã hóa sang hex bằng sodium_bin2hex vào buffer đủ chỗ cho UPLOAD_ID_CHARS và NUL. */
     sodium_bin2hex(out, UPLOAD_ID_CHARS + 1, bytes, sizeof bytes);
 }
 
@@ -57,18 +55,15 @@ static void random_id(char out[UPLOAD_ID_CHARS + 1])
  */
 static bool unlink_owned(int directory, const char *name, const BankUpload *upload)
 {
-    /*
-     * Bước 1: Bỏ qua descriptor/tên trống; dùng fstatat không theo symlink để đọc danh tính tệp.
-     * Bước 2: Chỉ unlink tệp thường có device/inode đúng với upload; tệp đã mất hoặc tên trỏ sang tệp
-     * khác được bỏ qua.
-     * Bước 3: Trả false cho lỗi truy cập/xóa còn lại để caller giữ trạng thái cần dọn.
-     */
+    /* Bước 1: Bỏ qua descriptor/tên trống; dùng fstatat không theo symlink để đọc danh tính tệp. */
     struct stat info;
     if (directory < 0 || !*name) return true;
     /* ENOENT nghĩa là tệp đã biến mất. Nếu không kiểm tra được vì lý do khác, báo lỗi để bên gọi quyết định giữ lượt tải. */
     if (fstatat(directory, name, &info, AT_SYMLINK_NOFOLLOW)) return errno == ENOENT;
     /* Tên có thể đã được dùng lại cho tệp khác. Chỉ xóa khi cả thiết bị và inode khớp với tệp đã mở. */
+    /* Bước 2: Bỏ qua tệp không thường hoặc không còn đúng device/inode của upload. */
     if (!S_ISREG(info.st_mode) || info.st_dev != upload->device || info.st_ino != upload->inode) return true;
+    /* Bước 3: Xóa tệp đúng quyền sở hữu; chấp nhận ENOENT, trả false khi unlinkat báo lỗi khác. */
     return !unlinkat(directory, name, 0) || errno == ENOENT;
 }
 
@@ -78,13 +73,11 @@ static bool unlink_owned(int directory, const char *name, const BankUpload *uplo
  */
 static void release_upload(BankUpload *upload)
 {
-    /*
-     * Bước 1: Bỏ qua slot không có ID; thử xóa tệp tạm đúng quyền sở hữu qua unlink_owned.
-     * Bước 2: Đóng từng descriptor file/thư mục còn mở rồi đặt toàn bộ BankUpload về 0.
-     */
+    /* Bước 1: Bỏ qua slot không có ID; thử xóa tệp tạm đúng quyền sở hữu qua unlink_owned. */
     if (!upload->id[0]) return;
     /* Khi hủy lượt tải, vẫn phải đóng các descriptor dù không gỡ được tên tệp tạm. */
     (void)unlink_owned(upload->temporary, upload->id, upload);
+    /* Bước 2: Đóng từng descriptor file/thư mục còn mở rồi đặt toàn bộ BankUpload về 0. */
     if (upload->file >= 0) close(upload->file);
     if (upload->temporary >= 0) close(upload->temporary);
     if (upload->assets >= 0) close(upload->assets);
@@ -104,24 +97,21 @@ static void release_upload(BankUpload *upload)
  */
 AppErrorCode bank_upload_registry_create(const BankUploadLimits *limits, BankUploadRegistry **out, AppError *error)
 {
-    /*
-     * Bước 1: Kiểm tra giới hạn byte, timeout, số slot, tràn kích thước và out đang rỗng; khởi tạo
-     * libsodium.
-     * Bước 2: Cấp phát registry và mảng slot bằng calloc; lỗi mảng thì free registry đã tạo.
-     * Bước 3: Sao chép limits và chỉ bàn giao registry khi cả hai cấp phát thành công.
-     */
     /* Kiểm tra giới hạn số lượt trước khi nhân với kích thước mỗi phần tử để tránh tràn số. */
+    /* Bước 1: Kiểm tra giới hạn byte, timeout, số slot, tràn kích thước và out đang rỗng; khởi tạo libsodium. */
     if (!limits || !out || *out || limits->maximum_file_bytes < 1 || limits->maximum_file_bytes > NQ_MAX_SAFE_INTEGER
         || limits->idle_timeout_seconds < 1 || limits->idle_timeout_seconds > NQ_MAX_SAFE_INTEGER
         || !limits->maximum_uploads || limits->maximum_uploads > SIZE_MAX / sizeof(BankUpload))
         return bank_error(error, APP_INVALID_PAYLOAD);
     /* Không tạo registry nếu chưa khởi tạo được nguồn sinh ID ngẫu nhiên. */
     if (sodium_init() < 0) return bank_error(error, APP_INTERNAL_ERROR);
+    /* Bước 2: Cấp phát registry và mảng slot bằng calloc; lỗi mảng thì free registry đã tạo. */
     BankUploadRegistry *registry = calloc(1, sizeof *registry);
     if (!registry) return bank_error(error, APP_INTERNAL_ERROR);
     registry->items = calloc(limits->maximum_uploads, sizeof *registry->items);
     /* Mảng lượt tải chưa cấp được nên phải trả lại cả vùng nhớ của registry. */
     if (!registry->items) { free(registry); return bank_error(error, APP_INTERNAL_ERROR); }
+    /* Bước 3: Sao chép limits và chỉ bàn giao registry khi cả hai cấp phát thành công. */
     registry->limits = *limits; *out = registry;
     return bank_error(error, APP_OK);
 }
@@ -132,13 +122,11 @@ AppErrorCode bank_upload_registry_create(const BankUploadLimits *limits, BankUpl
  */
 void bank_upload_registry_destroy(BankUploadRegistry **value)
 {
-    /*
-     * Bước 1: Bỏ qua registry NULL; duyệt các slot và release_upload để dọn tệp tạm/descriptor.
-     * Bước 2: Free mảng slot, free registry và đặt con trỏ caller về NULL.
-     */
+    /* Bước 1: Bỏ qua registry NULL; duyệt các slot và release_upload để dọn tệp tạm/descriptor. */
     if (!value || !*value) return;
     BankUploadRegistry *registry = *value;
     for (size_t i = 0; i < registry->limits.maximum_uploads; ++i) release_upload(&registry->items[i]);
+    /* Bước 2: Free mảng slot, free registry và đặt con trỏ caller về NULL. */
     free(registry->items); free(registry); *value = NULL;
 }
 
@@ -150,14 +138,11 @@ void bank_upload_registry_destroy(BankUploadRegistry **value)
  */
 void bank_upload_expire(BankUploadRegistry *registry, int64_t now)
 {
-    /*
-     * Bước 1: Kiểm tra registry và thời gian hợp lệ rồi duyệt các slot đang có ID.
-     * Bước 2: Với slot đã hết hạn, xóa tệp tạm theo inode; chỉ release slot khi bước xóa được xác nhận
-     * thành công.
-     */
+    /* Bước 1: Kiểm tra registry và thời gian hợp lệ rồi duyệt các slot đang có ID. */
     if (!registry || now < 0 || now > NQ_MAX_SAFE_INTEGER) return;
     for (size_t i = 0; i < registry->limits.maximum_uploads; ++i)
         /* Nếu xóa tệp tạm thất bại, giữ thông tin lượt tải để lần quét sau thử lại. */
+        /* Bước 2: Với slot đã hết hạn, xóa tệp tạm theo inode; chỉ release slot khi bước xóa được xác nhận thành công. */
         if (registry->items[i].id[0] && now >= registry->items[i].expires_at
             && unlink_owned(registry->items[i].temporary, registry->items[i].id, &registry->items[i]))
             release_upload(&registry->items[i]);
@@ -172,21 +157,19 @@ void bank_upload_expire(BankUploadRegistry *registry, int64_t now)
  */
 static const char *supported_mime(AssetKind kind, StringView mime)
 {
-    /*
-     * Bước 1: Chọn danh sách MIME theo kind, từ chối kind lạ hoặc chuỗi NULL.
-     * Bước 2: Chuẩn hóa các alias audio/x-wav, audio/wave, audio/x-flac, audio/mp3.
-     * Bước 3: So khớp độ dài/nội dung với MIME hỗ trợ, trả tên chuẩn hoặc NULL.
-     */
+    /* Bước 1: Chọn danh sách MIME theo kind, từ chối kind lạ hoặc chuỗi NULL. */
     static const char *const images[] = {"image/png", "image/jpeg", "image/gif", "image/webp"};
     static const char *const audio[] = {"audio/wav", "audio/mpeg", "audio/ogg", "audio/flac"};
     const char *const *values = kind == ASSET_IMAGE ? images : audio;
     if ((kind != ASSET_IMAGE && kind != ASSET_AUDIO) || !mime.data) return NULL;
+    /* Bước 2: Chuẩn hóa các alias audio/x-wav, audio/wave, audio/x-flac, audio/mp3. */
     if (kind == ASSET_AUDIO) {
         if ((mime.length == 11 && !memcmp(mime.data, "audio/x-wav", 11))
             || (mime.length == 10 && !memcmp(mime.data, "audio/wave", 10))) return "audio/wav";
         if (mime.length == 12 && !memcmp(mime.data, "audio/x-flac", 12)) return "audio/flac";
         if (mime.length == 9 && !memcmp(mime.data, "audio/mp3", 9)) return "audio/mpeg";
     }
+    /* Bước 3: So khớp độ dài/nội dung với MIME hỗ trợ, trả tên chuẩn hoặc NULL. */
     for (size_t i = 0; i < 4; ++i)
         if (mime.length == strlen(values[i]) && !memcmp(mime.data, values[i], mime.length)) return values[i];
     return NULL;
@@ -200,12 +183,10 @@ static const char *supported_mime(AssetKind kind, StringView mime)
  */
 static int media_directory(int root, const char *name)
 {
-    /*
-     * Bước 1: Tạo thư mục con quyền 0700 nếu chưa có; chỉ bỏ qua lỗi EEXIST.
-     * Bước 2: Mở descriptor thư mục bằng openat với O_NOFOLLOW/O_CLOEXEC, trả -1 nếu mở lỗi.
-     */
     /* EEXIST có thể do thư mục đã được tạo trước đó. Lệnh mở bên dưới sẽ kiểm tra lại loại tệp. */
+    /* Bước 1: Tạo thư mục con quyền 0700 nếu chưa có; chỉ bỏ qua lỗi EEXIST. */
     if (mkdirat(root, name, 0700) && errno != EEXIST) return -1;
+    /* Bước 2: Mở descriptor thư mục bằng openat với O_NOFOLLOW/O_CLOEXEC, trả -1 nếu mở lỗi. */
     return openat(root, name, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
 }
 
@@ -220,14 +201,8 @@ static int media_directory(int root, const char *name)
  */
 static AppErrorCode open_upload(const ServerConfig *config, BankUpload *upload)
 {
-    /*
-     * Bước 1: Kiểm tra media root, mở thư mục gốc và các thư mục tạm/assets, fsync gốc rồi đóng
-     * descriptor gốc.
-     * Bước 2: Thử tối đa 8 ID ngẫu nhiên để tạo tệp tạm độc quyền bằng O_EXCL/O_NOFOLLOW.
-     * Bước 3: Đọc device/inode bằng fstat và lưu vào upload để các bước dọn/xuất bản kiểm tra đúng
-     * tệp.
-     */
     /* Thiếu đường dẫn lưu trữ là lỗi cấu hình. Nếu có đường dẫn nhưng mở thất bại, báo lỗi I/O. */
+    /* Bước 1: Kiểm tra media root, mở thư mục gốc và các thư mục tạm/assets, fsync gốc rồi đóng descriptor gốc. */
     if (!config || !bank_media_text((StringView){config->media_root.data, config->media_root.length})) return APP_INVALID_STATE;
     int root = open(config->media_root.data, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     if (root < 0) return APP_INTERNAL_ERROR;
@@ -238,6 +213,7 @@ static AppErrorCode open_upload(const ServerConfig *config, BankUpload *upload)
     close(root);
     /* Dừng trước khi tạo tệp nếu thiếu thư mục hoặc chưa đồng bộ được thư mục gốc. */
     if (synced != 0) return APP_INTERNAL_ERROR;
+    /* Bước 2: Thử tối đa 8 ID ngẫu nhiên để tạo tệp tạm độc quyền bằng O_EXCL/O_NOFOLLOW. */
     for (int attempt = 0; attempt < 8; ++attempt) {
         random_id(upload->id);
         upload->file = openat(upload->temporary, upload->id, O_CREAT | O_EXCL | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0600);
@@ -245,6 +221,7 @@ static AppErrorCode open_upload(const ServerConfig *config, BankUpload *upload)
         if (upload->file >= 0 || errno != EEXIST) break;
     }
     /* Khi hết lượt thử hoặc gặp lỗi khác trùng tên, trả lỗi để bên gọi dọn tài nguyên đã mở. */
+    /* Bước 3: Đọc device/inode bằng fstat và lưu vào upload để các bước dọn/xuất bản kiểm tra đúng tệp. */
     if (upload->file < 0) return APP_INTERNAL_ERROR;
     struct stat info;
     /* Cần lưu thiết bị và inode để nhận diện đúng tệp khi công bố hoặc dọn dẹp. */
@@ -263,11 +240,9 @@ static AppErrorCode open_upload(const ServerConfig *config, BankUpload *upload)
  */
 static AppErrorCode upload_state(const BankUpload *upload, BankUploadState *out)
 {
-    /*
-     * Bước 1: Sao chép next_offset, byte_size, expires_at sang DTO tạm.
-     * Bước 2: Tạo bản sao upload_id; chỉ bàn giao BankUploadState khi sao chép thành công.
-     */
+    /* Bước 1: Sao chép next_offset, byte_size, expires_at sang DTO tạm. */
     BankUploadState result = {.next_offset = upload->next_offset, .byte_size = upload->byte_size, .expires_at = upload->expires_at};
+    /* Bước 2: Tạo bản sao upload_id; chỉ bàn giao BankUploadState khi sao chép thành công. */
     AppErrorCode code = bank_media_copy((StringView){upload->id, strlen(upload->id)}, &result.upload_id);
     if (code == APP_OK) *out = result;
     return code;
@@ -293,15 +268,11 @@ static AppErrorCode upload_state(const BankUpload *upload, BankUploadState *out)
 static AppErrorCode authorize_upload(ServiceContext *services, const RequestContext *context, BankUploadRegistry *registry,
                                     int64_t now, bool write, SessionRecord *session, AppError *error)
 {
-    /*
-     * Bước 1: Yêu cầu registry tồn tại rồi mở giao dịch và xác minh admin/phiên qua
-     * bank_media_authorize.
-     * Bước 2: Kiểm tra now+idle_timeout không tràn miền số an toàn; nếu tràn thì rollback và trả lỗi
-     * payload.
-     */
+    /* Bước 1: Yêu cầu registry tồn tại rồi mở giao dịch và xác minh admin/phiên qua bank_media_authorize. */
     if (!registry) return bank_error(error, APP_INVALID_STATE);
     AppErrorCode code = bank_media_authorize(services, context, now, write, session, error);
     /* Nếu cộng thời gian chờ sẽ vượt giới hạn số của giao thức, hoàn tác giao dịch vừa mở. */
+    /* Bước 2: Kiểm tra now+idle_timeout không tràn miền số an toàn; nếu tràn thì rollback và trả lỗi payload. */
     if (code == APP_OK && now > NQ_MAX_SAFE_INTEGER - registry->limits.idle_timeout_seconds) {
         code = APP_INVALID_PAYLOAD; database_rollback(services->db);
     }
@@ -323,21 +294,18 @@ static AppErrorCode authorize_upload(ServiceContext *services, const RequestCont
 static AppErrorCode find_upload(BankUploadRegistry *registry, StringView id, const SessionRecord *session,
                                int64_t now, BankUpload **out)
 {
-    /*
-     * Bước 1: Dọn các upload hết hạn và kiểm tra độ dài upload_id.
-     * Bước 2: Tìm slot theo ID, từ chối slot hết hạn hoặc thuộc user/session khác.
-     * Bước 3: Chỉ bàn giao con trỏ slot khi cả thời hạn và quyền sở hữu hợp lệ; không có slot trả lỗi
-     * trạng thái.
-     */
+    /* Bước 1: Dọn các upload hết hạn và kiểm tra độ dài upload_id. */
     bank_upload_expire(registry, now);
     /* Từ chối ID sai độ dài trước khi so sánh đúng UPLOAD_ID_CHARS byte. */
     if (!id.data || id.length != UPLOAD_ID_CHARS) return APP_INVALID_STATE;
+    /* Bước 2: Tìm slot theo ID, từ chối slot hết hạn hoặc thuộc user/session khác. */
     for (size_t i = 0; i < registry->limits.maximum_uploads; ++i) {
         BankUpload *upload = &registry->items[i];
         if (upload->id[0] && !memcmp(upload->id, id.data, id.length)) {
             /* ID hết hạn không còn dùng được. Cả người dùng và phiên phải trùng để một lần đăng nhập khác không thể ghi tiếp. */
             if (now >= upload->expires_at) return APP_INVALID_STATE;
             if (upload->user_id != session->user_id || upload->session_id != session->id) return APP_FORBIDDEN;
+            /* Bước 3: Chỉ bàn giao con trỏ slot khi cả thời hạn và quyền sở hữu hợp lệ; không có slot trả lỗi trạng thái. */
             *out = upload; return APP_OK;
         }
     }
@@ -479,10 +447,7 @@ AppErrorCode service_bank_upload_chunk(ServiceContext *services, const RequestCo
  */
 static AppErrorCode header_at(int fd, off_t offset, unsigned char *buffer, size_t length)
 {
-    /*
-     * Bước 1: Đọc lặp bằng pread từ offset+used, thử lại khi EINTR và cộng số byte thực nhận.
-     * Bước 2: Chỉ trả APP_OK khi đủ length byte; EOF sớm hoặc lỗi đọc khác trả lỗi nội bộ.
-     */
+    /* Bước 1: Đọc lặp bằng pread, thử lại khi EINTR; EOF sớm hoặc lỗi đọc khác trả lỗi nội bộ. */
     size_t used = 0;
     while (used < length) {
         ssize_t count = pread(fd, buffer + used, length - used, offset + (off_t)used);
@@ -491,6 +456,7 @@ static AppErrorCode header_at(int fd, off_t offset, unsigned char *buffer, size_
         if (count <= 0) return APP_INTERNAL_ERROR;
         used += (size_t)count;
     }
+    /* Bước 2: Trả APP_OK sau khi đã nhận đủ length byte. */
     return APP_OK;
 }
 
@@ -501,11 +467,7 @@ static AppErrorCode header_at(int fd, off_t offset, unsigned char *buffer, size_
  */
 static bool mpeg_header(const unsigned char *p)
 {
-    /*
-     * Bước 1: Kiểm tra sync MPEG và các bit version/layer hợp lệ trong hai byte đầu.
-     * Bước 2: Loại bitrate và sample-rate dành riêng/không hợp lệ ở byte tiếp theo, trả kết quả kết
-     * hợp.
-     */
+    /* Bước 1: Kiểm tra sync MPEG và các bit version/layer hợp lệ trong hai byte đầu. Loại bitrate và sample-rate dành riêng/không hợp lệ ở byte tiếp theo, trả kết quả kết hợp. */
     return p[0] == 0xff && (p[1] & 0xe0) == 0xe0 && (p[1] & 0x18) != 0x08 && (p[1] & 6)
         && (p[2] & 0xf0) != 0 && (p[2] & 0xf0) != 0xf0 && (p[2] & 0x0c) != 0x0c;
 }
@@ -520,19 +482,14 @@ static bool mpeg_header(const unsigned char *p)
  */
 static AppErrorCode detect_mime(const BankUpload *upload, const char **out)
 {
-    /*
-     * Bước 1: Xóa out và đọc tối đa 32 byte đầu từ tệp upload.
-     * Bước 2: Nhận diện chữ ký các định dạng ảnh và WAV/FLAC/MPEG; với Ogg đọc thêm phần đầu codec hỗ
-     * trợ.
-     * Bước 3: Với ID3, tính offset sau tag rồi kiểm tra MPEG header; không nhận diện được giữ
-     * out=NULL, lỗi đọc được trả riêng.
-     */
+    /* Bước 1: Xóa out và đọc tối đa 32 byte đầu từ tệp upload. */
     *out = NULL;
     unsigned char p[32] = {0};
     size_t count = upload->byte_size < (int64_t)sizeof p ? (size_t)upload->byte_size : sizeof p;
     AppErrorCode code = header_at(upload->file, 0, p, count);
     /* Phân biệt lỗi đọc với trường hợp đọc được nhưng không nhận diện được định dạng. */
     if (code != APP_OK) return code;
+    /* Bước 2: Nhận diện chữ ký các định dạng ảnh và WAV/FLAC/MPEG; với Ogg đọc thêm phần đầu codec hỗ trợ. */
     if (count >= 24 && !memcmp(p, "\x89PNG\r\n\x1a\n", 8) && !memcmp(p + 8, "\0\0\0\rIHDR", 8)
         && (p[16] || p[17] || p[18] || p[19]) && (p[20] || p[21] || p[22] || p[23])) *out = "image/png";
     else if (count >= 4 && p[0] == 0xff && p[1] == 0xd8 && p[2] == 0xff && p[3] != 0 && p[3] != 0xff) *out = "image/jpeg";
@@ -551,6 +508,7 @@ static AppErrorCode detect_mime(const BankUpload *upload, const char **out)
     }
     else if (count >= 8 && !memcmp(p, "fLaC", 4)) *out = "audio/flac";
     else if (count >= 4 && mpeg_header(p)) *out = "audio/mpeg";
+    /* Bước 3: Với ID3, tính offset sau tag rồi kiểm tra MPEG header; không nhận diện được giữ out=NULL, lỗi đọc được trả riêng. */
     else if (count >= 10 && !memcmp(p, "ID3", 3) && p[3] >= 2 && p[3] <= 4 && p[4] != 0xff
         && !(p[6] & 0x80) && !(p[7] & 0x80) && !(p[8] & 0x80) && !(p[9] & 0x80)) {
         int64_t offset = 10 + ((int64_t)p[6] << 21) + ((int64_t)p[7] << 14) + ((int64_t)p[8] << 7) + p[9];
@@ -615,21 +573,18 @@ static AppErrorCode inspect_file(const BankUpload *upload, AssetMetadata *metada
  */
 static AppErrorCode publish_file(BankUpload *upload)
 {
-    /*
-     * Bước 1: fsync tệp rồi xác minh lại tên tạm là tệp thường có device/inode ban đầu.
-     * Bước 2: Thử tối đa 8 tên ngẫu nhiên, hard link sang thư mục assets mà không ghi đè tệp có sẵn.
-     * Bước 3: Sau tạo link, fsync thư mục assets; trả lỗi nếu đồng bộ thất bại hoặc không tạo được
-     * tên.
-     */
     /* Dừng trước khi tạo liên kết công khai nếu dữ liệu tệp chưa được đồng bộ xuống đĩa. */
+    /* Bước 1: fsync tệp rồi xác minh lại tên tạm là tệp thường có device/inode ban đầu. */
     if (fsync(upload->file)) return APP_INTERNAL_ERROR;
     struct stat source;
     /* Kiểm tra lại tên tệp tạm ngay trước khi tạo liên kết để tránh công bố nhầm tệp đã bị thay thế. */
     if (fstatat(upload->temporary, upload->id, &source, AT_SYMLINK_NOFOLLOW) || !S_ISREG(source.st_mode)
         || source.st_dev != upload->device || source.st_ino != upload->inode) return APP_INTERNAL_ERROR;
+    /* Bước 2: Thử tối đa 8 tên ngẫu nhiên để hard link sang assets mà không ghi đè tệp có sẵn. */
     for (int attempt = 0; attempt < 8; ++attempt) {
         random_id(upload->name);
         if (!linkat(upload->temporary, upload->id, upload->assets, upload->name, 0))
+            /* Bước 3: Khi tạo link thành công, fsync thư mục assets rồi trả kết quả đồng bộ. */
             return fsync(upload->assets) ? APP_INTERNAL_ERROR : APP_OK;
         /* Chỉ thử tên khác khi đích đã tồn tại. Xóa tên bị trùng khỏi trạng thái để không dọn nhầm tệp của lượt khác. */
         if (errno != EEXIST) return APP_INTERNAL_ERROR;
@@ -711,17 +666,14 @@ AppErrorCode service_bank_upload_finish(ServiceContext *services, const RequestC
 AppErrorCode service_bank_upload_abort(ServiceContext *services, const RequestContext *context, BankUploadRegistry *registry,
     StringView id, int64_t now, AppError *error)
 {
-    /*
-     * Bước 1: Xác minh quyền/phiên upload, tìm slot đúng chủ sở hữu rồi kết thúc giao dịch đọc.
-     * Bước 2: Khi thành công, xóa tệp tạm đúng inode và release slot; lỗi xóa trả lỗi nội bộ, giữ slot
-     * để xử lý tiếp.
-     */
+    /* Bước 1: Xác minh quyền/phiên upload, tìm slot đúng chủ sở hữu rồi kết thúc giao dịch đọc. */
     SessionRecord session = {0}; BankUpload *upload = NULL;
     AppErrorCode code = authorize_upload(services, context, registry, now, false, &session, error);
     if (code != APP_OK) return code;
     code = find_upload(registry, id, &session, now, &upload);
     code = bank_media_end(services->db, code, error);
     /* Nếu chưa xóa được tệp, giữ lượt tải để còn thông tin dọn lại và báo lỗi cho client. */
+    /* Bước 2: Khi thành công, xóa tệp tạm đúng inode và release slot; lỗi xóa trả lỗi nội bộ, giữ slot để xử lý tiếp. */
     if (code == APP_OK && !unlink_owned(upload->temporary, upload->id, upload)) code = APP_INTERNAL_ERROR;
     if (code == APP_OK) release_upload(upload);
     return bank_error(error, code);

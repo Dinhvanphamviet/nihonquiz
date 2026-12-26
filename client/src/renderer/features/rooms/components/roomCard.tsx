@@ -4,10 +4,6 @@ import type { ReactNode } from "react";
 import type { RoomSummary } from "@shared/models";
 import { RoomStatusBadge } from "./roomStatusBadge";
 
-function formatDuration(seconds: number) {
-  return `${Math.round(seconds / 60)} phút`;
-}
-
 export interface RoomCardProps {
   room: RoomSummary;
   action: ReactNode;
@@ -52,7 +48,7 @@ export function RoomCard({ room, action }: RoomCardProps) {
         </span>
         <span className="flex items-center gap-1.5 whitespace-nowrap">
           <Clock3 className="size-3.5 text-[#96383b]" />
-          {formatDuration(room.duration_seconds)}
+          {`${Math.round(room.duration_seconds / 60)} phút`}
         </span>
       </div>
 

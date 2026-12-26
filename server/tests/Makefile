@@ -17,7 +17,7 @@ COMMON_SOURCES := ../src/common/errors.c ../src/common/models.c \
            ../src/questions/exam_selection.c ../src/questions/exam_plan.c \
            ../src/question_bank/bank_repository.c ../src/question_bank/bank_service.c \
            ../src/question_bank/bank_validation.c ../src/question_bank/bank_handler.c \
-           ../src/question_bank/bank_group_validation.c ../src/question_bank/bank_group_write.c \
+           ../src/question_bank/bank_entry_validation.c ../src/question_bank/bank_entry_write.c \
            ../src/question_bank/bank_media_repository.c ../src/question_bank/bank_media_service.c ../src/question_bank/bank_upload.c \
            ../src/exam/exam_repository.c ../src/exam/exam_groups.c ../src/exam/exam_service.c \
            ../src/exam/exam_timer.c ../src/exam/exam_handler.c ../src/exam/exam_creation.c \
@@ -26,7 +26,7 @@ COMMON_SOURCES := ../src/common/errors.c ../src/common/models.c \
            ../src/assets/asset_repository.c ../src/assets/asset_service.c ../src/assets/asset_handler.c \
            ../src/practice/practice_repository.c ../src/practice/practice_service.c ../src/practice/practice_handler.c \
            ../src/rooms/room_repository.c ../src/rooms/room_service.c ../src/rooms/room_handler.c
-HEADERS := $(wildcard ../include/*.h ../src/protocol/*.h ../src/net/*.h ../src/auth/*.h ../src/questions/*.h ../src/question_bank/*.h ../src/exam/*.h ../src/rooms/*.h ../src/history/*.h ../src/practice/*.h)
+HEADERS := bank_sql_fixture.h $(wildcard ../include/*.h ../src/protocol/*.h ../src/net/*.h ../src/auth/*.h ../src/questions/*.h ../src/question_bank/*.h ../src/exam/*.h ../src/rooms/*.h ../src/history/*.h ../src/practice/*.h)
 UPLOAD_LIFECYCLE_WRAPS := -Wl,--wrap=bank_upload_registry_create -Wl,--wrap=bank_upload_registry_destroy -Wl,--wrap=bank_upload_expire
 TARGET := ../build/interfaces-test
 PROTOCOL_TARGET := ../build/protocol-test
@@ -34,7 +34,7 @@ AUTH_TARGET := ../build/auth-test
 
 EXAM_PLAN_TARGET := ../build/exam-plan-test
 BANK_CATALOG_TARGET := ../build/bank-catalog-test
-BANK_GROUPS_TARGET := ../build/bank-groups-test
+BANK_QUESTIONS_TARGET := ../build/bank-questions-test
 BANK_WRITE_TARGET := ../build/bank-write-test
 BANK_STATUS_TARGET := ../build/bank-status-test
 BANK_MEDIA_TARGET := ../build/bank-media-test
@@ -45,14 +45,14 @@ PRACTICE_TARGET := ../build/practice-test
 PRACTICE_WRAPS := -Wl,--wrap=exam_plan_store_tx -Wl,--wrap=exam_start_tx -Wl,--wrap=exam_get_state_tx -Wl,--wrap=exam_started_response_fits -Wl,--wrap=database_commit
 HISTORY_TARGET := ../build/history-test
 
-.PHONY: test test-auth test-exam-plan test-bank-catalog test-bank-groups test-exam-runtime sanitize
-test: $(TARGET) $(PROTOCOL_TARGET) $(AUTH_TARGET) $(EXAM_PLAN_TARGET) $(BANK_CATALOG_TARGET) $(BANK_GROUPS_TARGET) $(EXAM_RUNTIME_TARGET) $(BANK_WRITE_TARGET) $(BANK_STATUS_TARGET) $(BANK_MEDIA_TARGET) $(ANSWER_READER_TARGET) $(HISTORY_TARGET) $(PRACTICE_TARGET)
+.PHONY: test test-auth test-exam-plan test-bank-catalog test-bank-questions test-exam-runtime sanitize
+test: $(TARGET) $(PROTOCOL_TARGET) $(AUTH_TARGET) $(EXAM_PLAN_TARGET) $(BANK_CATALOG_TARGET) $(BANK_QUESTIONS_TARGET) $(EXAM_RUNTIME_TARGET) $(BANK_WRITE_TARGET) $(BANK_STATUS_TARGET) $(BANK_MEDIA_TARGET) $(ANSWER_READER_TARGET) $(HISTORY_TARGET) $(PRACTICE_TARGET)
 	./$(TARGET)
 	./$(PROTOCOL_TARGET)
 	./$(AUTH_TARGET)
 	./$(EXAM_PLAN_TARGET)
 	./$(BANK_CATALOG_TARGET)
-	./$(BANK_GROUPS_TARGET)
+	./$(BANK_QUESTIONS_TARGET)
 	./$(EXAM_RUNTIME_TARGET)
 	./$(BANK_WRITE_TARGET)
 	./$(BANK_STATUS_TARGET)
@@ -126,12 +126,12 @@ sanitize-bank-write:
 	$(CC) $(CPPFLAGS) $(CFLAGS) -fsanitize=address,undefined -fno-omit-frame-pointer bank_write_test.c $(COMMON_SOURCES) $(LDLIBS) -Wl,--wrap=calloc -o $(BANK_WRITE_TARGET)-asan
 	ASAN_OPTIONS=detect_leaks=1 ./$(BANK_WRITE_TARGET)-asan
 
-test-bank-groups: $(BANK_GROUPS_TARGET)
-	./$(BANK_GROUPS_TARGET)
+test-bank-questions: $(BANK_QUESTIONS_TARGET)
+	./$(BANK_QUESTIONS_TARGET)
 
-$(BANK_GROUPS_TARGET): bank_groups_test.c $(COMMON_SOURCES) $(HEADERS) ../sql/schema.sql
+$(BANK_QUESTIONS_TARGET): bank_questions_test.c $(COMMON_SOURCES) $(HEADERS) ../sql/schema.sql
 	mkdir -p ../build
-	$(CC) $(CPPFLAGS) $(CFLAGS) bank_groups_test.c $(COMMON_SOURCES) $(LDLIBS) -o $@
+	$(CC) $(CPPFLAGS) $(CFLAGS) bank_questions_test.c $(COMMON_SOURCES) $(LDLIBS) -o $@
 
 test-exam-runtime: $(EXAM_RUNTIME_TARGET)
 	./$(EXAM_RUNTIME_TARGET)
@@ -186,8 +186,8 @@ sanitize:
 	ASAN_OPTIONS=detect_leaks=1 ./$(EXAM_PLAN_TARGET)-asan
 	$(CC) $(CPPFLAGS) $(CFLAGS) -fsanitize=address,undefined -fno-omit-frame-pointer bank_catalog_test.c $(COMMON_SOURCES) $(LDLIBS) -o $(BANK_CATALOG_TARGET)-asan
 	ASAN_OPTIONS=detect_leaks=1 ./$(BANK_CATALOG_TARGET)-asan
-	$(CC) $(CPPFLAGS) $(CFLAGS) -fsanitize=address,undefined -fno-omit-frame-pointer bank_groups_test.c $(COMMON_SOURCES) $(LDLIBS) -o $(BANK_GROUPS_TARGET)-asan
-	ASAN_OPTIONS=detect_leaks=1 ./$(BANK_GROUPS_TARGET)-asan
+	$(CC) $(CPPFLAGS) $(CFLAGS) -fsanitize=address,undefined -fno-omit-frame-pointer bank_questions_test.c $(COMMON_SOURCES) $(LDLIBS) -o $(BANK_QUESTIONS_TARGET)-asan
+	ASAN_OPTIONS=detect_leaks=1 ./$(BANK_QUESTIONS_TARGET)-asan
 	$(CC) $(CPPFLAGS) $(CFLAGS) -fsanitize=address,undefined -fno-omit-frame-pointer exam_runtime_test.c $(COMMON_SOURCES) $(LDLIBS) -o $(EXAM_RUNTIME_TARGET)-asan
 	ASAN_OPTIONS=detect_leaks=1 ./$(EXAM_RUNTIME_TARGET)-asan
 

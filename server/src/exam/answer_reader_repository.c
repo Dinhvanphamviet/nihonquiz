@@ -13,11 +13,7 @@
  */
 bool answer_reader_input_valid(const AnswerPageInput *input)
 {
-    /*
-     * Bước 1: Kiểm tra input tồn tại, exam_id dương, revision và cursor không âm trong miền số an
-     * toàn.
-     * Bước 2: Chỉ chấp nhận limit từ 1 đến 100 và trả kết quả kết hợp của toàn bộ điều kiện.
-     */
+    /* Bước 1: Kiểm tra input tồn tại, exam_id dương, revision và cursor không âm trong miền số an toàn. Chỉ chấp nhận limit từ 1 đến 100 và trả kết quả kết hợp của toàn bộ điều kiện. */
     return input && input->exam_id > 0 && input->exam_id <= NQ_MAX_SAFE_INTEGER
         && input->answers_revision >= 0 && input->answers_revision <= NQ_MAX_SAFE_INTEGER
         && input->after_position >= 0 && input->after_position <= NQ_MAX_SAFE_INTEGER
@@ -38,11 +34,9 @@ bool answer_reader_input_valid(const AnswerPageInput *input)
  */
 static int prepare(sqlite3 *db, const char *query, int64_t exam, int64_t user, sqlite3_stmt **out)
 {
-    /*
-     * Bước 1: Prepare câu truy vấn và dừng chuỗi thao tác nếu SQLite báo lỗi.
-     * Bước 2: Bind exam vào tham số 1, user vào tham số 2 rồi trả mã SQLite cuối cùng.
-     */
+    /* Bước 1: Prepare câu truy vấn và dừng chuỗi thao tác nếu SQLite báo lỗi. */
     int rc = sqlite3_prepare_v2(db, query, -1, out, NULL);
+    /* Bước 2: Bind exam vào tham số 1, user vào tham số 2 rồi trả mã SQLite cuối cùng. */
     if (rc == SQLITE_OK) rc = sqlite3_bind_int64(*out, 1, exam);
     if (rc == SQLITE_OK) rc = sqlite3_bind_int64(*out, 2, user);
     return rc;
@@ -61,12 +55,7 @@ static int prepare(sqlite3 *db, const char *query, int64_t exam, int64_t user, s
  */
 static AppErrorCode load_revision(sqlite3 *db, int64_t exam, int64_t user, int64_t *out)
 {
-    /*
-     * Bước 1: Truy vấn exam và LEFT JOIN attempt của user; phân biệt không có exam, thiếu attempt và
-     * lỗi DB.
-     * Bước 2: Đọc answers_revision, kiểm tra miền số an toàn rồi mới ghi out.
-     * Bước 3: Finalize statement ở mọi kết quả và trả mã lỗi đã phân loại.
-     */
+    /* Bước 1: Truy vấn exam và LEFT JOIN attempt của user; phân biệt không có exam, thiếu attempt và lỗi DB. */
     sqlite3_stmt *stmt = NULL;
     int rc = prepare(db, "SELECT a.answers_revision FROM exams e LEFT JOIN attempts a "
         "ON a.exam_id=e.id AND a.user_id=?2 WHERE e.id=?1", exam, user, &stmt);
@@ -75,12 +64,14 @@ static AppErrorCode load_revision(sqlite3 *db, int64_t exam, int64_t user, int64
     AppErrorCode code = rc == SQLITE_DONE ? APP_EXAM_NOT_FOUND : rc == SQLITE_ROW ? APP_OK : database_sqlite_error_code(rc);
     /* LEFT JOIN để lại revision NULL khi người dùng không có lượt làm bài. Trường hợp này trả APP_FORBIDDEN. */
     if (code == APP_OK && sqlite3_column_type(stmt, 0) == SQLITE_NULL) code = APP_FORBIDDEN;
+    /* Bước 2: Đọc answers_revision, kiểm tra miền số an toàn rồi mới ghi out. */
     if (code == APP_OK) {
         int64_t revision = sqlite3_column_int64(stmt, 0);
         /* Revision ngoài miền số nguyên an toàn không thể gửi cho client làm mốc phân trang. */
         if (revision < 0 || revision > NQ_MAX_SAFE_INTEGER) code = APP_INTERNAL_ERROR;
         else *out = revision;
     }
+    /* Bước 3: Finalize statement ở mọi kết quả và trả mã lỗi đã phân loại. */
     sqlite3_finalize(stmt); return code;
 }
 
@@ -96,15 +87,11 @@ static AppErrorCode load_revision(sqlite3 *db, int64_t exam, int64_t user, int64
  */
 static AppErrorCode load_count(sqlite3 *db, int64_t exam, int64_t user, int64_t *out)
 {
-    /*
-     * Bước 1: Prepare và chạy COUNT đáp án theo exam/user.
-     * Bước 2: Kiểm tra số đếm không âm, trong miền an toàn rồi ghi out; thiếu dòng COUNT là lỗi nội
-     * bộ.
-     * Bước 3: Finalize statement và trả mã kết quả.
-     */
+    /* Bước 1: Prepare và chạy COUNT đáp án theo exam/user. */
     sqlite3_stmt *stmt = NULL;
     int rc = prepare(db, "SELECT count(*) FROM answers WHERE exam_id=?1 AND user_id=?2", exam, user, &stmt);
     if (rc == SQLITE_OK) rc = sqlite3_step(stmt);
+    /* Bước 2: Kiểm tra số đếm không âm, trong miền an toàn rồi ghi out; thiếu dòng COUNT là lỗi nội bộ. */
     AppErrorCode code = rc == SQLITE_ROW ? APP_OK : rc == SQLITE_DONE ? APP_INTERNAL_ERROR : database_sqlite_error_code(rc);
     if (code == APP_OK) {
         int64_t count = sqlite3_column_int64(stmt, 0);
@@ -112,6 +99,7 @@ static AppErrorCode load_count(sqlite3 *db, int64_t exam, int64_t user, int64_t 
         if (count < 0 || count > NQ_MAX_SAFE_INTEGER) code = APP_INTERNAL_ERROR;
         else *out = count;
     }
+    /* Bước 3: Finalize statement và trả mã kết quả. */
     sqlite3_finalize(stmt); return code;
 }
 
