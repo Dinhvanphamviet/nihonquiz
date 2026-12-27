@@ -35,7 +35,7 @@ static json_t *page_json(const AnswerPage *page)
  *
  * @par Luồng Client → Server — getExamAnswers() → sendExamRequest() → GET_EXAM_ANSWERS → handle_get_exam_answers() → service_get_exam_answers() → repo_get_exam_answers_tx()
  *
- * Nếu quá hạn, service gọi exam_finalize_due_tx() rồi đọc lại trong giao dịch mới.
+ * Nếu quá hạn, service gọi service_exam_finalize_due_tx() rồi đọc lại trong giao dịch mới.
  *
  * @param[in,out] services DB/phiên mượn. @param context Kết nối hiện hành, không lấy user_id
  *   từ payload.

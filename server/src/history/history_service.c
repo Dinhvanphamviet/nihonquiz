@@ -132,7 +132,7 @@ static AppErrorCode finalize_due_tx(ServiceContext *services, int64_t user, int6
     /* Bước 2: Giải phóng câu lệnh SQLite khi không còn đọc hoặc ghi thêm qua câu lệnh này. */
     sqlite3_finalize(stmt);
     for (size_t i = 0; code == APP_OK && i < count; ++i)
-        code = exam_finalize_due_tx(services, ids[i], now, events, error);
+        code = service_exam_finalize_due_tx(services, ids[i], now, events, error);
     free(ids); return history_error(error, code);
 }
 

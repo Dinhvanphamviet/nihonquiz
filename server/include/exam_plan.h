@@ -29,7 +29,7 @@ typedef struct {
 } ExamPlan;
 
 /** @brief Đọc ứng viên hợp lệ theo cấu hình và phần thi trong cùng transaction với lần ghép. */
-AppErrorCode question_candidates_load_tx(ServiceContext *, const ExamConfig *, const SectionList *,
+AppErrorCode repo_question_candidates_load_tx(ServiceContext *, const ExamConfig *, const SectionList *,
                                           CandidateList *out, AppError *);
 /** @brief Khớp tổng mỗi độ khó, giữ nguyên câu và chọn ít nhất một câu cho mỗi phần. */
 AppErrorCode select_questions_total(const CandidateList *, const int64_t quotas[5], size_t section_count,
@@ -38,16 +38,16 @@ AppErrorCode select_questions_total(const CandidateList *, const int64_t quotas[
 AppErrorCode select_questions_by_type(const CandidateList *, const TypeQuota *, size_t quota_count,
                                     QuestionSelection *out, AppError *);
 /** @brief Đọc kho hiện tại, ghép đề và tạo snapshot. Caller giữ transaction và sở hữu out khi thành công. */
-AppErrorCode exam_plan_build_tx(ServiceContext *, const ExamConfig *, ExamPlan *out, AppError *);
+AppErrorCode service_exam_plan_build_tx(ServiceContext *, const ExamConfig *, ExamPlan *out, AppError *);
 /** @brief Kiểm tra mỗi câu vừa một frame GET_EXAM_SECTION của người thi. */
 AppErrorCode exam_plan_validate_payload_sizes(const ExamPlan *, AppError *);
 /** @brief Kiểm câu đã lưu theo cùng giới hạn kích thước khung phản hồi như câu mới ghép. */
 AppErrorCode exam_plan_question_fits(StringView snapshot, int64_t position, const Section *);
 /** @brief Thay snapshot của đề chưa bắt đầu trong transaction ghi của caller.
  *  Giữ nguyên snapshot cũ nếu lỗi. Caller có thể bắt đầu kỳ thi rồi commit trong cùng transaction. */
-AppErrorCode exam_plan_store_tx(ServiceContext *, int64_t exam_id, const ExamPlan *, AppError *);
+AppErrorCode repo_exam_plan_store_tx(ServiceContext *, int64_t exam_id, const ExamPlan *, AppError *);
 /** @brief Ưu tiên phát bản đề riêng cùng số câu; nếu không có bộ phù hợp khác thì thành viên dùng đề gốc. */
-AppErrorCode exam_room_versions_store_tx(ServiceContext *, int64_t exam_id, int64_t owner_id,
+AppErrorCode service_exam_room_versions_store_tx(ServiceContext *, int64_t exam_id, int64_t owner_id,
                                          const ExamConfig *, const ExamPlan *);
 void candidate_list_free(CandidateList *value);
 void question_selection_free(QuestionSelection *value);

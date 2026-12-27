@@ -1,10 +1,22 @@
+/**
+ * @file exam_plan.c
+ * @author Nguyễn Minh Quân
+ * @brief Điều phối kiểm cấu hình, ghép snapshot, kiểm giới hạn frame và tạo phiên bản đề.
+ *
+ * Người phụ trách: Nguyễn Minh Quân.
+ * Tổng quan: Danh mục cấu hình, chọn câu đơn và ghép snapshot đề theo quota.
+ */
+
 #include "questions_internal.h"
 
 #include <stdlib.h>
 #include <string.h>
 
 /**
- * @brief Mở <code>transaction</code>.
+ * @brief Kiểm tra caller đang giữ transaction SQLite.
+ * @par Luồng gọi
+ * service_exam_config_validate_tx() / service_exam_plan_build_tx() / repo_exam_plan_store_tx() → transaction_open().
+ *
  * @param[in] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần server
  *   do bên gọi cung cấp.
  * @return true khi điều kiện kiểm tra trong hàm được thỏa; false khi điều kiện không đúng.
@@ -20,6 +32,9 @@ static bool transaction_open(const ServiceContext *services)
 
 /**
  * @brief Kiểm tra danh mục <code>entry</code>.
+ * @par Luồng gọi
+ * service_exam_config_validate_tx() → check_catalog_entry().
+ *
  * @param[in] db Kết nối SQLite do tầng trên mở, dùng để thực hiện truy vấn của thao tác này.
  * @param[in] sql Chuỗi SQL do bên gọi chọn cho truy vấn này.
  * @param[in] id ID của đối tượng được xác định bởi thao tác và bảng đang truy vấn.
@@ -52,6 +67,9 @@ static AppErrorCode check_catalog_entry(sqlite3 *db, const char *sql, int64_t id
 /**
  * @brief Chuẩn hóa cấu hình và kiểm tra catalog trong transaction của bên gọi. out sở hữu bản
  *   sao quota; dùng exam_config_free. Số lượng trong kho được kiểm tra khi ghép đề.
+ * @par Luồng gọi
+ * service_exam_plan_build_tx() → service_exam_config_validate_tx() → service_exam_sections_build_tx().
+ *
  * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần
  *   server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
  * @param[in] input Cấu hình cấp JLPT, thời lượng, chủ đề và chỉ tiêu chọn câu do bên gọi cung
@@ -64,7 +82,7 @@ static AppErrorCode check_catalog_entry(sqlite3 *db, const char *sql, int64_t id
  *   cho phép; APP_INVALID_PAYLOAD khi tham số hoặc dữ liệu sai; APP_INTERNAL_ERROR khi không
  *   hoàn tất được bước nội bộ; mã từ bước được gọi nếu lỗi phát sinh ở đó.
  */
-AppErrorCode exam_config_validate_tx(ServiceContext *services, const ExamConfig *input,
+AppErrorCode service_exam_config_validate_tx(ServiceContext *services, const ExamConfig *input,
                                     ExamConfig *out, AppError *error)
 {
     /* Bước 1: Kiểm tra ngữ cảnh giao dịch, dạng đề và chế độ chọn. Đề JLPT cần cấp N cụ thể và
@@ -126,7 +144,7 @@ AppErrorCode exam_config_validate_tx(ServiceContext *services, const ExamConfig 
      * có vùng nhớ riêng.
      */
     SectionList sections = {0};
-    AppErrorCode code = exam_sections_build_tx(services, input, &sections, error);
+    AppErrorCode code = service_exam_sections_build_tx(services, input, &sections, error);
     if (code != APP_OK) return code;
     const Section *last = &sections.items[sections.count - 1];
     ExamConfig result = *input;
@@ -144,6 +162,9 @@ AppErrorCode exam_config_validate_tx(ServiceContext *services, const ExamConfig 
 
 /**
  * @brief Sao chép bản dữ liệu cố định.
+ * @par Luồng gọi
+ * service_exam_plan_build_tx() / store_room_version() → copy_snapshot().
+ *
  * @param[in,out] stmt Statement SQLite do tầng gọi chuẩn bị; trạng thái dòng hiện tại dùng để
  *   đọc cột hoặc chạy truy vấn.
  * @param[in] entry_id Giá trị ID câu do bên gọi truyền vào.
@@ -176,6 +197,9 @@ static AppErrorCode copy_snapshot(sqlite3_stmt *stmt, int64_t entry_id, OwnedStr
 
 /**
  * @brief Tính tổng câu hỏi.
+ * @par Luồng gọi
+ * service_exam_plan_build_tx() / draw_room_version() → tally_question().
+ *
  * @param[in] candidates Các câu đủ điều kiện từ kho do bên gọi cung cấp.
  * @param[in] entry_id Giá trị ID câu do bên gọi truyền vào.
  * @param[in,out] plan Kế hoạch ghép gồm phần thi và payload cố định của từng câu do bên
@@ -210,6 +234,9 @@ static AppErrorCode tally_question(const CandidateList *candidates, int64_t entr
 /**
  * @brief Đọc kho hiện tại, ghép đề và tạo snapshot. Caller giữ transaction và sở hữu out khi
  *   thành công.
+ * @par Luồng gọi
+ * service_start_practice() / service_room_create() / service_room_start() → service_exam_plan_build_tx() → service_exam_config_validate_tx() → service_exam_sections_build_tx() → repo_question_candidates_load_tx().
+ *
  * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần
  *   server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
  * @param[in] input Cấu hình cấp JLPT, thời lượng, chủ đề và chỉ tiêu chọn câu do bên gọi cung
@@ -222,7 +249,7 @@ static AppErrorCode tally_question(const CandidateList *candidates, int64_t entr
  *   cho phép; APP_INVALID_PAYLOAD khi tham số hoặc dữ liệu sai; APP_INTERNAL_ERROR khi không
  *   hoàn tất được bước nội bộ; mã từ bước được gọi nếu lỗi phát sinh ở đó.
  */
-AppErrorCode exam_plan_build_tx(ServiceContext *services, const ExamConfig *input, ExamPlan *out, AppError *error)
+AppErrorCode service_exam_plan_build_tx(ServiceContext *services, const ExamConfig *input, ExamPlan *out, AppError *error)
 {
     if (!transaction_open(services)) return questions_result(error, APP_INVALID_STATE);
     if (!out) return questions_result(error, APP_INVALID_PAYLOAD);
@@ -232,10 +259,10 @@ AppErrorCode exam_plan_build_tx(ServiceContext *services, const ExamConfig *inpu
     QuestionSelection selected = {0};
     ExamPlan plan = {0};
     /* Bước 1: Chuẩn hóa cấu hình rồi dựng danh sách phần thi, gồm thứ tự và thời lượng từng phần. */
-    AppErrorCode code = exam_config_validate_tx(services, input, &config, NULL);
-    if (code == APP_OK) code = exam_sections_build_tx(services, &config, &sections, NULL);
+    AppErrorCode code = service_exam_config_validate_tx(services, input, &config, NULL);
+    if (code == APP_OK) code = service_exam_sections_build_tx(services, &config, &sections, NULL);
     /* Tải ứng viên thỏa cấu hình, kèm số câu ở từng độ khó của câu. */
-    if (code == APP_OK) code = question_candidates_load_tx(services, &config, &sections, &candidates, NULL);
+    if (code == APP_OK) code = repo_question_candidates_load_tx(services, &config, &sections, &candidates, NULL);
     /* Bước 2: Chọn nguyên câu theo số lượng yêu cầu. Một câu đọc hiểu có thể chứa đoạn văn và
      * nhiều câu, nên không tách từng câu ra để bốc.
      */
@@ -281,6 +308,9 @@ AppErrorCode exam_plan_build_tx(ServiceContext *services, const ExamConfig *inpu
 /* Tính giới hạn frame theo phản hồi xem lại, bao gồm các trường chỉ mở sau khi nộp. */
 /**
  * @brief Dựng dữ liệu xem lại cho một câu, gồm lựa chọn đúng và giải thích nếu có.
+ * @par Luồng gọi
+ * exam_plan_question_fits() → public_question().
+ *
  * @param[in] question Câu trong snapshot của câu, cung cấp đề bài, lựa chọn và đáp án.
  * @return JSON mới do bên gọi quản lý tham chiếu. NULL nếu dựng dữ liệu thất bại.
  */
@@ -313,6 +343,9 @@ static json_t *public_question(json_t *question)
 
 /**
  * @brief Lấy metadata cần trả cho client, gồm ID, loại, định dạng, mã kiểm tra và kích thước.
+ * @par Luồng gọi
+ * public_asset().
+ *
  * @param[in] asset Metadata gốc của tệp trong snapshot câu hỏi.
  * @return JSON mới do bên gọi quản lý tham chiếu. NULL nếu không tạo được object.
  */
@@ -331,6 +364,9 @@ static json_t *public_asset(json_t *asset)
 
 /**
  * @brief Tạo mảng mới bằng cách gọi hàm chuyển đổi cho từng phần tử nguồn.
+ * @par Luồng gọi
+ * exam_plan_question_fits() → project_array().
+ *
  * @param[in] source Mảng chứa các object từ snapshot câu, được mượn trong lượt này.
  * @param[in] project Hàm trả một tham chiếu JSON mới cho mỗi phần tử. Mảng đích tiếp nhận tham
  *   chiếu khi thêm phần tử.
@@ -360,6 +396,9 @@ static json_t *project_array(json_t *source, json_t *(*project)(json_t *))
 
 /**
  * @brief Kiểm câu đã lưu theo cùng giới hạn kích thước khung phản hồi như câu mới ghép.
+ * @par Luồng gọi
+ * exam_plan_validate_payload_sizes() / store_room_version() → exam_plan_question_fits().
+ *
  * @param[in] source Chuỗi mượn gồm địa chỉ và số byte nội dung do bên gọi cung cấp.
  * @param[in] position Vị trí của mục cần xử lý trong dữ liệu đang xét.
  * @param[in] section Vị trí, mã và thời lượng của một phần thi do bên gọi cung cấp.
@@ -417,6 +456,9 @@ AppErrorCode exam_plan_question_fits(StringView source, int64_t position, const 
 
 /**
  * @brief Kiểm tra mỗi câu vừa một frame GET_EXAM_SECTION của người thi.
+ * @par Luồng gọi
+ * service_exam_plan_build_tx() / repo_exam_plan_store_tx() → exam_plan_validate_payload_sizes().
+ *
  * @param[in] plan Kế hoạch ghép gồm phần thi và payload cố định của từng câu do bên gọi
  *   cung cấp.
  * @param[out] error Ô nhận mã và chi tiết lỗi; các lời gọi không cần chi tiết có thể truyền
@@ -457,6 +499,9 @@ AppErrorCode exam_plan_validate_payload_sizes(const ExamPlan *plan, AppError *er
 
 /**
  * @brief Lưu <code>try</code>.
+ * @par Luồng gọi
+ * repo_exam_plan_store_tx() → try_store().
+ *
  * @param[in] db Kết nối SQLite do tầng trên mở, dùng để thực hiện truy vấn của thao tác này.
  * @param[in] exam_id ID bài thi hoặc phòng được yêu cầu.
  * @param[in] plan Kế hoạch ghép gồm phần thi và payload cố định của từng câu do bên gọi
@@ -512,6 +557,9 @@ static int try_store(sqlite3 *db, int64_t exam_id, const ExamPlan *plan)
 /**
  * @brief Thay snapshot của đề chưa bắt đầu trong transaction ghi của bên gọi. Giữ nguyên
  *   snapshot cũ nếu lỗi. Caller có thể bắt đầu kỳ thi rồi commit trong cùng transaction.
+ * @par Luồng gọi
+ * service_start_practice() / service_room_start() → repo_exam_plan_store_tx().
+ *
  * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần
  *   server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
  * @param[in] exam_id ID bài thi hoặc phòng được yêu cầu.
@@ -524,7 +572,7 @@ static int try_store(sqlite3 *db, int64_t exam_id, const ExamPlan *plan)
  *   tìm thấy bài; APP_INSUFFICIENT_QUESTIONS khi kho không đủ câu phù hợp; mã từ bước được
  *   gọi nếu lỗi phát sinh ở đó.
  */
-AppErrorCode exam_plan_store_tx(ServiceContext *services, int64_t exam_id, const ExamPlan *plan, AppError *error)
+AppErrorCode repo_exam_plan_store_tx(ServiceContext *services, int64_t exam_id, const ExamPlan *plan, AppError *error)
 {
     if (!transaction_open(services)) return questions_result(error, APP_INVALID_STATE);
     if (exam_id < 1 || exam_id > NQ_MAX_SAFE_INTEGER) return questions_result(error, APP_INVALID_PAYLOAD);
@@ -571,6 +619,9 @@ typedef struct { int64_t *ids; size_t count; } RoomVersion;
 
 /**
  * @brief So sánh ID câu.
+ * @par Luồng gọi
+ * compare_entry_id().
+ *
  * @param[in] a Địa chỉ phần tử thứ nhất do qsort chuyển vào, được đọc theo kiểu phần tử của
  *   mảng sắp xếp.
  * @param[in] b Địa chỉ phần tử thứ hai do qsort chuyển vào, được đọc theo kiểu phần tử của
@@ -589,6 +640,9 @@ static int compare_entry_id(const void *a, const void *b)
 
 /**
  * @brief Chọn một bộ đề cùng tổng số câu và so bộ ID câu với các bộ đã phát.
+ * @par Luồng gọi
+ * service_exam_room_versions_store_tx() → draw_room_version().
+ *
  * @param[in] config Cấu hình cấp JLPT, thời lượng, chủ đề và chỉ tiêu chọn câu do bên gọi
  *   cung cấp.
  * @param[in] candidates Các câu đủ điều kiện từ kho do bên gọi cung cấp.
@@ -639,6 +693,9 @@ static AppErrorCode draw_room_version(const ExamConfig *config, const CandidateL
 
 /**
  * @brief Lưu nội dung các câu đã chốt vào bản đề của một tài khoản trong phòng.
+ * @par Luồng gọi
+ * service_exam_room_versions_store_tx() → store_room_version().
+ *
  * @param[in] db Kết nối SQLite do tầng trên mở, dùng để thực hiện truy vấn của thao tác này.
  * @param[in] exam_id ID bài thi hoặc phòng được yêu cầu.
  * @param[in] user_id ID tài khoản mà thao tác đang áp dụng.
@@ -692,6 +749,9 @@ static AppErrorCode store_room_version(sqlite3 *db, int64_t exam_id, int64_t use
 
 /**
  * @brief Bốc thêm bộ câu khác cho từng thành viên và lưu dưới đúng ID người làm.
+ * @par Luồng gọi
+ * service_room_start() → service_exam_room_versions_store_tx() → repo_question_candidates_load_tx().
+ *
  * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần
  *   server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
  * @param[in] exam_id ID bài thi hoặc phòng được yêu cầu.
@@ -703,7 +763,7 @@ static AppErrorCode store_room_version(sqlite3 *db, int64_t exam_id, int64_t use
  * @return APP_OK nếu lưu được hoặc kho chỉ cho phép dùng lại đề gốc; trả lỗi thực sự của bộ
  *   chọn, cấp phát hoặc SQLite nếu không hoàn tất.
  */
-AppErrorCode exam_room_versions_store_tx(ServiceContext *services, int64_t exam_id, int64_t owner,
+AppErrorCode service_exam_room_versions_store_tx(ServiceContext *services, int64_t exam_id, int64_t owner,
                                          const ExamConfig *config, const ExamPlan *base)
 {
     if (!transaction_open(services)) return APP_INVALID_STATE;
@@ -729,7 +789,7 @@ AppErrorCode exam_room_versions_store_tx(ServiceContext *services, int64_t exam_
     CandidateList candidates = {0};
     RoomVersion *used = NULL;
     size_t used_count = 0, capacity = 0;
-    AppErrorCode code = question_candidates_load_tx(services, config, &sections, &candidates, NULL);
+    AppErrorCode code = repo_question_candidates_load_tx(services, config, &sections, &candidates, NULL);
     if (code == APP_OK && candidates.count > base->snapshot_count) {
         capacity = 4;
         used = calloc(capacity, sizeof *used);

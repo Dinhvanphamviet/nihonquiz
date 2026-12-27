@@ -108,7 +108,7 @@ static AppErrorCode load_count(sqlite3 *db, int64_t exam, int64_t user, int64_t 
  *
  * @par Luồng Client → Server — getExamAnswers() → sendExamRequest() → GET_EXAM_ANSWERS → handle_get_exam_answers() → service_get_exam_answers() → repo_get_exam_answers_tx()
  *
- * Nếu quá hạn, service gọi exam_finalize_due_tx() rồi đọc lại trong giao dịch mới.
+ * Nếu quá hạn, service gọi service_exam_finalize_due_tx() rồi đọc lại trong giao dịch mới.
  *
  * @param[in] db Kết nối SQLite do tầng trên mở, dùng để thực hiện truy vấn của thao tác này.
  * @param[in] user Giá trị người dùng do bên gọi truyền vào.

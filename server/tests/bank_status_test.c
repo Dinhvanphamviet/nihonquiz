@@ -347,7 +347,7 @@ static void assert_alternative_group_can_be_selected(void)
     ExamConfig config={.exam_format=FORMAT_CUSTOM,.selection_mode=SELECT_BY_TYPE,.jlpt_level=LEVEL_N3,
         .duration_seconds={true,180},.type_quotas=&quota,.type_quota_count=1};
     ExamPlan plan={0}; OK(database_begin_read(services.db));
-    OK(exam_plan_build_tx(&services,&config,&plan,NULL));
+    OK(service_exam_plan_build_tx(&services,&config,&plan,NULL));
     assert(plan.snapshot_count==1 && plan.snapshots[0].placement.entry_id==34);
     exam_plan_free(&plan); OK(database_commit(services.db));
 }

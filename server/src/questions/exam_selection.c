@@ -1,3 +1,12 @@
+/**
+ * @file exam_selection.c
+ * @author Nguyễn Minh Quân
+ * @brief Chọn câu đơn theo độ khó hoặc dạng; phủ đủ phần thi và tránh chọn trùng ID.
+ *
+ * Người phụ trách: Nguyễn Minh Quân.
+ * Tổng quan: Danh mục cấu hình, chọn câu đơn và ghép snapshot đề theo quota.
+ */
+
 #include "questions_internal.h"
 
 #include <sodium.h>
@@ -13,6 +22,9 @@ typedef struct {
 
 /**
  * @brief So ID ổn định để phát hiện một câu bị đưa vào kho ứng viên hai lần.
+ * @par Luồng gọi
+ * compare_ids().
+ *
  * @param[in] a Ứng viên thứ nhất.
  * @param[in] b Ứng viên thứ hai.
  * @return Dấu của phép so sánh hai ID.
@@ -30,6 +42,9 @@ static int compare_ids(const void *a, const void *b)
 
 /**
  * @brief So sánh thứ tự.
+ * @par Luồng gọi
+ * compare_placement() → compare_order().
+ *
  * @param[in] a Địa chỉ phần tử thứ nhất do qsort chuyển vào, được đọc theo kiểu phần tử của
  *   mảng sắp xếp.
  * @param[in] b Địa chỉ phần tử thứ hai do qsort chuyển vào, được đọc theo kiểu phần tử của
@@ -48,6 +63,9 @@ static int compare_order(const void *a, const void *b)
 
 /**
  * @brief Xếp theo phần JLPT, thứ tự dạng câu rồi khóa ngẫu nhiên.
+ * @par Luồng gọi
+ * compare_placement().
+ *
  * @param[in] a Câu thứ nhất đã được xếp hạng.
  * @param[in] b Câu thứ hai đã được xếp hạng.
  * @return Số âm nếu a đứng trước b, số dương nếu đứng sau, 0 nếu bằng nhau.
@@ -69,6 +87,9 @@ static int compare_placement(const void *a, const void *b)
 
 /**
  * @brief Xếp thứ tự <code>snapshots</code>.
+ * @par Luồng gọi
+ * select_questions_total() / select_questions_by_type() → rank_questions().
+ *
  * @param[in] candidates Các câu đủ điều kiện từ kho do bên gọi cung cấp.
  * @param[in] sections Số phần thi trong cấu hình, dùng để giới hạn vị trí phần của mỗi câu
  *   ứng viên.
@@ -120,8 +141,11 @@ static AppErrorCode rank_questions(const CandidateList *candidates, size_t secti
 
 /**
  * @brief Tạo <code>selection</code>.
+ * @par Luồng gọi
+ * select_questions_total() / select_questions_by_type() → make_selection().
+ *
  * @param[in] picked Giá trị <code>picked</code> do bên gọi truyền vào.
- * @param[in] count Số phần tử thực tế trong tập dữ liệu ở lượt này.
+ * @param[in,out] count Số câu đã dành trước, được phục hồi khi quay lui.
  * @param[in] order_types Giá trị thứ tự <code>types</code> do bên gọi truyền vào.
  * @param[out] out Ô của bên gọi nhận các vị trí và ID câu đã chọn khi thao tác có kết
  *   quả.
@@ -153,13 +177,16 @@ static AppErrorCode make_selection(RankedQuestion *picked, size_t count, bool or
 
 /**
  * @brief Chừa chỗ cho <code>sections</code>.
+ * @par Luồng gọi
+ * select_questions_total() → reserve_sections().
+ *
  * @param[in] first Giá trị <code>first</code> do bên gọi truyền vào.
  * @param[in] sections Các phần thi của cấu hình; nếu tham số là số, đây là số phần được phép
  *   khi ghép.
  * @param[in] section Giá trị phần thi do bên gọi truyền vào.
- * @param[in] need Giá trị <code>need</code> do bên gọi truyền vào.
- * @param[out] picked Ô nhận <code>picked</code> do hàm tính từ dữ liệu đầu vào.
- * @param[in] count Số phần tử thực tế trong tập dữ liệu ở lượt này.
+ * @param[in,out] need Quota còn thiếu, được phục hồi khi nhánh thử thất bại.
+ * @param[out] picked Nhận các câu dành trước cho từng phần khi tìm được cách phủ.
+ * @param[in,out] count Số câu đã dành trước, được phục hồi khi quay lui.
  * @return true khi điều kiện kiểm tra trong hàm được thỏa; false khi điều kiện không đúng.
  */
 static bool reserve_sections(const RankedQuestion *first[MAX_SECTIONS][LEVEL_COUNT], size_t sections,
@@ -167,6 +194,7 @@ static bool reserve_sections(const RankedQuestion *first[MAX_SECTIONS][LEVEL_COU
                              RankedQuestion *picked, size_t *count)
 {
     /*
+     * Bước 1: Nếu đã phủ đủ số phần, trả thành công.
      * Bước 2: Với section còn trống, thử một câu ở độ khó còn quota, giảm need và thêm vào picked.
      * Bước 3: Đệ quy sang section tiếp theo; nếu nhánh không khả thi thì phục hồi need/count để thử độ
      * khó khác.
@@ -185,6 +213,9 @@ static bool reserve_sections(const RankedQuestion *first[MAX_SECTIONS][LEVEL_COU
 
 /**
  * @brief Chọn đủ năm mức độ khó và bảo đảm không bỏ trống phần thi.
+ * @par Luồng gọi
+ * service_exam_plan_build_tx() / draw_room_version() → select_questions_total().
+ *
  * @param[in] candidates Kho câu đã lọc theo chủ đề, cấp độ và bố cục.
  * @param[in] quotas Số câu cần lấy ở mỗi mức từ 1 đến 5.
  * @param[in] sections Số phần của đề.
@@ -247,6 +278,9 @@ AppErrorCode select_questions_total(const CandidateList *candidates, const int64
 
 /**
  * @brief Chọn theo dạng và đơn vị kho; dùng quota độ khó trước quota wildcard.
+ * @par Luồng gọi
+ * service_exam_plan_build_tx() / draw_room_version() → select_questions_by_type().
+ *
  * @param[in] candidates Các câu đủ điều kiện từ kho do bên gọi cung cấp.
  * @param[in] quotas Giá trị <code>quotas</code> do bên gọi truyền vào.
  * @param[in] quota_count Giá trị số chỉ tiêu do bên gọi truyền vào.

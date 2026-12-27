@@ -1,3 +1,12 @@
+/**
+ * @file room_repository.c
+ * @author Nguyễn Minh Quân
+ * @brief Đọc/ghi phòng, thành viên và kết quả trong transaction của service.
+ *
+ * Người phụ trách: Nguyễn Minh Quân.
+ * Tổng quan: Tạo, đọc, tham gia và điều phối vòng đời phòng thi, thành viên và kết quả.
+ */
+
 #include "room_internal.h"
 #include <stdlib.h>
 
@@ -5,6 +14,13 @@ const char *const room_status_names[] = {"waiting", "running", "finished"};
 
 /**
  * @brief Kiểm tra phòng thi.
+ * @par Luồng gọi
+ * repo_room_find_by_code_tx() / repo_room_summary_load_tx() / repo_room_list_tx() → room_tx().
+ *
+ * @par Các bước xử lý
+ * Bước 1: Kiểm tra kết nối DB hợp lệ và autocommit đã tắt.
+ * Bước 2: Trả true khi caller đang giữ transaction cần cho repository.
+ *
  * @param[in] db Kết nối SQLite do tầng trên mở, dùng để thực hiện truy vấn của thao tác này.
  * @return true khi điều kiện kiểm tra trong hàm được thỏa; false khi điều kiện không đúng.
  */
@@ -13,6 +29,12 @@ static bool room_tx(sqlite3 *db)
 
 /**
  * @brief Kiểm tra trang dữ liệu hợp lệ.
+ * @par Luồng gọi
+ * repo_room_list_tx() / repo_room_members_page_tx() / repo_room_results_page_tx() → page_valid().
+ *
+ * @par Các bước xử lý
+ * Bước 1: Trả giá trị biểu thức page.limit >= 1 && page.limit <= 100 && page.offset >= 0 && page.offset <= NQ_MAX_SAFE_INTEGER.
+ *
  * @param[in] page Giới hạn số dòng và vị trí bắt đầu trang do bên gọi cung cấp.
  * @return true khi dữ liệu đạt các điều kiện của hàm; false khi có điều kiện không đạt.
  */
@@ -21,6 +43,12 @@ static bool page_valid(Pagination page)
 
 /**
  * @brief Sao chép cột.
+ * @par Luồng gọi
+ * summary_row() / member_row() / result_row() → copy_column().
+ *
+ * @par Các bước xử lý
+ * Bước 1: Sao chép dữ liệu vào OwnedString của kết quả (exam_copy).
+ *
  * @param[in,out] stmt Statement SQLite do tầng gọi chuẩn bị; trạng thái dòng hiện tại dùng để
  *   đọc cột hoặc chạy truy vấn.
  * @param[in] column Chỉ số cột cần lấy từ dòng SQLite đang đứng.
@@ -37,6 +65,12 @@ static AppErrorCode copy_column(sqlite3_stmt *stmt, int column, OwnedString *out
 
 /**
  * @brief Thêm phòng thi.
+ * @par Luồng gọi
+ * insert_room() → repo_room_insert_tx() → repo_insert_exam_draft_tx().
+ *
+ * @par Các bước xử lý
+ * Bước 1: Truy vấn/ghi dữ liệu qua repo_insert_exam_draft_tx() trong transaction hiện hành.
+ *
  * @param[in] db Kết nối SQLite do tầng trên mở, dùng để thực hiện truy vấn của thao tác này.
  * @param[in] owner Giá trị chủ phòng do bên gọi truyền vào.
  * @param[in] code Chuỗi mượn gồm địa chỉ và số byte nội dung do bên gọi cung cấp.
@@ -48,7 +82,7 @@ static AppErrorCode copy_column(sqlite3_stmt *stmt, int column, OwnedString *out
  * @return APP_OK khi hoàn thành; truyền mã lỗi từ bước kiểm tra hoặc thao tác được gọi nếu
  *   bước đó thất bại.
  */
-AppErrorCode room_insert_tx(sqlite3 *db, int64_t owner, StringView code, const ExamConfig *config,
+AppErrorCode repo_room_insert_tx(sqlite3 *db, int64_t owner, StringView code, const ExamConfig *config,
                             int64_t *out, AppError *error)
 {
     /* Dùng đường ghi đề nháp chung với luyện tập. MODE_ROOM dùng mã phòng, còn trigger SQL tự
@@ -59,6 +93,14 @@ AppErrorCode room_insert_tx(sqlite3 *db, int64_t owner, StringView code, const E
 
 /**
  * @brief Tìm phòng thi <code>by</code> mã.
+ * @par Luồng gọi
+ * lookup_room() → repo_room_find_by_code_tx().
+ *
+ * @par Các bước xử lý
+ * Bước 1: Gán mã lỗi và trả mã cho bên gọi (exam_error).
+ * Bước 2: Chạy statement SQLite đã bind (sqlite3_step).
+ * Bước 3: Giải phóng statement SQLite (sqlite3_finalize).
+ *
  * @param[in] db Kết nối SQLite do tầng trên mở, dùng để thực hiện truy vấn của thao tác này.
  * @param[in] code Chuỗi mượn gồm địa chỉ và số byte nội dung do bên gọi cung cấp.
  * @param[out] out Ô của bên gọi nhận kết quả của thao tác này.
@@ -68,7 +110,7 @@ AppErrorCode room_insert_tx(sqlite3 *db, int64_t owner, StringView code, const E
  *   cho phép; APP_INVALID_PAYLOAD khi tham số hoặc dữ liệu sai; mã từ bước được gọi nếu lỗi
  *   phát sinh ở đó.
  */
-AppErrorCode room_find_by_code_tx(sqlite3 *db, StringView code, int64_t *out, AppError *error)
+AppErrorCode repo_room_find_by_code_tx(sqlite3 *db, StringView code, int64_t *out, AppError *error)
 {
     if (!room_tx(db)) return exam_error(error, APP_INVALID_STATE);
     if (!out || !code.data || !code.length) return exam_error(error, APP_INVALID_PAYLOAD);
@@ -91,6 +133,13 @@ AppErrorCode room_find_by_code_tx(sqlite3 *db, StringView code, int64_t *out, Ap
                         "duration_seconds,deadline_at,exam_format,jlpt_level,selection_mode"
 /**
  * @brief Tính hoặc chuyển bản tóm tắt dòng dùng trong vòng đời phòng thi.
+ * @par Luồng gọi
+ * repo_room_summary_load_tx() → summary_row().
+ *
+ * @par Các bước xử lý
+ * Bước 1: Thực hiện helper exam_enum().
+ * Bước 2: Thực hiện helper copy_column().
+ *
  * @param[in,out] stmt Statement SQLite do tầng gọi chuẩn bị; trạng thái dòng hiện tại dùng để
  *   đọc cột hoặc chạy truy vấn.
  * @param[out] out Ô của bên gọi nhận kết quả của thao tác này.
@@ -118,6 +167,9 @@ static AppErrorCode summary_row(sqlite3_stmt *stmt, void *out)
 
 /**
  * @brief Nạp phòng thi bản tóm tắt.
+ * @par Luồng gọi
+ * repo_room_results_page_tx() / room_details_tx() / service_room_join() → repo_room_summary_load_tx().
+ *
  * @param[in] db Kết nối SQLite do tầng trên mở, dùng để thực hiện truy vấn của thao tác này.
  * @param[in] id ID của đối tượng được xác định bởi thao tác và bảng đang truy vấn.
  * @param[out] out Ô của bên gọi nhận thông tin tóm tắt của phòng khi thao tác có kết quả.
@@ -127,7 +179,7 @@ static AppErrorCode summary_row(sqlite3_stmt *stmt, void *out)
  *   cho phép; APP_INVALID_PAYLOAD khi tham số hoặc dữ liệu sai; mã từ bước được gọi nếu lỗi
  *   phát sinh ở đó.
  */
-AppErrorCode room_summary_load_tx(sqlite3 *db, int64_t id, RoomSummary *out, AppError *error)
+AppErrorCode repo_room_summary_load_tx(sqlite3 *db, int64_t id, RoomSummary *out, AppError *error)
 {
     if (!room_tx(db)) return exam_error(error, APP_INVALID_STATE);
     if (!out) return exam_error(error, APP_INVALID_PAYLOAD);
@@ -157,6 +209,12 @@ typedef AppErrorCode (*ReadRow)(sqlite3_stmt *, void *);
 
 /**
  * @brief Đọc trang dữ liệu.
+ * @par Luồng gọi
+ * repo_room_list_tx() / repo_room_members_page_tx() / repo_room_results_page_tx() → read_page().
+ *
+ * @par Các bước xử lý
+ * Bước 1: Chạy statement SQLite đã bind (sqlite3_step).
+ *
  * @param[in,out] stmt Statement SQLite do tầng gọi chuẩn bị; trạng thái dòng hiện tại dùng để
  *   đọc cột hoặc chạy truy vấn.
  * @param[in] rc Mã trạng thái do SQLite hoặc thao tác ngay trước đó trả về.
@@ -191,6 +249,9 @@ static AppErrorCode read_page(sqlite3_stmt *stmt, int rc, Pagination page, void 
 
 /**
  * @brief Lấy danh sách phòng thi.
+ * @par Luồng gọi
+ * service_room_list() → repo_room_list_tx().
+ *
  * @param[in] db Kết nối SQLite do tầng trên mở, dùng để thực hiện truy vấn của thao tác này.
  * @param[in] filter Trạng thái cần lọc và thông tin phân trang phòng do bên gọi cung cấp.
  * @param[out] out Ô của bên gọi nhận trang danh sách phòng khi thao tác có kết quả.
@@ -200,7 +261,7 @@ static AppErrorCode read_page(sqlite3_stmt *stmt, int rc, Pagination page, void 
  *   cho phép; APP_INVALID_PAYLOAD khi tham số hoặc dữ liệu sai; mã từ bước được gọi nếu lỗi
  *   phát sinh ở đó.
  */
-AppErrorCode room_list_tx(sqlite3 *db, const RoomFilter *filter, RoomPage *out, AppError *error)
+AppErrorCode repo_room_list_tx(sqlite3 *db, const RoomFilter *filter, RoomPage *out, AppError *error)
 {
     if (!room_tx(db)) return exam_error(error, APP_INVALID_STATE);
     if (!filter || !out || !page_valid(filter->page) ||
@@ -217,7 +278,7 @@ AppErrorCode room_list_tx(sqlite3 *db, const RoomFilter *filter, RoomPage *out, 
      * khi lấy trang.
      */
     if (rc == SQLITE_OK) rc = sqlite3_bind_text(stmt, 1, filter->has_status ? room_status_names[filter->status] : NULL, -1, SQLITE_STATIC);
-    /* Đọc các cột từ view room_list, gồm trạng thái, chủ phòng, số câu và số thành viên.
+    /* Đọc các cột từ view service_room_list, gồm trạng thái, chủ phòng, số câu và số thành viên.
      * read_page dùng thêm một dòng để biết còn trang sau hay không.
      */
     AppErrorCode code = read_page(stmt, rc, result.page, result.items, sizeof *result.items,
@@ -231,6 +292,12 @@ AppErrorCode room_list_tx(sqlite3 *db, const RoomFilter *filter, RoomPage *out, 
 
 /**
  * @brief Tính hoặc chuyển thành viên dòng dùng trong vòng đời phòng thi.
+ * @par Luồng gọi
+ * member_row().
+ *
+ * @par Các bước xử lý
+ * Bước 1: Thực hiện helper copy_column().
+ *
  * @param[in,out] stmt Statement SQLite do tầng gọi chuẩn bị; trạng thái dòng hiện tại dùng để
  *   đọc cột hoặc chạy truy vấn.
  * @param[out] out Ô của bên gọi nhận kết quả của thao tác này.
@@ -248,6 +315,9 @@ static AppErrorCode member_row(sqlite3_stmt *stmt, void *out)
 /**
  * @brief Tính hoặc chuyển phòng thi <code>members</code> trang dữ liệu dùng trong vòng đời
  *   phòng thi.
+ * @par Luồng gọi
+ * service_room_list_members() → repo_room_members_page_tx().
+ *
  * @param[in] db Kết nối SQLite do tầng trên mở, dùng để thực hiện truy vấn của thao tác này.
  * @param[in] in ID phòng và tham số phân trang do bên gọi cung cấp.
  * @param[out] out Ô của bên gọi nhận trang thành viên phòng khi thao tác có kết quả.
@@ -257,7 +327,7 @@ static AppErrorCode member_row(sqlite3_stmt *stmt, void *out)
  *   cho phép; APP_INVALID_PAYLOAD khi tham số hoặc dữ liệu sai; mã từ bước được gọi nếu lỗi
  *   phát sinh ở đó.
  */
-AppErrorCode room_members_page_tx(sqlite3 *db, const RoomPageInput *in, MemberPage *out, AppError *error)
+AppErrorCode repo_room_members_page_tx(sqlite3 *db, const RoomPageInput *in, MemberPage *out, AppError *error)
 {
     if (!room_tx(db)) return exam_error(error, APP_INVALID_STATE);
     if (!in || !out || !page_valid(in->page)) return exam_error(error, APP_INVALID_PAYLOAD);
@@ -282,6 +352,14 @@ AppErrorCode room_members_page_tx(sqlite3 *db, const RoomPageInput *in, MemberPa
 
 /**
  * @brief Ghi <code>membership</code>.
+ * @par Luồng gọi
+ * repo_room_member_insert_tx() / repo_room_member_delete_tx() → membership_write().
+ *
+ * @par Các bước xử lý
+ * Bước 1: Gán mã lỗi và trả mã cho bên gọi (exam_error).
+ * Bước 2: Chạy statement SQLite đã bind (sqlite3_step).
+ * Bước 3: Giải phóng statement SQLite (sqlite3_finalize).
+ *
  * @param[in] db Kết nối SQLite do tầng trên mở, dùng để thực hiện truy vấn của thao tác này.
  * @param[in] query Chuỗi SQL sắp được chuẩn bị và gắn tham số.
  * @param[in] id ID của đối tượng được xác định bởi thao tác và bảng đang truy vấn.
@@ -308,6 +386,12 @@ static AppErrorCode membership_write(sqlite3 *db, const char *query, int64_t id,
 
 /**
  * @brief Thêm phòng thi thành viên.
+ * @par Luồng gọi
+ * service_room_join() → repo_room_member_insert_tx().
+ *
+ * @par Các bước xử lý
+ * Bước 1: Thực hiện helper membership_write().
+ *
  * @param[in] db Kết nối SQLite do tầng trên mở, dùng để thực hiện truy vấn của thao tác này.
  * @param[in] id ID của đối tượng được xác định bởi thao tác và bảng đang truy vấn.
  * @param[in] user Giá trị người dùng do bên gọi truyền vào.
@@ -316,7 +400,7 @@ static AppErrorCode membership_write(sqlite3 *db, const char *query, int64_t id,
  * @return APP_OK khi hoàn thành; truyền mã lỗi từ bước kiểm tra hoặc thao tác được gọi nếu
  *   bước đó thất bại.
  */
-AppErrorCode room_member_insert_tx(sqlite3 *db, int64_t id, int64_t user, AppError *error)
+AppErrorCode repo_room_member_insert_tx(sqlite3 *db, int64_t id, int64_t user, AppError *error)
 {
     return membership_write(db, "INSERT INTO attempts(exam_id,user_id) "
         "SELECT id,?2 FROM exams WHERE id=?1 AND mode='room' AND started_at IS NULL "
@@ -325,6 +409,12 @@ AppErrorCode room_member_insert_tx(sqlite3 *db, int64_t id, int64_t user, AppErr
 
 /**
  * @brief Xóa phòng thi thành viên.
+ * @par Luồng gọi
+ * service_room_leave() → repo_room_member_delete_tx().
+ *
+ * @par Các bước xử lý
+ * Bước 1: Thực hiện helper membership_write().
+ *
  * @param[in] db Kết nối SQLite do tầng trên mở, dùng để thực hiện truy vấn của thao tác này.
  * @param[in] id ID của đối tượng được xác định bởi thao tác và bảng đang truy vấn.
  * @param[in] user Giá trị người dùng do bên gọi truyền vào.
@@ -333,7 +423,7 @@ AppErrorCode room_member_insert_tx(sqlite3 *db, int64_t id, int64_t user, AppErr
  * @return APP_OK khi hoàn thành; truyền mã lỗi từ bước kiểm tra hoặc thao tác được gọi nếu
  *   bước đó thất bại.
  */
-AppErrorCode room_member_delete_tx(sqlite3 *db, int64_t id, int64_t user, AppError *error)
+AppErrorCode repo_room_member_delete_tx(sqlite3 *db, int64_t id, int64_t user, AppError *error)
 {
     return membership_write(db, "DELETE FROM attempts WHERE exam_id=?1 AND user_id=?2 AND EXISTS("
         "SELECT 1 FROM exams WHERE id=?1 AND mode='room' AND started_at IS NULL AND owner_id<>?2)", id, user, error);
@@ -341,6 +431,13 @@ AppErrorCode room_member_delete_tx(sqlite3 *db, int64_t id, int64_t user, AppErr
 
 /**
  * @brief Tính hoặc chuyển kết quả dòng dùng trong vòng đời phòng thi.
+ * @par Luồng gọi
+ * result_row().
+ *
+ * @par Các bước xử lý
+ * Bước 1: Thực hiện helper exam_enum().
+ * Bước 2: Thực hiện helper copy_column().
+ *
  * @param[in,out] stmt Statement SQLite do tầng gọi chuẩn bị; trạng thái dòng hiện tại dùng để
  *   đọc cột hoặc chạy truy vấn.
  * @param[out] out Ô của bên gọi nhận kết quả của thao tác này.
@@ -364,6 +461,9 @@ static AppErrorCode result_row(sqlite3_stmt *stmt, void *out)
 /**
  * @brief Tính hoặc chuyển phòng thi <code>results</code> trang dữ liệu dùng trong vòng đời
  *   phòng thi.
+ * @par Luồng gọi
+ * service_room_get_results() → repo_room_results_page_tx() → repo_room_summary_load_tx().
+ *
  * @param[in] db Kết nối SQLite do tầng trên mở, dùng để thực hiện truy vấn của thao tác này.
  * @param[in] in ID phòng và tham số phân trang do bên gọi cung cấp.
  * @param[out] out Ô của bên gọi nhận trang kết quả của các thành viên khi thao tác có kết
@@ -375,12 +475,12 @@ static AppErrorCode result_row(sqlite3_stmt *stmt, void *out)
  *   phòng chưa có kết quả để xem; APP_INTERNAL_ERROR khi không hoàn tất được bước nội bộ; mã
  *   từ bước được gọi nếu lỗi phát sinh ở đó.
  */
-AppErrorCode room_results_page_tx(sqlite3 *db, const RoomPageInput *in, RoomResultPage *out, AppError *error)
+AppErrorCode repo_room_results_page_tx(sqlite3 *db, const RoomPageInput *in, RoomResultPage *out, AppError *error)
 {
     if (!room_tx(db)) return exam_error(error, APP_INVALID_STATE);
     if (!in || !out || !page_valid(in->page)) return exam_error(error, APP_INVALID_PAYLOAD);
     RoomSummary room = {0};
-    AppErrorCode code = room_summary_load_tx(db, in->exam_id, &room, NULL);
+    AppErrorCode code = repo_room_summary_load_tx(db, in->exam_id, &room, NULL);
     /* Chặn xem điểm trước khi phòng kết thúc, kể cả khi đã có người nộp sớm. */
     if (code == APP_OK && room.status != STATUS_FINISHED) code = APP_RESULTS_NOT_READY;
     if (code == APP_OK && !room.question_count.has_value) code = APP_INTERNAL_ERROR;

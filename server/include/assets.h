@@ -23,11 +23,13 @@ typedef struct {
     OwnedString data_base64; bool eof;
 } AssetChunk;
 
-AppErrorCode asset_find_authorized_tx(ServiceContext *, const RequestContext *, int64_t exam_id,
+/** @brief Tìm tệp media <code>authorized</code>. */
+AppErrorCode service_asset_find_authorized_tx(ServiceContext *, const RequestContext *, int64_t exam_id,
                                       StringView asset_id, int64_t now, AssetAccess *out, AppError *);
 AppErrorCode asset_read_chunk(StringView media_root, const AssetAccess *, int64_t offset,
                               int64_t length, AssetChunkData *out, AppError *);
-AppErrorCode exam_get_asset(ServiceContext *, const RequestContext *, const AssetChunkInput *,
+/** @brief Kiểm quyền rồi đọc một đoạn ảnh hoặc audio trong bản đề. */
+AppErrorCode service_exam_get_asset(ServiceContext *, const RequestContext *, const AssetChunkInput *,
                             int64_t now, AssetChunk *out, EventBatch *events, AppError *);
 void asset_access_free(AssetAccess *value);
 void asset_chunk_data_free(AssetChunkData *value);

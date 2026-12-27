@@ -1,3 +1,12 @@
+/**
+ * @file exam_internal.h
+ * @author Nguyễn Minh Quân
+ * @brief Đọc snapshot, quản lý đáp án, nộp bài, chấm điểm và xử lý thời hạn.
+ *
+ * Người phụ trách: Nguyễn Minh Quân.
+ * Tổng quan: Đọc snapshot, quản lý đáp án, nộp bài, chấm điểm và xử lý thời hạn.
+ */
+
 #ifndef NIHONQUIZ_EXAM_INTERNAL_H
 #define NIHONQUIZ_EXAM_INTERNAL_H
 #include "exam.h"
@@ -17,27 +26,27 @@ NullableInt exam_nullable(sqlite3_stmt *, int);
 /* Đường làm bài kiểm phần đang mở theo giờ server. Đường xem lại có điều kiện riêng và chỉ khi đủ
  * quyền mới đọc được đáp án đúng.
  */
-AppErrorCode exam_require_review_tx(ServiceContext *, int64_t user, int64_t exam_id);
-AppErrorCode exam_answer_target_tx(ServiceContext *, int64_t exam_id, int64_t user_id, int64_t section,
+AppErrorCode service_exam_require_review_tx(ServiceContext *, int64_t user, int64_t exam_id);
+AppErrorCode repo_exam_answer_target_tx(ServiceContext *, int64_t exam_id, int64_t user_id, int64_t section,
                                    int64_t position, NullableInt option);
 /* Cặp mở và kết thúc giao dịch dùng chung cho hai chế độ. Mở giao dịch xác thực chủ lượt, kết
  * thúc giao dịch chuyển sự kiện cho tầng mạng sau commit.
  */
-AppErrorCode exam_begin_owned(ServiceContext *, const RequestContext *, int64_t exam_id,
+AppErrorCode service_exam_begin_owned(ServiceContext *, const RequestContext *, int64_t exam_id,
                                int64_t now, int64_t *user_id, EventBatch *events);
-AppErrorCode exam_finish(ServiceContext *, AppErrorCode, EventBatch *pending,
+AppErrorCode service_exam_finish(ServiceContext *, AppErrorCode, EventBatch *pending,
                           EventBatch *out, AppError *);
-AppErrorCode exam_finish_request(ServiceContext *, int64_t exam_id, int64_t now, AppErrorCode,
+AppErrorCode service_exam_finish_request(ServiceContext *, int64_t exam_id, int64_t now, AppErrorCode,
                                   EventBatch *pending, EventBatch *out, AppError *);
 AppErrorCode exam_add_event(EventBatch *, DomainEvent);
 bool exam_events_ready(const EventBatch *);
-AppErrorCode exam_emit_result_tx(ServiceContext *, int64_t exam_id, int64_t user_id, EventBatch *);
+AppErrorCode service_exam_emit_result_tx(ServiceContext *, int64_t exam_id, int64_t user_id, EventBatch *);
 AppErrorCode exam_emit_practice_closed(const ExamRecord *, int64_t, EventBatch *);
 /* Các hàm có hậu tố _tx chạy trong giao dịch của bên gọi. Bên gọi quyết định commit hay rollback
  * cả dữ liệu và sự kiện.
  */
-AppErrorCode exam_close_with_events_tx(ServiceContext *, const ExamRecord *, int64_t, CloseReason, EventBatch *);
-AppErrorCode exam_finalize_overdue_tx(ServiceContext *, int64_t now, bool rooms_only, EventBatch *);
+AppErrorCode service_exam_close_with_events_tx(ServiceContext *, const ExamRecord *, int64_t, CloseReason, EventBatch *);
+AppErrorCode service_exam_finalize_overdue_tx(ServiceContext *, int64_t now, bool rooms_only, EventBatch *);
 void exam_coalesce_room_list_events(EventBatch *);
 /**
  * @brief Đọc cấu hình JSON bằng parser dùng chung cho tạo phòng và luyện tập.
@@ -77,7 +86,7 @@ AppErrorCode exam_response_fits(json_t *payload, const char *action);
 AppErrorCode exam_started_response_fits(const ExamState *state, const char *action);
 json_t *exam_config_json(const ExamConfig *);
 json_t *exam_state_json(const ExamState *);
-AppErrorCode asset_find_for_section_tx(ServiceContext *, int64_t exam_id, int64_t user_id, int64_t section,
+AppErrorCode repo_asset_find_for_section_tx(ServiceContext *, int64_t exam_id, int64_t user_id, int64_t section,
                                       StringView asset_id, AssetAccess *);
 AppErrorCode exam_respond(const ProtocolRequest *, json_t *payload, int64_t now,
                           ProtocolResponse *, AppError *);

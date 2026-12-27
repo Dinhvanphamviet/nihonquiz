@@ -42,7 +42,7 @@ BANK_MEDIA_WRAPS := -Wl,--wrap=pwrite64 -Wl,--wrap=pread64 -Wl,--wrap=fsync -Wl,
 EXAM_RUNTIME_TARGET := ../build/exam-runtime-test
 ANSWER_READER_TARGET := ../build/answer-reader-test
 PRACTICE_TARGET := ../build/practice-test
-PRACTICE_WRAPS := -Wl,--wrap=exam_plan_store_tx -Wl,--wrap=exam_start_tx -Wl,--wrap=exam_get_state_tx -Wl,--wrap=exam_started_response_fits -Wl,--wrap=database_commit
+PRACTICE_WRAPS := -Wl,--wrap=repo_exam_plan_store_tx -Wl,--wrap=service_exam_start_tx -Wl,--wrap=service_exam_get_state_tx -Wl,--wrap=exam_started_response_fits -Wl,--wrap=database_commit
 HISTORY_TARGET := ../build/history-test
 
 # Dùng cùng DDL với init_db.py, không dựng view nhóm giả cho test C.

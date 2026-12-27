@@ -903,7 +903,7 @@ Nghiệm thu Electron/TLS với `NIHONQUIZ_TEST_WIDE_BANK=1` đã qua trên kho 
 - LIST_MY_EXAMS lọc status toàn đề và xếp exam_id DESC. Lượt đã nộp sớm có submitted_at nhưng vẫn status=running nếu phòng chưa đóng.
 - GET_HISTORY đọc attempt_history của user có phiên, lọc room/practice và xếp submitted_at DESC, exam_id DESC. Số câu đúng dùng snapshot cũ qua view hiện có, không dùng đáp án ngân hàng mới.
 - Phân trang limit mặc định 20, tối đa 100; offset mặc định 0. Chỉ omit mới dùng mặc định. Kết quả có items/limit/offset/has_more, giữ null cho mã phòng practice và timestamp chưa có giá trị.
-- Service xác minh phiên/DB và chỉ đọc dữ liệu cá nhân, kể cả với admin. Luồng bình thường không lấy khóa ghi. Đề quá hạn thuộc các lượt của user được hoàn tất bằng helper public `exam_finalize_due_tx` của Quân trước khi đọc trang mới, không giới hạn theo trang/filter hiện tại. Timeout COMMIT riêng; event đã commit vẫn trả cho net khi bước đọc/encode sau đó lỗi. Không tự phát event hoặc điều khiển socket.
+- Service xác minh phiên/DB và chỉ đọc dữ liệu cá nhân, kể cả với admin. Luồng bình thường không lấy khóa ghi. Đề quá hạn thuộc các lượt của user được hoàn tất bằng helper public `service_exam_finalize_due_tx` của Quân trước khi đọc trang mới, không giới hạn theo trang/filter hiện tại. Timeout COMMIT riêng; event đã commit vẫn trả cho net khi bước đọc/encode sau đó lỗi. Không tự phát event hoặc điều khiển socket.
 
 Chạy tại gốc repo trong WSL/Linux:
 

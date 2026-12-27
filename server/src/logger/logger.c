@@ -1,3 +1,12 @@
+/**
+ * @file logger.c
+ * @author Nguyễn Minh Quân
+ * @brief Ghi log JSON, ngữ cảnh request, kết quả xử lý và vòng đời logger.
+ *
+ * Người phụ trách: Nguyễn Minh Quân.
+ * Tổng quan: Ghi log JSON, ngữ cảnh request, kết quả xử lý và vòng đời logger.
+ */
+
 #define _POSIX_C_SOURCE 200809L
 
 #include "logger.h"
@@ -16,6 +25,13 @@ struct Logger {
 
 /**
  * @brief So xem có trùng <code>file</code>.
+ * @par Luồng gọi
+ * logger_open() → same_file().
+ *
+ * @par Các bước xử lý
+ * Bước 1: Đọc stat của đường dẫn được truyền vào.
+ * Bước 2: So thiết bị và inode với file log để phát hiện hai đường dẫn trỏ cùng tệp.
+ *
  * @param[in] log Giá trị <code>log</code> do bên gọi truyền vào.
  * @param[in] path Chuỗi hoặc dãy byte đường dẫn do bên gọi cung cấp.
  * @return true khi giống nhau <code>file</code>; false khi không thỏa điều kiện đó.
@@ -29,6 +45,9 @@ static bool same_file(const struct stat *log, const char *path)
 
 /**
  * @brief Mở log JSON theo dòng, mặc định dùng stderr.
+ * @par Luồng gọi
+ * app_init() → logger_open().
+ *
  * @param[in] config Cấu hình đường dẫn log.
  * @param[out] out Logger dùng đến khi gọi logger_close.
  * @param[out] error Mô tả lỗi tĩnh, có thể truyền NULL.
@@ -74,6 +93,13 @@ fail:
 
 /**
  * @brief Ghi log cho <code>is</code> ID.
+ * @par Luồng gọi
+ * logger_write() → is_log_id().
+ *
+ * @par Các bước xử lý
+ * Bước 1: Từ chối ID rỗng hoặc dài quá giới hạn.
+ * Bước 2: Duyệt từng ký tự và chỉ chấp nhận tập ký tự ID quy định.
+ *
  * @param[in] value Chuỗi mượn gồm địa chỉ và số byte nội dung do bên gọi cung cấp.
  * @return true khi <code>is</code> <code>log</code> ID; false khi không thỏa điều kiện đó.
  */
@@ -90,6 +116,9 @@ static bool is_log_id(StringView value)
 
 /**
  * @brief Ghi một sự kiện JSON vào log với metadata đã lọc.
+ * @par Luồng gọi
+ * logger_request_result() → logger_write().
+ *
  * @param[in] logger Logger đang mở.
  * @param[in] level Mức log.
  * @param[in] kind Nhóm sự kiện.
@@ -154,6 +183,12 @@ AppErrorCode logger_write(Logger *logger, LogLevel level, LogKind kind,
 
 /**
  * @brief Ghi kết quả request với mã yêu cầu và mã lỗi cố định.
+ * @par Luồng gọi
+ * respond() → logger_request_result().
+ *
+ * @par Các bước xử lý
+ * Bước 1: Ghi sự kiện JSON vào logger (logger_write).
+ *
  * @param[in] logger Logger đang mở.
  * @param[in] context Metadata của request hoặc NULL.
  * @param[in] outcome Mã kết quả nội bộ.
@@ -172,6 +207,12 @@ AppErrorCode logger_request_result(Logger *logger, const LogContext *context, Ap
 
 /**
  * @brief Đóng log và đặt con trỏ về NULL.
+ * @par Luồng gọi
+ * logger_open() → logger_close().
+ *
+ * @par Các bước xử lý
+ * Bước 1: Giải phóng vùng nhớ đang sở hữu (free).
+ *
  * @param[in,out] value Giá trị <code>value</code> của bên gọi, được cập nhật trong lượt này.
  */
 void logger_close(Logger **value)

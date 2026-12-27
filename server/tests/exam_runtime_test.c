@@ -102,7 +102,7 @@ static RequestContext authenticate(int64_t user, int64_t now)
 static void start(int64_t id, int64_t at, EventBatch *events)
 {
     OK(database_begin_immediate(services.db));
-    OK(exam_start_tx(&services, id, at, events, NULL));
+    OK(service_exam_start_tx(&services, id, at, events, NULL));
     OK(database_commit(services.db));
 }
 
@@ -161,8 +161,8 @@ static void test_practice(void)
     RequestContext learner = authenticate(3, now), other = authenticate(2, now);
     EventBatch events = {0};
     ExamState state = {0};
-    CHECK(exam_get_state(&services, &other, 21, now, &state, &events, NULL), APP_FORBIDDEN);
-    OK(exam_get_state(&services, &learner, 21, now, &state, &events, NULL));
+    CHECK(service_exam_get_state(&services, &other, 21, now, &state, &events, NULL), APP_FORBIDDEN);
+    OK(service_exam_get_state(&services, &learner, 21, now, &state, &events, NULL));
     assert(state.status == STATUS_WAITING && !state.section_count);
     exam_state_free(&state);
     start(21, now, &events);
@@ -187,47 +187,47 @@ static void test_practice(void)
     AssetChunk asset = {0};
     const char id[] = "demo-quick-v1";
     AssetChunkInput download = {21,{id,sizeof id - 1},0,4,false};
-    CHECK(exam_get_asset(&services,&other,&download,now,&asset,&events,NULL), APP_FORBIDDEN);
-    OK(exam_get_asset(&services,&learner,&download,now,&asset,&events,NULL));
+    CHECK(service_exam_get_asset(&services,&other,&download,now,&asset,&events,NULL), APP_FORBIDDEN);
+    OK(service_exam_get_asset(&services,&learner,&download,now,&asset,&events,NULL));
     assert(asset.byte_size == 415886 && !asset.eof && !strcmp(asset.data_base64.data,"UklGRg=="));
     download.offset = asset.byte_size;
     asset_chunk_free(&asset);
-    OK(exam_get_asset(&services,&learner,&download,now,&asset,&events,NULL));
+    OK(service_exam_get_asset(&services,&learner,&download,now,&asset,&events,NULL));
     assert(asset.eof && asset.data_base64.length == 0);
     asset_chunk_free(&asset);
     ++download.offset;
-    CHECK(exam_get_asset(&services,&learner,&download,now,&asset,&events,NULL), APP_INVALID_PAYLOAD);
+    CHECK(service_exam_get_asset(&services,&learner,&download,now,&asset,&events,NULL), APP_INVALID_PAYLOAD);
 
     AnswerUpdateInput answer = {21,1,9};
     AnswerMutation choice = {0};
-    CHECK(exam_update_answer(&services,&learner,&answer,now,&choice,&events,NULL), APP_INVALID_OPTION);
+    CHECK(service_exam_update_answer(&services,&learner,&answer,now,&choice,&events,NULL), APP_INVALID_OPTION);
     answer.selected_option_position = 1;
-    OK(exam_update_answer(&services,&learner,&answer,now,&choice,&events,NULL));
+    OK(service_exam_update_answer(&services,&learner,&answer,now,&choice,&events,NULL));
     assert(choice.answers_revision == 1 && events.count == 1 && events.items[0].target_id == 3);
     event_batch_free(&events);
-    OK(exam_update_answer(&services,&learner,&answer,now,&choice,&events,NULL));
+    OK(service_exam_update_answer(&services,&learner,&answer,now,&choice,&events,NULL));
     assert(choice.answers_revision == 1 && events.count == 0);
     const AnswerClearInput clear = {21,1};
-    OK(exam_clear_answer(&services,&learner,&clear,now,&choice,&events,NULL));
+    OK(service_exam_clear_answer(&services,&learner,&clear,now,&choice,&events,NULL));
     assert(choice.answers_revision == 2 && !choice.selected_option_position.has_value && events.count == 1);
     event_batch_free(&events);
-    OK(exam_clear_answer(&services,&learner,&clear,now,&choice,&events,NULL));
+    OK(service_exam_clear_answer(&services,&learner,&clear,now,&choice,&events,NULL));
     assert(choice.answers_revision == 2 && events.count == 0);
-    OK(exam_update_answer(&services,&learner,&answer,now,&choice,&events,NULL));
+    OK(service_exam_update_answer(&services,&learner,&answer,now,&choice,&events,NULL));
     assert(choice.answers_revision == 3);
     event_batch_free(&events);
     Result result = {0};
-    OK(exam_submit(&services,&learner,21,now,&result,&events,NULL));
+    OK(service_exam_submit(&services,&learner,21,now,&result,&events,NULL));
     assert(result.question_count == 5 && result.correct_count == 1 && result.submit_reason == SUBMIT_MANUAL);
     assert(events.count == 2 && events.items[0].payload.type == EVENT_ATTEMPT_SUBMITTED &&
            events.items[1].payload.type == EVENT_EXAM_CLOSED);
     result_free(&result);
     event_batch_free(&events);
-    OK(exam_submit(&services,&learner,21,now,&result,&events,NULL));
+    OK(service_exam_submit(&services,&learner,21,now,&result,&events,NULL));
     assert(result.correct_count == 1 && events.count == 0);
     result_free(&result);
     download.offset = 0;
-    CHECK(exam_get_asset(&services,&learner,&download,now,&asset,&events,NULL), APP_EXAM_CLOSED);
+    CHECK(service_exam_get_asset(&services,&learner,&download,now,&asset,&events,NULL), APP_EXAM_CLOSED);
 }
 
 /**
@@ -253,7 +253,7 @@ static void test_timeout(bool close_by_request)
         assert(json_integer_value(json_object_get(response.payload, "closed_at")) == now);
         protocol_response_free(&response);
     } else {
-        OK(exam_timer_tick(&services,now,&events,NULL));
+        OK(service_exam_timer_tick(&services,now,&events,NULL));
     }
     assert(events.count == 4);
     for (size_t i = 0; i < 2; ++i) {
@@ -281,10 +281,10 @@ static void test_timeout(bool close_by_request)
     ProtocolResponse replay = call_with_events(&owner, "CLOSE_ROOM", payload, now, &events);
     assert(json_integer_value(json_object_get(replay.payload, "closed_at")) == now && !events.count);
     protocol_response_free(&replay);
-    OK(exam_timer_tick(&services,now,&events,NULL));
+    OK(service_exam_timer_tick(&services,now,&events,NULL));
     assert(!events.count);
     Result result = {0};
-    OK(exam_submit(&services,&owner,50,now,&result,&events,NULL));
+    OK(service_exam_submit(&services,&owner,50,now,&result,&events,NULL));
     assert(result.submit_reason == SUBMIT_TIMEOUT && !events.count);
     result_free(&result);
 }
@@ -321,9 +321,9 @@ static void test_frame_budget(void)
         "INSERT INTO exam_sections VALUES(53,1,'custom',120);"
         "INSERT INTO exam_snapshots SELECT 53,1,1,entry_id,payload_json FROM exam_snapshot_source WHERE entry_id=2;");
     OK(database_begin_immediate(services.db));
-    CHECK(exam_start_tx(&services,53,clock_unix_seconds(),&events,NULL), APP_PAYLOAD_TOO_LARGE);
+    CHECK(service_exam_start_tx(&services,53,clock_unix_seconds(),&events,NULL), APP_PAYLOAD_TOO_LARGE);
     ExamRecord draft = {0};
-    OK(exam_find_tx(&services,53,&draft,NULL));
+    OK(repo_exam_find_tx(&services,53,&draft,NULL));
     assert(!draft.started_at.has_value && !events.count);
     exam_record_free(&draft);
     OK(database_rollback(services.db));
@@ -350,31 +350,31 @@ static void test_section_change(void)
         "1,entry_id,payload_json FROM exam_snapshot_source WHERE entry_id IN (31,32,100);COMMIT;");
     EventBatch events = {0};
     start(52,started,&events);
-    OK(exam_timer_tick(&services,started,&events,NULL));
+    OK(service_exam_timer_tick(&services,started,&events,NULL));
     assert(!events.count);
     /* Request nhận ở phần 2, nhưng DELETE 0 dòng khi đồng hồ đã sang phần 3. */
     AnswerMutation empty = {0};
-    CHECK(exam_clear_answer(&services,&learner,&(AnswerClearInput){52,2},now-1,&empty,&events,NULL),
+    CHECK(service_exam_clear_answer(&services,&learner,&(AnswerClearInput){52,2},now-1,&empty,&events,NULL),
           APP_SECTION_NOT_ACTIVE);
     assert(!events.count && !empty.exam_id);
-    OK(exam_timer_tick(&services,now,&events,NULL));
+    OK(service_exam_timer_tick(&services,now,&events,NULL));
     assert(events.count == 1 && events.items[0].payload.type == EVENT_SECTION_CHANGED);
     assert(events.items[0].payload.data.section_changed.section_position == 3);
     assert(events.items[0].payload.data.section_changed.section_started_at == now);
     event_batch_free(&events);
-    OK(exam_timer_tick(&services,now,&events,NULL));
+    OK(service_exam_timer_tick(&services,now,&events,NULL));
     assert(!events.count);
 
     const char id[] = "demo-quick-v1";
     AssetChunkInput download = {52,{id,sizeof id - 1},0,4,false};
     AssetChunk asset = {0};
-    CHECK(exam_get_asset(&services,&learner,&download,now-1,&asset,&events,NULL), APP_ASSET_NOT_FOUND);
-    OK(exam_get_asset(&services,&learner,&download,now,&asset,&events,NULL));
+    CHECK(service_exam_get_asset(&services,&learner,&download,now-1,&asset,&events,NULL), APP_ASSET_NOT_FOUND);
+    OK(service_exam_get_asset(&services,&learner,&download,now,&asset,&events,NULL));
     asset_chunk_free(&asset);
     AnswerMutation answer = {0};
-    CHECK(exam_update_answer(&services,&learner,&(AnswerUpdateInput){52,1,1},now,&answer,&events,NULL),
+    CHECK(service_exam_update_answer(&services,&learner,&(AnswerUpdateInput){52,1,1},now,&answer,&events,NULL),
           APP_SECTION_NOT_ACTIVE);
-    OK(exam_update_answer(&services,&learner,&(AnswerUpdateInput){52,3,1},now,&answer,&events,NULL));
+    OK(service_exam_update_answer(&services,&learner,&(AnswerUpdateInput){52,3,1},now,&answer,&events,NULL));
     assert(answer.answers_revision == 1);
     event_batch_free(&events);
 }
@@ -406,19 +406,19 @@ static void test_write_crosses_deadline(void)
     start(55,now-5,&events);
     start(56,now-5,&events);
     AnswerMutation answer = {0};
-    CHECK(exam_update_answer(&services,&owner,&(AnswerUpdateInput){54,1,1},now-3,&answer,&events,NULL),
+    CHECK(service_exam_update_answer(&services,&owner,&(AnswerUpdateInput){54,1,1},now-3,&answer,&events,NULL),
           APP_EXAM_EXPIRED);
     assert(events.count == 2 && events.items[0].payload.data.attempt_submitted.submit_reason == SUBMIT_TIMEOUT);
     event_batch_free(&events);
     Result result = {0};
-    OK(exam_submit(&services,&owner,55,now-3,&result,&events,NULL));
+    OK(service_exam_submit(&services,&owner,55,now-3,&result,&events,NULL));
     assert(events.count == 2 && result.submit_reason == SUBMIT_TIMEOUT && result.submitted_at == now-2);
     event_batch_free(&events);
     result_free(&result);
 
     int rollbacks = 0;
     sqlite3_rollback_hook(services.db, count_rollback, &rollbacks);
-    CHECK(exam_clear_answer(&services,&owner,&(AnswerClearInput){56,1},now-3,&answer,&events,NULL),
+    CHECK(service_exam_clear_answer(&services,&owner,&(AnswerClearInput){56,1},now-3,&answer,&events,NULL),
           APP_EXAM_EXPIRED);
     sqlite3_rollback_hook(services.db, NULL, NULL);
     assert(rollbacks == 1 && !answer.exam_id);
@@ -427,7 +427,7 @@ static void test_write_crosses_deadline(void)
            events.items[1].payload.type == EVENT_EXAM_CLOSED);
     event_batch_free(&events);
     ExamState state = {0};
-    OK(exam_get_state(&services,&owner,56,now,&state,&events,NULL));
+    OK(service_exam_get_state(&services,&owner,56,now,&state,&events,NULL));
     assert(state.status == STATUS_FINISHED && state.attempt.answers_revision == 0 && !events.count);
     exam_state_free(&state);
 }

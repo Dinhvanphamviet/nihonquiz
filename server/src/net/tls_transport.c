@@ -1,3 +1,12 @@
+/**
+ * @file tls_transport.c
+ * @author Nguyễn Minh Quân
+ * @brief Vòng socket select, TLS, hàng đợi I/O, thời hạn và phân phối sự kiện.
+ *
+ * Người phụ trách: Nguyễn Minh Quân.
+ * Tổng quan: Vòng socket select, TLS, hàng đợi I/O, thời hạn và phân phối sự kiện.
+ */
+
 #include "net_internal.h"
 
 #include <errno.h>
@@ -7,6 +16,9 @@
 
 /**
  * @brief Tạo cấu hình TLS dùng chung cho server và nạp chứng chỉ với khóa riêng.
+ * @par Luồng gọi
+ * app_init() → tls_context_create().
+ *
  * @param[in] config Cấu hình cổng, đường dẫn DB, TLS, media và số client do bên gọi cung cấp.
  * @param[out] out Nhận cấu hình TLS nếu mở đủ chứng chỉ và khóa; bên gọi dọn bằng
  *   tls_context_destroy.
@@ -48,6 +60,12 @@ AppErrorCode tls_context_create(const ServerConfig *config, TlsContext **out, Ap
 
 /**
  * @brief Giải phóng SSL_CTX và vùng nhớ bao ngoài, sau đó đặt con trỏ bên gọi về NULL.
+ * @par Luồng gọi
+ * tls_context_create() → tls_context_destroy().
+ *
+ * @par Các bước xử lý
+ * Bước 1: Giải phóng vùng nhớ đang sở hữu (free).
+ *
  * @param[in,out] value Cấu hình TLS dùng khi tạo kết nối do bên gọi cung cấp; hàm cập nhật
  *   phần trạng thái liên quan.
  */

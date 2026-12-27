@@ -14,34 +14,34 @@ Luồng thực hiện:
 START_PRACTICE { config }
   → protocol_validate_request_payload + exam_config_parse
   → BEGIN IMMEDIATE + require_authenticated_tx
-  → exam_config_validate_tx
-  → exam_plan_build_tx
+  → service_exam_config_validate_tx
+  → service_exam_plan_build_tx
   → practice_exam_insert_at_tx(now) → exam_draft_insert_tx
-  → exam_plan_store_tx
-  → exam_start_tx
-  → exam_get_state_tx
+  → repo_exam_plan_store_tx
+  → service_exam_start_tx
+  → service_exam_get_state_tx
   → exam_started_response_fits("START_PRACTICE")
-  → exam_finish: COMMIT hoặc ROLLBACK
+  → service_exam_finish: COMMIT hoặc ROLLBACK
   → exam_respond { exam: ExamState }
 ```
 
-Practice không có phòng chờ: thành công trả mode=practice/status=running cùng exam_id, question_count, sections, attempt và deadline chính thức. Không phát EXAM_STARTED/ROOM_UPDATED/ROOM_LIST_UPDATED cho toàn phòng khi tạo practice; lõi exam_start_tx của Quân đã phân biệt mode này. Không lấy user_id từ payload; danh tính luôn lấy từ session đã xác minh.
+Practice không có phòng chờ: thành công trả mode=practice/status=running cùng exam_id, question_count, sections, attempt và deadline chính thức. Không phát EXAM_STARTED/ROOM_UPDATED/ROOM_LIST_UPDATED cho toàn phòng khi tạo practice; lõi service_exam_start_tx của Quân đã phân biệt mode này. Không lấy user_id từ payload; danh tính luôn lấy từ session đã xác minh.
 
 ## Những phần của Quân được dùng lại
 
 | Nghiệp vụ | Helper/module sử dụng |
 | --- | --- |
-| Chuẩn hóa config và kiểm tra catalog | exam_config_validate_tx trong questions |
-| Ghép quota, giữ trọn nhóm và dựng phần/snapshot | exam_plan_build_tx, exam_plan_store_tx trong exam_plan |
-| Bắt đầu, deadline và kiểm snapshot | exam_start_tx |
-| Trạng thái công khai và attempt riêng | exam_get_state_tx, exam_state_json |
-| Đọc phần/câu hỏi | GET_EXAM_SECTION / exam_get_section, không có bản practice riêng |
-| Tải ảnh/audio theo quyền | GET_ASSET / exam_get_asset, không dùng API admin bank |
-| Ghi/xóa đáp án, revision | UPDATE_ANSWER/CLEAR_ANSWER và exam_update_answer/exam_clear_answer |
-| Nộp, chấm, đóng practice | SUBMIT_EXAM / exam_submit và các helper hiện có |
-| Hết giờ, event kết quả | exam_timer_tick / exam_finalize_due_tx và event audience hiện có |
+| Chuẩn hóa config và kiểm tra catalog | service_exam_config_validate_tx trong questions |
+| Ghép quota, giữ trọn nhóm và dựng phần/snapshot | service_exam_plan_build_tx, repo_exam_plan_store_tx trong exam_plan |
+| Bắt đầu, deadline và kiểm snapshot | service_exam_start_tx |
+| Trạng thái công khai và attempt riêng | service_exam_get_state_tx, exam_state_json |
+| Đọc phần/câu hỏi | GET_EXAM_SECTION / service_exam_get_section, không có bản practice riêng |
+| Tải ảnh/audio theo quyền | GET_ASSET / service_exam_get_asset, không dùng API admin bank |
+| Ghi/xóa đáp án, revision | UPDATE_ANSWER/CLEAR_ANSWER và service_exam_update_answer/service_exam_clear_answer |
+| Nộp, chấm, đóng practice | SUBMIT_EXAM / service_exam_submit và các helper hiện có |
+| Hết giờ, event kết quả | service_exam_timer_tick / service_exam_finalize_due_tx và event audience hiện có |
 | Lịch sử | GET_HISTORY/LIST_MY_EXAMS hiện có |
-| Kết thúc transaction và dọn event | exam_finish |
+| Kết thúc transaction và dọn event | service_exam_finish |
 
 Không có SQL tính điểm, clone thuật toán selector, timer practice riêng hoặc route riêng cho đáp án practice.
 
@@ -50,7 +50,7 @@ Không có SQL tính điểm, clone thuật toán selector, timer practice riên
 `server/src/exam/exam_creation.c` chứa helper trích từ phần phòng của Quân:
 
 - `exam_config_parse`: parser config trước nằm static trong room_handler.c; cả CREATE_ROOM và START_PRACTICE gọi cùng một bản.
-- `exam_draft_insert_tx`: SQL INSERT exams và exam_type_quotas trước nằm trong room_repository.c. Thêm tham số mode/room_code, room_insert_tx giữ nguyên chữ ký và gọi helper này với MODE_ROOM; practice gọi với MODE_PRACTICE. Không có hai bản INSERT quota song song. Practice truyền created_at=now cùng mốc server của request để ghép lâu qua ranh giới giây vẫn có created_at≤started_at; phòng giữ mặc định created_at từ DB. Public practice_exam_insert_tx ban đầu vẫn giữ chữ ký, chỉ biến thể nội bộ nhận now.
+- `exam_draft_insert_tx`: SQL INSERT exams và exam_type_quotas trước nằm trong room_repository.c. Thêm tham số mode/room_code, repo_room_insert_tx giữ nguyên chữ ký và gọi helper này với MODE_ROOM; practice gọi với MODE_PRACTICE. Không có hai bản INSERT quota song song. Practice truyền created_at=now cùng mốc server của request để ghép lâu qua ranh giới giây vẫn có created_at≤started_at; phòng giữ mặc định created_at từ DB. Public practice_exam_insert_tx ban đầu vẫn giữ chữ ký, chỉ biến thể nội bộ nhận now.
 - `exam_response_fits` / `exam_started_response_fits`: trích phép kiểm frame trước commit của phòng; dùng cùng exam_state_json nhưng action riêng để tính đúng kích thước envelope.
 
 Không sửa code ghép đề/chấm điểm/timer của Quân. Regression phòng, lõi làm bài và history phải tiếp tục đạt sau refactor này.

@@ -67,7 +67,7 @@ static void test_catalog(void)
     RequestContext context = { .connection = {1, 1}, .hello_complete = true };
     Pagination page = {1, 0};
     TopicPage topics = {0};
-    assert(topic_list(&services, &context, &page, &topics, NULL) == APP_AUTH_REQUIRED);
+    assert(service_topic_list(&services, &context, &page, &topics, NULL) == APP_AUTH_REQUIRED);
     SessionCredentials credentials = {0};
     SessionBindingChange change = {0};
     SessionRecord session = {0};
@@ -77,17 +77,17 @@ static void test_catalog(void)
     OK(session_bind_connection(services.sessions, &session, context.connection, &change, NULL));
     session_credentials_clear(&credentials);
     context.has_session = true;
-    OK(topic_list(&services, &context, &page, &topics, NULL));
+    OK(service_topic_list(&services, &context, &page, &topics, NULL));
     assert(topics.count == 1 && topics.has_more && topics.items[0].id == 1);
     topic_page_free(&topics);
     page.offset = 4;
-    OK(topic_list(&services, &context, &page, &topics, NULL));
+    OK(service_topic_list(&services, &context, &page, &topics, NULL));
     assert(topics.count == 0 && !topics.has_more);
     topic_page_free(&topics);
 
     CatalogFilter filter = { .jlpt_level = LEVEL_N3, .topic_id = {true, 3}, .page = {1, 0} };
     QuestionTypePage types = {0};
-    OK(question_type_list_available(&services, &context, &filter, &types, NULL));
+    OK(service_question_type_list_available(&services, &context, &filter, &types, NULL));
     assert(types.count == 1 && types.has_more && types.items[0].question_type == QUESTION_READING_SHORT);
     assert(types.items[0].selection_unit == UNIT_QUESTION && types.items[0].available_count == 5);
     assert(types.items[0].level_counts[0] == 2 && types.items[0].level_counts[2] == 2 && types.items[0].level_counts[4] == 1);
@@ -118,11 +118,11 @@ static void test_snapshot_and_rollback(void)
 {
     ExamConfig total = { .duration_seconds = {true, 900}, .difficulty_quotas = {2, 0, 0, 0, 0} };
     ExamPlan plan = {0};
-    assert(exam_plan_build_tx(&services, &total, &plan, NULL) == APP_INVALID_STATE);
+    assert(service_exam_plan_build_tx(&services, &total, &plan, NULL) == APP_INVALID_STATE);
     OK(database_begin_immediate(services.db));
-    OK(exam_plan_build_tx(&services, &total, &plan, NULL));
+    OK(service_exam_plan_build_tx(&services, &total, &plan, NULL));
     assert(plan.section_count == 1 && plan.question_count == 2);
-    OK(exam_plan_store_tx(&services, 11, &plan, NULL));
+    OK(repo_exam_plan_store_tx(&services, 11, &plan, NULL));
     assert(scalar("SELECT count(*) FROM exam_snapshots WHERE exam_id=11") > 0);
     /* A stale payload must leave the previous draft in place inside the caller transaction. */
     const int64_t first = scalar("SELECT entry_id FROM exam_snapshots WHERE exam_id=11 AND position=1");
@@ -131,7 +131,7 @@ static void test_snapshot_and_rollback(void)
     char *value = strstr(snapshot, "\"difficulty\":");
     assert(value);
     value[1] = 'X';
-    assert(exam_plan_store_tx(&services, 11, &plan, NULL) == APP_INSUFFICIENT_QUESTIONS);
+    assert(repo_exam_plan_store_tx(&services, 11, &plan, NULL) == APP_INSUFFICIENT_QUESTIONS);
     assert(!sqlite3_get_autocommit(services.db));
     assert(scalar("SELECT entry_id FROM exam_snapshots WHERE exam_id=11 AND position=1") == first);
     OK(database_rollback(services.db));
@@ -147,24 +147,24 @@ static void test_snapshot_and_rollback(void)
         .duration_seconds = {true, 1800}, .type_quotas = quotas, .type_quota_count = 3 };
     OK(database_begin_immediate(services.db));
     ExamConfig copy = {0};
-    OK(exam_config_validate_tx(&services, &by_type, &copy, NULL));
+    OK(service_exam_config_validate_tx(&services, &by_type, &copy, NULL));
     assert(copy.type_quotas != quotas && copy.type_quota_count == 3);
     exam_config_free(&copy);
-    OK(exam_plan_build_tx(&services, &by_type, &plan, NULL));
+    OK(service_exam_plan_build_tx(&services, &by_type, &plan, NULL));
     assert(plan.snapshot_count == 3 && plan.question_count == 3);
     assert(plan.snapshots[0].placement.entry_id == 31);
-    OK(exam_plan_store_tx(&services, 12, &plan, NULL));
+    OK(repo_exam_plan_store_tx(&services, 12, &plan, NULL));
     sql("UPDATE exams SET started_at=unixepoch() WHERE id=12");
     assert(scalar("SELECT count(*) FROM exam_payload WHERE exam_id=12") == 3);
-    assert(exam_plan_store_tx(&services, 12, &plan, NULL) == APP_INVALID_STATE);
+    assert(repo_exam_plan_store_tx(&services, 12, &plan, NULL) == APP_INVALID_STATE);
     exam_plan_free(&plan);
     OK(database_rollback(services.db));
 
     OK(database_begin_immediate(services.db));
     quotas[0].quantity = 5;
-    assert(exam_plan_build_tx(&services, &by_type, &plan, NULL) == APP_INSUFFICIENT_QUESTIONS);
+    assert(service_exam_plan_build_tx(&services, &by_type, &plan, NULL) == APP_INSUFFICIENT_QUESTIONS);
     quotas[0] = quotas[2];
-    assert(exam_plan_build_tx(&services, &by_type, &plan, NULL) == APP_INVALID_PAYLOAD);
+    assert(service_exam_plan_build_tx(&services, &by_type, &plan, NULL) == APP_INVALID_PAYLOAD);
     OK(database_rollback(services.db));
 }
 
@@ -179,18 +179,18 @@ static void test_jlpt(void)
     SectionList sections = {0};
     CandidateList candidates = {0};
     OK(database_begin_read(services.db));
-    OK(exam_config_validate_tx(&services, &config, &normalized, NULL));
+    OK(service_exam_config_validate_tx(&services, &config, &normalized, NULL));
     assert(normalized.duration_seconds.value == 8400);
-    OK(exam_sections_build_tx(&services, &normalized, &sections, NULL));
+    OK(service_exam_sections_build_tx(&services, &normalized, &sections, NULL));
     assert(sections.count == 3 && sections.items[1].start_offset_seconds == 1800);
     assert(sections.items[2].start_offset_seconds == 6000 && sections.items[2].section_code == SECTION_LISTENING);
-    OK(question_candidates_load_tx(&services, &normalized, &sections, &candidates, NULL));
+    OK(repo_question_candidates_load_tx(&services, &normalized, &sections, &candidates, NULL));
     bool seen_listening = false;
     for (size_t i = 0; i < candidates.count; ++i)
         if (candidates.items[i].entry_id == 32) seen_listening = candidates.items[i].section_position == 3;
     assert(seen_listening);
     ExamPlan plan = {0};
-    assert(exam_plan_build_tx(&services, &config, &plan, NULL) == APP_INSUFFICIENT_QUESTIONS);
+    assert(service_exam_plan_build_tx(&services, &config, &plan, NULL) == APP_INSUFFICIENT_QUESTIONS);
     candidate_list_free(&candidates);
     section_list_free(&sections);
     exam_config_free(&normalized);
@@ -205,7 +205,7 @@ static void test_jlpt(void)
         "INSERT INTO question_options(question_id,position,content_json) "
         "SELECT 100,position,content_json FROM question_options WHERE question_id=1;");
     config.difficulty_quotas[0] = 2;
-    OK(exam_plan_build_tx(&services, &config, &plan, NULL));
+    OK(service_exam_plan_build_tx(&services, &config, &plan, NULL));
     assert(plan.snapshot_count == 3 && plan.question_count == 3);
     for (size_t i = 0; i < plan.snapshot_count; ++i)
         assert(plan.snapshots[i].placement.section_position == (int64_t)i + 1);
@@ -294,7 +294,7 @@ static void test_size(void)
     OK(database_begin_read(services.db));
     ExamConfig config = { .duration_seconds = {true, 900}, .difficulty_quotas = {2, 0, 0, 0, 0} };
     ExamPlan plan = {0};
-    OK(exam_plan_build_tx(&services, &config, &plan, NULL));
+    OK(service_exam_plan_build_tx(&services, &config, &plan, NULL));
     PlannedQuestion *group = &plan.snapshots[0];
     json_t *snapshot = json_loads(group->snapshot_json.data, 0, NULL);
     assert(snapshot);

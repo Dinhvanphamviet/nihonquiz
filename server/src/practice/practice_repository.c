@@ -34,7 +34,7 @@ AppErrorCode repo_insert_practice_exam_tx(sqlite3 *db, int64_t user, const ExamC
  *
  * @par Luồng Client → Server — startPractice() → sendTimedExamRequest() → sendExamRequest() → START_PRACTICE → handle_start_practice() → service_start_practice() → repo_start_practice_insert_exam_tx() → repo_insert_exam_draft_tx()
  *
- * Sau khi tạo đề nháp, service gọi exam_plan_store_tx() rồi exam_start_tx().
+ * Sau khi tạo đề nháp, service gọi repo_exam_plan_store_tx() rồi service_exam_start_tx().
  *
  * @param[in] db Kết nối SQLite do tầng trên mở, dùng để thực hiện truy vấn của thao tác này.
  * @param[in] user Giá trị người dùng do bên gọi truyền vào.

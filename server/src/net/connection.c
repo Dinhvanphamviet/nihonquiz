@@ -1,3 +1,12 @@
+/**
+ * @file connection.c
+ * @author Nguyễn Minh Quân
+ * @brief Vòng socket select, TLS, hàng đợi I/O, thời hạn và phân phối sự kiện.
+ *
+ * Người phụ trách: Nguyễn Minh Quân.
+ * Tổng quan: Vòng socket select, TLS, hàng đợi I/O, thời hạn và phân phối sự kiện.
+ */
+
 #include "net_internal.h"
 
 #include "auth.h"
@@ -12,6 +21,13 @@
 
 /**
  * @brief Tìm kết nối bằng cả ID và thế hệ để không dùng nhầm phiên ở ô đã tái sử dụng.
+ * @par Luồng gọi
+ * connection_on_readable() / connection_on_writable() / connection_close() → connection_find().
+ *
+ * @par Các bước xử lý
+ * Bước 1: Kiểm tra slot và generation của ConnectionKey.
+ * Bước 2: Trả con trỏ mượn tới kết nối phù hợp hoặc NULL.
+ *
  * @param[in,out] server Server chứa socket nghe, bảng kết nối và các dịch vụ đang dùng do bên
  *   gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
  * @param[in] key Cặp ID và thế hệ của kết nối do bên gọi cung cấp.
@@ -29,6 +45,9 @@ NetConnection *connection_find(NetServer *server, ConnectionKey key)
 
 /**
  * @brief Giải phóng hàng đợi, decoder, trạng thái TLS và socket của một kết nối.
+ * @par Luồng gọi
+ * connection_close() / net_accept_clients() → connection_destroy().
+ *
  * @param[in,out] connection Trạng thái socket của một client, TLS, decoder và các hàng đợi do
  *   bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
  */
@@ -60,6 +79,9 @@ void connection_destroy(NetConnection *connection)
 
 /**
  * @brief Gỡ kết nối khỏi bảng và phiên đăng nhập rồi ghi lý do trước khi đóng tài nguyên.
+ * @par Luồng gọi
+ * connection_dispatch_pending() / connection_on_readable() / connection_on_writable() → connection_close().
+ *
  * @param[in,out] server Server chứa socket nghe, bảng kết nối và các dịch vụ đang dùng do bên
  *   gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
  * @param[in] key Cặp ID và thế hệ của kết nối do bên gọi cung cấp.
@@ -98,6 +120,9 @@ void connection_close(NetServer *server, ConnectionKey key, DisconnectReason rea
 
 /**
  * @brief Sao chép frame hoàn chỉnh vào cuối hàng đợi gửi của client.
+ * @par Luồng gọi
+ * respond() / event_bus_publish() → connection_queue_frame().
+ *
  * @param[in,out] server Server chứa socket nghe, bảng kết nối và các dịch vụ đang dùng do bên
  *   gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
  * @param[in] key Cặp ID và thế hệ của kết nối do bên gọi cung cấp.
@@ -139,6 +164,14 @@ AppErrorCode connection_queue_frame(NetServer *server, ConnectionKey key, const 
 
 /**
  * @brief Ghi mã yêu cầu vào bảng vòng các ID gần đây để phát hiện yêu cầu lặp.
+ * @par Luồng gọi
+ * respond() → remember_request().
+ *
+ * @par Các bước xử lý
+ * Bước 1: Duyệt bảng vòng recent_ids và từ chối ID đang còn được nhớ.
+ * Bước 2: Chép ID mới vào ô recent_next.
+ * Bước 3: Tăng con trỏ vòng để lần sau thay ô cũ nhất.
+ *
  * @param[in,out] connection Trạng thái socket của một client, TLS, decoder và các hàng đợi do
  *   bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
  * @param[in] id ID của đối tượng được xác định bởi thao tác và bảng đang truy vấn.
@@ -157,6 +190,12 @@ static bool remember_request(NetConnection *connection, const char *id)
 /* Binding chỉ cập nhật snapshot; quyền được đọc lại từ DB trước khi dùng. */
 /**
  * @brief Chép trạng thái phiên đang gắn vào ảnh chụp kết nối dùng khi chuyển yêu cầu.
+ * @par Luồng gọi
+ * respond() / connection_check_session() → sync_binding().
+ *
+ * @par Các bước xử lý
+ * Bước 1: Thực hiện helper session_binding_lookup().
+ *
  * @param[in,out] connection Trạng thái socket của một client, TLS, decoder và các hàng đợi do
  *   bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
  * @param[out] error Ô nhận mã và chi tiết lỗi; các lời gọi không cần chi tiết có thể truyền
@@ -180,6 +219,12 @@ static AppErrorCode sync_binding(NetConnection *connection, AppError *error)
 
 /**
  * @brief Đánh dấu ngừng đọc và chờ gửi phản hồi cuối, kèm hạn đóng kết nối.
+ * @par Luồng gọi
+ * respond() / event_bus_publish() → connection_close_after_reply().
+ *
+ * @par Các bước xử lý
+ * Bước 1: Hoàn tất cập nhật các trường trạng thái trong hàm.
+ *
  * @param[in,out] connection Trạng thái socket của một client, TLS, decoder và các hàng đợi do
  *   bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
  * @param[in] reason Giá trị lý do do bên gọi truyền vào.
@@ -197,6 +242,9 @@ void connection_close_after_reply(NetConnection *connection, DisconnectReason re
 
 /**
  * @brief Đọc một yêu cầu hoàn chỉnh, kiểm tra phiên, gọi router và xếp phản hồi vào hàng gửi.
+ * @par Luồng gọi
+ * enqueue_or_respond() / connection_dispatch_pending() → respond().
+ *
  * @param[in] bytes Địa chỉ dãy byte đã nhận; chỉ đọc đúng số byte do tham số độ dài cho biết.
  * @param[in] length Số byte nội dung thực tế, không phải sức chứa của vùng nhớ.
  * @param[in] context Con trỏ NetConnection do bên gọi truyền cho callback, xác định client sở
@@ -324,6 +372,9 @@ done:
    PING đến sau cũng xếp hàng để giữ đúng thứ tự yêu cầu. */
 /**
  * @brief Nhận payload từ decoder và xử lý HELLO/PING ngay khi hàng đợi trước đó trống.
+ * @par Luồng gọi
+ * enqueue_or_respond().
+ *
  * @param[in] bytes Địa chỉ dãy byte đã nhận; chỉ đọc đúng số byte do tham số độ dài cho biết.
  * @param[in] length Số byte nội dung thực tế, không phải sức chứa của vùng nhớ.
  * @param[in] context Con trỏ NetConnection do bên gọi truyền cho callback, xác định client sở
@@ -376,6 +427,9 @@ static AppErrorCode enqueue_or_respond(const unsigned char *bytes, size_t length
    vòng lặp không hủy thao tác hoặc chia giao dịch giữa chừng trong handler. */
 /**
  * @brief Xoay vòng giữa các client và lấy một yêu cầu đang chờ để xử lý trong lượt này.
+ * @par Luồng gọi
+ * net_server_run_once() → connection_dispatch_pending().
+ *
  * @param[in,out] server Server chứa socket nghe, bảng kết nối và các dịch vụ đang dùng do bên
  *   gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
  */
@@ -414,6 +468,9 @@ void connection_dispatch_pending(NetServer *server)
 
 /**
  * @brief Đọc một đợt byte qua TLS và đưa đúng số byte nhận được cho bộ tách frame.
+ * @par Luồng gọi
+ * service_connection() → connection_on_readable().
+ *
  * @param[in,out] server Server chứa socket nghe, bảng kết nối và các dịch vụ đang dùng do bên
  *   gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
  * @param[in] key Cặp ID và thế hệ của kết nối do bên gọi cung cấp.
@@ -466,6 +523,9 @@ AppErrorCode connection_on_readable(NetServer *server, ConnectionKey key, AppErr
 
 /**
  * @brief Gửi tiếp phần frame ở đầu hàng đợi và giữ vị trí nếu mới gửi được một phần.
+ * @par Luồng gọi
+ * service_connection() / net_server_run_once() → connection_on_writable().
+ *
  * @param[in,out] server Server chứa socket nghe, bảng kết nối và các dịch vụ đang dùng do bên
  *   gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
  * @param[in] key Cặp ID và thế hệ của kết nối do bên gọi cung cấp.
@@ -518,6 +578,13 @@ AppErrorCode connection_on_writable(NetServer *server, ConnectionKey key, AppErr
 
 /**
  * @brief Chọn mốc đến hạn sớm nhất của kết nối từ trạng thái đang giữ.
+ * @par Luồng gọi
+ * net_server_run_once() → connection_deadline().
+ *
+ * @par Các bước xử lý
+ * Bước 1: Đọc các thời hạn bắt tay, frame và đóng kết nối đang có hiệu lực.
+ * Bước 2: Trả mốc sớm nhất để vòng select tính timeout.
+ *
  * @param[in] connection Trạng thái socket của một client, TLS, decoder và các hàng đợi do bên
  *   gọi cung cấp.
  * @return Mốc thời gian đơn điệu theo mili giây; nếu chờ đóng thì dùng hạn gửi phản hồi cuối.
@@ -536,6 +603,12 @@ int64_t connection_deadline(const NetConnection *connection)
 
 /**
  * @brief Duyệt bảng và đóng riêng từng kết nối đã chạm mốc hết hạn.
+ * @par Luồng gọi
+ * net_server_run_once() → connection_check_timeouts().
+ *
+ * @par Các bước xử lý
+ * Bước 1: Thực hiện helper connection_close().
+ *
  * @param[in,out] server Server chứa socket nghe, bảng kết nối và các dịch vụ đang dùng do bên
  *   gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
  * @param[in] monotonic_ms Mốc thời gian đơn điệu theo mili giây, dùng để tính hạn chờ.
@@ -554,6 +627,15 @@ void connection_check_timeouts(NetServer *server, int64_t monotonic_ms)
 
 /**
  * @brief Xác thực lại phiên của kết nối rồi đồng bộ ID phiên và tài khoản.
+ * @par Luồng gọi
+ * respond() / connection_refresh_session() / event_bus_publish() → connection_check_session().
+ *
+ * @par Các bước xử lý
+ * Bước 1: Thực hiện helper net_error().
+ * Bước 2: Thực hiện helper require_authenticated().
+ * Bước 3: Thực hiện helper user_free().
+ * Bước 4: Thực hiện helper sync_binding().
+ *
  * @param[in,out] connection Trạng thái socket của một client, TLS, decoder và các hàng đợi do
  *   bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
  * @param[in] now Thời gian UTC theo giây, server dùng để kiểm hạn phiên hoặc hạn bài.
@@ -580,6 +662,13 @@ AppErrorCode connection_check_session(NetConnection *connection, int64_t now, Ap
 
 /**
  * @brief Tra khóa kết nối và kiểm lại phiên bằng thời gian UTC hiện tại.
+ * @par Luồng gọi
+ * connection_refresh_session().
+ *
+ * @par Các bước xử lý
+ * Bước 1: Thực hiện helper net_error().
+ * Bước 2: Thực hiện helper connection_check_session().
+ *
  * @param[in,out] server Server chứa socket nghe, bảng kết nối và các dịch vụ đang dùng do bên
  *   gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
  * @param[in] key Cặp ID và thế hệ của kết nối do bên gọi cung cấp.

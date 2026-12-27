@@ -145,7 +145,7 @@ static int64_t revision(int64_t exam,int64_t user)
 static void start(int64_t id,int64_t at)
 {
     EventBatch events={0}; OK(database_begin_immediate(services.db));
-    AppErrorCode code=exam_start_tx(&services,id,at,&events,NULL);
+    AppErrorCode code=service_exam_start_tx(&services,id,at,&events,NULL);
     if(code!=APP_OK) fprintf(stderr,"Fixture start %lld: %s\n",(long long)id,sqlite3_errmsg(services.db));
     OK(code); OK(database_commit(services.db)); event_batch_free(&events);
 }
@@ -244,16 +244,16 @@ static void test_changed_revision(void)
     sparse(); AnswerPageInput input={21,3,0,1}; AnswerPage out=get(&learner,input); answer_page_free(&out);
     AnswerMutation mutation={0}; EventBatch events={0};
     int64_t current=scalar("SELECT selected_option_position FROM answers WHERE exam_id=21 AND user_id=3 AND position=1");
-    OK(exam_update_answer(&services,&learner,&(AnswerUpdateInput){21,1,current==1?2:1},now,&mutation,&events,NULL));
+    OK(service_exam_update_answer(&services,&learner,&(AnswerUpdateInput){21,1,current==1?2:1},now,&mutation,&events,NULL));
     assert(mutation.answers_revision==4); event_batch_free(&events); input.after_position=1;
     AppError error={0}; EXPECT(service_get_exam_answers(&services,&learner,&input,now,&out,&events,&error),APP_ANSWERS_CHANGED); empty(&out);
     ProtocolRequest req=request(json_object()); assert_changed_wire(&req,&error,4); protocol_request_free(&req);
     input.answers_revision=4; out=get(&learner,input); assert(out.count==1 && out.items[0].position==3); answer_page_free(&out);
-    OK(exam_clear_answer(&services,&learner,&(AnswerClearInput){21,3},now,&mutation,&events,NULL));
+    OK(service_exam_clear_answer(&services,&learner,&(AnswerClearInput){21,3},now,&mutation,&events,NULL));
     assert(mutation.answers_revision==5); event_batch_free(&events);
     EXPECT(service_get_exam_answers(&services,&learner,&input,now,&out,&events,&error),APP_ANSWERS_CHANGED);
     assert(error.answers_revision==5 && error.has_answers_revision); empty(&out);
-    OK(exam_clear_answer(&services,&learner,&(AnswerClearInput){21,3},now,&mutation,&events,NULL));
+    OK(service_exam_clear_answer(&services,&learner,&(AnswerClearInput){21,3},now,&mutation,&events,NULL));
     assert(mutation.answers_revision==5 && !events.count);
     input.answers_revision=5; input.after_position=0; input.limit=100;
     out=get(&learner,input); assert(out.answer_count==2 && out.count==2 && out.items[1].position==5); answer_page_free(&out);
@@ -598,10 +598,10 @@ static void test_previous_section_and_submitted(void)
     char *guard=trigger_sql("answers_insert_open"); sql("DROP TRIGGER answers_insert_open");
     sql("INSERT INTO answers VALUES(52,3,1,1)"); sql(guard); free(guard);
     EventBatch events={0}; AnswerMutation mutation={0};
-    OK(exam_update_answer(&services,&learner,&(AnswerUpdateInput){52,3,1},now,&mutation,&events,NULL)); event_batch_free(&events);
+    OK(service_exam_update_answer(&services,&learner,&(AnswerUpdateInput){52,3,1},now,&mutation,&events,NULL)); event_batch_free(&events);
     AnswerPageInput input={52,2,0,100}; AnswerPage out=get(&learner,input);
     assert(out.count==2 && out.items[0].position==1 && out.items[1].position==3); answer_page_free(&out);
-    Result result={0}; OK(exam_submit(&services,&learner,52,now,&result,&events,NULL)); result_free(&result); event_batch_free(&events);
+    Result result={0}; OK(service_exam_submit(&services,&learner,52,now,&result,&events,NULL)); result_free(&result); event_batch_free(&events);
     out=get(&learner,input); assert(out.count==2 && out.answer_count==2); answer_page_free(&out);
 }
 

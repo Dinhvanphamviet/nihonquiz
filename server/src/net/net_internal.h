@@ -1,3 +1,12 @@
+/**
+ * @file net_internal.h
+ * @author Nguyễn Minh Quân
+ * @brief Vòng socket select, TLS, hàng đợi I/O, thời hạn và phân phối sự kiện.
+ *
+ * Người phụ trách: Nguyễn Minh Quân.
+ * Tổng quan: Vòng socket select, TLS, hàng đợi I/O, thời hạn và phân phối sự kiện.
+ */
+
 #ifndef NIHONQUIZ_NET_INTERNAL_H
 #define NIHONQUIZ_NET_INTERNAL_H
 
