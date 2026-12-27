@@ -63,7 +63,7 @@ static void setup(void)
 {
     services = (ServiceContext){ .config=&config };
     assert(sqlite3_open(":memory:", &services.db) == SQLITE_OK);
-    load_sql("../sql/schema.sql");
+    load_sql("../build/test-schema.sql");
     load_sql("../sql/demo.sql");
     OK(session_registry_create(&services.sessions, NULL));
 }
@@ -115,9 +115,9 @@ static int64_t number(const char *query)
 
 /* Lỗi giả chỉ dùng trong test để kiểm chứng có gọi helper chung và rollback ở từng giai đoạn. */
 static int fail_stage, calls[5];
-AppErrorCode __real_exam_plan_store_tx(ServiceContext *, int64_t, const ExamPlan *, AppError *);
+AppErrorCode __real_repo_exam_plan_store_tx(ServiceContext *, int64_t, const ExamPlan *, AppError *);
 /**
- * @brief Thay <code>exam_plan_store_tx()</code> trong bài test để điều khiển hoặc quan sát
+ * @brief Thay <code>repo_exam_plan_store_tx()</code> trong bài test để điều khiển hoặc quan sát
  *   lời gọi thật.
  * @param[in,out] s Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần server do
  *   bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
@@ -128,11 +128,11 @@ AppErrorCode __real_exam_plan_store_tx(ServiceContext *, int64_t, const ExamPlan
  * @return APP_OK khi bước xử lý thành công; APP_INTERNAL_ERROR khi không hoàn tất được bước
  *   nội bộ; mã từ bước được gọi nếu lỗi phát sinh ở đó.
  */
-AppErrorCode __wrap_exam_plan_store_tx(ServiceContext *s, int64_t id, const ExamPlan *p, AppError *e)
-{ ++calls[0]; return fail_stage == 1 ? APP_INTERNAL_ERROR : __real_exam_plan_store_tx(s,id,p,e); }
-AppErrorCode __real_exam_start_tx(ServiceContext *, int64_t, int64_t, EventBatch *, AppError *);
+AppErrorCode __wrap_repo_exam_plan_store_tx(ServiceContext *s, int64_t id, const ExamPlan *p, AppError *e)
+{ ++calls[0]; return fail_stage == 1 ? APP_INTERNAL_ERROR : __real_repo_exam_plan_store_tx(s,id,p,e); }
+AppErrorCode __real_service_exam_start_tx(ServiceContext *, int64_t, int64_t, EventBatch *, AppError *);
 /**
- * @brief Thay <code>exam_start_tx()</code> trong bài test để điều khiển hoặc quan sát lời gọi
+ * @brief Thay <code>service_exam_start_tx()</code> trong bài test để điều khiển hoặc quan sát lời gọi
  *   thật.
  * @param[in,out] s Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần server do
  *   bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
@@ -144,11 +144,11 @@ AppErrorCode __real_exam_start_tx(ServiceContext *, int64_t, int64_t, EventBatch
  * @return APP_OK khi bước xử lý thành công; APP_INTERNAL_ERROR khi không hoàn tất được bước
  *   nội bộ; mã từ bước được gọi nếu lỗi phát sinh ở đó.
  */
-AppErrorCode __wrap_exam_start_tx(ServiceContext *s, int64_t id, int64_t now, EventBatch *out, AppError *e)
-{ ++calls[1]; return fail_stage == 2 ? APP_INTERNAL_ERROR : __real_exam_start_tx(s,id,now,out,e); }
-AppErrorCode __real_exam_get_state_tx(ServiceContext *, int64_t, int64_t, int64_t, ExamState *, AppError *);
+AppErrorCode __wrap_service_exam_start_tx(ServiceContext *s, int64_t id, int64_t now, EventBatch *out, AppError *e)
+{ ++calls[1]; return fail_stage == 2 ? APP_INTERNAL_ERROR : __real_service_exam_start_tx(s,id,now,out,e); }
+AppErrorCode __real_service_exam_get_state_tx(ServiceContext *, int64_t, int64_t, int64_t, ExamState *, AppError *);
 /**
- * @brief Thay <code>exam_get_state_tx()</code> trong bài test để điều khiển hoặc quan sát lời
+ * @brief Thay <code>service_exam_get_state_tx()</code> trong bài test để điều khiển hoặc quan sát lời
  *   gọi thật.
  * @param[in,out] s Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần server do
  *   bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
@@ -161,8 +161,8 @@ AppErrorCode __real_exam_get_state_tx(ServiceContext *, int64_t, int64_t, int64_
  * @return APP_OK khi bước xử lý thành công; APP_INTERNAL_ERROR khi không hoàn tất được bước
  *   nội bộ; mã từ bước được gọi nếu lỗi phát sinh ở đó.
  */
-AppErrorCode __wrap_exam_get_state_tx(ServiceContext *s, int64_t user, int64_t id, int64_t now, ExamState *out, AppError *e)
-{ ++calls[2]; return fail_stage == 3 ? APP_INTERNAL_ERROR : __real_exam_get_state_tx(s,user,id,now,out,e); }
+AppErrorCode __wrap_service_exam_get_state_tx(ServiceContext *s, int64_t user, int64_t id, int64_t now, ExamState *out, AppError *e)
+{ ++calls[2]; return fail_stage == 3 ? APP_INTERNAL_ERROR : __real_service_exam_get_state_tx(s,user,id,now,out,e); }
 AppErrorCode __real_exam_started_response_fits(const ExamState *, const char *);
 /**
  * @brief Thay <code>exam_started_response_fits()</code> trong bài test để điều khiển hoặc
@@ -235,28 +235,28 @@ static void test_start_total_and_shared_core(void)
     assert(state.attempt.answers_revision == 0 && !state.attempt.submitted_at.has_value && state.attempt.answer_count == 0);
     assert(events.count == 0); /* Bắt đầu luyện tập không được phát sự kiện của phòng thi. */
     int64_t id = state.exam_id; exam_state_free(&state);
-    CHECK(exam_get_state(&services,&other,id,now,&state,&events,NULL),APP_FORBIDDEN);
-    GroupPage groups = {0};
-    OK(exam_get_section(&services,&learner,&(GroupPageInput){.exam_id=id,.section_position=1,.limit=10},now,&groups,&events,NULL));
-    assert(groups.count == 1 && groups.groups[0].question_count == 1);
-    group_page_free(&groups);
+    CHECK(service_exam_get_state(&services,&other,id,now,&state,&events,NULL),APP_FORBIDDEN);
+    QuestionPage groups = {0};
+    OK(service_exam_get_section(&services,&learner,&(QuestionPageInput){.exam_id=id,.section_position=1,.limit=10},now,&groups,&events,NULL));
+    assert(groups.count == 1 && groups.items[0].question.position == 1);
+    question_page_free(&groups);
     /* Đọc đáp án chuẩn từ snapshot đã ghép; không viết lại cách chấm điểm trong test. */
     char query[256]; snprintf(query,sizeof query,"SELECT correct_option_position FROM exam_questions WHERE exam_id=%lld",(long long)id);
     int64_t correct = number(query);
     AnswerMutation mutation = {0};
-    OK(exam_update_answer(&services,&learner,&(AnswerUpdateInput){id,1,correct},now,&mutation,&events,NULL));
+    OK(service_exam_update_answer(&services,&learner,&(AnswerUpdateInput){id,1,correct},now,&mutation,&events,NULL));
     assert(mutation.answers_revision == 1); event_batch_free(&events);
-    OK(exam_clear_answer(&services,&learner,&(AnswerClearInput){id,1},now,&mutation,&events,NULL));
+    OK(service_exam_clear_answer(&services,&learner,&(AnswerClearInput){id,1},now,&mutation,&events,NULL));
     assert(mutation.answers_revision == 2); event_batch_free(&events);
-    OK(exam_update_answer(&services,&learner,&(AnswerUpdateInput){id,1,correct},now,&mutation,&events,NULL));
+    OK(service_exam_update_answer(&services,&learner,&(AnswerUpdateInput){id,1,correct},now,&mutation,&events,NULL));
     event_batch_free(&events);
     Result result = {0};
-    OK(exam_submit(&services,&learner,id,now,&result,&events,NULL));
+    OK(service_exam_submit(&services,&learner,id,now,&result,&events,NULL));
     assert(result.correct_count == 1 && result.question_count == 1 && result.mode == MODE_PRACTICE);
     assert(events.count == 2);
     for(size_t i=0;i<events.count;++i) assert(events.items[i].audience == AUDIENCE_USER && events.items[i].target_id == 3);
     event_batch_free(&events); result_free(&result);
-    OK(exam_get_state(&services,&learner,id,now,&state,&events,NULL));
+    OK(service_exam_get_state(&services,&learner,id,now,&state,&events,NULL));
     assert(state.status == STATUS_FINISHED && state.has_result);
     exam_state_free(&state); event_batch_free(&events);
 }
@@ -265,26 +265,26 @@ static void test_start_total_and_shared_core(void)
  * @brief Kiểm chứng <code>by</code> kiểu <code>preserves</code> <code>groups</code>
  *   <code>and</code> bản dữ liệu cố định bằng dữ liệu thử.
  */
-static void test_by_type_preserves_groups_and_snapshot(void)
+static void test_by_type_preserves_questions_and_snapshot(void)
 {
     int64_t now = clock_unix_seconds(); RequestContext learner = authenticate(3,now);
-    TypeQuota quota = {.question_type=QUESTION_READING_SHORT,.difficulty={true,2},.quantity=1};
+    TypeQuota quota = {.question_type=QUESTION_READING_SHORT,.difficulty={true,1},.quantity=1};
     ExamConfig config = {.exam_format=FORMAT_CUSTOM,.selection_mode=SELECT_BY_TYPE,.jlpt_level=LEVEL_N3,
         .duration_seconds={true,120},.type_quotas=&quota,.type_quota_count=1};
     ExamState state = {0}; EventBatch events = {0};
     OK(service_start_practice(&services,&learner,&config,now,&state,&events,NULL));
     assert(state.config.type_quota_count == 1 && state.config.type_quotas != &quota);
-    assert(state.question_count.value > 1 && !events.count);
+    assert(state.question_count.value == 1 && !events.count);
     int64_t id = state.exam_id; exam_state_free(&state);
-    GroupPage before = {0}, after = {0};
-    GroupPageInput input = {.exam_id=id,.section_position=1,.limit=10};
-    OK(exam_get_section(&services,&learner,&input,now,&before,&events,NULL));
-    assert(before.count == 1 && before.groups[0].question_count > 1);
+    QuestionPage before = {0}, after = {0};
+    QuestionPageInput input = {.exam_id=id,.section_position=1,.limit=10};
+    OK(service_exam_get_section(&services,&learner,&input,now,&before,&events,NULL));
+    assert(before.count == 1 && before.items[0].question.position == 1);
     sql("UPDATE questions SET prompt_json='{\"blocks\":[{\"type\":\"text\",\"text\":\"changed bank\"}]}' WHERE question_type='reading_short';");
-    OK(exam_get_section(&services,&learner,&input,now,&after,&events,NULL));
-    assert(before.groups[0].questions[0].prompt.json.length == after.groups[0].questions[0].prompt.json.length);
-    assert(!memcmp(before.groups[0].questions[0].prompt.json.data,after.groups[0].questions[0].prompt.json.data,before.groups[0].questions[0].prompt.json.length));
-    group_page_free(&before); group_page_free(&after); event_batch_free(&events);
+    OK(service_exam_get_section(&services,&learner,&input,now,&after,&events,NULL));
+    assert(before.items[0].question.prompt.json.length == after.items[0].question.prompt.json.length);
+    assert(!memcmp(before.items[0].question.prompt.json.data,after.items[0].question.prompt.json.data,before.items[0].question.prompt.json.length));
+    question_page_free(&before); question_page_free(&after); event_batch_free(&events);
 }
 
 /**
@@ -295,9 +295,9 @@ static void test_failures_rollback_every_creation_stage(void)
 {
     const int64_t now = clock_unix_seconds(); RequestContext learner = authenticate(3,now);
     ExamConfig config = custom(); EventBatch events = {0}; ExamState state = {0};
-    const char *counts[] = {"SELECT count(*) FROM exams","SELECT count(*) FROM attempts","SELECT count(*) FROM exam_groups","SELECT count(*) FROM exam_sections","SELECT count(*) FROM exam_type_quotas"};
+    const char *counts[] = {"SELECT count(*) FROM exams","SELECT count(*) FROM attempts","SELECT count(*) FROM exam_snapshots","SELECT count(*) FROM exam_sections","SELECT count(*) FROM exam_type_quotas"};
     int64_t before[5]; for(int i=0;i<5;++i) before[i]=number(counts[i]);
-    TypeQuota quota = {.question_type=QUESTION_READING_SHORT,.difficulty={true,2},.quantity=1};
+    TypeQuota quota = {.question_type=QUESTION_READING_SHORT,.difficulty={true,1},.quantity=1};
     for(int mode=0;mode<2;++mode) {
         config = mode ? (ExamConfig){.exam_format=FORMAT_CUSTOM,.selection_mode=SELECT_BY_TYPE,.jlpt_level=LEVEL_N3,
             .duration_seconds={true,120},.type_quotas=&quota,.type_quota_count=1} : custom();
@@ -351,11 +351,11 @@ static void test_timeout_uses_existing_lifecycle(void)
     OK(service_start_practice(&services,&learner,&config,now,&state,&events,NULL));
     int64_t id=state.exam_id; exam_state_free(&state);
     sleep(2); now=clock_unix_seconds();
-    OK(exam_get_state(&services,&learner,id,now,&state,&events,NULL));
+    OK(service_exam_get_state(&services,&learner,id,now,&state,&events,NULL));
     assert(state.status == STATUS_FINISHED && state.has_result && state.result.submit_reason == SUBMIT_TIMEOUT);
     assert(state.result.correct_count == 0 && events.count == 2);
     exam_state_free(&state); event_batch_free(&events);
-    OK(exam_get_state(&services,&learner,id,now,&state,&events,NULL));
+    OK(service_exam_get_state(&services,&learner,id,now,&state,&events,NULL));
     assert(events.count == 0); exam_state_free(&state);
 }
 
@@ -422,12 +422,12 @@ int main(void)
 {
     setup(); test_repository_and_transaction_ownership(); teardown();
     setup(); test_start_total_and_shared_core(); teardown();
-    setup(); test_by_type_preserves_groups_and_snapshot(); teardown();
+    setup(); test_by_type_preserves_questions_and_snapshot(); teardown();
     setup(); test_failures_rollback_every_creation_stage(); teardown();
     setup(); test_auth_and_input(); teardown();
     setup(); test_timeout_uses_existing_lifecycle(); teardown();
     setup(); test_creation_uses_one_server_timestamp(); teardown();
     setup(); test_handler_wire_and_extensions(); teardown();
-    puts("T11 practice: 8 groups; shared draft/plan/start/read/answers/score/timeout, auth, whole groups/snapshots, rollback at every stage and wire OK");
+    puts("T11 practice: 8 groups; shared draft/plan/start/read/answers/score/timeout, auth, standalone questions/snapshots, rollback at every stage and wire OK");
     return 0;
 }

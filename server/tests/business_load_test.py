@@ -46,11 +46,11 @@ def stock(database, count):
         db.execute('PRAGMA foreign_keys=ON')
         for _ in range(count - 1):
             other = create_question_key(db)
-            question = db.execute('INSERT INTO questions(group_id,position,topic_id,difficulty,prompt_json,correct_option_position) '
+            question = db.execute('INSERT INTO questions(entry_id,position,topic_id,difficulty,prompt_json,correct_option_position) '
                                   'SELECT ?,position,topic_id,difficulty,prompt_json,correct_option_position '
-                                  'FROM questions WHERE group_id=?', (other, group)).lastrowid
+                                  'FROM questions WHERE entry_id=?', (other, group)).lastrowid
             db.execute('INSERT INTO question_options(question_id,position,content_json) SELECT ?,position,content_json FROM question_options '
-                       'WHERE question_id=(SELECT id FROM questions WHERE group_id=?)', (question, group))
+                       'WHERE question_id=(SELECT id FROM questions WHERE entry_id=?)', (question, group))
     return topic, group
 
 
@@ -118,7 +118,7 @@ def seed_deadline(server, user, group, round_index):
         exam = db.execute("INSERT INTO exams(mode,room_code,owner_id,easy_count,duration_seconds,created_at) "
                           "VALUES('room',?, ?,1,1,unixepoch()-2)", (f'LOAD-{round_index}', user)).lastrowid
         db.execute("INSERT INTO exam_sections VALUES(?,1,'custom',1)", (exam,))
-        db.execute('INSERT INTO exam_groups SELECT ?,1,1,group_id,payload_json FROM bank_group_payloads WHERE group_id=?',
+        db.execute('INSERT INTO exam_snapshots SELECT ?,1,1,entry_id,payload_json FROM exam_snapshot_source WHERE entry_id=?',
                    (exam, group))
         db.execute('UPDATE exams SET started_at=unixepoch()-1 WHERE id=?', (exam,))
         deadline = db.execute('SELECT deadline_at FROM exams WHERE id=?', (exam,)).fetchone()[0]

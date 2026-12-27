@@ -1,3 +1,12 @@
+/**
+ * @file asset_service.c
+ * @author Nguyễn Minh Quân
+ * @brief Kiểm quyền media theo snapshot và đọc chunk tệp cho người thi.
+ *
+ * Người phụ trách: Nguyễn Minh Quân.
+ * Tổng quan: Kiểm quyền media theo snapshot và đọc chunk tệp cho người thi.
+ */
+
 #define _POSIX_C_SOURCE 200809L
 #define _FILE_OFFSET_BITS 64
 #include "../exam/exam_internal.h"
@@ -12,6 +21,9 @@
 
 /**
  * @brief Mở tệp media.
+ * @par Luồng gọi
+ * asset_read_chunk() → open_asset().
+ *
  * @param[in] root Chuỗi mượn gồm địa chỉ và số byte nội dung do bên gọi cung cấp.
  * @param[in] key Chuỗi có vùng nhớ riêng và độ dài nội dung do bên gọi cung cấp.
  * @return Số âm, 0 hoặc số dương theo thứ tự của hai phần tử khi so sánh.
@@ -56,6 +68,9 @@ done:
 
 /**
  * @brief Đọc một đoạn file ở offset yêu cầu và đóng gói đoạn đó dưới dạng base64.
+ * @par Luồng gọi
+ * service_exam_get_asset() → asset_read_chunk().
+ *
  * @param[in] root Chuỗi mượn gồm địa chỉ và số byte nội dung do bên gọi cung cấp.
  * @param[in] asset Giá trị tệp media do bên gọi truyền vào.
  * @param[in] offset Vị trí bắt đầu đọc hoặc ghi, tính từ đầu dữ liệu liên quan.
@@ -120,6 +135,9 @@ AppErrorCode asset_read_chunk(StringView root, const AssetAccess *asset, int64_t
 
 /**
  * @brief Kiểm quyền rồi đọc một đoạn ảnh hoặc audio trong bản đề.
+ * @par Luồng gọi
+ * handle_get_asset() → service_exam_get_asset() → service_exam_begin_owned() → service_exam_require_review_tx() → service_exam_require_active_section_tx() → repo_asset_find_for_section_tx() → service_exam_finish_request().
+ *
  * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần
  *   server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
  * @param[in] context Ngữ cảnh do bên gọi chuyển xuống, dùng để xác định kết nối và quyền khi
@@ -134,7 +152,7 @@ AppErrorCode asset_read_chunk(StringView root, const AssetAccess *asset, int64_t
  * @return APP_OK khi bước xử lý thành công; APP_INVALID_PAYLOAD khi tham số hoặc dữ liệu sai;
  *   mã từ bước được gọi nếu lỗi phát sinh ở đó.
  */
-AppErrorCode exam_get_asset(ServiceContext *services, const RequestContext *context, const AssetChunkInput *in,
+AppErrorCode service_exam_get_asset(ServiceContext *services, const RequestContext *context, const AssetChunkInput *in,
                             int64_t now, AssetChunk *out, EventBatch *events, AppError *error)
 {
     if (!in || !out || !exam_events_ready(events) || in->offset < 0 || in->length < 1 ||
@@ -143,21 +161,21 @@ AppErrorCode exam_get_asset(ServiceContext *services, const RequestContext *cont
     EventBatch pending = {0};
     int64_t user = 0;
     /* Bước 1: Kiểm phiên và quyền sở hữu lượt thi, lấy ID người làm từ server. */
-    AppErrorCode code = exam_begin_owned(services, context, in->exam_id, now, &user, &pending);
+    AppErrorCode code = service_exam_begin_owned(services, context, in->exam_id, now, &user, &pending);
     if (code != APP_OK) return exam_error(error, code);
     AssetAccess asset = {0};
     SectionWindow part = {0};
     /* Bước 2: Kiểm quyền xem lại hoặc phần đang thi. Sau đó tìm tệp trong bản đề của chính người
      * làm.
      */
-    code = in->review ? exam_require_review_tx(services, user, in->exam_id)
-        : exam_require_active_section_tx(services, user, in->exam_id, now, &part, NULL);
+    code = in->review ? service_exam_require_review_tx(services, user, in->exam_id)
+        : service_exam_require_active_section_tx(services, user, in->exam_id, now, &part, NULL);
     if (code == APP_OK)
-        code = asset_find_for_section_tx(services, in->exam_id, user, part.section.position, in->asset_id, &asset);
+        code = repo_asset_find_for_section_tx(services, in->exam_id, user, part.section.position, in->asset_id, &asset);
     /* Bước 3: Kết thúc giao dịch trước khi đọc tệp. Nếu quyền và metadata hợp lệ, mới đọc chunk
      * từ thư mục media.
      */
-    code = exam_finish_request(services, in->exam_id, now, code, &pending, events, error);
+    code = service_exam_finish_request(services, in->exam_id, now, code, &pending, events, error);
     AssetChunkData chunk = {0};
     if (code == APP_OK) {
         const OwnedString *root = &services->config->media_root;

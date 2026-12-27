@@ -11,7 +11,7 @@
  *
  * @par Luồng Client → Server — startPractice() → sendTimedExamRequest() → sendExamRequest() → START_PRACTICE → handle_start_practice() → service_start_practice() → repo_start_practice_insert_exam_tx() → repo_insert_exam_draft_tx()
  *
- * Sau khi tạo đề nháp, service gọi exam_plan_store_tx() rồi exam_start_tx().
+ * Sau khi tạo đề nháp, service gọi repo_exam_plan_store_tx() rồi service_exam_start_tx().
  *
  * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần
  *   server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
@@ -46,20 +46,20 @@ AppErrorCode service_start_practice(ServiceContext *services, const RequestConte
     EventBatch pending = {0};
     int64_t id = 0;
     code = require_authenticated_tx(services, context, now, &user, NULL);
-    if (code == APP_OK) code = exam_config_validate_tx(services, input, &config, NULL);
+    if (code == APP_OK) code = service_exam_config_validate_tx(services, input, &config, NULL);
     /* Bước 2: Gọi bộ ghép đề dùng chung theo cấu hình đã kiểm tra, rồi lưu snapshot và khởi động lượt luyện tập. */
-    if (code == APP_OK) code = exam_plan_build_tx(services, &config, &plan, NULL);
+    if (code == APP_OK) code = service_exam_plan_build_tx(services, &config, &plan, NULL);
     if (code == APP_OK) code = repo_start_practice_insert_exam_tx(services->db, user.id, &config, now, &id, NULL);
-    if (code == APP_OK) code = exam_plan_store_tx(services, id, &plan, NULL);
-    if (code == APP_OK) code = exam_start_tx(services, id, now, &pending, NULL);
-    if (code == APP_OK) code = exam_get_state_tx(services, user.id, id, now, &result, NULL);
+    if (code == APP_OK) code = repo_exam_plan_store_tx(services, id, &plan, NULL);
+    if (code == APP_OK) code = service_exam_start_tx(services, id, now, &pending, NULL);
+    if (code == APP_OK) code = service_exam_get_state_tx(services, user.id, id, now, &result, NULL);
     if (code == APP_OK) code = exam_started_response_fits(&result, "START_PRACTICE");
     user_free(&user);
     exam_config_free(&config);
     exam_plan_free(&plan);
     /* Bước 3: Kết thúc giao dịch theo mã xử lý hiện tại rồi chuyển kết quả về bên gọi. */
-    /* Nếu ghép đề, lưu đề hoặc bắt đầu thi lỗi, exam_finish hoàn tác cả lượt và loại các sự kiện tạm. */
-    code = exam_finish(services, code, &pending, events, error);
+    /* Nếu ghép đề, lưu đề hoặc bắt đầu thi lỗi, service_exam_finish hoàn tác cả lượt và loại các sự kiện tạm. */
+    code = service_exam_finish(services, code, &pending, events, error);
     if (code == APP_OK) *out = result;
     else exam_state_free(&result);
     return code;

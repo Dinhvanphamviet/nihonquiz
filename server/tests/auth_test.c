@@ -70,7 +70,7 @@ static void load_sql_file(const char *path)
 static void init(void)
 {
     assert(sqlite3_open(":memory:", &services.db) == SQLITE_OK);
-    load_sql_file("../sql/schema.sql");
+    load_sql_file("../build/test-schema.sql");
     OK(session_registry_create(&services.sessions, &error));
 }
 

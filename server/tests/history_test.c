@@ -101,7 +101,7 @@ static RequestContext authenticate(int64_t user)
 static void setup(void)
 {
     services=(ServiceContext){0}; assert(sqlite3_open(":memory:",&services.db)==SQLITE_OK);
-    load("../sql/schema.sql"); load("../sql/demo.sql"); now=clock_unix_seconds();
+    load("../build/test-schema.sql"); load("../sql/demo.sql"); now=clock_unix_seconds();
     OK(session_registry_create(&services.sessions,NULL)); owner=authenticate(1); member=authenticate(2); learner=authenticate(3);
     anonymous=(RequestContext){.connection={99,99},.hello_complete=true}; fail_page=fail_json=deny_history=false; json_remaining=-1;
 }
@@ -178,11 +178,11 @@ static void new_exam(int64_t id,bool room,int64_t user,int64_t duration,int64_t 
         room?"'HISTORY'":"NULL",(long long)duration,(long long)(now-1000));
     sql(query);
     snprintf(query,sizeof query,"INSERT INTO exam_sections VALUES(%lld,1,'custom',%lld);"
-        "INSERT INTO exam_groups SELECT %lld,1,1,group_id,payload_json FROM bank_group_payloads WHERE group_id=1;",
+        "INSERT INTO exam_snapshots SELECT %lld,1,1,entry_id,payload_json FROM exam_snapshot_source WHERE entry_id=1;",
         (long long)id,(long long)duration,(long long)id); sql(query);
     if(room) { snprintf(query,sizeof query,"INSERT INTO attempts(exam_id,user_id,joined_at) SELECT id,2,created_at FROM exams WHERE id=%lld",(long long)id); sql(query); }
     EventBatch events={0}; OK(database_begin_immediate(services.db));
-    OK(exam_start_tx(&services,id,at,&events,NULL)); OK(database_commit(services.db)); event_batch_free(&events);
+    OK(service_exam_start_tx(&services,id,at,&events,NULL)); OK(database_commit(services.db)); event_batch_free(&events);
 }
 /**
  * @brief Tính hoặc chuyển yêu cầu dùng trong history_test.
@@ -250,10 +250,10 @@ static void test_early_submission_and_snapshot_history(void)
 {
     new_exam(50,true,1,300,now-10); Result result={0}; EventBatch events={0};
     sql("INSERT INTO answers VALUES(50,1,1,1)");
-    OK(exam_submit(&services,&owner,50,now-1,&result,&events,NULL)); assert(result.correct_count==1); result_free(&result); event_batch_free(&events);
+    OK(service_exam_submit(&services,&owner,50,now-1,&result,&events,NULL)); assert(result.correct_count==1); result_free(&result); event_batch_free(&events);
     MyExamsFilter mf=exams_filter(20,0); mf.has_status=true; mf.status=STATUS_RUNNING;
     MyExamPage my=exams(&owner,mf); assert(my.count==1 && my.items[0].exam_id==50 && my.items[0].submitted_at.has_value); my_exam_page_free(&my);
-    sql("UPDATE questions SET correct_option_position=2 WHERE id=1; UPDATE question_groups SET is_active=0 WHERE id=1;");
+    sql("UPDATE questions SET correct_option_position=2 WHERE id=1; UPDATE bank_question_details SET is_active=0 WHERE id=1;");
     HistoryPage past=history(&owner,history_filter(20,0));
     const Result *saved=find_result(&past,50);
     assert(saved->correct_count==1 && saved->submitted_at==now-1 && saved->submit_reason==SUBMIT_MANUAL);
@@ -266,7 +266,7 @@ static void test_history_stable_order(void)
 {
     for(int64_t id=60;id<63;++id) {
         new_exam(id,false,1,300,now-10); Result result={0}; EventBatch events={0};
-        OK(exam_submit(&services,&owner,id,now-1,&result,&events,NULL)); result_free(&result); event_batch_free(&events);
+        OK(service_exam_submit(&services,&owner,id,now-1,&result,&events,NULL)); result_free(&result); event_batch_free(&events);
     }
     HistoryFilter hf=history_filter(1,0); hf.has_mode=true; hf.mode=MODE_PRACTICE;
     for(int64_t offset=0;offset<3;++offset) {

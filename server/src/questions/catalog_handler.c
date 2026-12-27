@@ -1,8 +1,20 @@
+/**
+ * @file catalog_handler.c
+ * @author Nguyễn Minh Quân
+ * @brief Danh mục cấu hình, chọn câu đơn và ghép snapshot đề theo quota.
+ *
+ * Người phụ trách: Nguyễn Minh Quân.
+ * Tổng quan: Danh mục cấu hình, chọn câu đơn và ghép snapshot đề theo quota.
+ */
+
 #include "questions_internal.h"
 #include "router.h"
 
 /**
  * @brief Đọc trang dữ liệu.
+ * @par Luồng gọi
+ * handle_list_topics() / read_catalog_filter() → read_page().
+ *
  * @param[in] payload Nội dung của yêu cầu hoặc phản hồi trước khi thêm header frame.
  * @param[out] out Ô của bên gọi nhận giới hạn số dòng và vị trí bắt đầu trang khi thao tác có
  *   kết quả.
@@ -29,6 +41,9 @@ static AppErrorCode read_page(const json_t *payload, Pagination *out)
 
 /**
  * @brief Đóng gói các mục của một trang và thông tin cần để client tải trang sau.
+ * @par Luồng gọi
+ * handle_list_topics() / handle_list_question_types() → page_response().
+ *
  * @param[in] request Yêu cầu đã giải mã, cung cấp ID và action cho phản hồi.
  * @param[in] now Thời điểm server trả lời, tính bằng giây Unix.
  * @param[in] page Giới hạn và vị trí bắt đầu trang đã dùng để lấy dữ liệu.
@@ -58,6 +73,9 @@ static AppErrorCode page_response(const ProtocolRequest *request, int64_t now, P
 
 /**
  * @brief Xử lý LIST_TOPICS: lấy danh sách chủ đề.
+ * @par Luồng gọi
+ * Electron Main → TLS → router_dispatch() → handle_list_topics() → service_topic_list().
+ *
  * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần
  *   server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
  * @param[in] context Ngữ cảnh do bên gọi chuyển xuống, dùng để xác định kết nối và quyền khi
@@ -77,7 +95,7 @@ AppErrorCode handle_list_topics(ServiceContext *services, const RequestContext *
                                EventBatch *events, AppError *error)
 {
     /*
-     * Bước 1: Đọc phân trang và gọi topic_list để lấy các chủ đề người dùng được xem.
+     * Bước 1: Đọc phân trang và gọi service_topic_list để lấy các chủ đề người dùng được xem.
      * Bước 2: Chuyển mỗi Topic sang JSON, thêm vào items rồi dựng response phân trang khi chưa lỗi.
      * Bước 3: Giảm tham chiếu items và dọn TopicPage ở cả nhánh thành công lẫn lỗi.
      */
@@ -85,7 +103,7 @@ AppErrorCode handle_list_topics(ServiceContext *services, const RequestContext *
     Pagination page = {0};
     AppErrorCode code = read_page(request->payload, &page);
     TopicPage result = {0};
-    if (code == APP_OK) code = topic_list(services, context, &page, &result, NULL);
+    if (code == APP_OK) code = service_topic_list(services, context, &page, &result, NULL);
     json_t *items = code == APP_OK ? json_array() : NULL;
     if (code == APP_OK && !items) code = APP_INTERNAL_ERROR;
     for (size_t i = 0; code == APP_OK && i < result.count; ++i) {
@@ -102,6 +120,9 @@ AppErrorCode handle_list_topics(ServiceContext *services, const RequestContext *
 
 /**
  * @brief Đọc danh mục bộ lọc.
+ * @par Luồng gọi
+ * handle_list_question_types() → read_catalog_filter().
+ *
  * @param[in] payload Nội dung của yêu cầu hoặc phản hồi trước khi thêm header frame.
  * @param[in,out] filter Giá trị bộ lọc của bên gọi, được cập nhật trong lượt này.
  * @return APP_OK khi bước xử lý thành công; APP_INVALID_PAYLOAD khi tham số hoặc dữ liệu sai;
@@ -126,6 +147,9 @@ static AppErrorCode read_catalog_filter(const json_t *payload, CatalogFilter *fi
 
 /**
  * @brief Xử lý LIST_QUESTION_TYPES: lấy các dạng câu hỏi còn dùng được.
+ * @par Luồng gọi
+ * Electron Main → TLS → router_dispatch() → handle_list_question_types() → service_question_type_list_available().
+ *
  * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần
  *   server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
  * @param[in] context Ngữ cảnh do bên gọi chuyển xuống, dùng để xác định kết nối và quyền khi
@@ -145,8 +169,8 @@ AppErrorCode handle_list_question_types(ServiceContext *services, const RequestC
                                         EventBatch *events, AppError *error)
 {
     /*
-     * Bước 1: Đọc bộ lọc catalog và gọi question_type_list_available.
-     * Bước 2: Dựng từng item gồm loại câu, nhóm kỹ năng, đơn vị chọn, tổng số và số lượng theo độ khó.
+     * Bước 1: Đọc bộ lọc catalog và gọi service_question_type_list_available.
+     * Bước 2: Dựng từng item gồm loại câu, câu kỹ năng, đơn vị chọn, tổng số và số lượng theo độ khó.
      * Bước 3: Dựng response phân trang khi thành công, luôn dọn items và QuestionTypePage trước khi
      * trả.
      */
@@ -154,14 +178,14 @@ AppErrorCode handle_list_question_types(ServiceContext *services, const RequestC
     CatalogFilter filter = {0};
     AppErrorCode code = read_catalog_filter(request->payload, &filter);
     QuestionTypePage result = {0};
-    if (code == APP_OK) code = question_type_list_available(services, context, &filter, &result, NULL);
+    if (code == APP_OK) code = service_question_type_list_available(services, context, &filter, &result, NULL);
     json_t *items = code == APP_OK ? json_array() : NULL;
     if (code == APP_OK && !items) code = APP_INTERNAL_ERROR;
     for (size_t i = 0; code == APP_OK && i < result.count; ++i) {
         const AvailableQuestionType *type = &result.items[i];
         json_t *item = json_pack("{s:s,s:s,s:s,s:I,s:I,s:I,s:I,s:I,s:I,s:I}",
             "question_type", question_type_string(type->question_type), "category", category_names[type->category],
-            "selection_unit", type->selection_unit == UNIT_GROUP ? "group" : "question",
+            "selection_unit", "question",
             "available_count", (json_int_t)type->available_count,
             "level_1_count", (json_int_t)type->level_counts[0], "level_2_count", (json_int_t)type->level_counts[1],
             "level_3_count", (json_int_t)type->level_counts[2], "level_4_count", (json_int_t)type->level_counts[3],

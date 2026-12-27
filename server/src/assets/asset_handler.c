@@ -1,9 +1,21 @@
+/**
+ * @file asset_handler.c
+ * @author Nguyễn Minh Quân
+ * @brief Kiểm quyền media theo snapshot và đọc chunk tệp cho người thi.
+ *
+ * Người phụ trách: Nguyễn Minh Quân.
+ * Tổng quan: Kiểm quyền media theo snapshot và đọc chunk tệp cho người thi.
+ */
+
 #include "../exam/exam_internal.h"
 #include "assets.h"
 #include "router.h"
 
 /**
  * @brief Xử lý GET_ASSET: lấy một đoạn ảnh hoặc âm thanh.
+ * @par Luồng gọi
+ * Electron Main → TLS → router_dispatch() → handle_get_asset() → service_exam_get_asset().
+ *
  * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần
  *   server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
  * @param[in] context Ngữ cảnh do bên gọi chuyển xuống, dùng để xác định kết nối và quyền khi
@@ -38,7 +50,7 @@ AppErrorCode handle_get_asset(ServiceContext *services, const RequestContext *co
     /* Bước 2: Lõi bài thi kiểm quyền trên snapshot của người dùng trước khi đọc. Nếu hợp lệ thì
      * trả một đoạn tệp.
      */
-    AppErrorCode code = exam_get_asset(services, context, &in, now, &chunk, events, error);
+    AppErrorCode code = service_exam_get_asset(services, context, &in, now, &chunk, events, error);
     /* Bước 3: Trả Base64, vị trí đoạn, tổng kích thước và cờ eof để client biết có cần lấy tiếp
      * hay không.
      */

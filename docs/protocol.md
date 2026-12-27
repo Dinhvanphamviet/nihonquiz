@@ -295,17 +295,9 @@ Server vẫn phải đo số byte UTF-8 của **toàn bộ envelope đã seriali
 
 ### 5.4. Nội dung phần thi
 
-`GET_EXAM_SECTION` trả metadata `section` như trên và `groups` theo thứ tự snapshot. Mỗi nhóm có:
+GET_EXAM_SECTION trả metadata section cùng items. Mỗi item là một câu độc lập kèm instructions, stimuli và assets của snapshot.
 
-| Trường | Ý nghĩa |
-| --- | --- |
-| `group_position` | Vị trí nhóm trong phần |
-| `instructions` | Object tài liệu JSON có mảng `blocks` |
-| `stimuli` | Mảng `{position, label, content}`; `content` là tài liệu JSON |
-| `questions` | Mảng câu theo thứ tự trong nhóm |
-| `assets` | Mảng `{id, kind, media_type, sha256, byte_size}` |
-
-Mỗi câu gồm `position` (toàn đề), `position_in_group`, `jlpt_level`, `question_type`, `prompt` (tài liệu JSON), `target_ref_id`, `options`. Mỗi lựa chọn gồm `position`, `presentation`, `content`; `presentation` là `content` hoặc `number_only`, loại chỉ hiện số có `content: null`.
+Mỗi câu gồm `position` (toàn đề), `jlpt_level`, `question_type`, `prompt` (tài liệu JSON), `target_ref_id`, `options`. Mỗi lựa chọn gồm `position`, `presentation`, `content`; `presentation` là `content` hoặc `number_only`, loại chỉ hiện số có `content: null`.
 
 Node nội dung giữ cấu trúc snapshot: `paragraph`/`table`/`table_row`/`table_cell` có `children`; `text` có `text`; `marked_text` có `id`, `text`; `ruby` có `base`, `reading`; `blank`/`star` có `id`; `image`/`audio` có `asset_version_id`; `line_break` xuống dòng. Giữ thuộc tính trình bày và thứ tự mảng. Ví dụ:
 
@@ -363,7 +355,7 @@ interface Topic { id: PositiveInt; name: string }
 interface AvailableQuestionType {
   question_type: QuestionTypeCode
   category: Category
-  selection_unit: 'question' | 'group'
+  selection_unit: 'question'
   available_count: PositiveInt
   level_1_count: NonNegativeInt
   level_2_count: NonNegativeInt
@@ -502,7 +494,6 @@ type QuestionOption =
   | { position: PositiveInt; presentation: 'number_only'; content: null }
 interface ExamQuestion {
   position: PositiveInt
-  position_in_group: PositiveInt
   jlpt_level: JlptLevel | null
   question_type: QuestionTypeCode | null
   prompt: ContentDocument
@@ -521,18 +512,16 @@ interface AssetMetadata {
   sha256: string // Đúng 64 ký tự hex chữ thường.
   byte_size: PositiveInt
 }
-interface ExamGroup {
-  group_position: PositiveInt
+interface ExamItem extends ExamQuestion {
   instructions: ContentDocument
   stimuli: Stimulus[]
-  questions: ExamQuestion[]
   assets: AssetMetadata[]
 }
 interface SectionPage {
   exam_id: PositiveInt
   section: Section
-  groups: ExamGroup[]
-  next_after_group_position: PositiveInt | null
+  items: ExamItem[]
+  next_after_position: PositiveInt | null
 }
 interface AssetChunk {
   exam_id: PositiveInt
@@ -852,7 +841,7 @@ Khi bắt đầu phòng, server ưu tiên ghép các bộ nhóm khác nhau cho t
 
 Response thành công của `START_ROOM` trả `exam.mode = room`, `exam.status = running`. Điều kiện phòng đang chờ áp dụng trước khi bắt đầu; không trả phòng `waiting` hoặc bài `practice` trong response thành công.
 
-Một mục `LIST_QUESTION_TYPES` có `question_type`, `category`, `selection_unit`, `available_count`, `level_1_count` đến `level_5_count`, `unrated_count`. Chỉ đếm nhóm sẵn sàng, hoạt động, đúng cấp/chủ đề và đơn vị chọn như `exam_available_types`. Thông tin này để tham khảo; tạo/bắt đầu vẫn kiểm tra kho lại.
+Một mục `LIST_QUESTION_TYPES` có `question_type`, `category`, `selection_unit`, `available_count`, `level_1_count` đến `level_5_count`, `unrated_count`. Chỉ đếm câu đơn sẵn sàng, hoạt động, đúng cấp/chủ đề và đơn vị chọn như `exam_available_types`. Thông tin này để tham khảo; tạo/bắt đầu vẫn kiểm tra kho lại.
 
 Mã phòng mới gồm 6 ký tự từ `ABCDEFGHJKLMNPQRSTUVWXYZ23456789`; server sinh ngẫu nhiên, thử lại nếu trùng. Client trim/chuyển chữ hoa, server kiểm tra lại. Vẫn chấp nhận mã demo có trong DB như `JP-102`; chuẩn 6 ký tự áp dụng cho mã sinh mới. Mã phòng không thay kiểm tra phiên/quyền.
 
@@ -866,7 +855,7 @@ V1 chưa có lệnh đổi cấu hình hoặc hủy phòng đang chờ. Chủ ph
 | `LIST_MY_EXAMS` | `{status?, limit?, offset?}` | Trang `items: [{exam_id, mode, room_code, status, started_at, deadline_at, submitted_at}]` | Chỉ lượt có `attempts` của người dùng; `status` lọc trạng thái đề |
 | `GET_EXAM` | `{exam_id}` | `{exam: ExamState}` | Có bài làm của chính người dùng |
 | `GET_EXAM_ANSWERS` | `{exam_id, answers_revision, after_position?, limit?}` | `{exam_id, answers_revision, answer_count, items, next_after_position}` | Chỉ lựa chọn của chính người dùng; đọc được cả trước/sau nộp và sau khi đề kết thúc |
-| `GET_EXAM_SECTION` | `{exam_id, section_position, after_group_position?, limit?, review?}` | `{exam_id, section, groups, next_after_group_position}` | Bài đang làm, đúng phần hiện tại, hoặc bài của chính người dùng đã nộp và đề đã kết thúc với review=true |
+| `GET_EXAM_SECTION` | `{exam_id, section_position, after_position?, limit?, review?}` | `{exam_id, section, items, next_after_position}` | Bài đang làm, đúng phần hiện tại, hoặc bài của chính người dùng đã nộp và đề đã kết thúc với review=true |
 | `GET_ASSET` | `{exam_id, asset_id, offset, length?, review?}` | `{exam_id, asset_id, offset, byte_size, data_base64, eof}` | Media phần hiện tại của bài đang làm hoặc media snapshot của bài đã nộp và đề đã kết thúc của chính người dùng khi review=true |
 | `UPDATE_ANSWER` | `{exam_id, position, selected_option_position}` | `{exam_id, position, selected_option_position, answers_revision}` | Bài chưa nộp; câu thuộc phần đang mở; lựa chọn tồn tại |
 | `CLEAR_ANSWER` | `{exam_id, position}` | `{exam_id, position, selected_option_position: null, answers_revision}` | Như sửa đáp án; chưa có lựa chọn vẫn thành công |
@@ -906,9 +895,9 @@ Payload response khi đã lưu lựa chọn ở các câu 3, 9 và 20:
 
 Trang kế tiếp gửi cùng revision và `after_position: 9`, nhận câu 20 và `next_after_position: null`. Nếu câu 3 bị đổi/xóa sau trang đầu, trang kế tiếp trả lỗi `ANSWERS_CHANGED` thay vì ghép dữ liệu revision 7 với revision mới.
 
-`GET_EXAM_SECTION` phân trang theo **nguyên nhóm**: `after_group_position` là số nguyên không âm, mặc định 0; `limit` là số nguyên trong `1..10`, mặc định 5. Chỉ dùng mặc định khi trường bị bỏ qua; giá trị sai kiểu hoặc ngoài phạm vi trả `INVALID_PAYLOAD`. Lấy nhóm có vị trí lớn hơn cursor, tăng dần; có thể trả ít hơn limit để giữ frame trong 1 MiB. `next_after_group_position` là vị trí nhóm cuối vừa trả nếu còn nhóm, ngược lại `null`. Cursor hết hiệu lực khi phần đóng. Client thay thế nhóm theo `(exam_id, section_position, group_position)`, không nối trùng khi retry.
+GET_EXAM_SECTION dùng after_position toàn đề, mặc định 0, cho cả review=false và review=true. limit mặc định 5, trong 1..100. items xếp tăng dần theo position. next_after_position là vị trí cuối trang nếu còn câu, hết phần trả null. Câu của phần khác không làm đổi số vị trí. after_group_position bị từ chối. Server có thể giảm số câu để giữ frame trong 1 MiB.
 
-Trước khi bắt đầu, kiểm tra từng nhóm khi bọc response có vừa một frame không; nhóm đơn lẻ quá lớn trả `PAYLOAD_TOO_LARGE`, rollback bắt đầu. Không âm thầm cắt/bỏ câu. Cursor qua cuối trả `groups: []`, cursor `null`.
+Trước khi bắt đầu, kiểm tra từng câu khi bọc response có vừa một frame không; câu đơn lẻ quá lớn trả `PAYLOAD_TOO_LARGE`, rollback bắt đầu. Không âm thầm cắt/bỏ câu. Cursor qua cuối trả `items: []`, cursor `null`.
 
 Khi đặt `review: true`, người dùng chỉ được đọc mọi phần từ snapshot của lượt làm cá nhân đã nộp và đề đã kết thúc. Luyện tập được xem sau khi nộp; thi phòng phải chờ phòng kết thúc, kể cả khi đã nộp sớm. Mỗi câu trả thêm `correct_option_position`. Trường `explanation` chỉ xuất hiện khi snapshot có lời giải dạng văn bản. Yêu cầu của tài khoản không có lượt làm, bài chưa nộp hoặc phòng chưa kết thúc bị từ chối. Client dùng `GET_EXAM_ANSWERS` để ghép lựa chọn đã lưu theo vị trí câu. Khi nhập dữ liệu ngân hàng, lời giải tùy chọn được lưu trong khóa `explanation` ở gốc `questions.prompt_json` để sao chép vào snapshot. Server bỏ khóa này khỏi nội dung câu gửi trong lúc làm bài.
 
@@ -1345,4 +1334,4 @@ DB phải lưu role của tài khoản (`user`/`admin`), mặc định `user` ch
 
 ### Contract bàn giao xem lại lịch sử theo câu đơn
 
-Client của Việt gọi `getExamSection({exam_id, section_position, review:true, after_position})` qua action hiện có `GET_EXAM_SECTION`. Quân cần cập nhật nhánh `review:true` trả `{exam_id, section, items, next_after_position}`. Mỗi item là một câu độc lập gồm `position` toàn bài, `jlpt_level`, `question_type`, `prompt`, `target_ref_id`, `options`, `correct_option_position`, `instructions`, `stimuli`, `assets` và `explanation` tùy chọn. Không có `position_in_group`, `groups` hay mảng câu lồng bên trong. Đáp án đã chọn vẫn đọc qua `GET_EXAM_ANSWERS`. limit tùy chọn nằm trong 1..100. Cursor bằng vị trí câu cuối đã trả, hoặc null nếu hết phần. Client báo chưa hỗ trợ nếu server vẫn trả dạng nhóm; không có lớp chuyển đổi cũ. Phần làm bài `review:false` giữ contract hiện tại. Không thêm action hoặc file server để chuyển đổi snapshot.
+Client của Việt gọi `getExamSection({exam_id, section_position, review:true, after_position})` qua action hiện có `GET_EXAM_SECTION`. Quân cần cập nhật nhánh `review:true` trả `{exam_id, section, items, next_after_position}`. Mỗi item là một câu độc lập gồm `position` toàn bài, `jlpt_level`, `question_type`, `prompt`, `target_ref_id`, `options`, `correct_option_position`, `instructions`, `stimuli`, `assets` và `explanation` tùy chọn. Không có `groups` hay mảng câu lồng bên trong. Đáp án đã chọn vẫn đọc qua `GET_EXAM_ANSWERS`. limit tùy chọn nằm trong 1..100. Cursor bằng vị trí câu cuối đã trả, hoặc null nếu hết phần. Client báo chưa hỗ trợ nếu server vẫn trả dạng nhóm; không có lớp chuyển đổi cũ. Cả review:false dùng cùng contract câu đơn theo xác nhận của Quân. Việt cập nhật Main/Renderer trước khi dùng bản server này. Không thêm action hoặc file server để chuyển đổi snapshot.

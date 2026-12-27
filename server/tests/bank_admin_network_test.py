@@ -215,7 +215,6 @@ class BankAdminTests(unittest.TestCase):
             self.sql("UPDATE users SET role='user' WHERE id=?", (user['id'],))
             self.request(peer, 'BANK_LIST_TOPICS', failure='FORBIDDEN')
 
-    @unittest.skip("Chờ Quân chuyển API đề thi và ghép đề sang schema câu đơn; regression snapshot C vẫn chạy.")
     def test_question_versions_preserve_exam_results(self):
         with self.server.connect() as peer:
             self.account(peer, 'bank_author', admin=True)
@@ -242,21 +241,20 @@ class BankAdminTests(unittest.TestCase):
             room = self.request(peer, 'CREATE_ROOM', {'config': config})['room']
             exam = {'exam_id': room['exam_id']}
             self.request(peer, 'START_ROOM', exam)
-            before = self.sql('SELECT payload_json FROM exam_groups WHERE exam_id=?', (room['exam_id'],))
+            before = self.sql('SELECT payload_json FROM exam_snapshots WHERE exam_id=?', (room['exam_id'],))
             group['is_active'] = True
             group['question']['correct_option_position'] = 2
             changed = self.request(peer, 'BANK_UPDATE_QUESTION', {'question_id': old_id, 'entry': group})
             self.assertTrue(changed['created_version'])
             self.assertEqual(changed['previous_question_id'], old_id)
             self.assertNotEqual(changed['question_id'], old_id)
-            self.assertEqual(self.sql('SELECT payload_json FROM exam_groups WHERE exam_id=?', (room['exam_id'],)), before)
+            self.assertEqual(self.sql('SELECT payload_json FROM exam_snapshots WHERE exam_id=?', (room['exam_id'],)), before)
             self.assertFalse(self.request(peer, 'BANK_GET_QUESTION', {'question_id': old_id})['entry']['is_active'])
             self.request(peer, 'UPDATE_ANSWER', {**exam, 'position': 1, 'selected_option_position': 1})
             saved = self.request(peer, 'SUBMIT_EXAM', exam)['result']
             self.assertEqual(saved['correct_count'], 1)
             self.assertEqual(self.request(peer, 'GET_HISTORY')['items'], [saved])
             self.request(peer, 'BANK_UPDATE_QUESTION', {'question_id': changed['question_id'], 'entry': {**group, 'question': []}}, failure='INVALID_PAYLOAD')
-    @unittest.skip("Chờ Quân cập nhật ghép đề/phòng thi theo schema câu đơn.")
     def test_waiting_room_replans_with_current_bank_when_started(self):
         with self.server.connect() as peer:
             self.account(peer, 'bank_waiting', admin=True)
@@ -269,7 +267,7 @@ class BankAdminTests(unittest.TestCase):
             group['question']['prompt'] = document('After edit')
             changed = self.request(peer, 'BANK_UPDATE_QUESTION', {'question_id': created['question_id'], 'entry': group})
             self.request(peer, 'START_ROOM', {'exam_id': room['exam_id']})
-            snapshot = self.sql('SELECT group_id,payload_json FROM exam_groups WHERE exam_id=?', (room['exam_id'],))
+            snapshot = self.sql('SELECT entry_id,payload_json FROM exam_snapshots WHERE exam_id=?', (room['exam_id'],))
             self.assertEqual(snapshot[0][0], changed['question_id'])
             self.assertIn('After edit', snapshot[0][1])
             empty = {**group, 'is_active': False, 'question': []}

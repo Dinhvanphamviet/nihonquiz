@@ -75,7 +75,7 @@ static AppErrorCode begin_read(sqlite3 *db, AppError *error)
  *
  * @par Luồng Client → Server — getExamAnswers() → sendExamRequest() → GET_EXAM_ANSWERS → handle_get_exam_answers() → service_get_exam_answers() → repo_get_exam_answers_tx()
  *
- * Nếu quá hạn, service gọi exam_finalize_due_tx() rồi đọc lại trong giao dịch mới.
+ * Nếu quá hạn, service gọi service_exam_finalize_due_tx() rồi đọc lại trong giao dịch mới.
  *
  * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần
  *   server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
@@ -105,7 +105,7 @@ AppErrorCode service_get_exam_answers(ServiceContext *services, const RequestCon
     AppErrorCode code = begin_read(services->db, &failure);
     if (code != APP_OK) goto done;
     code = authorize_tx(services, context, input, now, &user, &failure);
-    if (code == APP_OK) code = exam_find_tx(services, input->exam_id, &exam, &failure);
+    if (code == APP_OK) code = repo_exam_find_tx(services, input->exam_id, &exam, &failure);
     bool due = code == APP_OK && exam.status == STATUS_RUNNING && exam.deadline_at.has_value && now >= exam.deadline_at.value;
     exam_record_free(&exam);
     if (code == APP_OK && !due) code = repo_get_exam_answers_tx(services->db, user, input, &result, &failure);
@@ -119,7 +119,7 @@ AppErrorCode service_get_exam_answers(ServiceContext *services, const RequestCon
     code = answer_reader_error(&failure, database_begin_immediate(services->db));
     if (code != APP_OK) goto done;
     code = authorize_tx(services, context, input, now, &user, &failure);
-    if (code == APP_OK) code = exam_finalize_due_tx(services, input->exam_id, now, &pending, &failure);
+    if (code == APP_OK) code = service_exam_finalize_due_tx(services, input->exam_id, now, &pending, &failure);
     code = finish(services->db, code, &failure);
     /* Chưa lưu được việc chốt bài thì không phát sự kiện, kể cả khi đã tạo xong dữ liệu thông báo. */
     if (code != APP_OK) { event_batch_free(&pending); goto done; }

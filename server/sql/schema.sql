@@ -39,13 +39,13 @@ CREATE TABLE topics (
     name TEXT NOT NULL UNIQUE CHECK (length(trim(name)) > 0)
 ) STRICT;
 
--- Nhóm phân loại mô tả dạng câu. Mã phần xác định từng phần thi có thời lượng riêng.
+-- Câu phân loại mô tả dạng câu. Mã phần xác định từng phần thi có thời lượng riêng.
 CREATE TABLE jlpt_question_types (
     code TEXT PRIMARY KEY,
     category TEXT NOT NULL CHECK (category IN ('vocabulary', 'grammar', 'reading', 'listening')),
     position INTEGER NOT NULL UNIQUE CHECK (position > 0),
     option_count INTEGER NOT NULL DEFAULT 4 CHECK (option_count IN (3, 4)),
-    selection_unit TEXT NOT NULL DEFAULT 'question' CHECK (selection_unit IN ('question', 'group'))
+    selection_unit TEXT NOT NULL DEFAULT 'question' CHECK (selection_unit = 'question')
 ) STRICT;
 
 CREATE TABLE jlpt_level_question_types (
@@ -75,9 +75,6 @@ INSERT INTO jlpt_question_types(code, category, position) VALUES
 
 UPDATE jlpt_question_types SET option_count = 3
 WHERE code IN ('listening_utterance', 'listening_quick');
-
-UPDATE jlpt_question_types SET selection_unit = 'group'
-WHERE category IN ('reading', 'listening') OR code = 'text_grammar';
 
 -- https://www.jlpt.jp/e/guideline/testsections.html
 WITH levels(jlpt_level) AS (VALUES ('N1'), ('N2'), ('N3'), ('N4'), ('N5'))
@@ -132,231 +129,41 @@ BEGIN
     SELECT RAISE(ABORT, 'Asset versions must be retained');
 END;
 
-CREATE TABLE question_groups (
-    id INTEGER PRIMARY KEY,
-    instructions_json TEXT NOT NULL DEFAULT '{"blocks":[]}'
-        CHECK (CASE WHEN json_valid(instructions_json)
-                    THEN json_type(instructions_json, '$.blocks') IS 'array' ELSE 0 END),
-    transcript TEXT,
-    difficulty INTEGER CHECK (difficulty BETWEEN 1 AND 5),
-    is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1))
-) STRICT;
+-- @bank.sql
+-- Mỗi dòng là một câu có thể bốc. Độ khó lấy từ câu, kể cả nghe và đọc.
+CREATE VIEW exam_inventory AS
+SELECT q.entry_id, q.jlpt_level, q.question_type, q.topic_id, q.difficulty AS selection_difficulty,
+       t.category, t.position AS type_position, 'question' AS selection_unit, b.jlpt_options_valid
+FROM bank_ready_questions b JOIN questions q ON q.entry_id=b.entry_id
+LEFT JOIN jlpt_question_types t ON t.code=q.question_type;
 
-CREATE TABLE stimuli (
-    group_id INTEGER NOT NULL REFERENCES question_groups(id),
-    position INTEGER NOT NULL CHECK (position > 0),
-    label TEXT,
-    content_json TEXT NOT NULL CHECK (CASE WHEN json_valid(content_json)
-                                      THEN json_type(content_json, '$.blocks') IS 'array'
-                                          AND json_array_length(content_json, '$.blocks') > 0
-                                      ELSE 0 END),
-    PRIMARY KEY (group_id, position)
-) STRICT;
-
-CREATE TABLE questions (
-    id INTEGER PRIMARY KEY,
-    group_id INTEGER NOT NULL REFERENCES question_groups(id),
-    position INTEGER NOT NULL CHECK (position > 0),
-    topic_id INTEGER NOT NULL REFERENCES topics(id),
-    jlpt_level TEXT,
-    question_type TEXT,
-    difficulty INTEGER NOT NULL CHECK (difficulty BETWEEN 1 AND 5),
-    prompt_json TEXT NOT NULL CHECK (CASE WHEN json_valid(prompt_json)
-                                     THEN json_type(prompt_json, '$.blocks') IS 'array' ELSE 0 END),
-    target_ref_id TEXT CHECK (length(trim(target_ref_id)) > 0),
-    correct_option_position INTEGER NOT NULL CHECK (correct_option_position > 0),
-    is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
-    CHECK ((jlpt_level IS NULL) = (question_type IS NULL)),
-    UNIQUE (group_id, position),
-    FOREIGN KEY (jlpt_level, question_type) REFERENCES jlpt_level_question_types,
-    FOREIGN KEY (id, correct_option_position) REFERENCES question_options(question_id, position)
-        DEFERRABLE INITIALLY DEFERRED
-) STRICT;
-
-CREATE TABLE question_options (
-    question_id INTEGER NOT NULL REFERENCES questions(id),
-    position INTEGER NOT NULL CHECK (position > 0),
-    presentation TEXT NOT NULL DEFAULT 'content' CHECK (presentation IN ('content', 'number_only')),
-    content_json TEXT,
-    CHECK (CASE WHEN presentation = 'number_only' THEN content_json IS NULL
-                WHEN json_valid(content_json) THEN json_type(content_json, '$.blocks') IS 'array'
-                    AND json_array_length(content_json, '$.blocks') > 0
-                ELSE 0 END),
-    PRIMARY KEY (question_id, position)
-) STRICT;
-
-CREATE VIEW bank_group_documents(group_id, source, question_id, document) AS
-SELECT id, 'instructions', NULL, instructions_json FROM question_groups
-UNION ALL SELECT group_id, 'stimulus', NULL, content_json FROM stimuli
-UNION ALL SELECT group_id, 'prompt', id, prompt_json FROM questions
-UNION ALL SELECT q.group_id, 'option', q.id, o.content_json
-          FROM question_options AS o JOIN questions AS q ON q.id = o.question_id
-          WHERE o.content_json IS NOT NULL;
-
--- Tách các nút tài liệu để kiểm tra tham chiếu và media khi công bố.
-CREATE VIEW bank_group_nodes AS
-WITH nodes AS (
-    SELECT d.group_id, d.source, d.question_id, j.path AS parent_path,
-           json_type(d.document, j.path) AS parent_type,
-           CASE WHEN j.type = 'object' THEN j.value END AS node
-    FROM bank_group_documents AS d, json_tree(d.document, '$.blocks') AS j
-    WHERE j.type = 'object'
-)
-SELECT group_id, source, question_id, node, parent_path, parent_type,
-       json_extract(node, '$.type') AS node_type,
-       json_extract(node, '$.id') AS ref_id,
-       json_extract(node, '$.asset_version_id') AS asset_id
-FROM nodes;
-
--- Mục tạo đề chỉ lấy nhóm đủ điều kiện sử dụng. View lọc kho trước khi C áp dụng cấu hình của
--- từng phòng.
-CREATE VIEW bank_ready_groups AS
-WITH classified AS (
-    SELECT group_id, min(jlpt_level) AS jlpt_level, min(question_type) AS question_type,
-           CASE WHEN min(topic_id) = max(topic_id) THEN min(topic_id) END AS topic_id,
-           count(*) AS question_count,
-           sum(difficulty = 1) AS easy_count, sum(difficulty = 2) AS level_2_count,
-           sum(difficulty = 3) AS medium_count, sum(difficulty = 4) AS level_4_count,
-           sum(difficulty = 5) AS hard_count, min(difficulty) AS minimum_question_difficulty
-    FROM questions GROUP BY group_id
-    HAVING min(is_active) = 1 AND max(position) = count(*)
-       AND (count(jlpt_level) = 0 OR count(jlpt_level) = count(*))
-       AND min(jlpt_level) IS max(jlpt_level) AND min(question_type) IS max(question_type)
-)
-SELECT c.*, t.category, t.position AS type_position, t.selection_unit,
-       CASE WHEN t.selection_unit = 'group' THEN g.difficulty
-            WHEN t.selection_unit = 'question' AND c.question_count = 1
-            THEN c.minimum_question_difficulty END AS selection_difficulty,
-       t.option_count IS NOT NULL AND NOT EXISTS (
-           SELECT 1 FROM questions AS q JOIN question_options AS o ON o.question_id = q.id
-           WHERE q.group_id = c.group_id
-           GROUP BY q.id
-           HAVING count(*) <> t.option_count OR (
-               t.option_count = 3 AND sum(o.presentation = 'number_only') <> t.option_count
-           )
-       ) AS jlpt_options_valid
-FROM classified AS c JOIN question_groups AS g ON g.id = c.group_id
-LEFT JOIN jlpt_question_types AS t ON t.code = c.question_type
-WHERE g.is_active = 1
-  AND NOT EXISTS (
-      SELECT 1 FROM questions AS q WHERE q.group_id = c.group_id AND (
-          NOT EXISTS (
-              SELECT count(*) FROM question_options AS o WHERE o.question_id = q.id
-              HAVING count(o.position) >= 2
-                 AND max(o.position) = count(o.position)
-                 AND sum(o.position = q.correct_option_position) = 1
-                 AND (q.question_type IS NOT 'sentence_composition'
-                      OR (count(o.position) = 4 AND sum(o.presentation = 'content') = 4))
-          )
-          OR (q.target_ref_id IS NOT NULL AND NOT EXISTS (
-              SELECT 1 FROM bank_group_nodes AS n WHERE n.group_id = c.group_id
-                AND (n.source = 'stimulus' OR (n.source = 'prompt' AND n.question_id = q.id))
-                AND n.ref_id = q.target_ref_id AND n.node_type IN ('marked_text', 'blank', 'star')
-                AND (q.question_type IS NOT 'sentence_composition'
-                     OR (n.source = 'prompt' AND n.node_type = 'star'))
-                AND (q.question_type IS NOT 'text_grammar'
-                     OR (n.source = 'stimulus' AND n.node_type = 'blank'))
-          ))
-          OR (q.question_type IN ('sentence_composition', 'text_grammar') AND q.target_ref_id IS NULL)
-          OR (q.question_type = 'sentence_composition' AND NOT EXISTS (
-              SELECT count(*) FROM bank_group_nodes AS n
-              WHERE n.group_id = q.group_id AND n.question_id = q.id AND n.source = 'prompt' AND n.node_type IN ('blank', 'star')
-              HAVING count(*) = 4 AND sum(n.node_type = 'star') = 1
-                 AND min(n.parent_path) = max(n.parent_path) AND min(n.parent_type = 'array') = 1
-          ))
-          OR (t.category IS NOT 'listening' AND json_array_length(q.prompt_json, '$.blocks') = 0)
-      )
-  )
-  AND NOT EXISTS (
-      SELECT 1 FROM bank_group_documents AS d, json_each(d.document, '$.blocks') AS b
-      WHERE d.group_id = c.group_id AND b.type <> 'object'
-  )
-  AND NOT EXISTS (
-      SELECT 1 FROM bank_group_nodes AS n WHERE n.group_id = c.group_id AND (
-          n.node_type IS NULL
-          OR n.node_type NOT IN ('paragraph', 'text', 'marked_text', 'blank', 'star', 'ruby',
-                                 'line_break', 'table', 'table_row', 'table_cell', 'image', 'audio')
-          OR (n.node_type IN ('marked_text', 'blank', 'star')
-              AND (json_type(n.node, '$.id') IS NOT 'text' OR length(trim(n.ref_id)) = 0))
-          OR (n.node_type IN ('text', 'marked_text') AND json_type(n.node, '$.text') IS NOT 'text')
-          OR (n.node_type = 'ruby'
-              AND (json_type(n.node, '$.base') IS NOT 'text'
-                   OR json_type(n.node, '$.reading') IS NOT 'text'))
-          OR (n.node_type IN ('paragraph', 'table', 'table_row', 'table_cell') AND (
-              json_type(n.node, '$.children') IS NOT 'array'
-              OR EXISTS (SELECT 1 FROM json_each(n.node, '$.children') WHERE type <> 'object')
-          ))
-          OR (n.node_type IN ('image', 'audio') AND NOT EXISTS (
-              SELECT 1 FROM assets AS a WHERE a.id = n.asset_id AND a.kind = n.node_type
-                AND json_type(n.node, '$.asset_version_id') = 'text'
-          ))
-      )
-  )
-  AND NOT EXISTS (
-      SELECT 1 FROM bank_group_nodes AS n
-      WHERE n.group_id = c.group_id AND n.node_type IN ('marked_text', 'blank', 'star')
-      GROUP BY n.ref_id HAVING count(*) > 1
-  )
-  AND (t.category IS NOT 'listening' OR EXISTS (
-      SELECT 1 FROM bank_group_nodes AS n WHERE n.group_id = c.group_id
-        AND n.source IN ('stimulus', 'prompt') AND n.node_type = 'audio'
-  ))
-  AND (c.question_type IS NOT 'listening_utterance' OR EXISTS (
-      SELECT 1 FROM bank_group_nodes AS n WHERE n.group_id = c.group_id
-        AND n.source IN ('stimulus', 'prompt') AND n.node_type = 'image'
-  ))
-  AND (t.category IS NOT 'reading' OR (
-      SELECT count(*) FROM stimuli AS s WHERE s.group_id = c.group_id
-  ) >= CASE c.question_type WHEN 'reading_integrated' THEN 2 ELSE 1 END);
-
--- Bản chụp chuẩn phía server. Các view công khai bên dưới chỉ lấy những trường được liệt kê.
--- Gom nội dung nhóm, câu, phương án và media thành JSON. C chép JSON này vào snapshot để bài đã
--- phát không phụ thuộc chỉnh sửa về sau trong kho.
-CREATE VIEW bank_group_payloads AS
-SELECT g.group_id, json_object(
-    'instructions', json(b.instructions_json),
-    'transcript', b.transcript,
-    'stimuli', json((SELECT json_group_array(json(entry)) FROM (
-        SELECT json_object('position', s.position, 'label', s.label, 'content', json(s.content_json)) AS entry
-        FROM stimuli AS s WHERE s.group_id = g.group_id ORDER BY s.position
-    ))),
-    'questions', json((SELECT json_group_array(json(entry)) FROM (
-        SELECT json_object(
-            'id', q.id, 'position', q.position, 'jlpt_level', q.jlpt_level, 'question_type', q.question_type,
-            'difficulty', q.difficulty, 'prompt', json(q.prompt_json), 'target_ref_id', q.target_ref_id,
-            'correct_option_position', q.correct_option_position,
-            'options', json((SELECT json_group_array(json(option_entry)) FROM (
-                SELECT json_object('position', o.position, 'presentation', o.presentation,
-                                   'content', json(o.content_json)) AS option_entry
-                FROM question_options AS o WHERE o.question_id = q.id ORDER BY o.position
-            )))
-        ) AS entry
-        FROM questions AS q WHERE q.group_id = g.group_id ORDER BY q.position
-    ))),
-    'assets', json((SELECT json_group_array(json(entry)) FROM (
-        SELECT json_object('id', a.id, 'kind', a.kind, 'storage_key', a.storage_key,
-                           'media_type', a.media_type, 'sha256', a.sha256, 'byte_size', a.byte_size) AS entry
-        FROM assets AS a WHERE a.id IN (
-            SELECT json_extract(node, '$.asset_version_id') FROM (
-                SELECT j.value AS node FROM json_tree(b.instructions_json, '$.blocks') AS j WHERE j.type = 'object'
-                UNION ALL
-                SELECT j.value FROM stimuli AS s, json_tree(s.content_json, '$.blocks') AS j
-                WHERE s.group_id = b.id AND j.type = 'object'
-                UNION ALL
-                SELECT j.value FROM questions AS q, json_tree(q.prompt_json, '$.blocks') AS j
-                WHERE q.group_id = b.id AND j.type = 'object'
-                UNION ALL
-                SELECT j.value FROM questions AS q JOIN question_options AS o ON o.question_id = q.id,
-                     json_tree(o.content_json, '$.blocks') AS j WHERE q.group_id = b.id AND j.type = 'object'
-            ) WHERE json_extract(node, '$.type') IN ('image', 'audio')
-        ) ORDER BY a.id
-    ))),
-    'group_difficulty', b.difficulty
+-- Bản chụp nội bộ giữ khóa tệp cố định. API chỉ xuất các trường công khai.
+CREATE VIEW exam_snapshot_source AS
+SELECT q.entry_id, json_object(
+    'position',1, 'jlpt_level',q.jlpt_level,'question_type',q.question_type,
+    'difficulty',q.difficulty,'prompt',json(q.prompt_json),'target_ref_id',q.target_ref_id,
+    'correct_option_position',q.correct_option_position,'instructions',json(d.instructions_json),
+    'transcript',d.transcript,
+    'options',json((SELECT json_group_array(json(item)) FROM (
+        SELECT json_object('position',o.position,'presentation',o.presentation,'content',json(o.content_json)) AS item
+        FROM question_options o WHERE o.question_id=q.id ORDER BY o.position))),
+    'stimuli',json((SELECT json_group_array(json(item)) FROM (
+        SELECT json_object('position',s.position,'label',s.label,'content',json(s.content_json)) AS item
+        FROM stimuli s WHERE s.entry_id=q.entry_id ORDER BY s.position))),
+    'assets',json((SELECT json_group_array(json(item)) FROM (
+        SELECT json_object('id',a.id,'kind',a.kind,'storage_key',a.storage_key,
+            'media_type',a.media_type,'sha256',a.sha256,'byte_size',a.byte_size) AS item
+        FROM assets a WHERE a.id IN (
+            SELECT json_extract(j.value,'$.asset_version_id') FROM (
+                SELECT q.prompt_json AS document UNION ALL SELECT d.instructions_json
+                UNION ALL SELECT content_json FROM stimuli WHERE entry_id=q.entry_id
+                UNION ALL SELECT content_json FROM question_options WHERE question_id=q.id
+            ) documents, json_tree(documents.document,'$.blocks') j
+            WHERE j.type='object' AND json_extract(j.value,'$.type') IN ('image','audio')
+        ) ORDER BY a.id)))
 ) AS payload_json
-FROM bank_ready_groups AS g JOIN question_groups AS b ON b.id = g.group_id;
+FROM questions q JOIN bank_question_details d ON d.id=q.entry_id;
 
--- Một dòng lưu cấu hình chung của phòng hoặc bài luyện tập. started_at và closed_at dùng để suy
--- ra trạng thái. deadline_at lấy giờ bắt đầu cộng thời lượng.
 CREATE TABLE exams (
     id INTEGER PRIMARY KEY,
     mode TEXT NOT NULL CHECK (mode IN ('room', 'practice')),
@@ -414,10 +221,9 @@ CREATE UNIQUE INDEX exam_type_quotas_key
 -- Kho đủ điều kiện trước khi áp dụng số lượng phòng yêu cầu. Mỗi dòng đại diện cho một đơn vị có thể chọn.
 CREATE VIEW exam_available_units AS
 SELECT e.id AS exam_id, g.*
-FROM exams AS e JOIN bank_ready_groups AS g ON g.jlpt_level = e.jlpt_level
+FROM exams AS e JOIN exam_inventory AS g ON g.jlpt_level = e.jlpt_level
 WHERE e.selection_mode = 'by_type' AND e.started_at IS NULL
-  AND (e.topic_id IS NULL OR g.topic_id = e.topic_id)
-  AND (g.selection_unit = 'group' OR g.question_count = 1);
+  AND (e.topic_id IS NULL OR g.topic_id = e.topic_id);
 
 CREATE VIEW exam_available_types AS
 SELECT exam_id, question_type, selection_unit, count(*) AS available_count,
@@ -465,18 +271,18 @@ CREATE TABLE exam_sections (
     UNIQUE (exam_id, section_code)
 ) STRICT;
 
--- Chép nguyên nhóm. Mỗi nhóm xuất hiện tối đa một lần trong một đề.
+-- Chép nguyên câu. Mỗi câu xuất hiện tối đa một lần trong một đề.
 -- Snapshot gốc được dùng cho chủ phòng và thành viên không có đề riêng. Lưu cả JSON nội dung,
--- không chỉ ID nhóm từ kho.
-CREATE TABLE exam_groups (
+-- không chỉ ID câu từ kho.
+CREATE TABLE exam_snapshots (
     exam_id INTEGER NOT NULL,
     section_position INTEGER NOT NULL,
     position INTEGER NOT NULL CHECK (position > 0),
-    group_id INTEGER NOT NULL REFERENCES question_groups(id),
+    entry_id INTEGER NOT NULL REFERENCES bank_question_ids(id),
     payload_json TEXT NOT NULL CHECK (CASE WHEN json_valid(payload_json)
-                                     THEN json_type(payload_json, '$.questions') IS 'array' ELSE 0 END),
+                                     THEN json_type(payload_json, '$.options') IS 'array' AND json_type(payload_json, '$.correct_option_position') IS 'integer' ELSE 0 END),
     PRIMARY KEY (exam_id, section_position, position),
-    UNIQUE (exam_id, group_id),
+    UNIQUE (exam_id, entry_id),
     FOREIGN KEY (exam_id, section_position) REFERENCES exam_sections(exam_id, position)
         ON DELETE RESTRICT
 ) STRICT;
@@ -490,12 +296,12 @@ UNION ALL SELECT 'grammar_reading', 'grammar'
 UNION ALL SELECT 'grammar_reading', 'reading'
 UNION ALL SELECT 'listening', 'listening';
 
--- Tầng bốc đề dùng dữ liệu nhóm ứng viên để so số câu theo độ khó, cấp JLPT, chủ đề và phần thi
--- mà nhóm có thể thuộc về.
-CREATE VIEW exam_group_candidates AS
+-- Tầng bốc đề dùng dữ liệu câu ứng viên để so số câu theo độ khó, cấp JLPT, chủ đề và phần thi
+-- mà câu có thể thuộc về.
+CREATE VIEW exam_question_candidates AS
 SELECT e.id AS exam_id, s.position AS section_position, g.*
 FROM exams AS e JOIN exam_sections AS s ON s.exam_id = e.id
-CROSS JOIN bank_ready_groups AS g
+CROSS JOIN exam_inventory AS g
 WHERE e.started_at IS NULL
   AND (e.topic_id IS NULL OR g.topic_id = e.topic_id)
   AND (e.jlpt_level IS NULL OR g.jlpt_level = e.jlpt_level)
@@ -506,10 +312,8 @@ WHERE e.started_at IS NULL
       WHERE m.section_code = s.section_code AND m.category = g.category
   ))
 UNION ALL
-SELECT s.exam_id, s.position, g.group_id, g.jlpt_level, g.question_type, g.topic_id,
-       g.question_count, g.easy_count, g.level_2_count, g.medium_count, g.level_4_count,
-       g.hard_count, g.minimum_question_difficulty, g.category, g.type_position,
-       g.selection_unit, g.selection_difficulty, g.jlpt_options_valid
+SELECT s.exam_id, s.position, g.entry_id, g.jlpt_level, g.question_type, g.topic_id,
+       g.selection_difficulty, g.category, g.type_position, g.selection_unit, g.jlpt_options_valid
 FROM exam_available_units AS g JOIN exam_sections AS s ON s.exam_id = g.exam_id
 WHERE s.section_code = 'custom' AND EXISTS (
     SELECT 1 FROM exam_type_quotas AS q
@@ -519,9 +323,9 @@ WHERE s.section_code = 'custom' AND EXISTS (
 
 -- Dùng khi chuyển bài sang trạng thái đang thi. Điểm dựa trên đề đã công bố, nên lần sửa kho sau đó không làm đổi điểm.
 CREATE VIEW exam_selected_units AS
-SELECT g.exam_id, b.question_type, b.selection_difficulty AS difficulty
-FROM exam_groups AS g JOIN bank_ready_groups AS b ON b.group_id = g.group_id
-WHERE b.selection_unit = 'group' OR (b.selection_unit = 'question' AND b.question_count = 1);
+SELECT exam_id, json_extract(payload_json,'$.question_type') AS question_type,
+       json_extract(payload_json,'$.difficulty') AS difficulty
+FROM exam_snapshots;
 
 -- Độ lệch đầu mỗi phần được tính từ giờ bắt đầu bài thi.
 CREATE VIEW exam_section_payload AS
@@ -533,41 +337,35 @@ FROM exam_sections AS s JOIN exams AS e ON e.id = s.exam_id
 WHERE e.started_at IS NOT NULL;
 
 CREATE VIEW exam_questions AS
-SELECT g.exam_id, g.section_position, g.position AS group_position, g.group_id,
-       row_number() OVER (PARTITION BY g.exam_id ORDER BY g.section_position, g.position,
-                          json_extract(q.value, '$.position')) AS position,
-       json_extract(q.value, '$.id') AS question_id,
-       json_extract(q.value, '$.position') AS position_in_group,
-       json_extract(q.value, '$.jlpt_level') AS jlpt_level,
-       json_extract(q.value, '$.question_type') AS question_type,
-       json_extract(q.value, '$.difficulty') AS difficulty,
-       json_extract(q.value, '$.prompt') AS prompt_json,
-       json_extract(q.value, '$.target_ref_id') AS target_ref_id,
-       json_extract(q.value, '$.options') AS options_json,
-       json_extract(q.value, '$.correct_option_position') AS correct_option_position
-FROM exam_groups AS g, json_each(g.payload_json, '$.questions') AS q;
+SELECT g.exam_id, g.section_position, g.entry_id,
+       row_number() OVER (PARTITION BY g.exam_id ORDER BY g.section_position, g.position) AS position,
+       json_extract(g.payload_json, '$.jlpt_level') AS jlpt_level,
+       json_extract(g.payload_json, '$.question_type') AS question_type,
+       json_extract(g.payload_json, '$.difficulty') AS difficulty,
+       json_extract(g.payload_json, '$.prompt') AS prompt_json,
+       json_extract(g.payload_json, '$.target_ref_id') AS target_ref_id,
+       json_extract(g.payload_json, '$.options') AS options_json,
+       json_extract(g.payload_json, '$.correct_option_position') AS correct_option_position
+FROM exam_snapshots AS g;
 
 -- Kiểm tra tư cách thành viên ở C trước khi đọc các view dữ liệu công khai.
 CREATE VIEW exam_payload AS
-SELECT q.exam_id, q.position, q.section_position, q.group_position, q.position_in_group,
-       q.jlpt_level, q.question_type, q.prompt_json, q.target_ref_id, q.options_json
-FROM exam_questions AS q JOIN exams AS e ON e.id = q.exam_id
+SELECT q.exam_id, q.position, q.section_position, q.entry_id,
+       q.jlpt_level, q.question_type, json_remove(q.prompt_json,'$.explanation') AS prompt_json, q.target_ref_id, q.options_json,
+       json_extract(g.payload_json,'$.instructions') AS instructions_json,
+       json_extract(g.payload_json,'$.stimuli') AS stimuli_json,
+       (SELECT json_group_array(json_remove(value,'$.storage_key'))
+        FROM json_each(g.payload_json,'$.assets')) AS assets_json
+FROM exam_questions AS q JOIN exam_snapshots g ON g.exam_id=q.exam_id AND g.entry_id=q.entry_id
+JOIN exams AS e ON e.id = q.exam_id
 WHERE e.started_at IS NOT NULL;
 
-CREATE VIEW exam_group_payload AS
-SELECT g.exam_id, g.section_position, g.position AS group_position,
-       json_extract(g.payload_json, '$.instructions') AS instructions_json,
-       json_extract(g.payload_json, '$.stimuli') AS stimuli_json,
-       json_extract(g.payload_json, '$.assets') AS assets_json
-FROM exam_groups AS g JOIN exams AS e ON e.id = g.exam_id
-WHERE e.started_at IS NOT NULL;
-
--- Chỉ truy vấn sau khi xác nhận người dùng được phép xem lại bài.
-CREATE VIEW exam_group_review AS
-SELECT g.exam_id, g.section_position, g.position AS group_position,
-       json_extract(g.payload_json, '$.transcript') AS transcript
-FROM exam_groups AS g JOIN exams AS e ON e.id = g.exam_id
-WHERE e.closed_at IS NOT NULL;
+-- Chỉ công bố lời giải khi đề đã đóng, không đọc từ kho đang sửa.
+CREATE VIEW exam_question_review AS
+SELECT q.exam_id, q.position, q.correct_option_position, json_extract(g.payload_json,'$.transcript') AS transcript,
+       json_extract(q.prompt_json,'$.explanation') AS explanation
+FROM exam_questions q JOIN exam_snapshots g ON g.exam_id=q.exam_id AND g.entry_id=q.entry_id
+JOIN exams e ON e.id=q.exam_id WHERE e.closed_at IS NOT NULL;
 
 -- Trong phòng chưa bắt đầu, lượt làm đồng thời là bản ghi thành viên phòng chờ.
 -- Cặp exam_id và user_id chỉ có một dòng. Khi phòng còn chờ, dòng này là thành viên phòng. Khi
@@ -587,27 +385,27 @@ CREATE TABLE attempts (
 CREATE INDEX attempts_user_history ON attempts(user_id, submitted_at);
 
 -- Chỉ lưu bản chụp riêng cho thành viên nhận bộ đề khác bản gốc.
--- Bản đề riêng gắn cả mã phòng và người làm. Hai người trong một phòng có thể dùng nhóm khác nhau
+-- Bản đề riêng gắn cả mã phòng và người làm. Hai người trong một phòng có thể dùng câu khác nhau
 -- ở cùng vị trí.
-CREATE TABLE room_attempt_groups (
+CREATE TABLE room_attempt_snapshots (
     exam_id INTEGER NOT NULL,
     user_id INTEGER NOT NULL,
     section_position INTEGER NOT NULL,
     position INTEGER NOT NULL CHECK (position > 0),
-    group_id INTEGER NOT NULL REFERENCES question_groups(id),
+    entry_id INTEGER NOT NULL REFERENCES bank_question_ids(id),
     payload_json TEXT NOT NULL CHECK (CASE WHEN json_valid(payload_json)
-                                     THEN json_type(payload_json, '$.questions') IS 'array' ELSE 0 END),
+                                     THEN json_type(payload_json, '$.options') IS 'array' AND json_type(payload_json, '$.correct_option_position') IS 'integer' ELSE 0 END),
     PRIMARY KEY (exam_id, user_id, section_position, position),
-    UNIQUE (exam_id, user_id, group_id),
+    UNIQUE (exam_id, user_id, entry_id),
     FOREIGN KEY (exam_id, user_id) REFERENCES attempts(exam_id, user_id),
     FOREIGN KEY (exam_id, section_position) REFERENCES exam_sections(exam_id, position)
 ) STRICT;
 
-CREATE INDEX room_attempt_groups_bank_group ON room_attempt_groups(group_id);
+CREATE INDEX room_attempt_snapshots_bank_entry ON room_attempt_snapshots(entry_id);
 
 -- Vẫn có thể ghi đề riêng khi phòng chưa bắt đầu. Sau khi bắt đầu, các trigger tại đây khóa việc
 -- thêm, sửa hoặc xóa nội dung đã phát.
-CREATE TRIGGER room_attempt_groups_insert_draft BEFORE INSERT ON room_attempt_groups
+CREATE TRIGGER room_attempt_snapshots_insert_draft BEFORE INSERT ON room_attempt_snapshots
 WHEN NOT EXISTS (
     SELECT 1 FROM exams WHERE id = NEW.exam_id AND mode = 'room' AND started_at IS NULL
 )
@@ -615,41 +413,40 @@ BEGIN
     SELECT RAISE(ABORT, 'Room attempt snapshot is locked');
 END;
 
-CREATE TRIGGER room_attempt_groups_update_locked BEFORE UPDATE ON room_attempt_groups
+CREATE TRIGGER room_attempt_snapshots_update_locked BEFORE UPDATE ON room_attempt_snapshots
 BEGIN
     SELECT RAISE(ABORT, 'Room attempt snapshot is immutable');
 END;
 
-CREATE TRIGGER room_attempt_groups_delete_draft BEFORE DELETE ON room_attempt_groups
+CREATE TRIGGER room_attempt_snapshots_delete_draft BEFORE DELETE ON room_attempt_snapshots
 WHEN EXISTS (SELECT 1 FROM exams WHERE id = OLD.exam_id AND started_at IS NOT NULL)
 BEGIN
     SELECT RAISE(ABORT, 'Room attempt snapshot is locked');
 END;
 
--- Lượt luyện tập, phòng cũ và thành viên dùng đề gốc đều đọc từ exam_groups.
+-- Lượt luyện tập, phòng cũ và thành viên dùng đề gốc đều đọc từ exam_snapshots.
 -- Bước 1: Dùng toàn bộ snapshot riêng nếu người làm có đề riêng.
 -- Bước 2: Nếu không có snapshot riêng thì dùng snapshot gốc. Điều kiện NOT EXISTS tránh trộn hai
 -- đề vào một lượt.
-CREATE VIEW attempt_groups AS
-SELECT exam_id, user_id, section_position, position, group_id, payload_json
-FROM room_attempt_groups
-UNION ALL
-SELECT g.exam_id, a.user_id, g.section_position, g.position, g.group_id, g.payload_json
-FROM attempts AS a JOIN exam_groups AS g ON g.exam_id = a.exam_id
-WHERE NOT EXISTS (
-    SELECT 1 FROM room_attempt_groups AS own WHERE own.exam_id = a.exam_id AND own.user_id = a.user_id
-);
-
--- Tách từng câu từ JSON và đánh số lại theo phần, nhóm, câu của đúng người. Câu số 1 của hai
--- thành viên có thể là hai câu khác nhau.
+-- Đánh số toàn đề sau khi chọn đúng phiên bản của người thi, trước khi lọc theo phần.
 CREATE VIEW attempt_questions AS
 SELECT g.exam_id, g.user_id, g.section_position,
-       row_number() OVER (PARTITION BY g.exam_id, g.user_id
-           ORDER BY g.section_position, g.position, json_extract(q.value, '$.position')) AS position,
-       json_extract(q.value, '$.options') AS options_json,
-       -- Chỉ dùng nội bộ để tính lịch sử; view public đang làm bài không chọn cột này.
-       json_extract(q.value, '$.correct_option_position') AS correct_option_position
-FROM attempt_groups AS g CROSS JOIN json_each(g.payload_json, '$.questions') AS q;
+       g.position + (SELECT count(*) FROM room_attempt_snapshots x
+                     WHERE x.exam_id=g.exam_id AND x.user_id=g.user_id
+                       AND x.section_position<g.section_position) AS position,
+       g.payload_json, json_extract(g.payload_json, '$.options') AS options_json,
+       json_extract(g.payload_json, '$.correct_option_position') AS correct_option_position
+FROM room_attempt_snapshots g
+UNION ALL
+SELECT g.exam_id, a.user_id, g.section_position,
+       g.position + (SELECT count(*) FROM exam_snapshots x
+                     WHERE x.exam_id=g.exam_id AND x.section_position<g.section_position) AS position,
+       g.payload_json, json_extract(g.payload_json, '$.options') AS options_json,
+       json_extract(g.payload_json, '$.correct_option_position') AS correct_option_position
+FROM attempts a JOIN exam_snapshots g ON g.exam_id=a.exam_id
+WHERE NOT EXISTS (
+    SELECT 1 FROM room_attempt_snapshots own WHERE own.exam_id=a.exam_id AND own.user_id=a.user_id
+);
 
 -- Giữ các câu thuộc phần đang mở theo đồng hồ SQLite. Ví dụ phần trước dài 600 giây thì khi tròn
 -- 600 giây, câu phần trước không còn nằm trong view.
@@ -692,18 +489,20 @@ FROM attempts AS a JOIN exams AS e ON e.id = a.exam_id
 WHERE a.submitted_at IS NULL AND e.closed_at IS NULL
   AND e.started_at <= unixepoch() AND unixepoch() < e.deadline_at;
 
--- Việt: kết quả lượt đã nộp đọc nguồn câu đơn của đúng người, không tự tách nhóm/snapshot.
+-- Việt: kết quả lượt đã nộp đọc nguồn câu đơn của đúng người, không tự tách câu/snapshot.
 -- Quân cung cấp attempt_questions với vị trí toàn bài và đáp án đúng từ snapshot.
 -- Câu bỏ trống không có dòng answers; kho đang biên tập không tham gia phép tính.
 CREATE VIEW attempt_history AS
 SELECT a.exam_id, a.user_id, e.mode, e.room_code, e.started_at,
        a.submitted_at, a.submit_reason, e.question_count,
+       -- Lọc đúng lượt trước khi nối đáp án. LIMIT -1 ngăn SQLite tạo chỉ mục tạm
+       -- trên tất cả đề khác cho truy vấn tương quan của lịch sử.
        (SELECT count(*)
-        FROM attempt_questions AS q
+        FROM (SELECT position,correct_option_position FROM attempt_questions
+              WHERE exam_id=a.exam_id AND user_id=a.user_id LIMIT -1) AS q
         JOIN answers AS ans ON ans.exam_id = a.exam_id AND ans.user_id = a.user_id
                            AND ans.position = q.position
-        WHERE q.exam_id = a.exam_id AND q.user_id = a.user_id
-          AND ans.selected_option_position = q.correct_option_position) AS correct_count
+                           AND ans.selected_option_position = q.correct_option_position) AS correct_count
 FROM attempts AS a JOIN exams AS e ON e.id = a.exam_id
 WHERE a.submitted_at IS NOT NULL;
 
@@ -801,28 +600,30 @@ BEGIN
                   AND expected.section_code = s.section_code AND expected.duration_seconds = s.duration_seconds
             ))
             OR NOT EXISTS (
-                SELECT count(*) FROM exam_groups AS g
+                SELECT count(*) FROM exam_snapshots AS g
                 WHERE g.exam_id = OLD.id AND g.section_position = s.position
                 HAVING max(g.position) = count(*)
             )
         )
     );
 
--- Bước 3: Kiểm bản đề gốc đã chép đúng nội dung nhóm ứng viên và nhóm còn hợp lệ với phần, chủ đề
+-- Bước 3: Kiểm bản đề gốc đã chép đúng nội dung câu ứng viên và câu còn hợp lệ với phần, chủ đề
 -- và cấp N.
-    SELECT RAISE(ABORT, 'Group snapshot is invalid or out of date')
+    SELECT RAISE(ABORT, 'Question snapshot is invalid or out of date')
     WHERE EXISTS (
-        SELECT 1 FROM exam_groups AS g
+        WITH ready AS MATERIALIZED (SELECT entry_id FROM bank_ready_questions)
+        SELECT 1 FROM exam_snapshots AS g
         JOIN exam_sections AS s ON s.exam_id = g.exam_id AND s.position = g.section_position
         WHERE g.exam_id = OLD.id AND NOT EXISTS (
-            SELECT 1 FROM bank_ready_groups AS b
-            JOIN bank_group_payloads AS p ON p.group_id = b.group_id
-            WHERE b.group_id = g.group_id AND p.payload_json = g.payload_json
-              AND (NEW.topic_id IS NULL OR b.topic_id = NEW.topic_id)
-              AND (NEW.jlpt_level IS NULL OR b.jlpt_level = NEW.jlpt_level)
+            SELECT 1 FROM ready b JOIN questions q ON q.entry_id=b.entry_id
+            LEFT JOIN jlpt_question_types t ON t.code=q.question_type
+            JOIN exam_snapshot_source p ON p.entry_id=b.entry_id
+            WHERE b.entry_id = g.entry_id AND p.payload_json = g.payload_json
+              AND (NEW.topic_id IS NULL OR q.topic_id = NEW.topic_id)
+              AND (NEW.jlpt_level IS NULL OR q.jlpt_level = NEW.jlpt_level)
               AND (s.section_code = 'custom' OR EXISTS (
                   SELECT 1 FROM jlpt_section_categories AS m
-                  WHERE m.section_code = s.section_code AND m.category = b.category
+                  WHERE m.section_code = s.section_code AND m.category = t.category
               ))
         )
     );
@@ -839,23 +640,16 @@ BEGIN
            AND sum(q.difficulty = 5) = NEW.hard_count
     );
 
-    SELECT RAISE(ABORT, 'Group snapshot does not match per-type quotas')
+    SELECT RAISE(ABORT, 'Question snapshot does not match per-type quotas')
     WHERE NEW.selection_mode = 'by_type' AND (
         -- Phần kiểm tra phía trên đã đối chiếu với kho. Chỉ tạo tập dữ liệu trung gian cho bài này.
         WITH selected AS MATERIALIZED (
-            SELECT t.code AS question_type,
-                   CASE WHEN t.selection_unit = 'group'
-                        THEN json_extract(g.payload_json, '$.group_difficulty')
-                        ELSE json_extract(g.payload_json, '$.questions[0].difficulty') END AS difficulty
-            FROM exam_groups AS g JOIN jlpt_question_types AS t
-              ON t.code = json_extract(g.payload_json, '$.questions[0].question_type')
-            WHERE g.exam_id = OLD.id AND (t.selection_unit = 'group'
-               OR (t.selection_unit = 'question' AND json_array_length(g.payload_json, '$.questions') = 1))
+            SELECT question_type, difficulty FROM exam_selected_units WHERE exam_id = OLD.id
         )
         SELECT NOT EXISTS (SELECT 1 FROM exam_type_quotas WHERE exam_id = OLD.id)
         OR (SELECT count(*) FROM selected) <>
            (SELECT coalesce(sum(quantity), 0) FROM exam_type_quotas WHERE exam_id = OLD.id)
-        OR (SELECT count(*) FROM exam_groups WHERE exam_id = OLD.id) <>
+        OR (SELECT count(*) FROM exam_snapshots WHERE exam_id = OLD.id) <>
            (SELECT count(*) FROM selected)
         OR EXISTS (
             SELECT q.question_type FROM exam_type_quotas AS q WHERE q.exam_id = OLD.id
@@ -877,12 +671,12 @@ BEGIN
     SELECT RAISE(ABORT, 'Option count or presentation does not match JLPT question type')
     WHERE NEW.exam_format = 'jlpt' AND EXISTS (
         -- Đã đối chiếu bản chụp với kho ở trên, nên bước này dùng ngay bản chụp để khỏi quét kho lần nữa.
-        SELECT 1 FROM exam_groups AS g, json_each(g.payload_json, '$.questions') AS q
-        LEFT JOIN jlpt_question_types AS t ON t.code = json_extract(q.value, '$.question_type')
+        SELECT 1 FROM exam_snapshots AS g
+        LEFT JOIN jlpt_question_types AS t ON t.code = json_extract(g.payload_json, '$.question_type')
         WHERE g.exam_id = OLD.id AND (
-            t.code IS NULL OR json_array_length(q.value, '$.options') <> t.option_count
+            t.code IS NULL OR json_array_length(g.payload_json, '$.options') <> t.option_count
             OR (t.option_count = 3 AND EXISTS (
-                SELECT 1 FROM json_each(q.value, '$.options') AS o
+                SELECT 1 FROM json_each(g.payload_json, '$.options') AS o
                 WHERE json_extract(o.value, '$.presentation') IS NOT 'number_only'
             ))
         )
@@ -894,22 +688,21 @@ BEGIN
             SELECT t.position AS type_position, lag(t.position) OVER (
                 PARTITION BY g.section_position ORDER BY g.position
             ) AS previous_type
-            FROM exam_groups AS g JOIN jlpt_question_types AS t
-              ON t.code = json_extract(g.payload_json, '$.questions[0].question_type')
+            FROM exam_snapshots AS g JOIN jlpt_question_types AS t
+              ON t.code = json_extract(g.payload_json, '$.question_type')
             WHERE g.exam_id = OLD.id
         ) WHERE type_position < previous_type
     );
 END;
 
--- Chế độ theo dạng câu có thể đếm theo nhóm. Khi bắt đầu, cộng số câu thực tế trong JSON của các
--- nhóm để khóa tổng câu dùng cho kết quả.
+-- Mỗi snapshot đóng góp một câu vào tổng đã công bố.
 CREATE TRIGGER exams_record_question_count
 AFTER UPDATE OF started_at ON exams
 WHEN OLD.started_at IS NULL AND NEW.started_at IS NOT NULL AND NEW.selection_mode = 'by_type'
 BEGIN
     UPDATE exams SET published_question_count = (
-        SELECT sum(json_array_length(payload_json, '$.questions'))
-        FROM exam_groups WHERE exam_id = NEW.id
+        SELECT count(*)
+        FROM exam_snapshots WHERE exam_id = NEW.id
     ) WHERE id = NEW.id;
 END;
 
@@ -976,22 +769,22 @@ BEGIN
     SELECT RAISE(ABORT, 'Section layout is locked');
 END;
 
-CREATE TRIGGER exam_groups_insert_draft BEFORE INSERT ON exam_groups
+CREATE TRIGGER exam_snapshots_insert_draft BEFORE INSERT ON exam_snapshots
 WHEN EXISTS (SELECT 1 FROM exams WHERE id = NEW.exam_id AND started_at IS NOT NULL)
 BEGIN
-    SELECT RAISE(ABORT, 'Group snapshot is locked');
+    SELECT RAISE(ABORT, 'Question snapshot is locked');
 END;
 
-CREATE TRIGGER exam_groups_update_draft BEFORE UPDATE ON exam_groups
+CREATE TRIGGER exam_snapshots_update_draft BEFORE UPDATE ON exam_snapshots
 WHEN EXISTS (SELECT 1 FROM exams WHERE id IN (OLD.exam_id, NEW.exam_id) AND started_at IS NOT NULL)
 BEGIN
-    SELECT RAISE(ABORT, 'Group snapshot is locked');
+    SELECT RAISE(ABORT, 'Question snapshot is locked');
 END;
 
-CREATE TRIGGER exam_groups_delete_draft BEFORE DELETE ON exam_groups
+CREATE TRIGGER exam_snapshots_delete_draft BEFORE DELETE ON exam_snapshots
 WHEN EXISTS (SELECT 1 FROM exams WHERE id = OLD.exam_id AND started_at IS NOT NULL)
 BEGIN
-    SELECT RAISE(ABORT, 'Group snapshot is locked');
+    SELECT RAISE(ABORT, 'Question snapshot is locked');
 END;
 
 -- Phần đang thi được xác định theo bố cục đã chốt của bài.
@@ -1164,5 +957,5 @@ BEGIN
     WHERE exam_id = OLD.exam_id AND user_id = OLD.user_id;
 END;
 
-PRAGMA user_version = 7;
+PRAGMA user_version = 8;
 COMMIT;

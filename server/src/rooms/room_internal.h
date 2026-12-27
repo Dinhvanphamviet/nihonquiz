@@ -1,3 +1,12 @@
+/**
+ * @file room_internal.h
+ * @author Nguyễn Minh Quân
+ * @brief Tạo, đọc, tham gia và điều phối vòng đời phòng thi, thành viên và kết quả.
+ *
+ * Người phụ trách: Nguyễn Minh Quân.
+ * Tổng quan: Tạo, đọc, tham gia và điều phối vòng đời phòng thi, thành viên và kết quả.
+ */
+
 #ifndef NIHONQUIZ_ROOM_INTERNAL_H
 #define NIHONQUIZ_ROOM_INTERNAL_H
 

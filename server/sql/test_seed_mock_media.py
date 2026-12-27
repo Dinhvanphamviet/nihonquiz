@@ -17,7 +17,7 @@ class MediaSeedTests(unittest.TestCase):
         self.root = Path(folder.name)
         self.database, self.media = self.root / 'bank.sqlite', self.root / 'media'
         with closing(sqlite3.connect(self.database)) as db:
-            db.executescript((SQL_DIR / 'schema.sql').read_text(encoding='utf-8'))
+            db.executescript((SQL_DIR / 'schema.sql').read_text(encoding='utf-8').replace("-- @bank.sql", (SQL_DIR / 'bank.sql').read_text(encoding='utf-8')))
             db.executescript((SQL_DIR / 'demo.sql').read_text(encoding='utf-8'))
 
     def snapshot(self):
@@ -64,7 +64,7 @@ class MediaSeedTests(unittest.TestCase):
         row[-1] += 1
         conflict = self.root / 'conflict.sqlite'
         with closing(sqlite3.connect(conflict)) as db, db:
-            db.executescript((SQL_DIR / 'schema.sql').read_text(encoding='utf-8'))
+            db.executescript((SQL_DIR / 'schema.sql').read_text(encoding='utf-8').replace("-- @bank.sql", (SQL_DIR / 'bank.sql').read_text(encoding='utf-8')))
             db.execute('INSERT INTO assets(id,kind,storage_key,media_type,sha256,byte_size) VALUES(?,?,?,?,?,?)', row)
         with self.assertRaises(ValueError):
             seed(conflict, self.media)

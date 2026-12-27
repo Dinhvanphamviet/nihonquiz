@@ -1,3 +1,12 @@
+/**
+ * @file question_repository.c
+ * @author Nguyễn Minh Quân
+ * @brief Đọc danh mục, dựng bố cục và truy vấn ứng viên câu đơn từ kho hiện hành.
+ *
+ * Người phụ trách: Nguyễn Minh Quân.
+ * Tổng quan: Danh mục cấu hình, chọn câu đơn và ghép snapshot đề theo quota.
+ */
+
 #include "questions_internal.h"
 #include "clock.h"
 #include "permissions.h"
@@ -12,6 +21,9 @@ const char *const category_names[] = { "vocabulary", "grammar", "reading", "list
 
 /**
  * @brief Ghi mã kết quả cho bên gọi rồi truyền lại mã đó.
+ * @par Luồng gọi
+ * page_response() / handle_list_topics() / handle_list_question_types() → questions_result().
+ *
  * @param[out] error Ô nhận mã, có thể là NULL khi chỉ cần giá trị trả về.
  * @param[in] code Mã kết quả của bước đọc kho hoặc ghép đề vừa thực hiện.
  * @return Chính code, kể cả khi error là NULL.
@@ -28,6 +40,9 @@ AppErrorCode questions_result(AppError *error, AppErrorCode code)
 
 /**
  * @brief Đổi trạng thái SQLite sang mã kết quả chung của ứng dụng.
+ * @par Luồng gọi
+ * check_catalog_entry() / copy_snapshot() / service_exam_plan_build_tx() → questions_db_result().
+ *
  * @param[in] rc Mã do lời gọi SQLite trả về.
  * @return APP_OK cho SQLITE_DONE. Các mã khác theo database_sqlite_error_code().
  */
@@ -42,6 +57,9 @@ AppErrorCode questions_db_result(int rc)
 
 /**
  * @brief Đổi giá trị enum cấp JLPT sang tên dùng trong phản hồi và truy vấn.
+ * @par Luồng gọi
+ * service_exam_config_validate_tx() / service_question_type_list_available() / service_exam_sections_build_tx() → jlpt_level_name().
+ *
  * @param[in] level Cấp JLPT đã đọc từ cấu hình hoặc dữ liệu DB.
  * @return Chuỗi tĩnh từ N1 đến N5. NULL nếu level nằm ngoài khoảng, chuỗi trả về không cần giải
  *   phóng.
@@ -58,6 +76,9 @@ const char *jlpt_level_name(JlptLevel level)
 
 /**
  * @brief Tra dữ liệu dùng trong danh mục và bộ ghép đề.
+ * @par Luồng gọi
+ * service_question_type_list_available() / service_exam_sections_build_tx() → lookup().
+ *
  * @param[in] name Tên của đối tượng đang đọc hoặc ghi trong thao tác này.
  * @param[in] values Chuỗi hoặc dãy byte <code>values</code> do bên gọi cung cấp.
  * @param[in] count Số phần tử thực tế trong tập dữ liệu ở lượt này.
@@ -97,6 +118,9 @@ static QuestionType question_type(const char *name)
 
 /**
  * @brief Đọc chuỗi của một cột trong dòng kết quả SQLite hiện tại.
+ * @par Luồng gọi
+ * service_topic_list() / service_question_type_list_available() / service_exam_sections_build_tx() → column().
+ *
  * @param[in] stmt Statement vừa trả SQLITE_ROW, còn giữ dòng cần đọc.
  * @param[in] index Chỉ số cột, đếm từ 0 theo thứ tự SELECT.
  * @return Chuỗi SQLite cho mượn, hoặc NULL nếu giá trị SQL là NULL hay chuyển đổi lỗi. Sao chép
@@ -113,6 +137,9 @@ static const char *column(sqlite3_stmt *stmt, int index)
 
 /**
  * @brief Gắn chủ đề.
+ * @par Luồng gọi
+ * service_question_type_list_available() / repo_question_candidates_load_tx() → bind_topic().
+ *
  * @param[in,out] stmt Statement SQLite do tầng gọi chuẩn bị; trạng thái dòng hiện tại dùng để
  *   đọc cột hoặc chạy truy vấn.
  * @param[in] index Giá trị <code>index</code> do bên gọi truyền vào.
@@ -130,6 +157,9 @@ static int bind_topic(sqlite3_stmt *stmt, int index, NullableInt topic)
 
 /**
  * @brief Kiểm tra hợp lệ chủ đề.
+ * @par Luồng gọi
+ * service_question_type_list_available() → valid_topic().
+ *
  * @param[in] topic Giá trị số có cờ cho biết đã được cung cấp hay chưa do bên gọi cung cấp.
  * @return true khi dữ liệu đạt các điều kiện của hàm; false khi có điều kiện không đạt.
  */
@@ -144,6 +174,9 @@ static bool valid_topic(NullableInt topic)
 
 /**
  * @brief Bắt đầu danh mục.
+ * @par Luồng gọi
+ * service_topic_list() / service_question_type_list_available() → catalog_begin().
+ *
  * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần
  *   server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
  * @param[in] context Ngữ cảnh do bên gọi chuyển xuống, dùng để xác định kết nối và quyền khi
@@ -175,6 +208,9 @@ static AppErrorCode catalog_begin(ServiceContext *services, const RequestContext
 
 /**
  * @brief Hoàn tất danh mục.
+ * @par Luồng gọi
+ * service_topic_list() / service_question_type_list_available() → catalog_finish().
+ *
  * @param[in] db Kết nối SQLite do tầng trên mở, dùng để thực hiện truy vấn của thao tác này.
  * @param[in] code Mã kết quả của bước xử lý trước đó do bên gọi cung cấp.
  * @return APP_OK khi hoàn thành; truyền mã lỗi từ bước kiểm tra hoặc thao tác được gọi nếu
@@ -194,6 +230,9 @@ static AppErrorCode catalog_finish(sqlite3 *db, AppErrorCode code)
 /**
  * @brief Đọc trang chủ đề cho kết nối có phiên hợp lệ. Caller giải phóng out bằng
  *   topic_page_free.
+ * @par Luồng gọi
+ * handle_list_topics() → service_topic_list().
+ *
  * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần
  *   server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
  * @param[in] context Ngữ cảnh do bên gọi chuyển xuống, dùng để xác định kết nối và quyền khi
@@ -205,7 +244,7 @@ static AppErrorCode catalog_finish(sqlite3 *db, AppErrorCode code)
  * @return APP_OK khi bước xử lý thành công; APP_INVALID_PAYLOAD khi tham số hoặc dữ liệu sai;
  *   mã từ bước được gọi nếu lỗi phát sinh ở đó.
  */
-AppErrorCode topic_list(ServiceContext *services, const RequestContext *context,
+AppErrorCode service_topic_list(ServiceContext *services, const RequestContext *context,
                        const Pagination *page, TopicPage *out, AppError *error)
 {
     if (!out) return questions_result(error, APP_INVALID_PAYLOAD);
@@ -246,6 +285,9 @@ AppErrorCode topic_list(ServiceContext *services, const RequestContext *context,
 
 /**
  * @brief Đếm kho sẵn sàng theo cấp, chủ đề và đơn vị chọn của từng dạng.
+ * @par Luồng gọi
+ * handle_list_question_types() → service_question_type_list_available().
+ *
  * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần
  *   server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
  * @param[in] context Ngữ cảnh do bên gọi chuyển xuống, dùng để xác định kết nối và quyền khi
@@ -257,7 +299,7 @@ AppErrorCode topic_list(ServiceContext *services, const RequestContext *context,
  * @return APP_OK khi bước xử lý thành công; APP_INVALID_PAYLOAD khi tham số hoặc dữ liệu sai;
  *   mã từ bước được gọi nếu lỗi phát sinh ở đó.
  */
-AppErrorCode question_type_list_available(ServiceContext *services, const RequestContext *context,
+AppErrorCode service_question_type_list_available(ServiceContext *services, const RequestContext *context,
                                           const CatalogFilter *filter, QuestionTypePage *out, AppError *error)
 {
     if (!out || !filter || !jlpt_level_name(filter->jlpt_level) || !valid_topic(filter->topic_id))
@@ -277,9 +319,8 @@ AppErrorCode question_type_list_available(ServiceContext *services, const Reques
         "count(CASE WHEN selection_difficulty=3 THEN 1 END),"
         "count(CASE WHEN selection_difficulty=4 THEN 1 END),"
         "count(CASE WHEN selection_difficulty=5 THEN 1 END),"
-        "count(*)-count(selection_difficulty) FROM bank_ready_groups "
+        "count(*)-count(selection_difficulty) FROM exam_inventory "
         "WHERE jlpt_level=?1 AND (?2 IS NULL OR topic_id=?2) "
-        "AND (selection_unit='group' OR question_count=1) "
         "GROUP BY question_type,category,selection_unit,type_position ORDER BY type_position "
         "LIMIT ?3 OFFSET ?4", -1, &stmt, NULL) : SQLITE_NOMEM;
     /* Bước 2: Gắn dữ liệu của lượt gọi vào tham số SQL trước khi chạy câu lệnh. */
@@ -293,7 +334,7 @@ AppErrorCode question_type_list_available(ServiceContext *services, const Reques
             const int category = lookup(column(stmt, 1), category_names, 4);
             AvailableQuestionType item = {
                 .question_type = question_type(column(stmt, 0)), .category = (Category)category,
-                .selection_unit = strcmp(column(stmt, 2), "group") == 0 ? UNIT_GROUP : UNIT_QUESTION,
+                .selection_unit = UNIT_QUESTION,
                 .available_count = sqlite3_column_int64(stmt, 3), .unrated_count = sqlite3_column_int64(stmt, 9)
             };
             if (category < 0 || !item.question_type) { rc = SQLITE_ERROR; break; }
@@ -312,6 +353,9 @@ AppErrorCode question_type_list_available(ServiceContext *services, const Reques
 /**
  * @brief Dựng thứ tự phần thi từ cấu hình custom hoặc catalog JLPT trong transaction của
  *   bên gọi.
+ * @par Luồng gọi
+ * service_exam_config_validate_tx() / service_exam_plan_build_tx() → service_exam_sections_build_tx().
+ *
  * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần
  *   server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
  * @param[in] config Cấu hình cấp JLPT, thời lượng, chủ đề và chỉ tiêu chọn câu do bên gọi
@@ -324,7 +368,7 @@ AppErrorCode question_type_list_available(ServiceContext *services, const Reques
  *   cho phép; APP_INVALID_PAYLOAD khi tham số hoặc dữ liệu sai; APP_INTERNAL_ERROR khi không
  *   hoàn tất được bước nội bộ; mã từ bước được gọi nếu lỗi phát sinh ở đó.
  */
-AppErrorCode exam_sections_build_tx(ServiceContext *services, const ExamConfig *config,
+AppErrorCode service_exam_sections_build_tx(ServiceContext *services, const ExamConfig *config,
                                    SectionList *out, AppError *error)
 {
     if (!services || !services->db || sqlite3_get_autocommit(services->db))
@@ -384,13 +428,16 @@ AppErrorCode exam_sections_build_tx(ServiceContext *services, const ExamConfig *
 
 /**
  * @brief Đọc ứng viên hợp lệ theo cấu hình và phần thi trong cùng transaction với lần ghép.
+ * @par Luồng gọi
+ * service_exam_plan_build_tx() / service_exam_room_versions_store_tx() → repo_question_candidates_load_tx().
+ *
  * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần
  *   server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
  * @param[in] config Cấu hình cấp JLPT, thời lượng, chủ đề và chỉ tiêu chọn câu do bên gọi
  *   cung cấp.
  * @param[in] sections Các phần thi của cấu hình; nếu tham số là số, đây là số phần được phép
  *   khi ghép.
- * @param[out] out Ô của bên gọi nhận các nhóm câu đủ điều kiện từ kho khi thao tác có kết
+ * @param[out] out Ô của bên gọi nhận các câu đủ điều kiện từ kho khi thao tác có kết
  *   quả.
  * @param[out] error Ô nhận mã và chi tiết lỗi; các lời gọi không cần chi tiết có thể truyền
  *   NULL.
@@ -398,7 +445,7 @@ AppErrorCode exam_sections_build_tx(ServiceContext *services, const ExamConfig *
  *   cho phép; APP_INVALID_PAYLOAD khi tham số hoặc dữ liệu sai; mã từ bước được gọi nếu lỗi
  *   phát sinh ở đó.
  */
-AppErrorCode question_candidates_load_tx(ServiceContext *services, const ExamConfig *config,
+AppErrorCode repo_question_candidates_load_tx(ServiceContext *services, const ExamConfig *config,
                                          const SectionList *sections, CandidateList *out, AppError *error)
 {
     if (!services || !services->db || sqlite3_get_autocommit(services->db))
@@ -409,54 +456,48 @@ AppErrorCode question_candidates_load_tx(ServiceContext *services, const ExamCon
     /* Bước 1: Chuẩn bị câu lệnh SQL. Bước gắn tham số và chạy câu lệnh chỉ tiếp tục khi SQLite
      * trả trạng thái phù hợp.
      */
-    /* Nguồn ứng viên là các nhóm sẵn sàng trong exam_group_candidates. Bước này tải các nhóm phù
-     * hợp, còn exam_selection mới chọn nhóm nào được đưa vào đề.
+    /* Nguồn ứng viên là các câu sẵn sàng trong exam_question_candidates. Bước này tải các câu phù
+     * hợp, còn exam_selection mới chọn câu nào được đưa vào đề.
      */
     int rc = sqlite3_prepare_v2(services->db,
-        "SELECT group_id,coalesce(type_position,0),question_type,selection_unit,selection_difficulty,"
-        "question_count,easy_count,level_2_count,medium_count,level_4_count,hard_count,"
+        "SELECT entry_id,coalesce(type_position,0),question_type,selection_difficulty,"
         "CASE WHEN ?3=0 THEN 1 ELSE s.position END "
-        "FROM bank_ready_groups AS g LEFT JOIN jlpt_section_categories AS m"
+        "FROM exam_inventory AS g LEFT JOIN jlpt_section_categories AS m"
         " ON ?3=1 AND m.category=g.category LEFT JOIN jlpt_test_sections AS s"
         " ON s.section_code=m.section_code AND s.jlpt_level=?1 "
         "WHERE (?1 IS NULL OR g.jlpt_level=?1) AND (?2 IS NULL OR g.topic_id=?2) "
         "AND (?3=0 OR (jlpt_options_valid AND s.position IS NOT NULL)) "
-        "AND (?4=0 OR g.selection_unit='group' OR g.question_count=1) "
-        "AND (?4=1 OR (g.easy_count<=?5 AND g.level_2_count<=?6 AND g.medium_count<=?7 "
-        "AND g.level_4_count<=?8 AND g.hard_count<=?9)) ORDER BY group_id",
+        "AND (?4=1 OR CASE selection_difficulty WHEN 1 THEN ?5 WHEN 2 THEN ?6 "
+        "WHEN 3 THEN ?7 WHEN 4 THEN ?8 WHEN 5 THEN ?9 END > 0) ORDER BY entry_id",
         -1, &stmt, NULL);
     /* Bước 2: Gắn dữ liệu của lượt gọi vào tham số SQL trước khi chạy câu lệnh. */
     if (rc == SQLITE_OK) rc = sqlite3_bind_text(stmt, 1, jlpt_level_name(config->jlpt_level), -1, SQLITE_STATIC);
     if (rc == SQLITE_OK) rc = bind_topic(stmt, 2, config->topic_id);
     if (rc == SQLITE_OK) rc = sqlite3_bind_int(stmt, 3, config->exam_format == FORMAT_JLPT);
     if (rc == SQLITE_OK) rc = sqlite3_bind_int(stmt, 4, config->selection_mode == SELECT_BY_TYPE);
-    /* Loại nhóm vượt số câu ở bất kỳ mức độ khó nào, vì bộ đề phải khớp từng mức. */
+    /* Loại câu vượt số câu ở bất kỳ mức độ khó nào, vì bộ đề phải khớp từng mức. */
     for (int i = 0; rc == SQLITE_OK && i < 5; ++i)
         rc = sqlite3_bind_int64(stmt, 5 + i, config->difficulty_quotas[i]);
     CandidateList result = {0};
     size_t capacity = 0;
     if (rc == SQLITE_OK) {
         while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
-            const char *unit = column(stmt, 3);
-            GroupCandidate group = {
-                .group_id = sqlite3_column_int64(stmt, 0), .type_position = sqlite3_column_int64(stmt, 1),
-                .question_type = question_type(column(stmt, 2)),
-                .selection_unit = unit && strcmp(unit, "group") == 0 ? UNIT_GROUP : UNIT_QUESTION,
-                .selection_difficulty = { sqlite3_column_type(stmt, 4) != SQLITE_NULL, sqlite3_column_int64(stmt, 4) },
-                .question_count = sqlite3_column_int64(stmt, 5), .section_position = sqlite3_column_int64(stmt, 11)
+            QuestionCandidate candidate = {
+                .entry_id = sqlite3_column_int64(stmt, 0), .type_position = sqlite3_column_int64(stmt, 1),
+                .question_type = question_type(column(stmt, 2)), .difficulty = sqlite3_column_int64(stmt, 3),
+                .section_position = sqlite3_column_int64(stmt, 4)
             };
-            if (group.group_id <= 0 || group.section_position < 1 || group.section_position > (int64_t)sections->count) {
+            if (candidate.entry_id <= 0 || candidate.section_position < 1 || candidate.section_position > (int64_t)sections->count) {
                 rc = SQLITE_ERROR; break;
             }
-            for (int i = 0; i < 5; ++i) group.difficulty_counts[i] = sqlite3_column_int64(stmt, 6 + i);
             if (result.count == capacity) {
                 if (capacity > SIZE_MAX / 2 / sizeof *result.items) { rc = SQLITE_NOMEM; break; }
                 capacity = capacity ? 2 * capacity : 32;
-                GroupCandidate *items = realloc(result.items, capacity * sizeof *items);
+                QuestionCandidate *items = realloc(result.items, capacity * sizeof *items);
                 if (!items) { rc = SQLITE_NOMEM; break; }
                 result.items = items;
             }
-            result.items[result.count++] = group;
+            result.items[result.count++] = candidate;
         }
     }
     /* Bước 3: Giải phóng câu lệnh SQLite khi không còn đọc hoặc ghi thêm qua câu lệnh này. */

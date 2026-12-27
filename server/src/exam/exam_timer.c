@@ -1,9 +1,25 @@
+/**
+ * @file exam_timer.c
+ * @author Nguyễn Minh Quân
+ * @brief Đọc snapshot, quản lý đáp án, nộp bài, chấm điểm và xử lý thời hạn.
+ *
+ * Người phụ trách: Nguyễn Minh Quân.
+ * Tổng quan: Đọc snapshot, quản lý đáp án, nộp bài, chấm điểm và xử lý thời hạn.
+ */
+
 #include "exam_internal.h"
 #include "exam_plan.h"
 #include <stdlib.h>
 
 /**
  * @brief Thêm bài thi sự kiện.
+ * @par Luồng gọi
+ * save_answer() / service_exam_submit() / add_close_events() → exam_add_event().
+ *
+ * @par Các bước xử lý
+ * Bước 1: Mở rộng EventBatch và thêm sự kiện nội bộ.
+ * Bước 2: Khi không cấp phát được, giải phóng payload sự kiện và trả lỗi.
+ *
  * @param[in,out] batch Lô sự kiện phía gọi giữ. Hàm có thể nối thêm sự kiện; chỉ phát phần đã
  *   commit.
  * @param[in] event Sự kiện kèm phạm vi người nhận do bên gọi cung cấp.
@@ -22,6 +38,12 @@ AppErrorCode exam_add_event(EventBatch *batch, DomainEvent event)
 
 /**
  * @brief Thêm đóng <code>events</code>.
+ * @par Luồng gọi
+ * exam_emit_practice_closed() / service_exam_close_with_events_tx() → add_close_events().
+ *
+ * @par Các bước xử lý
+ * Bước 1: Thực hiện helper exam_add_event().
+ *
  * @param[in] exam Bản ghi bài thi từ SQLite, gồm cấu hình và các mốc thời gian do bên gọi
  *   cung cấp.
  * @param[in] at Giá trị <code>at</code> do bên gọi truyền vào.
@@ -47,6 +69,12 @@ static AppErrorCode add_close_events(const ExamRecord *exam, int64_t at, CloseRe
 
 /**
  * @brief Gom thông báo về bài thi luyện tập <code>closed</code>.
+ * @par Luồng gọi
+ * service_exam_submit() → exam_emit_practice_closed().
+ *
+ * @par Các bước xử lý
+ * Bước 1: Thực hiện helper add_close_events().
+ *
  * @param[in] exam Bản ghi bài thi từ SQLite, gồm cấu hình và các mốc thời gian do bên gọi
  *   cung cấp.
  * @param[in] at Giá trị <code>at</code> do bên gọi truyền vào.
@@ -60,6 +88,13 @@ AppErrorCode exam_emit_practice_closed(const ExamRecord *exam, int64_t at, Event
 
 /**
  * @brief Gom thông báo về bài thi kết quả.
+ * @par Luồng gọi
+ * service_exam_submit() → service_exam_emit_result_tx() → repo_attempt_result_load_tx().
+ *
+ * @par Các bước xử lý
+ * Bước 1: Truy vấn/ghi dữ liệu qua repo_attempt_result_load_tx() trong transaction hiện hành.
+ * Bước 2: Giải phóng kết quả tạm (result_free).
+ *
  * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần
  *   server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
  * @param[in] id ID của đối tượng được xác định bởi thao tác và bảng đang truy vấn.
@@ -69,11 +104,11 @@ AppErrorCode exam_emit_practice_closed(const ExamRecord *exam, int64_t at, Event
  * @return APP_OK khi hoàn thành; truyền mã lỗi từ bước kiểm tra hoặc thao tác được gọi nếu
  *   bước đó thất bại.
  */
-AppErrorCode exam_emit_result_tx(ServiceContext *services, int64_t id, int64_t user, EventBatch *out)
+AppErrorCode service_exam_emit_result_tx(ServiceContext *services, int64_t id, int64_t user, EventBatch *out)
 {
     DomainEvent event = {.audience = AUDIENCE_USER, .target_id = user, .payload.type = EVENT_ATTEMPT_SUBMITTED};
     Result *result = &event.payload.data.attempt_submitted;
-    AppErrorCode code = attempt_result_load_tx(services, id, user, result, NULL);
+    AppErrorCode code = repo_attempt_result_load_tx(services, id, user, result, NULL);
     if (code == APP_OK) code = exam_add_event(out, event);
     if (code != APP_OK) result_free(result);
     return code;
@@ -81,6 +116,9 @@ AppErrorCode exam_emit_result_tx(ServiceContext *services, int64_t id, int64_t u
 
 /**
  * @brief Đóng bài thi <code>with</code> <code>events</code>.
+ * @par Luồng gọi
+ * service_exam_finalize_due_tx() → service_exam_close_with_events_tx() → repo_exam_close_tx() → repo_attempt_result_load_tx().
+ *
  * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần
  *   server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
  * @param[in] exam Bản ghi bài thi từ SQLite, gồm cấu hình và các mốc thời gian do bên gọi
@@ -93,7 +131,7 @@ AppErrorCode exam_emit_result_tx(ServiceContext *services, int64_t id, int64_t u
  *   cho phép; APP_INVALID_PAYLOAD khi tham số hoặc dữ liệu sai; mã từ bước được gọi nếu lỗi
  *   phát sinh ở đó.
  */
-AppErrorCode exam_close_with_events_tx(ServiceContext *services, const ExamRecord *exam, int64_t at,
+AppErrorCode service_exam_close_with_events_tx(ServiceContext *services, const ExamRecord *exam, int64_t at,
                                            CloseReason reason, EventBatch *out)
 {
     if (!exam_has_tx(services)) return APP_INVALID_STATE;
@@ -124,9 +162,9 @@ AppErrorCode exam_close_with_events_tx(ServiceContext *services, const ExamRecor
     /* Chốt phòng và các lượt còn mở. Sau đó đọc điểm của từng người vừa được chốt vào sự kiện đã
      * giữ chỗ.
      */
-    if (code == APP_OK) code = exam_close_tx(services, id, at, NULL);
+    if (code == APP_OK) code = repo_exam_close_tx(services, id, at, NULL);
     for (size_t i = first; code == APP_OK && i < out->count; ++i)
-        code = attempt_result_load_tx(services, id, out->items[i].target_id,
+        code = repo_attempt_result_load_tx(services, id, out->items[i].target_id,
                                       &out->items[i].payload.data.attempt_submitted, NULL);
     if (code == APP_OK) code = add_close_events(exam, at, reason, out);
     /* Nếu lỗi, chỉ hủy các sự kiện thêm trong lần gọi này. first là số sự kiện có sẵn trước khi
@@ -143,6 +181,14 @@ AppErrorCode exam_close_with_events_tx(ServiceContext *services, const ExamRecor
 
 /**
  * @brief Đóng đề đã tới hạn trong transaction ghi của bên gọi; thêm event nếu thực sự đóng.
+ * @par Luồng gọi
+ * service_get_exam_answers() / service_exam_begin_owned() / service_exam_finish_request() → service_exam_finalize_due_tx() → repo_exam_find_tx() → service_exam_close_with_events_tx().
+ *
+ * @par Các bước xử lý
+ * Bước 1: Gán mã lỗi và trả mã cho bên gọi (exam_error).
+ * Bước 2: Truy vấn/ghi dữ liệu qua repo_exam_find_tx() trong transaction hiện hành.
+ * Bước 3: Gọi service_exam_close_with_events_tx() để kiểm điều kiện và điều phối nghiệp vụ.
+ *
  * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần
  *   server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
  * @param[in] id ID của đối tượng được xác định bởi thao tác và bảng đang truy vấn.
@@ -155,36 +201,39 @@ AppErrorCode exam_close_with_events_tx(ServiceContext *services, const ExamRecor
  *   cho phép; APP_INVALID_PAYLOAD khi tham số hoặc dữ liệu sai; mã từ bước được gọi nếu lỗi
  *   phát sinh ở đó.
  */
-AppErrorCode exam_finalize_due_tx(ServiceContext *services, int64_t id, int64_t now, EventBatch *out, AppError *error)
+AppErrorCode service_exam_finalize_due_tx(ServiceContext *services, int64_t id, int64_t now, EventBatch *out, AppError *error)
 {
     if (!exam_has_tx(services)) return exam_error(error, APP_INVALID_STATE);
     if (!out || now < 0 || now > NQ_MAX_SAFE_INTEGER) return exam_error(error, APP_INVALID_PAYLOAD);
     ExamRecord exam = {0};
-    AppErrorCode code = exam_find_tx(services, id, &exam, NULL);
+    AppErrorCode code = repo_exam_find_tx(services, id, &exam, NULL);
     /* Chỉ đóng khi bài đang chạy và đã tới hạn. Lần quét sau gặp bài đóng rồi sẽ bỏ qua việc
      * chốt.
      */
     if (code == APP_OK && exam.status == STATUS_RUNNING && exam.deadline_at.has_value && now >= exam.deadline_at.value)
-        code = exam_close_with_events_tx(services, &exam, now, CLOSE_TIMEOUT, out);
+        code = service_exam_close_with_events_tx(services, &exam, now, CLOSE_TIMEOUT, out);
     exam_record_free(&exam);
     return exam_error(error, code);
 }
 
 /**
- * @brief Tính hoặc chuyển <code>draft</code> <code>groups</code> <code>fit</code> dùng trong
+ * @brief Tính hoặc chuyển kích thước câu trong đề chờ dùng trong
  *   luồng làm và chấm bài thi.
+ * @par Luồng gọi
+ * service_exam_start_tx() → draft_questions_fit().
+ *
  * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần
  *   server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
  * @param[in] id ID của đối tượng được xác định bởi thao tác và bảng đang truy vấn.
  * @return APP_OK khi bước xử lý thành công; APP_INTERNAL_ERROR khi không hoàn tất được bước
  *   nội bộ; mã từ bước được gọi nếu lỗi phát sinh ở đó.
  */
-static AppErrorCode draft_groups_fit(ServiceContext *services, int64_t id)
+static AppErrorCode draft_questions_fit(ServiceContext *services, int64_t id)
 {
     sqlite3_stmt *stmt = NULL;
     const char *query = "SELECT g.position,g.payload_json,s.position,s.section_code,s.duration_seconds,"
         "coalesce((SELECT sum(x.duration_seconds) FROM exam_sections x WHERE x.exam_id=s.exam_id "
-        "AND x.position<s.position),0) FROM exam_groups g JOIN exam_sections s ON s.exam_id=g.exam_id "
+        "AND x.position<s.position),0) FROM exam_snapshots g JOIN exam_sections s ON s.exam_id=g.exam_id "
         "AND s.position=g.section_position WHERE g.exam_id=?1";
     /* Bước 1: Chuẩn bị câu lệnh SQL. Bước gắn tham số và chạy câu lệnh chỉ tiếp tục khi SQLite
      * trả trạng thái phù hợp. Độ dài SQL là -1 để SQLite đọc tới dấu kết thúc chuỗi. Hàm ghi câu
@@ -201,7 +250,7 @@ static AppErrorCode draft_groups_fit(ServiceContext *services, int64_t id)
             Section part = {sqlite3_column_int64(stmt, 2), (SectionCode)section,
                             sqlite3_column_int64(stmt, 4), sqlite3_column_int64(stmt, 5)};
             const char *payload = (const char *)sqlite3_column_text(stmt, 1);
-            code = exam_plan_group_fits((StringView){payload, (size_t)sqlite3_column_bytes(stmt, 1)},
+            code = exam_plan_question_fits((StringView){payload, (size_t)sqlite3_column_bytes(stmt, 1)},
                                         sqlite3_column_int64(stmt, 0), &part);
         }
     /* Bước 3: Giải phóng câu lệnh SQLite khi không còn đọc hoặc ghi thêm qua câu lệnh này. */
@@ -211,6 +260,9 @@ static AppErrorCode draft_groups_fit(ServiceContext *services, int64_t id)
 
 /**
  * @brief Ghi thời điểm bắt đầu và gom thông báo bắt đầu cho thành viên phòng.
+ * @par Luồng gọi
+ * service_start_practice() / service_room_start() → service_exam_start_tx() → repo_exam_find_tx().
+ *
  * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần
  *   server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
  * @param[in] id ID của đối tượng được xác định bởi thao tác và bảng đang truy vấn.
@@ -223,7 +275,7 @@ static AppErrorCode draft_groups_fit(ServiceContext *services, int64_t id)
  *   cho phép; APP_INVALID_PAYLOAD khi tham số hoặc dữ liệu sai; mã từ bước được gọi nếu lỗi
  *   phát sinh ở đó.
  */
-AppErrorCode exam_start_tx(ServiceContext *services, int64_t id, int64_t now, EventBatch *out, AppError *error)
+AppErrorCode service_exam_start_tx(ServiceContext *services, int64_t id, int64_t now, EventBatch *out, AppError *error)
 {
     if (!exam_has_tx(services)) return exam_error(error, APP_INVALID_STATE);
     if (!out || now < 0 || now > NQ_MAX_SAFE_INTEGER) return exam_error(error, APP_INVALID_PAYLOAD);
@@ -231,7 +283,7 @@ AppErrorCode exam_start_tx(ServiceContext *services, int64_t id, int64_t now, Ev
     /* Bước 1: Phòng phải đang chờ, giờ bắt đầu không trước giờ tạo và giờ bắt đầu cộng thời lượng
      * phải nằm trong giới hạn.
      */
-    AppErrorCode code = exam_find_tx(services, id, &exam, NULL);
+    AppErrorCode code = repo_exam_find_tx(services, id, &exam, NULL);
     if (code == APP_OK && (exam.status != STATUS_WAITING || now < exam.created_at ||
                           exam.config.duration_seconds.value > NQ_MAX_SAFE_INTEGER - now))
         code = APP_INVALID_STATE;
@@ -240,7 +292,7 @@ AppErrorCode exam_start_tx(ServiceContext *services, int64_t id, int64_t now, Ev
     /* Bước 2: Kiểm các nhóm đã lưu rồi ghi started_at. Snapshot phải có sẵn trước khi chuyển sang
      * đang thi.
      */
-    if (code == APP_OK) code = draft_groups_fit(services, id);
+    if (code == APP_OK) code = draft_questions_fit(services, id);
     if (code == APP_OK) {
         rc = sqlite3_prepare_v2(services->db, "UPDATE exams SET started_at=?2 WHERE id=?1", -1, &stmt, NULL);
         if (rc == SQLITE_OK) rc = sqlite3_bind_int64(stmt, 1, id);
@@ -265,6 +317,9 @@ AppErrorCode exam_start_tx(ServiceContext *services, int64_t id, int64_t now, Ev
 /**
  * @brief Tính hoặc chuyển <code>sections</code> đã thay đổi dùng trong luồng làm và chấm bài
  *   thi.
+ * @par Luồng gọi
+ * service_exam_timer_tick() → sections_changed().
+ *
  * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần
  *   server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
  * @param[in] now Thời gian UTC theo giây, server dùng để kiểm hạn phiên hoặc hạn bài.
@@ -307,6 +362,9 @@ static AppErrorCode sections_changed(ServiceContext *services, int64_t now, int6
 
 /**
  * @brief Chốt bài thi quá hạn.
+ * @par Luồng gọi
+ * service_exam_timer_tick() → service_exam_finalize_overdue_tx() → service_exam_finalize_due_tx().
+ *
  * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần
  *   server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
  * @param[in] now Thời gian UTC theo giây, server dùng để kiểm hạn phiên hoặc hạn bài.
@@ -316,7 +374,7 @@ static AppErrorCode sections_changed(ServiceContext *services, int64_t now, int6
  * @return APP_OK khi bước xử lý thành công; APP_INVALID_STATE khi trạng thái hiện tại không
  *   cho phép; mã từ bước được gọi nếu lỗi phát sinh ở đó.
  */
-AppErrorCode exam_finalize_overdue_tx(ServiceContext *services, int64_t now, bool rooms_only, EventBatch *out)
+AppErrorCode service_exam_finalize_overdue_tx(ServiceContext *services, int64_t now, bool rooms_only, EventBatch *out)
 {
     if (!exam_has_tx(services)) return APP_INVALID_STATE;
     AppErrorCode code = APP_OK;
@@ -339,7 +397,7 @@ AppErrorCode exam_finalize_overdue_tx(ServiceContext *services, int64_t now, boo
          */
         int64_t id = sqlite3_column_int64(stmt, 0);
         rc = sqlite3_reset(stmt);
-        if (rc == SQLITE_OK) code = exam_finalize_due_tx(services, id, now, out, NULL);
+        if (rc == SQLITE_OK) code = service_exam_finalize_due_tx(services, id, now, out, NULL);
     }
     /* Bước 4: Giải phóng câu lệnh SQLite khi không còn đọc hoặc ghi thêm qua câu lệnh này. */
     sqlite3_finalize(stmt);
@@ -348,6 +406,12 @@ AppErrorCode exam_finalize_overdue_tx(ServiceContext *services, int64_t now, boo
 
 /**
  * @brief Gộp bài thi phòng thi danh sách <code>events</code>.
+ * @par Luồng gọi
+ * service_exam_timer_tick() → exam_coalesce_room_list_events().
+ *
+ * @par Các bước xử lý
+ * Bước 1: Hoàn tất cập nhật các trường trạng thái trong hàm.
+ *
  * @param[in,out] events Lô sự kiện phía gọi giữ. Hàm có thể nối thêm sự kiện; chỉ phát phần
  *   đã commit.
  */
@@ -366,6 +430,9 @@ void exam_coalesce_room_list_events(EventBatch *events)
 
 /**
  * @brief Định kỳ chuyển phần và chốt các bài đã đến hạn.
+ * @par Luồng gọi
+ * net_run_timers() → service_exam_timer_tick() → service_exam_finalize_overdue_tx() → service_exam_finish().
+ *
  * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần
  *   server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
  * @param[in] now Thời gian UTC theo giây, server dùng để kiểm hạn phiên hoặc hạn bài.
@@ -376,7 +443,7 @@ void exam_coalesce_room_list_events(EventBatch *events)
  * @return APP_OK khi bước xử lý thành công; APP_INVALID_PAYLOAD khi tham số hoặc dữ liệu sai;
  *   mã từ bước được gọi nếu lỗi phát sinh ở đó.
  */
-AppErrorCode exam_timer_tick(ServiceContext *services, int64_t now, EventBatch *out, AppError *error)
+AppErrorCode service_exam_timer_tick(ServiceContext *services, int64_t now, EventBatch *out, AppError *error)
 {
     if (!services || !services->db || !out || out->items || out->count || now < 0 || now > NQ_MAX_SAFE_INTEGER)
         return exam_error(error, APP_INVALID_PAYLOAD);
@@ -387,14 +454,14 @@ AppErrorCode exam_timer_tick(ServiceContext *services, int64_t now, EventBatch *
     /* Bước 2: Chốt các bài quá hạn trước. Sau đó tìm phần thi vừa chuyển bằng mốc quét trước và
      * thời điểm hiện tại.
      */
-    code = exam_finalize_overdue_tx(services, now, false, &pending);
+    code = service_exam_finalize_overdue_tx(services, now, false, &pending);
     if (code == APP_OK && services->exam_timer_observed && now > services->exam_timer_at)
         code = sections_changed(services, now, services->exam_timer_at, &pending);
     if (code == APP_OK) exam_coalesce_room_list_events(&pending);
     /* Bước 3: Chỉ ghi nhớ mốc quét mới khi commit thành công. Nếu lỗi, lần sau vẫn có thể rà lại
      * từ mốc trước.
      */
-    code = exam_finish(services, code, &pending, out, error);
+    code = service_exam_finish(services, code, &pending, out, error);
     if (code == APP_OK && (!services->exam_timer_observed || now > services->exam_timer_at)) {
         services->exam_timer_observed = true;
         services->exam_timer_at = now;

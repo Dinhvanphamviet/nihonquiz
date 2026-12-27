@@ -25,15 +25,17 @@ Seeder thêm tối đa 50 câu mỗi dạng (21 dạng, 1.050 câu nếu kho tr�
 - `bank_question_documents`, `bank_question_nodes`, `bank_ready_questions`: kiểm tra nội dung/media và điều kiện công bố trực tiếp từ bảng câu đơn.
 - `bank_public_questions`: JSON một câu công khai để đo frame; không có mảng `questions`, transcript hoặc `storage_key`.
 
-Database mới không tạo bảng/view `question_groups`, các view `bank_group_*`, `bank_ready_groups` hoặc trigger tương thích nhóm. Quản lý kho không gọi `exam_plan_group_fits`.
+Database mới không tạo bảng/view `question_groups`, các view `bank_group_*`, `bank_ready_groups` hoặc trigger tương thích nhóm. Quản lý kho dùng bộ kiểm kích thước câu đơn.
 
 ## Ranh giới bàn giao Quân
 
-`schema.sql` vẫn là nguồn DDL dùng chung và fixture lịch sử cho phần Quân. Trình khởi tạo lấy phần tài khoản/catalog và phần đề thi từ tệp đó, thay toàn bộ DDL kho bằng `bank.sql`; không nạp kho nhóm trung gian. Khóa ngoại snapshot nối vào `bank_question_ids`.
+`schema.sql` vẫn là nguồn DDL dùng chung cho phần Quân. Trình khởi tạo ghép bank.sql tại marker của tệp schema. Khóa ngoại snapshot nối vào `bank_question_ids`.
 
-Code ghép đề, phòng thi và API đề thi của Quân chưa được sửa. Các view/truy vấn đề thi cũ còn tham chiếu tên nhóm sẽ cần Quân cập nhật; việc tạo/bắt đầu đề và xem lại lịch sử chi tiết chưa được coi là đã tích hợp. Các bảng snapshot của phần Quân vẫn giữ tên hiện tại, nhưng database phát triển mới bắt đầu với dữ liệu đề/lịch sử rỗng.
+Quân đã chuyển bộ ghép và snapshot sang câu đơn. exam_snapshots và room_attempt_snapshots lưu mỗi câu cùng ngữ liệu, media và đáp án nội bộ. Nguồn chọn dùng bank_ready_questions JOIN questions qua entry_id. init_db.py ghép bank.sql tại marker trong schema.sql. DB đang tồn tại được bảo toàn, không chuyển đổi tự động.
 
-Lịch sử/thống kê của Việt dùng `attempt_history`, đếm đáp án trên nguồn câu đơn nội bộ `attempt_questions(exam_id,user_id,position,correct_option_position)`; không tự tách mảng câu từ nhóm hoặc đọc kho đang biên tập. Quân giữ các cột này khi đổi nguồn snapshot bên dưới. Cột đáp án đúng chỉ dùng nội bộ; `open_attempt_questions` không xuất cột này và contract API đề thi giữ nguyên.
+GET_EXAM_SECTION dùng items và after_position cho cả thi và xem lại. Việt cập nhật Electron theo docs/protocol.md trước khi dùng server này.
+
+Lịch sử/thống kê của Việt dùng `attempt_history`, đếm đáp án trên nguồn câu đơn nội bộ `attempt_questions(exam_id,user_id,position,correct_option_position)`; không tự tách mảng câu từ nhóm hoặc đọc kho đang biên tập. Quân giữ các cột này khi đổi nguồn snapshot bên dưới. Cột đáp án đúng chỉ dùng nội bộ; `open_attempt_questions` không xuất cột này và chỉ API review được cấp quyền mới trả đáp án đúng.
 
 ## Kiểm thử phần Việt
 
@@ -45,4 +47,31 @@ make test-bank-questions test-bank-write test-bank-status
 python3 -B -m unittest bank_admin_network_test
 ```
 
-Test TLS chạy trực tiếp schema mới. Regression C giữ fixture lịch sử riêng để kiểm chứng versioning, snapshot và rollback; alias nhóm trong fixture này không có ở database runtime. Hai ca tích hợp TLS phụ thuộc ghép đề/phòng thi được ghi rõ là đang chờ Quân.
+Test C dùng build/test-schema.sql ghép từ cùng schema.sql và bank.sql như runtime. Hai test TLS về versioning và bốc lại đề phòng chờ đã bật.
+
+
+## Danh mục dạng câu
+
+| Chủ đề | Tên hiển thị | Mã | Cấp độ |
+| --- | --- | --- | --- |
+| Từ vựng | Đọc kanji | `kanji_reading` | N1, N2, N3, N4, N5 |
+| Từ vựng | Chọn cách viết | `orthography` | N2, N3, N4, N5 |
+| Từ vựng | Cấu tạo từ | `word_formation` | N2 |
+| Từ vựng | Chọn từ theo ngữ cảnh | `contextual_expression` | N1, N2, N3, N4, N5 |
+| Từ vựng | Chọn cách diễn đạt tương đương | `paraphrase` | N1, N2, N3, N4, N5 |
+| Từ vựng | Chọn cách dùng từ | `usage` | N1, N2, N3, N4 |
+| Ngữ pháp | Chọn mẫu ngữ pháp | `grammar_form` | N1, N2, N3, N4, N5 |
+| Ngữ pháp | Sắp xếp câu, chọn mảnh tại ★ | `sentence_composition` | N1, N2, N3, N4, N5 |
+| Ngữ pháp | Ngữ pháp trong văn bản | `text_grammar` | N1, N2, N3, N4, N5 |
+| Đọc hiểu | Đoạn ngắn | `reading_short` | N1, N2, N3, N4, N5 |
+| Đọc hiểu | Đoạn vừa | `reading_medium` | N1, N2, N3, N4, N5 |
+| Đọc hiểu | Đoạn dài | `reading_long` | N1, N3 |
+| Đọc hiểu | Tổng hợp nhiều văn bản | `reading_integrated` | N1, N2 |
+| Đọc hiểu | Hiểu chủ đề hoặc luận điểm | `reading_thematic` | N1, N2 |
+| Đọc hiểu | Tra cứu thông tin | `reading_information` | N1, N2, N3, N4, N5 |
+| Nghe hiểu | Hiểu nhiệm vụ | `listening_task` | N1, N2, N3, N4, N5 |
+| Nghe hiểu | Nắm điểm chính | `listening_points` | N1, N2, N3, N4, N5 |
+| Nghe hiểu | Hiểu khái quát | `listening_outline` | N1, N2, N3 |
+| Nghe hiểu | Chọn lời nói theo tình huống | `listening_utterance` | N3, N4, N5 |
+| Nghe hiểu | Phản hồi nhanh | `listening_quick` | N1, N2, N3, N4, N5 |
+| Nghe hiểu | Hiểu tổng hợp | `listening_integrated` | N1, N2 |

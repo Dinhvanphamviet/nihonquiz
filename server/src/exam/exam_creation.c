@@ -1,3 +1,12 @@
+/**
+ * @file exam_creation.c
+ * @author Nguyễn Minh Quân
+ * @brief Đọc snapshot, quản lý đáp án, nộp bài, chấm điểm và xử lý thời hạn.
+ *
+ * Người phụ trách: Nguyễn Minh Quân.
+ * Tổng quan: Đọc snapshot, quản lý đáp án, nộp bài, chấm điểm và xử lý thời hạn.
+ */
+
 /** @file exam_creation.c
  * @brief Helper tạo đề được tách từ luồng phòng để phòng và luyện tập dùng chung một bản.
  */
@@ -7,6 +16,9 @@
 
 /**
  * @brief Đọc cấu hình từ JSON bằng parser dùng chung cho phòng và luyện tập.
+ * @par Luồng gọi
+ * handle_start_practice() / handle_create_room() → exam_config_parse().
+ *
  * @param[in] source Nút dữ liệu JSON gồm object, mảng hoặc một giá trị do bên gọi cung cấp.
  * @param[out] out Ô của bên gọi nhận cấu hình cấp JLPT, thời lượng, chủ đề và chỉ tiêu chọn
  *   câu khi thao tác có kết quả.
@@ -68,6 +80,12 @@ AppErrorCode exam_config_parse(const json_t *source, ExamConfig *out)
 
 /**
  * @brief Gán số nguyên tùy chọn vào tham số SQL; không có giá trị thì gán NULL.
+ * @par Luồng gọi
+ * insert_quotas() / repo_insert_exam_draft_tx() → bind_optional().
+ *
+ * @par Các bước xử lý
+ * Bước 1: Trả giá trị biểu thức value.has_value ? sqlite3_bind_int64(stmt, index, value.value) : sqlite3_bind_null(stmt, index).
+ *
  * @param[in,out] stmt Câu lệnh SQLite đang chuẩn bị thực thi.
  * @param[in] index Vị trí tham số, bắt đầu từ 1.
  * @param[in] value Giá trị tùy chọn được mượn.
@@ -78,6 +96,9 @@ static int bind_optional(sqlite3_stmt *stmt, int index, NullableInt value)
 
 /**
  * @brief Ghi các quota theo dạng vào đề nháp trong giao dịch hiện hành.
+ * @par Luồng gọi
+ * repo_insert_exam_draft_tx() → insert_quotas().
+ *
  * @param[in] db Kết nối SQLite đang thuộc giao dịch của bên gọi.
  * @param[in] id Mã đề vừa tạo.
  * @param[in] config Cấu hình đã chuẩn hóa, được mượn.
@@ -111,7 +132,10 @@ static AppErrorCode insert_quotas(sqlite3 *db, int64_t id, const ExamConfig *con
  *
  * @par Luồng Client → Server — startPractice() → sendTimedExamRequest() → sendExamRequest() → START_PRACTICE → handle_start_practice() → service_start_practice() → repo_start_practice_insert_exam_tx() → repo_insert_exam_draft_tx()
  *
- * CREATE_ROOM cũng dùng hàm này qua room_insert_tx().
+ * CREATE_ROOM cũng dùng hàm này qua repo_room_insert_tx().
+ *
+ * @par Luồng gọi
+ * repo_insert_practice_exam_tx() / repo_start_practice_insert_exam_tx() / repo_room_insert_tx() → repo_insert_exam_draft_tx().
  *
  * @param[in] db Kết nối SQLite do tầng trên mở, dùng để thực hiện truy vấn của thao tác này.
  * @param[in] mode Giá trị <code>mode</code> do bên gọi truyền vào.
@@ -179,6 +203,14 @@ AppErrorCode repo_insert_exam_draft_tx(sqlite3 *db, ExamMode mode, int64_t owner
 
 /**
  * @brief Kiểm tra kích thước payload và giải phóng JSON sau khi mã hóa thử.
+ * @par Luồng gọi
+ * exam_started_response_fits() → exam_response_fits().
+ *
+ * @par Các bước xử lý
+ * Bước 1: Thực hiện helper protocol_response_encode().
+ * Bước 2: Thực hiện helper owned_bytes_free().
+ * Bước 3: Thực hiện helper protocol_response_free().
+ *
  * @param[in] payload Nội dung của yêu cầu hoặc phản hồi trước khi thêm header frame.
  * @param[in] action Chuỗi hoặc dãy byte lệnh do bên gọi cung cấp.
  * @return APP_OK khi bước xử lý thành công; APP_INTERNAL_ERROR khi không hoàn tất được bước
@@ -202,6 +234,13 @@ AppErrorCode exam_response_fits(json_t *payload, const char *action)
 
 /**
  * @brief Kiểm tra phản hồi trạng thái bắt đầu đề trước khi COMMIT.
+ * @par Luồng gọi
+ * service_start_practice() / room_started_response_fits() → exam_started_response_fits().
+ *
+ * @par Các bước xử lý
+ * Bước 1: Dựng JSON từ DTO đã chuẩn bị (json_pack).
+ * Bước 2: Dựng metadata bài và lượt làm (exam_state_json).
+ *
  * @param[in] state Trạng thái bài thi, phần thi và lượt của người đang làm do bên gọi cung
  *   cấp.
  * @param[in] action Chuỗi hoặc dãy byte lệnh do bên gọi cung cấp.

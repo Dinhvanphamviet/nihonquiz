@@ -152,10 +152,10 @@ void exam_question_free(ExamQuestion *v)
     free(v->options); owned_string_free(&v->explanation); *v = (ExamQuestion){0};
 }
 /**
- * @brief Giải phóng bài thi nhóm câu hỏi và các vùng nhớ thuộc đối tượng.
+ * @brief Giải phóng bài thi câu hỏi và các vùng nhớ thuộc đối tượng.
  * @param[out] v Ô nhận <code>v</code> do hàm tính từ dữ liệu đầu vào.
  */
-void exam_group_free(ExamGroup *v)
+void exam_item_free(ExamItem *v)
 {
     if (!v) return;
     content_document_free(&v->instructions);
@@ -164,19 +164,19 @@ void exam_group_free(ExamGroup *v)
             owned_string_free(&v->stimuli[i].label); content_document_free(&v->stimuli[i].content);
         }
     }
-    if (v->questions) for (size_t i = 0; i < v->question_count; ++i) exam_question_free(&v->questions[i]);
+    exam_question_free(&v->question);
     if (v->assets) for (size_t i = 0; i < v->asset_count; ++i) asset_metadata_free(&v->assets[i]);
-    free(v->stimuli); free(v->questions); free(v->assets); *v = (ExamGroup){0};
+    free(v->stimuli); free(v->assets); *v = (ExamItem){0};
 }
 /**
- * @brief Giải phóng nhóm câu hỏi trang dữ liệu và các vùng nhớ thuộc đối tượng.
- * @param[out] v Các nhóm câu thuộc một trang của phần thi do bên gọi cung cấp.
+ * @brief Giải phóng câu hỏi trang dữ liệu và các vùng nhớ thuộc đối tượng.
+ * @param[out] v Các câu thuộc một trang của phần thi do bên gọi cung cấp.
  */
-void group_page_free(GroupPage *v)
+void question_page_free(QuestionPage *v)
 {
     if (!v) return;
-    if (v->groups) for (size_t i = 0; i < v->count; ++i) exam_group_free(&v->groups[i]);
-    free(v->groups); *v = (GroupPage){0};
+    if (v->items) for (size_t i = 0; i < v->count; ++i) exam_item_free(&v->items[i]);
+    free(v->items); *v = (QuestionPage){0};
 }
 /**
  * @brief Giải phóng chủ đề trang dữ liệu và các vùng nhớ thuộc đối tượng.
@@ -212,17 +212,17 @@ void candidate_list_free(CandidateList *v) { if (v) { free(v->items); *v = (Cand
  * @brief Giải phóng danh sách nhóm đã chọn và các vùng nhớ thuộc đối tượng.
  * @param[out] v Các vị trí và ID nhóm câu đã chọn do bên gọi cung cấp.
  */
-void group_selection_free(GroupSelection *v) { if (v) { free(v->items); *v = (GroupSelection){0}; } }
+void question_selection_free(QuestionSelection *v) { if (v) { free(v->items); *v = (QuestionSelection){0}; } }
 /**
  * @brief Giải phóng kế hoạch ghép đề và các vùng nhớ thuộc đối tượng.
- * @param[out] v Kế hoạch ghép gồm phần thi và payload cố định của từng nhóm câu do bên gọi
+ * @param[out] v Kế hoạch ghép gồm phần thi và payload cố định của từng câu do bên gọi
  *   cung cấp.
  */
 void exam_plan_free(ExamPlan *v)
 {
     if (!v) return;
-    if (v->groups) for (size_t i = 0; i < v->group_count; ++i) owned_string_free(&v->groups[i].snapshot_json);
-    free(v->groups); free(v->sections); *v = (ExamPlan){0};
+    if (v->snapshots) for (size_t i = 0; i < v->snapshot_count; ++i) owned_string_free(&v->snapshots[i].snapshot_json);
+    free(v->snapshots); free(v->sections); *v = (ExamPlan){0};
 }
 /**
  * @brief Giải phóng mã phòng/mảng và đặt trang về 0; NULL hoặc gọi lặp an toàn.
@@ -359,7 +359,7 @@ void bank_question_free(BankQuestion *v)
     free(v->options); *v = (BankQuestion){0};
 }
 /**
- * @brief Giải phóng ngân hàng câu hỏi nhóm câu hỏi <code>detail</code> và các vùng nhớ thuộc
+ * @brief Giải phóng ngân hàng câu hỏi câu hỏi <code>detail</code> và các vùng nhớ thuộc
  *   đối tượng.
  * @param[out] v Ô nhận <code>v</code> do hàm tính từ dữ liệu đầu vào.
  */
@@ -375,7 +375,7 @@ void bank_entry_detail_free(BankEntryDetail *v)
     free(v->stimuli); free(v->question); free(v->assets); *v = (BankEntryDetail){0};
 }
 /**
- * @brief Giải phóng ngân hàng câu hỏi nhóm câu hỏi trang dữ liệu và các vùng nhớ thuộc đối
+ * @brief Giải phóng ngân hàng câu hỏi câu hỏi trang dữ liệu và các vùng nhớ thuộc đối
  *   tượng.
  * @param[out] v Ô nhận <code>v</code> do hàm tính từ dữ liệu đầu vào.
  */

@@ -163,12 +163,11 @@ static void test_validation(void)
 static void test_owned_outputs(void)
 {
     /* Kiểm tra giải phóng dữ liệu lồng nhau và kết quả mới tạo được một phần. */
-    GroupPage page = {0};
-    page.count = 1; page.groups = calloc(1, sizeof *page.groups); assert(page.groups);
-    ExamGroup *group = page.groups;
+    QuestionPage page = {0};
+    page.count = 1; page.items = calloc(1, sizeof *page.items); assert(page.items);
+    ExamItem *group = page.items;
     group->instructions.json = copy_string("{\"blocks\":[]}");
-    group->question_count = 1; group->questions = calloc(1, sizeof *group->questions); assert(group->questions);
-    ExamQuestion *question = group->questions;
+    ExamQuestion *question = &group->question;
     question->prompt.json = copy_string("{\"blocks\":[]}");
     question->target_ref_id = copy_string("target-1");
     question->option_count = 2; question->options = calloc(2, sizeof *question->options); assert(question->options);
@@ -178,17 +177,17 @@ static void test_owned_outputs(void)
     group->stimuli[0].content.json = copy_string("{\"blocks\":[]}");
     group->asset_count = 1; group->assets = calloc(1, sizeof *group->assets); assert(group->assets);
     group->assets[0].id = copy_string("asset-1"); group->assets[0].media_type = copy_string("image/png");
-    group_page_free(&page); group_page_free(&page); assert(!page.groups && page.count == 0);
-    group_page_free(NULL);
+    question_page_free(&page); question_page_free(&page); assert(!page.items && page.count == 0);
+    question_page_free(NULL);
 
     ExamState exam = {0};
     exam.config.type_quota_count = 1; exam.config.type_quotas = calloc(1, sizeof(TypeQuota)); assert(exam.config.type_quotas);
     exam.sections = calloc(1, sizeof(Section)); assert(exam.sections);
     exam.result.room_code = copy_string("ABC123");
     exam_state_free(&exam); exam_state_free(&exam); assert(!exam.sections && !exam.result.room_code.data);
-    ExamPlan plan = {0}; plan.group_count = 1;
-    plan.groups = calloc(1, sizeof *plan.groups); assert(plan.groups);
-    plan.groups[0].snapshot_json = copy_string("private snapshot");
+    ExamPlan plan = {0}; plan.snapshot_count = 1;
+    plan.snapshots = calloc(1, sizeof *plan.snapshots); assert(plan.snapshots);
+    plan.snapshots[0].snapshot_json = copy_string("private snapshot");
     exam_plan_free(&plan); exam_plan_free(&plan);
     HistoryPage history = {0}; history.count = 1;
     history.items = calloc(1, sizeof *history.items); assert(history.items);

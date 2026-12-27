@@ -301,7 +301,7 @@ AppErrorCode repo_bank_get_question_summary_tx(sqlite3 *db, int64_t id, BankQues
     if (!bank_tx(db)) return bank_error(error, APP_INVALID_STATE);
     if (!out || !bank_id(id)) return bank_error(error, APP_INVALID_PAYLOAD);
     sqlite3_stmt *stmt = NULL;
-    int rc = prepare_id(db, "SELECT g.id,g.difficulty,g.is_active,EXISTS(SELECT 1 FROM exam_groups e WHERE e.group_id=g.id UNION ALL SELECT 1 FROM room_attempt_groups a WHERE a.group_id=g.id),"
+    int rc = prepare_id(db, "SELECT g.id,g.difficulty,g.is_active,EXISTS(SELECT 1 FROM exam_snapshots e WHERE e.entry_id=g.id UNION ALL SELECT 1 FROM room_attempt_snapshots a WHERE a.entry_id=g.id),"
         "q.difficulty FROM bank_question_details g JOIN questions q ON q.entry_id=g.id "
         "WHERE g.id=?1", id, &stmt);
     if (rc == SQLITE_OK) rc = sqlite3_step(stmt);
@@ -390,9 +390,9 @@ AppErrorCode repo_bank_set_question_active_tx(sqlite3 *db, int64_t id, bool acti
     if (!active) {
         /* Đề chưa bắt đầu còn đối chiếu câu với kho, nên không được tắt câu lúc này. */
         int check = sqlite3_prepare_v2(db,
-            "SELECT 1 FROM exam_groups s JOIN exams e ON e.id=s.exam_id WHERE s.group_id=?1 AND e.started_at IS NULL "
-            "UNION ALL SELECT 1 FROM room_attempt_groups s JOIN exams e ON e.id=s.exam_id "
-            "WHERE s.group_id=?1 AND e.started_at IS NULL LIMIT 1", -1, &stmt, NULL);
+            "SELECT 1 FROM exam_snapshots s JOIN exams e ON e.id=s.exam_id WHERE s.entry_id=?1 AND e.started_at IS NULL "
+            "UNION ALL SELECT 1 FROM room_attempt_snapshots s JOIN exams e ON e.id=s.exam_id "
+            "WHERE s.entry_id=?1 AND e.started_at IS NULL LIMIT 1", -1, &stmt, NULL);
         if (check == SQLITE_OK) check = sqlite3_bind_int64(stmt, 1, id);
         if (check == SQLITE_OK) check = sqlite3_step(stmt);
         sqlite3_finalize(stmt);
@@ -459,7 +459,7 @@ AppErrorCode repo_bank_list_questions_tx(sqlite3 *db, const BankFilter *filter, 
     /* Schema 8 bảo đảm một câu cho mỗi mục kho bằng UNIQUE(entry_id) và FK của metadata. */
     const char *query =
         "SELECT g.id,g.difficulty,g.is_active,"
-        "EXISTS(SELECT 1 FROM exam_groups e WHERE e.group_id=g.id UNION ALL SELECT 1 FROM room_attempt_groups a WHERE a.group_id=g.id),q.difficulty "
+        "EXISTS(SELECT 1 FROM exam_snapshots e WHERE e.entry_id=g.id UNION ALL SELECT 1 FROM room_attempt_snapshots a WHERE a.entry_id=g.id),q.difficulty "
         "FROM bank_question_details g JOIN questions q ON q.entry_id=g.id "
         "WHERE (?1 IS NULL OR g.is_active=?1) "
         "AND (?2 IS NULL OR q.topic_id=?2) AND (?3=0 OR q.jlpt_level IS ?4) "
@@ -518,7 +518,7 @@ static AppErrorCode question_status(sqlite3 *db, int64_t id, bool referenced, bo
     if (!bank_id(id) || (referenced ? !out_reference : !out_ready)) return bank_error(error, APP_INVALID_PAYLOAD);
     sqlite3_stmt *stmt = NULL;
     int rc = prepare_id(db, referenced
-        ? "SELECT EXISTS(SELECT 1 FROM exam_groups e WHERE e.group_id=g.id UNION ALL SELECT 1 FROM room_attempt_groups a WHERE a.group_id=g.id)"
+        ? "SELECT EXISTS(SELECT 1 FROM exam_snapshots e WHERE e.entry_id=g.id UNION ALL SELECT 1 FROM room_attempt_snapshots a WHERE a.entry_id=g.id)"
           " FROM bank_question_details g WHERE g.id=?1"
         : "SELECT (SELECT b.jlpt_options_valid FROM bank_ready_questions b WHERE b.entry_id=?1) "
           "FROM bank_question_details g WHERE g.id=?1", id, &stmt);
@@ -536,7 +536,7 @@ static AppErrorCode question_status(sqlite3 *db, int64_t id, bool referenced, bo
 }
 
 /**
- * @brief Kiểm tra mọi exam_groups, bao gồm đề đang chờ; không thay snapshot hoặc nội dung.
+ * @brief Kiểm tra mọi exam_snapshots, bao gồm đề đang chờ; không thay snapshot hoặc nội dung.
  *
  * @par Luồng Client → Server — getBankQuestion() → sendBankRequest() → BANK_GET_QUESTION → handle_bank_get_question() → service_bank_get_question() → repo_bank_get_question_tx() → repo_bank_question_is_referenced_tx() → repo_bank_get_question_readiness_tx()
  *

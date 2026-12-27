@@ -1,3 +1,12 @@
+/**
+ * @file exam_repository.c
+ * @author Nguyễn Minh Quân
+ * @brief Truy vấn trạng thái, đáp án và kết quả trong transaction của service.
+ *
+ * Người phụ trách: Nguyễn Minh Quân.
+ * Tổng quan: Đọc snapshot, quản lý đáp án, nộp bài, chấm điểm và xử lý thời hạn.
+ */
+
 #include "exam_internal.h"
 #include <stdlib.h>
 #include <string.h>
@@ -8,6 +17,12 @@ const char *const exam_submit_reasons[] = {NULL, "manual", "timeout", "room_clos
 
 /**
  * @brief Tính hoặc chuyển bài thi lỗi dùng trong luồng làm và chấm bài thi.
+ * @par Luồng gọi
+ * repo_insert_exam_draft_tx() / exam_respond() / page_response() → exam_error().
+ *
+ * @par Các bước xử lý
+ * Bước 1: Thực hiện helper app_error_set().
+ *
  * @param[out] error Ô nhận mã và chi tiết lỗi; các lời gọi không cần chi tiết có thể truyền
  *   NULL.
  * @param[in] code Mã kết quả của bước xử lý trước đó do bên gọi cung cấp.
@@ -19,6 +34,12 @@ AppErrorCode exam_error(AppError *error, AppErrorCode code)
 
 /**
  * @brief Tính hoặc chuyển bài thi SQLite dùng trong luồng làm và chấm bài thi.
+ * @par Luồng gọi
+ * insert_quotas() / repo_insert_exam_draft_tx() / repo_exam_questions_page_tx() → exam_sql().
+ *
+ * @par Các bước xử lý
+ * Bước 1: Thực hiện helper database_sqlite_error_code().
+ *
  * @param[in] rc Mã trạng thái do SQLite hoặc thao tác ngay trước đó trả về.
  * @return APP_OK khi hoàn thành; truyền mã lỗi từ bước kiểm tra hoặc thao tác được gọi nếu
  *   bước đó thất bại.
@@ -28,6 +49,13 @@ AppErrorCode exam_sql(int rc)
 
 /**
  * @brief Kiểm tra bài thi <code>has</code>.
+ * @par Luồng gọi
+ * repo_exam_questions_page_tx() / repo_exam_find_tx() / repo_attempt_find_tx() → exam_has_tx().
+ *
+ * @par Các bước xử lý
+ * Bước 1: Kiểm tra ServiceContext và kết nối DB tồn tại.
+ * Bước 2: Đọc sqlite3_get_autocommit, trả true khi caller đang giữ transaction.
+ *
  * @param[in] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần server
  *   do bên gọi cung cấp.
  * @return true khi điều kiện kiểm tra trong hàm được thỏa; false khi điều kiện không đúng.
@@ -37,10 +65,17 @@ bool exam_has_tx(const ServiceContext *services)
 
 /**
  * @brief Tính hoặc chuyển bài thi <code>enum</code> dùng trong luồng làm và chấm bài thi.
+ * @par Luồng gọi
+ * exam_config_parse() / read_question() / repo_exam_find_tx() → exam_enum().
+ *
+ * @par Các bước xử lý
+ * Bước 1: Tìm chuỗi trong danh mục tên.
+ * Bước 2: Trả chỉ số khi khớp, hoặc -1 nếu thiếu hay không tìm thấy.
+ *
  * @param[in] text Chuỗi hoặc dãy byte đoạn chữ do bên gọi cung cấp.
  * @param[in] names Chuỗi hoặc dãy byte <code>names</code> do bên gọi cung cấp.
  * @param[in] count Số phần tử thực tế trong tập dữ liệu ở lượt này.
- * @return Số âm, 0 hoặc số dương theo thứ tự của hai phần tử khi so sánh.
+ * @return Chỉ số khớp trong names, hoặc -1 nếu không tìm thấy.
  */
 int exam_enum(const char *text, const char *const *names, size_t count)
 {
@@ -52,6 +87,13 @@ int exam_enum(const char *text, const char *const *names, size_t count)
 
 /**
  * @brief Tính hoặc chuyển bài thi kiểu dùng trong luồng làm và chấm bài thi.
+ * @par Luồng gọi
+ * exam_config_parse() / read_question() → exam_type().
+ *
+ * @par Các bước xử lý
+ * Bước 1: Đối chiếu mã dạng câu với danh mục enum dùng chung.
+ * Bước 2: Trả enum tương ứng hoặc QUESTION_TYPE_NONE khi không nhận diện.
+ *
  * @param[in] name Tên của đối tượng đang đọc hoặc ghi trong thao tác này.
  * @return Giá trị kiểu <code>QuestionType</code> tương ứng với kết quả xử lý.
  */
@@ -65,6 +107,12 @@ QuestionType exam_type(const char *name)
 
 /**
  * @brief Sao chép bài thi.
+ * @par Luồng gọi
+ * string() / optional_text() → exam_copy().
+ *
+ * @par Các bước xử lý
+ * Bước 1: Cấp phát vùng nhớ sở hữu riêng (malloc).
+ *
  * @param[out] out Ô của bên gọi nhận chuỗi có vùng nhớ riêng và độ dài nội dung khi thao tác
  *   có kết quả.
  * @param[in] text Chuỗi hoặc dãy byte đoạn chữ do bên gọi cung cấp.
@@ -84,6 +132,13 @@ bool exam_copy(OwnedString *out, const char *text, size_t length)
 
 /**
  * @brief Tính hoặc chuyển bài thi có thể không có dùng trong luồng làm và chấm bài thi.
+ * @par Luồng gọi
+ * repo_exam_find_tx() / repo_attempt_find_tx() → exam_nullable().
+ *
+ * @par Các bước xử lý
+ * Bước 1: Kiểm tra cột SQLite có NULL hay không.
+ * Bước 2: Trả NullableInt gồm cờ hiện diện và giá trị nguyên của cột.
+ *
  * @param[in,out] stmt Statement SQLite do tầng gọi chuẩn bị; trạng thái dòng hiện tại dùng để
  *   đọc cột hoặc chạy truy vấn.
  * @param[in] column Chỉ số cột cần lấy từ dòng SQLite đang đứng.
@@ -94,6 +149,13 @@ NullableInt exam_nullable(sqlite3_stmt *stmt, int column)
 
 /**
  * @brief Tính hoặc chuyển chuỗi ở cột SQLite dùng trong luồng làm và chấm bài thi.
+ * @par Luồng gọi
+ * optional_text() / load_quotas() / repo_exam_find_tx() → column_text().
+ *
+ * @par Các bước xử lý
+ * Bước 1: Đọc cột SQLite dưới dạng text mượn từ statement.
+ * Bước 2: Bên gọi sao chép trước khi step/reset/finalize statement.
+ *
  * @param[in,out] stmt Statement SQLite do tầng gọi chuẩn bị; trạng thái dòng hiện tại dùng để
  *   đọc cột hoặc chạy truy vấn.
  * @param[in] column Chỉ số cột cần lấy từ dòng SQLite đang đứng.
@@ -104,6 +166,12 @@ static const char *column_text(sqlite3_stmt *stmt, int column)
 
 /**
  * @brief Kiểm tra tùy chọn đoạn chữ.
+ * @par Luồng gọi
+ * repo_exam_find_tx() / repo_attempt_result_load_tx() → optional_text().
+ *
+ * @par Các bước xử lý
+ * Bước 1: Sao chép dữ liệu vào OwnedString của kết quả (exam_copy).
+ *
  * @param[in,out] stmt Statement SQLite do tầng gọi chuẩn bị; trạng thái dòng hiện tại dùng để
  *   đọc cột hoặc chạy truy vấn.
  * @param[in] column Chỉ số cột cần lấy từ dòng SQLite đang đứng.
@@ -121,6 +189,13 @@ static bool optional_text(sqlite3_stmt *stmt, int column, OwnedString *out)
 /**
  * @brief Tính hoặc chuyển <code>bound</code> <code>query</code> dùng trong luồng làm và chấm
  *   bài thi.
+ * @par Luồng gọi
+ * load_quotas() / repo_exam_find_tx() / repo_attempt_find_tx() → bound_query().
+ *
+ * @par Các bước xử lý
+ * Bước 1: Prepare truy vấn và gắn ID vào tham số.
+ * Bước 2: Trả mã SQLite để caller quyết định step và finalize.
+ *
  * @param[in] db Kết nối SQLite do tầng trên mở, dùng để thực hiện truy vấn của thao tác này.
  * @param[in] sql Chuỗi SQL do bên gọi chọn cho truy vấn này.
  * @param[in] id ID của đối tượng được xác định bởi thao tác và bảng đang truy vấn.
@@ -138,6 +213,9 @@ static int bound_query(sqlite3 *db, const char *sql, int64_t id, sqlite3_stmt **
 
 /**
  * @brief Nạp <code>quotas</code>.
+ * @par Luồng gọi
+ * repo_exam_find_tx() → load_quotas().
+ *
  * @param[in] db Kết nối SQLite do tầng trên mở, dùng để thực hiện truy vấn của thao tác này.
  * @param[in] id ID của đối tượng được xác định bởi thao tác và bảng đang truy vấn.
  * @param[in,out] config Cấu hình cấp JLPT, thời lượng, chủ đề và chỉ tiêu chọn câu do bên gọi
@@ -172,6 +250,9 @@ static AppErrorCode load_quotas(sqlite3 *db, int64_t id, ExamConfig *config)
 
 /**
  * @brief Tìm bài thi.
+ * @par Luồng gọi
+ * service_get_exam_answers() / service_exam_get_state_tx() / service_exam_require_active_section_tx() → repo_exam_find_tx().
+ *
  * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần
  *   server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
  * @param[in] id ID của đối tượng được xác định bởi thao tác và bảng đang truy vấn.
@@ -184,7 +265,7 @@ static AppErrorCode load_quotas(sqlite3 *db, int64_t id, ExamConfig *config)
  *   tìm thấy bài; APP_INTERNAL_ERROR khi không hoàn tất được bước nội bộ; mã từ bước được gọi
  *   nếu lỗi phát sinh ở đó.
  */
-AppErrorCode exam_find_tx(ServiceContext *services, int64_t id, ExamRecord *out, AppError *error)
+AppErrorCode repo_exam_find_tx(ServiceContext *services, int64_t id, ExamRecord *out, AppError *error)
 {
     if (!exam_has_tx(services)) return exam_error(error, APP_INVALID_STATE);
     if (!out || id <= 0 || id > NQ_MAX_SAFE_INTEGER) return exam_error(error, APP_INVALID_PAYLOAD);
@@ -231,6 +312,9 @@ AppErrorCode exam_find_tx(ServiceContext *services, int64_t id, ExamRecord *out,
 
 /**
  * @brief Tìm lượt làm.
+ * @par Luồng gọi
+ * service_exam_get_state_tx() / service_exam_require_active_section_tx() / service_exam_require_review_tx() → repo_attempt_find_tx().
+ *
  * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần
  *   server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
  * @param[in] exam_id ID bài thi hoặc phòng được yêu cầu.
@@ -243,7 +327,7 @@ AppErrorCode exam_find_tx(ServiceContext *services, int64_t id, ExamRecord *out,
  *   cho phép; APP_FORBIDDEN khi người gọi không có quyền; mã từ bước được gọi nếu lỗi phát
  *   sinh ở đó.
  */
-AppErrorCode attempt_find_tx(ServiceContext *services, int64_t exam_id, int64_t user_id,
+AppErrorCode repo_attempt_find_tx(ServiceContext *services, int64_t exam_id, int64_t user_id,
                              AttemptRecord *out, AppError *error)
 {
     if (!exam_has_tx(services) || !out) return exam_error(error, APP_INVALID_STATE);
@@ -273,6 +357,9 @@ AppErrorCode attempt_find_tx(ServiceContext *services, int64_t exam_id, int64_t 
 
 /**
  * @brief Nạp bài thi <code>sections</code>.
+ * @par Luồng gọi
+ * repo_exam_questions_page_tx() / service_exam_get_state_tx() / service_exam_require_active_section_tx() → repo_exam_sections_load_tx().
+ *
  * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần
  *   server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
  * @param[in] id ID của đối tượng được xác định bởi thao tác và bảng đang truy vấn.
@@ -283,7 +370,7 @@ AppErrorCode attempt_find_tx(ServiceContext *services, int64_t exam_id, int64_t 
  * @return APP_OK khi bước xử lý thành công; APP_INVALID_STATE khi trạng thái hiện tại không
  *   cho phép; mã từ bước được gọi nếu lỗi phát sinh ở đó.
  */
-AppErrorCode exam_sections_load_tx(ServiceContext *services, int64_t id, SectionList *out, AppError *error)
+AppErrorCode repo_exam_sections_load_tx(ServiceContext *services, int64_t id, SectionList *out, AppError *error)
 {
     if (!exam_has_tx(services) || !out) return exam_error(error, APP_INVALID_STATE);
     sqlite3_stmt *stmt = NULL;
@@ -311,6 +398,9 @@ AppErrorCode exam_sections_load_tx(ServiceContext *services, int64_t id, Section
 
 /**
  * @brief Kiểm tra vị trí câu và phương án trong bản đề của người đang làm.
+ * @par Luồng gọi
+ * save_answer() → repo_exam_answer_target_tx().
+ *
  * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần
  *   server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
  * @param[in] id ID của đối tượng được xác định bởi thao tác và bảng đang truy vấn.
@@ -322,7 +412,7 @@ AppErrorCode exam_sections_load_tx(ServiceContext *services, int64_t id, Section
  *   trong đề; APP_SECTION_NOT_ACTIVE khi phần thi không mở; APP_INVALID_OPTION khi phương án
  *   không có trong câu; mã từ bước được gọi nếu lỗi phát sinh ở đó.
  */
-AppErrorCode exam_answer_target_tx(ServiceContext *services, int64_t id, int64_t user_id, int64_t section,
+AppErrorCode repo_exam_answer_target_tx(ServiceContext *services, int64_t id, int64_t user_id, int64_t section,
                                    int64_t position, NullableInt option)
 {
     sqlite3_stmt *stmt = NULL;
@@ -358,6 +448,9 @@ AppErrorCode exam_answer_target_tx(ServiceContext *services, int64_t id, int64_t
 
 /**
  * @brief Tính hoặc chuyển <code>mutate</code> đáp án dùng trong luồng làm và chấm bài thi.
+ * @par Luồng gọi
+ * repo_answer_upsert_tx() / repo_answer_delete_tx() → mutate_answer().
+ *
  * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần
  *   server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
  * @param[in] user Giá trị người dùng do bên gọi truyền vào.
@@ -400,6 +493,12 @@ static AppErrorCode mutate_answer(ServiceContext *services, int64_t user, int64_
 
 /**
  * @brief Tính hoặc chuyển đáp án <code>upsert</code> dùng trong luồng làm và chấm bài thi.
+ * @par Luồng gọi
+ * save_answer() → repo_answer_upsert_tx().
+ *
+ * @par Các bước xử lý
+ * Bước 1: Gán mã lỗi và trả mã cho bên gọi (exam_error).
+ *
  * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần
  *   server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
  * @param[in] user Giá trị người dùng do bên gọi truyền vào.
@@ -409,7 +508,7 @@ static AppErrorCode mutate_answer(ServiceContext *services, int64_t user, int64_
  * @return APP_OK khi bước xử lý thành công; APP_INVALID_PAYLOAD khi tham số hoặc dữ liệu sai;
  *   mã từ bước được gọi nếu lỗi phát sinh ở đó.
  */
-AppErrorCode answer_upsert_tx(ServiceContext *services, int64_t user, const AnswerUpdateInput *in, AppError *error)
+AppErrorCode repo_answer_upsert_tx(ServiceContext *services, int64_t user, const AnswerUpdateInput *in, AppError *error)
 {
     if (!in) return exam_error(error, APP_INVALID_PAYLOAD);
     return mutate_answer(services, user, in->exam_id, in->position, (NullableInt){true, in->selected_option_position}, error);
@@ -417,6 +516,12 @@ AppErrorCode answer_upsert_tx(ServiceContext *services, int64_t user, const Answ
 
 /**
  * @brief Xóa đáp án.
+ * @par Luồng gọi
+ * save_answer() → repo_answer_delete_tx().
+ *
+ * @par Các bước xử lý
+ * Bước 1: Gán mã lỗi và trả mã cho bên gọi (exam_error).
+ *
  * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần
  *   server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
  * @param[in] user Giá trị người dùng do bên gọi truyền vào.
@@ -426,7 +531,7 @@ AppErrorCode answer_upsert_tx(ServiceContext *services, int64_t user, const Answ
  * @return APP_OK khi bước xử lý thành công; APP_INVALID_PAYLOAD khi tham số hoặc dữ liệu sai;
  *   mã từ bước được gọi nếu lỗi phát sinh ở đó.
  */
-AppErrorCode answer_delete_tx(ServiceContext *services, int64_t user, const AnswerClearInput *in, AppError *error)
+AppErrorCode repo_answer_delete_tx(ServiceContext *services, int64_t user, const AnswerClearInput *in, AppError *error)
 {
     if (!in) return exam_error(error, APP_INVALID_PAYLOAD);
     return mutate_answer(services, user, in->exam_id, in->position, (NullableInt){0}, error);
@@ -434,6 +539,14 @@ AppErrorCode answer_delete_tx(ServiceContext *services, int64_t user, const Answ
 
 /**
  * @brief Tính hoặc chuyển lượt làm <code>submit</code> dùng trong luồng làm và chấm bài thi.
+ * @par Luồng gọi
+ * service_exam_submit() → repo_attempt_submit_tx().
+ *
+ * @par Các bước xử lý
+ * Bước 1: Gán mã lỗi và trả mã cho bên gọi (exam_error).
+ * Bước 2: Chạy statement SQLite đã bind (sqlite3_step).
+ * Bước 3: Giải phóng statement SQLite (sqlite3_finalize).
+ *
  * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần
  *   server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
  * @param[in] id ID của đối tượng được xác định bởi thao tác và bảng đang truy vấn.
@@ -446,7 +559,7 @@ AppErrorCode answer_delete_tx(ServiceContext *services, int64_t user, const Answ
  *   cho phép; APP_INVALID_PAYLOAD khi tham số hoặc dữ liệu sai; APP_ATTEMPT_SUBMITTED khi
  *   lượt đã nộp; mã từ bước được gọi nếu lỗi phát sinh ở đó.
  */
-AppErrorCode attempt_submit_tx(ServiceContext *services, int64_t id, int64_t user,
+AppErrorCode repo_attempt_submit_tx(ServiceContext *services, int64_t id, int64_t user,
                                 SubmitReason reason, int64_t at, AppError *error)
 {
     if (!exam_has_tx(services)) return exam_error(error, APP_INVALID_STATE);
@@ -470,6 +583,9 @@ AppErrorCode attempt_submit_tx(ServiceContext *services, int64_t id, int64_t use
 
 /**
  * @brief Đọc kết quả của một người từ view tính điểm theo bản đề đã phát.
+ * @par Luồng gọi
+ * service_exam_get_state_tx() / service_exam_submit() / service_exam_emit_result_tx() → repo_attempt_result_load_tx().
+ *
  * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần
  *   server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
  * @param[in] id ID của đối tượng được xác định bởi thao tác và bảng đang truy vấn.
@@ -482,7 +598,7 @@ AppErrorCode attempt_submit_tx(ServiceContext *services, int64_t id, int64_t use
  *   cho phép; APP_INTERNAL_ERROR khi không hoàn tất được bước nội bộ; mã từ bước được gọi nếu
  *   lỗi phát sinh ở đó.
  */
-AppErrorCode attempt_result_load_tx(ServiceContext *services, int64_t id, int64_t user, Result *out, AppError *error)
+AppErrorCode repo_attempt_result_load_tx(ServiceContext *services, int64_t id, int64_t user, Result *out, AppError *error)
 {
     if (!exam_has_tx(services) || !out) return exam_error(error, APP_INVALID_STATE);
     sqlite3_stmt *stmt = NULL;
@@ -520,6 +636,14 @@ AppErrorCode attempt_result_load_tx(ServiceContext *services, int64_t id, int64_
 
 /**
  * @brief Đóng bài thi.
+ * @par Luồng gọi
+ * service_exam_submit() / service_exam_close_with_events_tx() → repo_exam_close_tx().
+ *
+ * @par Các bước xử lý
+ * Bước 1: Gán mã lỗi và trả mã cho bên gọi (exam_error).
+ * Bước 2: Chạy statement SQLite đã bind (sqlite3_step).
+ * Bước 3: Giải phóng statement SQLite (sqlite3_finalize).
+ *
  * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần
  *   server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
  * @param[in] id ID của đối tượng được xác định bởi thao tác và bảng đang truy vấn.
@@ -529,7 +653,7 @@ AppErrorCode attempt_result_load_tx(ServiceContext *services, int64_t id, int64_
  * @return APP_OK khi bước xử lý thành công; APP_INVALID_STATE khi trạng thái hiện tại không
  *   cho phép; mã từ bước được gọi nếu lỗi phát sinh ở đó.
  */
-AppErrorCode exam_close_tx(ServiceContext *services, int64_t id, int64_t closed_at, AppError *error)
+AppErrorCode repo_exam_close_tx(ServiceContext *services, int64_t id, int64_t closed_at, AppError *error)
 {
     if (!exam_has_tx(services)) return exam_error(error, APP_INVALID_STATE);
     sqlite3_stmt *stmt = NULL;

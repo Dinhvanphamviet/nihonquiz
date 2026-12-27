@@ -196,7 +196,7 @@ Cả hai phần T01 đã được triển khai trên nhánh `chore/t01-interface
 - [x] Header net/router/config/logger/clock và API vòng đời app; trạng thái TLS `OK/WANT_READ/WANT_WRITE/CLOSED/ERROR`, queue/close theo key, giới hạn 50 client, hook detach/refresh phiên và event bus. `router.h` khai báo 19 handler của Quân, gồm LIST_TOPICS/LIST_QUESTION_TYPES/GET_ASSET; cùng 10 handler gốc và 15 handler admin của Việt, test kiểm tra tổng 42 action phủ đúng một lần và cùng chữ ký callback.
 - [x] `assets.h` thuộc Quân: tra cứu/kiểm tra quyền media, đọc chunk và dịch vụ GET_ASSET; Việt phụ trách gọi tải, ghép, kiểm tra và hiển thị phía client ở T14.
 - [x] `questions.h`/`exam_plan.h` thuộc Quân: danh mục cấu hình, kiểm tra kho, chọn nhóm, dựng phần và lưu snapshot dùng chung. Việt gọi lại khi điều phối luyện tập; admin quản lý kho có header/contract riêng của Việt ở T09.2.1.
-- [x] Header `exam.h`/`rooms.h`: model/trang dữ liệu và API repository/service; `exam_start_tx`, `exam_finalize_due_tx`, `exam_get_state_tx`, `exam_require_active_section_tx` để practice/history/asset gọi mà không lồng transaction hoặc viết lại logic thời gian. Hàm free cho các output mới đã thực thi.
+- [x] Header `exam.h`/`rooms.h`: model/trang dữ liệu và API repository/service; `service_exam_start_tx`, `service_exam_finalize_due_tx`, `service_exam_get_state_tx`, `service_exam_require_active_section_tx` để practice/history/asset gọi mà không lồng transaction hoặc viết lại logic thời gian. Hàm free cho các output mới đã thực thi.
 - [x] `database.h/.c`: thực thi begin đọc/ghi, commit, rollback và ánh xạ BUSY/LOCKED. Test xác nhận không lồng BEGIN, rollback giữ dữ liệu cũ, commit thất bại chưa được coi là thành công, rollback sau SQLite tự rollback, và hai kết nối tranh khóa trả SERVER_BUSY.
 - [x] Makefile server compile/link helper T01; có `make -C server test` và `make -C server sanitize`. Module mạng, logger/config và nghiệp vụ thi/phòng chỉ có interface; implementation tiếp tục ở T02/T04/T10/T12.
 
@@ -514,16 +514,16 @@ Phạm vi là đọc danh mục và kho hợp lệ để cấu hình/chọn đ�
 
 | Hàm | Việc cần làm |
 | --- | --- |
-| `topic_list(filter, out_page)` | Truy vấn/phân trang chủ đề |
-| `question_type_list_available(filter, out_page)` | Kho sẵn sàng theo cấp/chủ đề, số lượng từng mức và đơn vị chọn |
-| `exam_config_validate_tx(config, out_normalized)` | Kiểm tra quota, cấp/dạng, thời lượng; JLPT lấy thời lượng từ catalog |
-| `exam_sections_build_tx(config, out)` | Tạo thứ tự/phân bổ thời lượng các phần |
-| `question_candidates_load_tx(config, sections, out)` | Chỉ lấy nhóm hợp lệ, đúng chủ đề/cấp/phần và quy tắc lựa chọn |
+| `service_topic_list(filter, out_page)` | Truy vấn/phân trang chủ đề |
+| `service_question_type_list_available(filter, out_page)` | Kho sẵn sàng theo cấp/chủ đề, số lượng từng mức và đơn vị chọn |
+| `service_exam_config_validate_tx(config, out_normalized)` | Kiểm tra quota, cấp/dạng, thời lượng; JLPT lấy thời lượng từ catalog |
+| `service_exam_sections_build_tx(config, out)` | Tạo thứ tự/phân bổ thời lượng các phần |
+| `repo_question_candidates_load_tx(config, sections, out)` | Chỉ lấy nhóm hợp lệ, đúng chủ đề/cấp/phần và quy tắc lựa chọn |
 | `select_groups_total(candidates, quotas, out)` | Port thuật toán exact-fit từ generate_exam.py, giữ nguyên nhóm và phủ các phần |
 | `select_groups_by_type(candidates, quotas, out)` | Dành quota cụ thể trước wildcard, không dùng lại nhóm |
-| `exam_plan_build_tx(config, out_plan)` | Ghép nhóm, random và sắp thứ tự dạng theo protocol |
+| `service_exam_plan_build_tx(config, out_plan)` | Ghép nhóm, random và sắp thứ tự dạng theo protocol |
 | `exam_plan_validate_payload_sizes(plan)` | Nhóm đơn lẻ phải vừa một response phần thi |
-| `exam_plan_store_tx(exam_id, plan)` | Lưu exam_sections/exam_groups với snapshot chuẩn |
+| `repo_exam_plan_store_tx(exam_id, plan)` | Lưu exam_sections/exam_groups với snapshot chuẩn |
 | `exam_plan_free(plan)` | Giải phóng candidates/snapshot/buffer |
 
 **Handler:** `handle_list_topics`, `handle_list_question_types`.
@@ -536,8 +536,8 @@ Phạm vi là đọc danh mục và kho hợp lệ để cấu hình/chọn đ�
 ### Bàn giao T09.1
 
 - Router xử lý `LIST_TOPICS` và `LIST_QUESTION_TYPES` qua TCP/TLS khi có phiên T07 hợp lệ. Hai route được kiểm tra với registry trong test C, và `LIST_TOPICS` có thêm ca kiểm thử qua TLS.
-- Để kiểm tra kho, gọi `exam_plan_build_tx` trong transaction đọc hoặc ghi rồi giải phóng kết quả bằng `exam_plan_free`. Hàm trả `INSUFFICIENT_QUESTIONS` nếu không thể ghép đúng quota và phủ các phần. Nếu một nhóm đã chọn vượt giới hạn frame dành cho người thi, hàm trả `PAYLOAD_TOO_LARGE`.
-- Khi bắt đầu luyện tập hoặc thi phòng, mở transaction ghi bằng `database_begin_immediate`, gọi lại `exam_plan_build_tx`, rồi dùng `exam_plan_store_tx` để lưu các phần và snapshot vào đề chưa bắt đầu. T11/T12 tiếp tục gọi lõi T10 để bắt đầu kỳ thi và commit. Nếu một bước lỗi, caller rollback transaction.
+- Để kiểm tra kho, gọi `service_exam_plan_build_tx` trong transaction đọc hoặc ghi rồi giải phóng kết quả bằng `exam_plan_free`. Hàm trả `INSUFFICIENT_QUESTIONS` nếu không thể ghép đúng quota và phủ các phần. Nếu một nhóm đã chọn vượt giới hạn frame dành cho người thi, hàm trả `PAYLOAD_TOO_LARGE`.
+- Khi bắt đầu luyện tập hoặc thi phòng, mở transaction ghi bằng `database_begin_immediate`, gọi lại `service_exam_plan_build_tx`, rồi dùng `repo_exam_plan_store_tx` để lưu các phần và snapshot vào đề chưa bắt đầu. T11/T12 tiếp tục gọi lõi T10 để bắt đầu kỳ thi và commit. Nếu một bước lỗi, caller rollback transaction.
 - Chạy `make -C server test-exam-plan` để kiểm tra danh mục, ghép đề custom/JLPT, thiếu kho, giới hạn kích thước và rollback snapshot với DB v6.
 
 **Xong khi:** C ghép được total/by_type giống các ràng buộc của test SQL/Python, báo thiếu kho và rollback đúng.
@@ -790,40 +790,40 @@ Phân file từ đầu: Quân giữ `exam_handler.c`, `exam_service.c`, `exam_re
 
 | Lớp | Hàm | Việc cần làm |
 | --- | --- | --- |
-| Repository | `exam_find_tx(exam_id, out)` | Lấy trạng thái/cấu hình đề |
-| Repository | `attempt_find_tx(exam_id, user_id, out)` | Metadata bài, số đáp án, revision |
-| Repository | `exam_sections_load_tx(exam_id, out)` | Sections và offset |
+| Repository | `repo_exam_find_tx(exam_id, out)` | Lấy trạng thái/cấu hình đề |
+| Repository | `repo_attempt_find_tx(exam_id, user_id, out)` | Metadata bài, số đáp án, revision |
+| Repository | `repo_exam_sections_load_tx(exam_id, out)` | Sections và offset |
 | Repository | `exam_groups_page_tx(exam_id, section, cursor, limit, out)` | Đọc nguyên nhóm, lọc phần trước khi serialize |
 | Repository | `answers_page_tx(exam_id, user_id, revision, cursor, limit, out)` | Kiểm tra revision và đọc trang cùng snapshot |
-| Repository | `answer_upsert_tx(exam_id, user_id, position, option)` | UPSERT lựa chọn; trigger DB tăng revision |
-| Repository | `answer_delete_tx(exam_id, user_id, position)` | Xóa; chưa có thì không đổi revision |
-| Repository | `attempt_submit_tx(exam_id, user_id, reason, timestamp)` | Ghi nộp một lần theo vòng đời DB |
-| Repository | `attempt_result_load_tx(exam_id, user_id, out)` | Chấm/đọc điểm từ snapshot, không ngân hàng hiện tại |
-| Repository | `exam_close_tx(exam_id, closed_at)` | Đóng đề, trigger hoàn tất bài chưa nộp |
+| Repository | `repo_answer_upsert_tx(exam_id, user_id, position, option)` | UPSERT lựa chọn; trigger DB tăng revision |
+| Repository | `repo_answer_delete_tx(exam_id, user_id, position)` | Xóa; chưa có thì không đổi revision |
+| Repository | `repo_attempt_submit_tx(exam_id, user_id, reason, timestamp)` | Ghi nộp một lần theo vòng đời DB |
+| Repository | `repo_attempt_result_load_tx(exam_id, user_id, out)` | Chấm/đọc điểm từ snapshot, không ngân hàng hiện tại |
+| Repository | `repo_exam_close_tx(exam_id, closed_at)` | Đóng đề, trigger hoàn tất bài chưa nộp |
 | Service | `exam_current_section(exam, sections, now, out)` | Khoảng thời gian [start,end), không tin đồng hồ client |
-| Service | `exam_get_state(context, exam_id, out)` | Quyền sở hữu, quá hạn, metadata và result; không nhúng answers |
+| Service | `service_exam_get_state(context, exam_id, out)` | Quyền sở hữu, quá hạn, metadata và result; không nhúng answers |
 | Service | `exam_get_answers(context, input, out)` | Trang lựa chọn cá nhân, đọc được sau kết thúc |
-| Service | `exam_get_section(context, input, out)` | Chỉ phần hiện tại của bài chưa nộp; whitelist trường công khai |
-| Service | `exam_update_answer(context, input, out)` | Kiểm tra bài/phần/câu/lựa chọn rồi lưu và trả revision |
-| Service | `exam_clear_answer(context, input, out)` | Điều kiện như update; xóa idempotent khi chưa có |
-| Service | `exam_submit(context, exam_id, out_result)` | Nộp lặp trả kết quả cũ; practice đóng đề cùng transaction |
-| Helper | `exam_start_tx(exam_id, now, out)` | Ghi started_at sau khi plan/snapshot hợp lệ; caller sở hữu transaction |
-| Helper | `exam_finalize_due_tx(exam_id, now, out_events)` | Hoàn tất đề quá hạn trước xử lý nghiệp vụ |
-| Timer | `exam_timer_tick(now, out_events)` | Quét hết hạn và chuyển phần; chạy khi startup và trong loop |
-| Asset | `asset_find_authorized_tx(context, exam_id, asset_id, out)` | Asset thuộc snapshot của phần đang mở |
+| Service | `service_exam_get_section(context, input, out)` | Chỉ phần hiện tại của bài chưa nộp; whitelist trường công khai |
+| Service | `service_exam_update_answer(context, input, out)` | Kiểm tra bài/phần/câu/lựa chọn rồi lưu và trả revision |
+| Service | `service_exam_clear_answer(context, input, out)` | Điều kiện như update; xóa idempotent khi chưa có |
+| Service | `service_exam_submit(context, exam_id, out_result)` | Nộp lặp trả kết quả cũ; practice đóng đề cùng transaction |
+| Helper | `service_exam_start_tx(exam_id, now, out)` | Ghi started_at sau khi plan/snapshot hợp lệ; caller sở hữu transaction |
+| Helper | `service_exam_finalize_due_tx(exam_id, now, out_events)` | Hoàn tất đề quá hạn trước xử lý nghiệp vụ |
+| Timer | `service_exam_timer_tick(now, out_events)` | Quét hết hạn và chuyển phần; chạy khi startup và trong loop |
+| Asset | `service_asset_find_authorized_tx(context, exam_id, asset_id, out)` | Asset thuộc snapshot của phần đang mở |
 | Asset | `asset_read_chunk(media_root, asset, offset, length, out)` | Trả AssetChunkData độc lập với exam_id; base64/EOF, không nhận đường dẫn từ client |
-| Service | `exam_get_asset(context, input, out)` | Kiểm tra quyền/thời gian mỗi chunk rồi đọc |
+| Service | `service_exam_get_asset(context, input, out)` | Kiểm tra quyền/thời gian mỗi chunk rồi đọc |
 
 **Handler:** `handle_get_exam`, `handle_get_exam_answers`, `handle_get_exam_section`, `handle_get_asset`, `handle_update_answer`, `handle_clear_answer`, `handle_submit_exam`.
 
 Ranh giới từng nhóm hàm:
 
-- **Quân:** `exam_find_tx`, `attempt_find_tx`, `exam_sections_load_tx`, `exam_groups_page_tx`, `answer_upsert_tx`, `answer_delete_tx`, `attempt_submit_tx`, `attempt_result_load_tx`, `exam_close_tx`, `exam_current_section`, `exam_get_state`, `exam_get_section`, `exam_update_answer`, `exam_clear_answer`, `exam_submit`, `exam_start_tx`, `exam_finalize_due_tx`, `exam_timer_tick`. Handler GET_EXAM, GET_EXAM_SECTION, UPDATE_ANSWER, CLEAR_ANSWER, SUBMIT_EXAM tương ứng do Quân viết.
-- **Quân — media server:** `asset_find_authorized_tx`, `asset_read_chunk`, `exam_get_asset`, `asset_access_free`, `asset_chunk_data_free`, `asset_chunk_free`; handler GET_ASSET. Kiểm tra phiên/quyền/phần thi ở mỗi chunk bằng logic exam dùng chung và hàm quyền của Việt ở T07.
+- **Quân:** `repo_exam_find_tx`, `repo_attempt_find_tx`, `repo_exam_sections_load_tx`, `exam_groups_page_tx`, `repo_answer_upsert_tx`, `repo_answer_delete_tx`, `repo_attempt_submit_tx`, `repo_attempt_result_load_tx`, `repo_exam_close_tx`, `exam_current_section`, `service_exam_get_state`, `service_exam_get_section`, `service_exam_update_answer`, `service_exam_clear_answer`, `service_exam_submit`, `service_exam_start_tx`, `service_exam_finalize_due_tx`, `service_exam_timer_tick`. Handler GET_EXAM, GET_EXAM_SECTION, UPDATE_ANSWER, CLEAR_ANSWER, SUBMIT_EXAM tương ứng do Quân viết.
+- **Quân — media server:** `service_asset_find_authorized_tx`, `asset_read_chunk`, `service_exam_get_asset`, `asset_access_free`, `asset_chunk_data_free`, `asset_chunk_free`; handler GET_ASSET. Kiểm tra phiên/quyền/phần thi ở mỗi chunk bằng logic exam dùng chung và hàm quyền của Việt ở T07.
 - **Việt:** `answers_page_tx`, `exam_get_answers`; handler GET_EXAM_ANSWERS. Client gọi GET_ASSET của Quân qua `downloadAsset` ở T14; không triển khai repository/service đọc file media phía server.
 - **Cùng thống nhất:** DTO/state và header; Việt gọi các hàm của Quân từ luyện tập/UI. Không viết lại các hàm lưu/nộp/chấm trong module practice hoặc history.
 
-Các dịch vụ đọc có thể hoàn tất bài quá hạn (`exam_get_answers`, `exam_get_asset`, `history_list_my_exams`, `history_get`) nhận thêm EventBatch đầu ra trong header để không mất sự kiện sau commit. Handler chuyển batch cho router/net như các thao tác ghi; dùng transaction ghi khi gọi `exam_finalize_due_tx`. Không phát sự kiện của transaction thất bại.
+Các dịch vụ đọc có thể hoàn tất bài quá hạn (`exam_get_answers`, `service_exam_get_asset`, `history_list_my_exams`, `history_get`) nhận thêm EventBatch đầu ra trong header để không mất sự kiện sau commit. Handler chuyển batch cho router/net như các thao tác ghi; dùng transaction ghi khi gọi `service_exam_finalize_due_tx`. Không phát sự kiện của transaction thất bại.
 
 - [x] GET_EXAM_ANSWERS có repository/service/handler của Việt: kiểm tra revision/count/page trong một read transaction; không giữ transaction giữa hai trang. Quân đã đăng ký route qua TLS trong PR #33.
 - [x] Các action T10 của Quân xử lý quá hạn trước; timer chạy từ vòng I/O. API đọc đáp án/lịch sử gọi lại helper khi Việt tích hợp.
@@ -832,8 +832,8 @@ Các dịch vụ đọc có thể hoàn tất bài quá hạn (`exam_get_answers
 
 ### Bàn giao T10 phần server
 
-- T11/T12 lưu đề bằng T09.1, gọi `exam_start_tx` và đọc trạng thái bằng `exam_get_state_tx` trong transaction ghi. Chỉ phát batch sau commit. Nếu bất kỳ bước nào lỗi, rollback và giải phóng batch. T11 tiếp tục điều phối tạo lượt luyện tập; T12 điều phối chủ phòng và thành viên.
-- Trước khi đọc lựa chọn hoặc lịch sử có thể thay đổi do hết hạn, service xác minh quyền rồi gọi `exam_finalize_due_tx` trong transaction ghi. Đưa batch đã commit về handler để router/net phát sự kiện.
+- T11/T12 lưu đề bằng T09.1, gọi `service_exam_start_tx` và đọc trạng thái bằng `service_exam_get_state_tx` trong transaction ghi. Chỉ phát batch sau commit. Nếu bất kỳ bước nào lỗi, rollback và giải phóng batch. T11 tiếp tục điều phối tạo lượt luyện tập; T12 điều phối chủ phòng và thành viên.
+- Trước khi đọc lựa chọn hoặc lịch sử có thể thay đổi do hết hạn, service xác minh quyền rồi gọi `service_exam_finalize_due_tx` trong transaction ghi. Đưa batch đã commit về handler để router/net phát sự kiện.
 - Sáu route T10 của Quân đã đăng ký qua TLS. `GET_EXAM_ANSWERS` thuộc Việt; nội dung nhóm câu, quyền media và khôi phục bài ở client theo hợp đồng protocol.
 - `make -C server test-exam-runtime` kiểm thử schema v6, media mẫu, ghép trang theo frame, đáp án, mốc chuyển phần và timeout. `make -C server test-network` kiểm tra route và phạm vi nhận event qua TLS.
 
@@ -845,7 +845,7 @@ Các dịch vụ đọc có thể hoàn tất bài quá hạn (`exam_get_answers
 - `answers_page_tx(db, trusted_user_id, input, out, error)` yêu cầu transaction caller. Kiểm miền exam_id/user/revision/cursor/limit, phân biệt đề thiếu EXAM_NOT_FOUND với không có attempt FORBIDDEN. Đọc revision trước; stale trả ANSWERS_CHANGED, AppError.has_answers_revision=true và answers_revision hiện tại, output rỗng. Không gọi app_error_set sau đó làm mất details. COUNT và SELECT trang chỉ truy cập đúng cặp exam/user bằng khóa chính answers, không đọc snapshot/đáp án đúng để phân trang.
 - Cursor theo position ASC, chỉ các lựa chọn có trong answers; limit+1 quyết định next_after_position là vị trí cuối đã trả khi còn mục. Hết dữ liệu/cursor qua cuối trả items rỗng và cursor null. answer_count là tổng lựa chọn trong cùng snapshot, không phải số câu của đề. Một trang tối đa 100 cặp số nguyên an toàn V1 nên luôn vừa frame, không thêm trần số lựa chọn của cả bài. AnswerPage sở hữu mảng, dọn bằng answer_page_free; statement được finalize trước khi trả và repository không tự commit/rollback.
 - `exam_get_answers` xác minh phiên hiện hành bằng require_authenticated_tx, kiểm attempt bằng require_attempt_owner_tx; không dùng user_id/session_id payload hoặc context để cấp quyền, không có admin bypass. Trường hợp bình thường chỉ giữ transaction đọc, vẫn đọc được khi kết nối khác đang giữ RESERVED write lock. Đọc được khi chưa có lựa chọn, đã nộp, đề đóng và các phần đã qua; không gọi require_active_section và không cấp lại quyền sửa bài cũ.
-- Nếu snapshot đầu xác định đề quá hạn, service kết thúc read transaction, mở BEGIN IMMEDIATE rồi xác minh lại quyền và gọi API public exam_finalize_due_tx của Quân. Chỉ sau COMMIT mới chuyển EventBatch cho caller; lỗi ghi/COMMIT rollback và hủy batch tạm. Sau đó mở snapshot đọc mới, xác minh lại quyền rồi lấy trang. Lỗi đọc hoặc ANSWERS_CHANGED sau đó không thu hồi sự kiện timeout đã COMMIT. Không viết lại nộp/chấm/đóng đề và không dùng header exam_internal.h của Quân. BEGIN lồng không rollback transaction caller; mọi snapshot của service đều kết thúc trong một request.
+- Nếu snapshot đầu xác định đề quá hạn, service kết thúc read transaction, mở BEGIN IMMEDIATE rồi xác minh lại quyền và gọi API public service_exam_finalize_due_tx của Quân. Chỉ sau COMMIT mới chuyển EventBatch cho caller; lỗi ghi/COMMIT rollback và hủy batch tạm. Sau đó mở snapshot đọc mới, xác minh lại quyền rồi lấy trang. Lỗi đọc hoặc ANSWERS_CHANGED sau đó không thu hồi sự kiện timeout đã COMMIT. Không viết lại nộp/chấm/đóng đề và không dùng header exam_internal.h của Quân. BEGIN lồng không rollback transaction caller; mọi snapshot của service đều kết thúc trong một request.
 - `handle_get_exam_answers` kiểm action/payload bằng validator T03 hiện có, chỉ áp mặc định after_position=0/limit=100 khi omit; null/sai kiểu/ngoài miền bị từ chối. Response có exam_id/answers_revision/answer_count/items/next_after_position, mỗi item chỉ có position/selected_option_position. Không có đáp án đúng, transcript, nội dung câu hoặc tài khoản người khác. Lỗi nghiệp vụ trả AppError để tầng net dựng error response; ANSWERS_CHANGED giữ details.answers_revision hiện tại. Handler tạo response thành công độc lập rồi free page, giữ EventBatch đã commit cả khi dựng JSON/encode thất bại.
 - `answer_reader_test.c` có 15 nhóm test: repository/miền số/transaction caller, trang thưa/qua cuối/chính xác limit, room/practice trước và sau nộp/đóng, revision đổi do đổi/xóa lựa chọn, helper ghi/xóa của Quân không đổi revision khi không đổi dữ liệu, quyền/phiên/role/giả identity, validator/default/extension V1, error details và frame, timeout commit/rollback/events cả khi đọc/JSON lỗi, nested transaction, quét lỗi cấp phát JSON và calloc trang, WAL snapshot khi kết nối khác ghi, đọc khi có writer và BUSY ở bước hoàn tất, lựa chọn phần đã qua và phục hồi 25.000 lựa chọn qua 250 trang. Fixture schema/demo v6 trong RAM; ca cạnh tranh dùng file /tmp riêng tự dọn. Fixture lịch sử phần cũ và batch 25.000 chỉ tạm bỏ answers_insert_open trong DB test khi seed rồi khôi phục; vẫn giữ trigger revision, snapshot lớn gồm 25 nhóm x 1000 câu được start qua helper thật và mỗi nhóm vừa frame. Không thêm hook lỗi vào production.
 
@@ -877,7 +877,7 @@ PR #31 bàn giao handler và test codec. PR #33 nối route và bổ sung hai ca
 
 ### Bàn giao server T11 — START_PRACTICE
 
-Đã triển khai repository/service/handler và router. Transaction gọi lại require_authenticated_tx → exam_config_validate_tx → exam_plan_build_tx → helper INSERT draft dùng chung (created_at=now của request) → exam_plan_store_tx → exam_start_tx → exam_get_state_tx → kiểm frame → exam_finish. Parser config/SQL draft+quota/phép kiểm frame được trích từ phòng vào exam_creation.c để CREATE_ROOM/START_ROOM và practice dùng cùng một bản. Không viết lại selector, snapshot, lưu đáp án, chấm bài, timeout hoặc media của Quân. DB tự enroll owner một lần; rollback không để đề/attempt/quota/snapshot dở. Xem [practice-server-handover.md](practice-server-handover.md) cho phạm vi, lệnh test và phần client còn thiếu. Không đánh dấu T14/UI end-to-end hoàn tất.
+Đã triển khai repository/service/handler và router. Transaction gọi lại require_authenticated_tx → service_exam_config_validate_tx → service_exam_plan_build_tx → helper INSERT draft dùng chung (created_at=now của request) → repo_exam_plan_store_tx → service_exam_start_tx → service_exam_get_state_tx → kiểm frame → service_exam_finish. Parser config/SQL draft+quota/phép kiểm frame được trích từ phòng vào exam_creation.c để CREATE_ROOM/START_ROOM và practice dùng cùng một bản. Không viết lại selector, snapshot, lưu đáp án, chấm bài, timeout hoặc media của Quân. DB tự enroll owner một lần; rollback không để đề/attempt/quota/snapshot dở. Xem [practice-server-handover.md](practice-server-handover.md) cho phạm vi, lệnh test và phần client còn thiếu. Không đánh dấu T14/UI end-to-end hoàn tất.
 
 ## T12 — Phòng thi server
 
@@ -885,24 +885,24 @@ PR #31 bàn giao handler và test codec. PR #33 nối route và bổ sung hai ca
 
 | Lớp | Hàm | Việc cần làm |
 | --- | --- | --- |
-| Repository | `room_insert_tx(owner, code, config, out_id)` | Tạo exams room, DB tự enroll owner |
-| Repository | `room_find_by_code_tx(code, out)` | Tra mã phòng đã chuẩn hóa |
-| Repository | `room_summary_load_tx(exam_id, out)` | RoomSummary từ dữ liệu có quyền |
-| Repository | `room_list_tx(filter, out_page)` | Danh sách trạng thái/limit/offset, has_more đúng |
-| Repository | `room_members_page_tx(exam_id, filter, out)` | Trang thành viên |
-| Repository | `room_member_insert_tx(exam_id, user_id)` | JOIN khi chờ, không dùng REPLACE |
-| Repository | `room_member_delete_tx(exam_id, user_id)` | LEAVE khi chờ, không xóa owner |
-| Repository | `room_results_page_tx(exam_id, filter, out)` | Kết quả phòng đóng, mỗi dòng kèm tên hiển thị |
+| Repository | `repo_room_insert_tx(owner, code, config, out_id)` | Tạo exams room, DB tự enroll owner |
+| Repository | `repo_room_find_by_code_tx(code, out)` | Tra mã phòng đã chuẩn hóa |
+| Repository | `repo_room_summary_load_tx(exam_id, out)` | RoomSummary từ dữ liệu có quyền |
+| Repository | `repo_room_list_tx(filter, out_page)` | Danh sách trạng thái/limit/offset, has_more đúng |
+| Repository | `repo_room_members_page_tx(exam_id, filter, out)` | Trang thành viên |
+| Repository | `repo_room_member_insert_tx(exam_id, user_id)` | JOIN khi chờ, không dùng REPLACE |
+| Repository | `repo_room_member_delete_tx(exam_id, user_id)` | LEAVE khi chờ, không xóa owner |
+| Repository | `repo_room_results_page_tx(exam_id, filter, out)` | Kết quả phòng đóng, mỗi dòng kèm tên hiển thị |
 | Service | `room_code_generate(out)` | Mã ngẫu nhiên, xử lý collision và retry có giới hạn |
-| Service | `room_create(context, config, out)` | Kiểm tra cấu hình/khả năng ghép rồi tạo phòng |
-| Service | `room_list(context, filter, out)` | Quét quá hạn trước khi trả trạng thái |
-| Service | `room_join(context, code, out)` | Waiting, idempotent khi đã là thành viên; thêm mới mới phát event |
-| Service | `room_get(context, exam_id, out)` | Thành viên đọc room/config |
-| Service | `room_list_members(context, input, out)` | Kiểm tra membership rồi phân trang |
-| Service | `room_leave(context, exam_id)` | Không cho owner rời, chỉ lúc chờ |
-| Service | `room_start(context, exam_id, out)` | Owner/waiting; ghép lại, lưu snapshot, exam_start_tx trong một transaction |
-| Service | `room_close(context, exam_id, out)` | Owner; finalize và sự kiện, lặp trả thời điểm cũ |
-| Service | `room_get_results(context, input, out)` | Thành viên và phòng đóng |
+| Service | `service_room_create(context, config, out)` | Kiểm tra cấu hình/khả năng ghép rồi tạo phòng |
+| Service | `service_room_list(context, filter, out)` | Quét quá hạn trước khi trả trạng thái |
+| Service | `service_room_join(context, code, out)` | Waiting, idempotent khi đã là thành viên; thêm mới mới phát event |
+| Service | `service_room_get(context, exam_id, out)` | Thành viên đọc room/config |
+| Service | `service_room_list_members(context, input, out)` | Kiểm tra membership rồi phân trang |
+| Service | `service_room_leave(context, exam_id)` | Không cho owner rời, chỉ lúc chờ |
+| Service | `service_room_start(context, exam_id, out)` | Owner/waiting; ghép lại, lưu snapshot, service_exam_start_tx trong một transaction |
+| Service | `service_room_close(context, exam_id, out)` | Owner; finalize và sự kiện, lặp trả thời điểm cũ |
+| Service | `service_room_get_results(context, input, out)` | Thành viên và phòng đóng |
 
 **Handler:** `handle_create_room`, `handle_list_rooms`, `handle_join_room`, `handle_get_room`, `handle_list_room_members`, `handle_leave_room`, `handle_start_room`, `handle_close_room`, `handle_get_room_results`.
 
@@ -1001,7 +1001,7 @@ Không tính lại điểm từ câu ngân hàng mới. Không thêm endpoint th
 
 - Việt đã triển khai `history_repository.c`, `history_service.c`, `history_handler.c`, header nội bộ riêng và Doxygen/ownership trong `history.h`. Hai hàm free có sẵn trong `models.c` được dùng lại. Build server/tests đã bổ sung nguồn history; không đổi schema, app/net hoặc module ghép/chấm/timer của Quân. Hai route lịch sử được đăng ký riêng theo yêu cầu tích hợp bên dưới.
 - `LIST_MY_EXAMS` chỉ lấy attempts của user từ phiên; status là trạng thái toàn đề, xếp `exam_id DESC`. `GET_HISTORY` lấy `attempt_history` của user, lọc mode và xếp `submitted_at DESC, exam_id DESC`. Nộp sớm vẫn xuất hiện trong lịch sử dù phòng running. Room_code practice giữ null; điểm lấy từ snapshot/view cũ, không đọc đáp án ngân hàng đang biên tập. Phân trang limit 1..100, mặc định 20; offset không âm, mặc định 0; chỉ omit dùng mặc định; limit+1 xác định has_more, không cộng offset gây tràn.
-- Service đọc thường dùng transaction đọc. Nếu có đề tới hạn thuộc lượt của user, bỏ snapshot đọc, mở transaction ghi và xác minh phiên lại rồi gọi `exam_finalize_due_tx` public của Quân cho các đề đó. Không chỉ xử lý ID trong trang/filter vì sẽ làm sai danh sách/kết quả. Không tự đóng/chấm bằng SQL riêng. Batch timeout chỉ được bàn giao sau COMMIT; lỗi ở lần đọc/encode sau đó không hủy batch đã commit. Rollback/DB busy trước commit không phát event. Không giữ transaction xuyên các trang hoặc rollback transaction caller khi BEGIN lồng bị từ chối.
+- Service đọc thường dùng transaction đọc. Nếu có đề tới hạn thuộc lượt của user, bỏ snapshot đọc, mở transaction ghi và xác minh phiên lại rồi gọi `service_exam_finalize_due_tx` public của Quân cho các đề đó. Không chỉ xử lý ID trong trang/filter vì sẽ làm sai danh sách/kết quả. Không tự đóng/chấm bằng SQL riêng. Batch timeout chỉ được bàn giao sau COMMIT; lỗi ở lần đọc/encode sau đó không hủy batch đã commit. Rollback/DB busy trước commit không phát event. Không giữ transaction xuyên các trang hoặc rollback transaction caller khi BEGIN lồng bị từ chối.
 - Handler nhận JSON envelope đã parse, dùng validator T03, dựng DTO đúng trường và kiểm kích thước toàn bộ envelope qua encoder thật. Trang không vừa trần 1 MiB trả PAYLOAD_TOO_LARGE, không gửi frame quá cỡ hoặc cắt trang âm thầm; out không giữ trang dở. Lỗi cấp phát JSON/encode trên dữ liệu hợp lệ trả INTERNAL_ERROR. Caller luôn free response/batch kể cả lỗi.
 - Main `HistoryController` nối `listMyExams`/`getHistory` vào `DesktopAPI`, whitelist `HISTORY_METHODS`, trusted IPC và Preload. Auth/generation/epoch hiện hành quyết định response nào được nhận; lỗi DB/đường dẫn/token không đi qua IPC. Không tự retry đọc hoặc làm thay việc phục hồi UI T14; không thêm UI lịch sử/biểu đồ/getRoomResults của T15.2.
 - Test của Việt: `make -C server test-history`, `sanitize-history` gồm 14 nhóm C trên DB tạm, parser → handler → encoder, quyền cá nhân/admin/phiên hết hạn/thu hồi, null/filter/phân trang/thứ tự, nộp sớm, snapshot sau sửa kho, timeout theo user ngoài trang/filter, event sau commit/lỗi đọc/encode, rollback commit, lỗi cấp phát từng điểm, DB busy/reader cùng writer và frame sát/vượt trần. Client có 7 test history, typecheck/contracts/build và smoke Electron qua Preload/IPC thật với transport kiểm thử. Hướng dẫn tại [development.md](development.md#api-đọc-lượt-và-lịch-sử-cá-nhân-t151).
@@ -1152,3 +1152,8 @@ Nhánh `feat/practice-exam-results-ui` chuyển các màn từ prototype của V
 Phần dưới ghi lại trạng thái lúc bàn giao UI. Sau đó, PR #44 đã nối luồng thi và luyện tập với server qua Main/IPC/Preload. Kết quả kiểm tra thực tế của luồng đã nối nằm trong [nghiệm thu T16 cùng máy](t16-local-acceptance.md).
 
 Đã xác minh source: luồng tạo/vào/sảnh/bắt đầu/đóng phòng chạy thật; chưa nối từ sảnh sang player và các method làm bài/kết quả vẫn ở PlannedDesktopAPI. START_PRACTICE đã có implementation/route C trên nhánh feat/practice-server; Main/IPC/Preload và liveAdapter vẫn chưa nối. Người nhận làm theo [checklist nối từng tầng](exam-ui-handover.md#checklist-người-nhận-phải-nối-theo-thứ-tự), gồm backend T11, 9 method/3 event Main–IPC–Preload, liveAdapter, điều hướng, recovery/media, submit và kết quả. Không coi UI có nút hoặc contract có type là đã tích hợp.
+
+
+## Bàn giao Quân sau schema câu đơn
+
+Bộ ghép T09.1 và API thi T10 chuyển sang câu đơn. Snapshot dùng exam_snapshots/room_attempt_snapshots, quota theo số câu. GET_EXAM_SECTION dùng items và after_position cho cả đang thi và xem lại theo xác nhận của Quân. Việt cập nhật client theo contract mới. Chi tiết luồng, phạm vi và điểm tích hợp tại [bàn giao backend câu đơn](quan-single-question-handoff.md).

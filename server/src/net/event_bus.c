@@ -1,3 +1,12 @@
+/**
+ * @file event_bus.c
+ * @author Nguyễn Minh Quân
+ * @brief Vòng socket select, TLS, hàng đợi I/O, thời hạn và phân phối sự kiện.
+ *
+ * Người phụ trách: Nguyễn Minh Quân.
+ * Tổng quan: Vòng socket select, TLS, hàng đợi I/O, thời hạn và phân phối sự kiện.
+ */
+
 #include "net_internal.h"
 #include "clock.h"
 #include "database.h"
@@ -6,6 +15,15 @@
 
 /**
  * @brief Kiểm tra phòng thi <code>recipient</code>.
+ * @par Luồng gọi
+ * event_bus_publish() → room_recipient().
+ *
+ * @par Các bước xử lý
+ * Bước 1: Thực hiện helper database_begin_read().
+ * Bước 2: Thực hiện helper require_room_member_tx().
+ * Bước 3: Thực hiện helper database_commit().
+ * Bước 4: Thực hiện helper database_rollback().
+ *
  * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần
  *   server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
  * @param[in] event Sự kiện kèm phạm vi người nhận do bên gọi cung cấp.
@@ -28,6 +46,12 @@ static bool room_recipient(ServiceContext *services, const DomainEvent *event, i
 /* Ghi metadata của sự kiện đã commit đúng một lần, dù sự kiện có bao nhiêu người nhận. */
 /**
  * @brief Ghi log cho <code>lifecycle</code>.
+ * @par Luồng gọi
+ * event_bus_publish() → log_lifecycle().
+ *
+ * @par Các bước xử lý
+ * Bước 1: Ghi sự kiện JSON vào logger (logger_write).
+ *
  * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần
  *   server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
  * @param[in] event Sự kiện kèm phạm vi người nhận do bên gọi cung cấp.
@@ -78,6 +102,9 @@ static void log_lifecycle(ServiceContext *services, const DomainEvent *event, in
 
 /**
  * @brief Phát sự kiện <code>bus</code>.
+ * @par Luồng gọi
+ * respond() / net_run_timers() → event_bus_publish().
+ *
  * @param[in,out] server Server chứa socket nghe, bảng kết nối và các dịch vụ đang dùng do bên
  *   gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
  * @param[in] batch Lô sự kiện phía gọi giữ. Hàm có thể nối thêm sự kiện; chỉ phát phần đã

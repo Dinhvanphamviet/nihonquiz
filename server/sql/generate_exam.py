@@ -1,4 +1,4 @@
-"""Assemble a draft NihonQuiz exam from complete groups and its configured quotas."""
+"""Assemble a draft NihonQuiz exam from individual questions and its configured quotas."""
 
 import argparse
 from collections import defaultdict
@@ -34,84 +34,37 @@ def fill_singletons(pool_by_level, section_pools, remaining, mask, section_count
 
     if not reserve_section(0):
         return None
-    used = {group_id for _, group_id, _ in chosen}
+    used = {entry_id for _, entry_id, _ in chosen}
     for need, pool in zip(remaining, pool_by_level):
         chosen.extend(islice((group for group in pool if group[1] not in used), need))
     return chosen
 
 
-def select_groups(candidates, quotas, section_count):
+def select_questions(candidates, quotas, section_count):
     """Find an exact fit without enumerating combinations of independent questions."""
     candidates = list(candidates)
     random.shuffle(candidates)
     quotas = tuple(quotas)
     section_pools = defaultdict(list)
     pool_by_level = [[] for _ in quotas]
-    whole_groups = defaultdict(list)
-    for section, group_id, type_position, *counts in candidates:
-        entry = (section, group_id, type_position)
-        if sum(counts) == 1:
-            level = counts.index(1)
-            section_pools[section, level].append(entry)
-            pool_by_level[level].append(entry)
-        elif all(count <= quota for count, quota in zip(counts, quotas)):
-            whole_groups[section, tuple(counts)].append(entry)
+    for section, entry_id, type_position, difficulty in candidates:
+        entry = (section, entry_id, type_position)
+        level = difficulty - 1
+        section_pools[section, level].append(entry)
+        pool_by_level[level].append(entry)
 
-    buckets = []
-    for (section, counts), pool in whole_groups.items():
-        limit = min(quota // count for quota, count in zip(quotas, counts) if count)
-        buckets.append((section, counts, pool[:limit]))
-
-    # Upper bounds prune states that the remaining buckets and singletons cannot fill.
-    capacity = [tuple(map(len, pool_by_level))]
-    section_mask = [sum(1 << (section - 1) for section in {section for section, _ in section_pools})]
-    for section, counts, pool in reversed(buckets):
-        capacity.append(tuple(cap + len(pool) * count for cap, count in zip(capacity[-1], counts)))
-        section_mask.append(section_mask[-1] | (1 << (section - 1)))
-    capacity.reverse()
-    section_mask.reverse()
-    all_sections = (1 << section_count) - 1
-    seen = set()
-    stack = [(0, quotas, 0, None)]
-    while stack:
-        index, remaining, mask, picks = stack.pop()
-        key = (index, remaining, mask)
-        if key in seen or (mask | section_mask[index]) != all_sections:
-            continue
-        if any(need > cap for need, cap in zip(remaining, capacity[index])):
-            continue
-        seen.add(key)
-        if index == len(buckets):
-            chosen = fill_singletons(pool_by_level, section_pools, remaining, mask, section_count)
-            if chosen is not None:
-                while picks is not None:
-                    picks, bucket, take = picks
-                    chosen.extend(buckets[bucket][2][:take])
-                return chosen
-            continue
-
-        section, counts, pool = buckets[index]
-        minimum = max([0] + [
-            (need - cap + count - 1) // count
-            for need, cap, count in zip(remaining, capacity[index + 1], counts) if count
-        ])
-        maximum = min([len(pool)] + [need // count for need, count in zip(remaining, counts) if count])
-        choices = list(range(minimum, maximum + 1))
-        random.shuffle(choices)
-        for take in choices:
-            rest = tuple(need - take * count for need, count in zip(remaining, counts))
-            if take:
-                stack.append((index + 1, rest, mask | (1 << (section - 1)), (picks, index, take)))
-            else:
-                stack.append((index + 1, rest, mask, picks))
-    raise ValueError("No combination of complete groups fits the section and difficulty quotas.")
+    # Dành một câu cho mỗi phần trước, sau đó mới bù các chỉ tiêu còn thiếu.
+    chosen = fill_singletons(pool_by_level, section_pools, quotas, 0, section_count)
+    if chosen is None:
+        raise ValueError("No combination of questions meets all difficulty quotas and section requirements.")
+    return chosen
 
 
-def select_groups_by_type(candidates, quotas):
-    """Fill explicit difficulty quotas first. Any-difficulty quotas use the remaining groups."""
+def select_questions_by_type(candidates, quotas):
+    """Fill explicit difficulty quotas first. Any-difficulty quotas use the remaining questions."""
     by_type = defaultdict(list)
-    for section, group_id, type_position, question_type, difficulty in candidates:
-        by_type[question_type].append((section, group_id, type_position, difficulty))
+    for section, entry_id, type_position, question_type, difficulty in candidates:
+        by_type[question_type].append((section, entry_id, type_position, difficulty))
     for pool in by_type.values():
         random.shuffle(pool)
 
@@ -121,18 +74,18 @@ def select_groups_by_type(candidates, quotas):
     used = set()
     for question_type, difficulty, quantity in quotas:
         matches = [
-            (section, group_id, type_position)
-            for section, group_id, type_position, level in by_type[question_type]
-            if group_id not in used and (difficulty is None or difficulty == level)
+            (section, entry_id, type_position)
+            for section, entry_id, type_position, level in by_type[question_type]
+            if entry_id not in used and (difficulty is None or difficulty == level)
         ][:quantity]
         if len(matches) < quantity:
             level = "any difficulty" if difficulty is None else f"difficulty {difficulty}"
             raise ValueError(
-                f"Insufficient groups for {question_type} ({level}): "
+                f"Insufficient questions for {question_type} ({level}): "
                 f"need {quantity}, found {len(matches)}."
             )
         chosen.extend(matches)
-        used.update(group_id for _, group_id, _ in matches)
+        used.update(entry_id for _, entry_id, _ in matches)
     return chosen
 
 
@@ -235,7 +188,7 @@ def prepare_exam(db, exam_id, start=False):
             if shortage is not None:
                 raise quota_shortage(*shortage)
 
-        db.execute("DELETE FROM exam_groups WHERE exam_id = ?", (exam_id,))
+        db.execute("DELETE FROM exam_snapshots WHERE exam_id = ?", (exam_id,))
         db.execute("DELETE FROM exam_sections WHERE exam_id = ?", (exam_id,))
         db.executemany(
             "INSERT INTO exam_sections VALUES (?, ?, ?, ?)",
@@ -249,28 +202,28 @@ def prepare_exam(db, exam_id, start=False):
                 (exam_id,),
             ).fetchall()
             candidates = db.execute(
-                """SELECT section_position, group_id, type_position, question_type, selection_difficulty
-                   FROM exam_group_candidates WHERE exam_id = ?""",
+                """SELECT section_position, entry_id, type_position, question_type, selection_difficulty
+                   FROM exam_question_candidates WHERE exam_id = ?""",
                 (exam_id,),
             )
-            chosen = select_groups_by_type(candidates, quotas)
+            chosen = select_questions_by_type(candidates, quotas)
         else:
             candidates = db.execute(
-                """SELECT section_position, group_id, type_position,
-                          easy_count, level_2_count, medium_count, level_4_count, hard_count
-                   FROM exam_group_candidates WHERE exam_id = ?""",
+                """SELECT section_position, entry_id, type_position,
+                          selection_difficulty
+                   FROM exam_question_candidates WHERE exam_id = ?""",
                 (exam_id,),
             )
-            chosen = list(select_groups(candidates, difficulty_quotas, len(sections)))
+            chosen = list(select_questions(candidates, difficulty_quotas, len(sections)))
         random.shuffle(chosen)
         ordered_types = exam_format == "jlpt" or selection_mode == "by_type"
         chosen.sort(key=lambda item: (item[0], item[2] if ordered_types else 0))
         for section, groups in groupby(chosen, key=lambda item: item[0]):
             db.executemany(
-                """INSERT INTO exam_groups(exam_id, section_position, position, group_id, payload_json)
-                   SELECT ?, ?, ?, group_id, payload_json FROM bank_group_payloads WHERE group_id = ?""",
-                ((exam_id, section, position, group_id)
-                 for position, (_, group_id, _) in enumerate(groups, 1)),
+                """INSERT INTO exam_snapshots(exam_id, section_position, position, entry_id, payload_json)
+                   SELECT ?, ?, ?, entry_id, payload_json FROM exam_snapshot_source WHERE entry_id = ?""",
+                ((exam_id, section, position, entry_id)
+                 for position, (_, entry_id, _) in enumerate(groups, 1)),
             )
         if start:
             db.execute("UPDATE exams SET started_at = unixepoch() WHERE id = ?", (exam_id,))
@@ -298,7 +251,7 @@ def main():
                 print(f"Exam {args.exam_id}: saved {count} quotas.")
             else:
                 count = prepare_exam(db, args.exam_id, args.start)
-                print(f"Exam {args.exam_id}: {count} complete groups.")
+                print(f"Exam {args.exam_id}: {count} individual questions.")
     except (sqlite3.Error, ValueError) as error:
         parser.exit(1, f"{error}\n")
 

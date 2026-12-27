@@ -1,3 +1,12 @@
+/**
+ * @file server.c
+ * @author Nguyễn Minh Quân
+ * @brief Vòng socket select, TLS, hàng đợi I/O, thời hạn và phân phối sự kiện.
+ *
+ * Người phụ trách: Nguyễn Minh Quân.
+ * Tổng quan: Vòng socket select, TLS, hàng đợi I/O, thời hạn và phân phối sự kiện.
+ */
+
 #define _POSIX_C_SOURCE 200809L
 
 #include "net_internal.h"
@@ -17,6 +26,12 @@
 
 /**
  * @brief Ghi mã lỗi mạng, kèm thông báo tĩnh nếu có.
+ * @par Luồng gọi
+ * connection_queue_frame() / connection_on_readable() / connection_on_writable() → net_error().
+ *
+ * @par Các bước xử lý
+ * Bước 1: Thực hiện helper app_error_set().
+ *
  * @param[out] error Ô nhận mã và chi tiết lỗi; các lời gọi không cần chi tiết có thể truyền
  *   NULL.
  * @param[in] code Mã kết quả của bước xử lý trước đó do bên gọi cung cấp.
@@ -33,6 +48,14 @@ AppErrorCode net_error(AppError *error, AppErrorCode code, const char *message)
 
 /**
  * @brief Đặt descriptor socket ở chế độ không chặn và đóng khi exec.
+ * @par Luồng gọi
+ * net_server_listen() / net_accept_clients() → configure_fd().
+ *
+ * @par Các bước xử lý
+ * Bước 1: Đọc cờ hiện tại bằng fcntl với F_GETFL.
+ * Bước 2: Kiểm descriptor thuộc phạm vi FD_SETSIZE và bật O_NONBLOCK.
+ * Bước 3: Bật FD_CLOEXEC rồi trả kết quả của chuỗi kiểm tra.
+ *
  * @param[in] fd Descriptor socket hoặc tệp đang mở do hệ điều hành cấp.
  * @return true khi descriptor vừa tập select, đọc được cờ và đặt được cả hai loại cờ; false
  *   nếu một điều kiện không đạt.
@@ -52,6 +75,9 @@ static bool configure_fd(int fd)
 
 /**
  * @brief Mở socket TCP lắng nghe và tạo bảng quản lý các client TLS.
+ * @par Luồng gọi
+ * app_init() → net_server_listen().
+ *
  * @param[in] config Cấu hình cổng, đường dẫn DB, TLS, media và số client do bên gọi cung cấp.
  * @param[in] services Các dịch vụ đã được app khởi tạo. Listener giữ địa chỉ để xử lý
  *   request, app vẫn quản lý thời gian sống.
@@ -121,6 +147,13 @@ AppErrorCode net_server_listen(const ServerConfig *config, ServiceContext *servi
 
 /**
  * @brief Đóng socket lắng nghe, dọn từng client rồi trả con trỏ server về NULL.
+ * @par Luồng gọi
+ * run_network() / app_shutdown() → net_server_destroy().
+ *
+ * @par Các bước xử lý
+ * Bước 1: Đóng descriptor đang sở hữu (close).
+ * Bước 2: Giải phóng vùng nhớ đang sở hữu (free).
+ *
  * @param[in,out] value Server chứa socket nghe, bảng kết nối và các dịch vụ đang dùng do bên
  *   gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
  */
@@ -139,6 +172,9 @@ void net_server_destroy(NetServer **value)
 
 /**
  * @brief Nhận một lượt các client chờ kết nối và tạo trạng thái TLS cho từng client.
+ * @par Luồng gọi
+ * net_server_run_once() → net_accept_clients().
+ *
  * @param[in,out] server Server chứa socket nghe, bảng kết nối và các dịch vụ đang dùng do bên
  *   gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
  * @param[out] error Ô nhận mã và chi tiết lỗi; các lời gọi không cần chi tiết có thể truyền
@@ -200,6 +236,13 @@ AppErrorCode net_accept_clients(NetServer *server, AppError *error)
 
 /**
  * @brief Quyết định có đưa socket này vào tập đọc của select hay không.
+ * @par Luồng gọi
+ * net_server_run_once() → socket_waits_for_read().
+ *
+ * @par Các bước xử lý
+ * Bước 1: Xét trạng thái bắt tay TLS và các thao tác SSL đang chờ đọc.
+ * Bước 2: Trả true khi fd cần nằm trong tập đọc của select.
+ *
  * @param[in] connection Trạng thái socket của một client, TLS, decoder và các hàng đợi do bên
  *   gọi cung cấp.
  * @return true khi thao tác TLS hiện tại cần chờ đọc; false khi hướng chờ là ghi hoặc kết nối
@@ -214,6 +257,13 @@ static bool socket_waits_for_read(const NetConnection *connection)
 
 /**
  * @brief Quyết định có đưa socket này vào tập ghi của select hay không.
+ * @par Luồng gọi
+ * net_server_run_once() → socket_waits_for_write().
+ *
+ * @par Các bước xử lý
+ * Bước 1: Xét trạng thái bắt tay TLS, thao tác SSL và hàng gửi.
+ * Bước 2: Trả true khi fd cần nằm trong tập ghi của select.
+ *
  * @param[in] connection Trạng thái socket của một client, TLS, decoder và các hàng đợi do bên
  *   gọi cung cấp.
  * @return true nếu bắt tay hoặc thao tác TLS chờ ghi, hoặc có phản hồi sẵn để gửi; false nếu
@@ -228,6 +278,13 @@ static bool socket_waits_for_write(const NetConnection *connection)
 
 /**
  * @brief Kiểm tra OpenSSL còn byte đã giải mã có thể đọc ngay không.
+ * @par Luồng gọi
+ * service_connection() / net_server_run_once() → decrypted_pending().
+ *
+ * @par Các bước xử lý
+ * Bước 1: Kiểm tra kết nối đã secure, đang mở và không bị thao tác SSL khác chặn đọc.
+ * Bước 2: Gọi SSL_pending để biết còn byte đã giải mã có thể xử lý ngay.
+ *
  * @param[in] connection Trạng thái socket của một client, TLS, decoder và các hàng đợi do bên
  *   gọi cung cấp.
  * @return true nếu SSL_pending báo còn byte và trạng thái kết nối cho phép đọc; false ở các
@@ -242,6 +299,9 @@ static bool decrypted_pending(const NetConnection *connection)
 
 /**
  * @brief Dùng cờ sẵn sàng để tiếp tục bắt tay hoặc phục vụ đọc và ghi cho một client.
+ * @par Luồng gọi
+ * net_server_run_once() → service_connection().
+ *
  * @param[in,out] server Server chứa socket nghe, bảng kết nối và các dịch vụ đang dùng do bên
  *   gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
  * @param[in,out] connection Trạng thái socket của một client, TLS, decoder và các hàng đợi do
@@ -295,6 +355,9 @@ static void service_connection(NetServer *server, NetConnection *connection, boo
 
 /**
  * @brief Theo mốc đơn điệu, định kỳ dọn phiên, upload và bài thi đã tới hạn.
+ * @par Luồng gọi
+ * respond() / net_server_run_once() → net_run_timers() → service_exam_timer_tick().
+ *
  * @param[in,out] server Server chứa socket nghe, bảng kết nối và các dịch vụ đang dùng do bên
  *   gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
  * @param[in] monotonic_ms Mốc thời gian đơn điệu theo mili giây, dùng để tính hạn chờ.
@@ -323,7 +386,7 @@ void net_run_timers(NetServer *server, int64_t monotonic_ms)
     /* Bước 3: Tự chốt bài quá hạn và gửi sự kiện đã commit. Nếu việc quét lỗi, ghi WARN để các
      * socket vẫn được phục vụ.
      */
-    code = now < 0 ? APP_INTERNAL_ERROR : exam_timer_tick(server->services, now, &events, NULL);
+    code = now < 0 ? APP_INTERNAL_ERROR : service_exam_timer_tick(server->services, now, &events, NULL);
     if (code == APP_OK && events.count) code = event_bus_publish(server, &events, now, NULL);
     event_batch_free(&events);
     if (code != APP_OK)
@@ -333,6 +396,9 @@ void net_run_timers(NetServer *server, int64_t monotonic_ms)
 
 /**
  * @brief Lập tập descriptor, chờ select rồi xử lý một lượt I/O và timer.
+ * @par Luồng gọi
+ * run_network() → net_server_run_once() → service_connection().
+ *
  * @param[in,out] server Server chứa socket nghe, bảng kết nối và các dịch vụ đang dùng do bên
  *   gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
  * @param[in] timeout_ms Thời gian chờ ban đầu tính bằng mili giây. Giá trị âm hoặc vượt

@@ -103,7 +103,7 @@ static RequestContext authenticate(int64_t id)
 static void setup(void)
 {
     services=(ServiceContext){0}; assert(sqlite3_open(":memory:",&services.db)==SQLITE_OK);
-    load("../sql/schema.sql"); load("../sql/demo.sql"); now=clock_unix_seconds();
+    load("../build/test-schema.sql"); load("../sql/demo.sql"); now=clock_unix_seconds();
     OK(session_registry_create(&services.sessions,NULL));
     owner=authenticate(1); member=authenticate(2); learner=authenticate(3);
     anonymous=(RequestContext){.connection={9,9},.hello_complete=true};
@@ -145,7 +145,7 @@ static int64_t revision(int64_t exam,int64_t user)
 static void start(int64_t id,int64_t at)
 {
     EventBatch events={0}; OK(database_begin_immediate(services.db));
-    AppErrorCode code=exam_start_tx(&services,id,at,&events,NULL);
+    AppErrorCode code=service_exam_start_tx(&services,id,at,&events,NULL);
     if(code!=APP_OK) fprintf(stderr,"Fixture start %lld: %s\n",(long long)id,sqlite3_errmsg(services.db));
     OK(code); OK(database_commit(services.db)); event_batch_free(&events);
 }
@@ -244,16 +244,16 @@ static void test_changed_revision(void)
     sparse(); AnswerPageInput input={21,3,0,1}; AnswerPage out=get(&learner,input); answer_page_free(&out);
     AnswerMutation mutation={0}; EventBatch events={0};
     int64_t current=scalar("SELECT selected_option_position FROM answers WHERE exam_id=21 AND user_id=3 AND position=1");
-    OK(exam_update_answer(&services,&learner,&(AnswerUpdateInput){21,1,current==1?2:1},now,&mutation,&events,NULL));
+    OK(service_exam_update_answer(&services,&learner,&(AnswerUpdateInput){21,1,current==1?2:1},now,&mutation,&events,NULL));
     assert(mutation.answers_revision==4); event_batch_free(&events); input.after_position=1;
     AppError error={0}; EXPECT(service_get_exam_answers(&services,&learner,&input,now,&out,&events,&error),APP_ANSWERS_CHANGED); empty(&out);
     ProtocolRequest req=request(json_object()); assert_changed_wire(&req,&error,4); protocol_request_free(&req);
     input.answers_revision=4; out=get(&learner,input); assert(out.count==1 && out.items[0].position==3); answer_page_free(&out);
-    OK(exam_clear_answer(&services,&learner,&(AnswerClearInput){21,3},now,&mutation,&events,NULL));
+    OK(service_exam_clear_answer(&services,&learner,&(AnswerClearInput){21,3},now,&mutation,&events,NULL));
     assert(mutation.answers_revision==5); event_batch_free(&events);
     EXPECT(service_get_exam_answers(&services,&learner,&input,now,&out,&events,&error),APP_ANSWERS_CHANGED);
     assert(error.answers_revision==5 && error.has_answers_revision); empty(&out);
-    OK(exam_clear_answer(&services,&learner,&(AnswerClearInput){21,3},now,&mutation,&events,NULL));
+    OK(service_exam_clear_answer(&services,&learner,&(AnswerClearInput){21,3},now,&mutation,&events,NULL));
     assert(mutation.answers_revision==5 && !events.count);
     input.answers_revision=5; input.after_position=0; input.limit=100;
     out=get(&learner,input); assert(out.answer_count==2 && out.count==2 && out.items[1].position==5); answer_page_free(&out);
@@ -388,7 +388,7 @@ static void expired_room(void)
         "VALUES(50,'room',1,'READER',1,3,unixepoch()-20);"
         "INSERT INTO attempts(exam_id,user_id,joined_at) SELECT 50,2,created_at FROM exams WHERE id=50;"
         "INSERT INTO exam_sections VALUES(50,1,'custom',3);"
-        "INSERT INTO exam_groups SELECT 50,1,1,group_id,payload_json FROM bank_group_payloads WHERE group_id=1;");
+        "INSERT INTO exam_snapshots SELECT 50,1,1,entry_id,payload_json FROM exam_snapshot_source WHERE entry_id=1;");
     start(50,now-5);
 }
 /**
@@ -584,24 +584,24 @@ static char *trigger_sql(const char *name)
  */
 static void test_previous_section_and_submitted(void)
 {
-    sql("BEGIN IMMEDIATE; INSERT INTO question_groups(id) VALUES(100);"
-        "INSERT INTO questions(id,group_id,position,topic_id,jlpt_level,question_type,difficulty,prompt_json,correct_option_position) "
+    sql("BEGIN IMMEDIATE; INSERT INTO bank_question_ids VALUES(100); INSERT INTO bank_question_details(id) VALUES(100);"
+        "INSERT INTO questions(id,entry_id,position,topic_id,jlpt_level,question_type,difficulty,prompt_json,correct_option_position) "
         "SELECT 100,100,1,topic_id,'N3',question_type,difficulty,prompt_json,correct_option_position FROM questions WHERE id=1;"
         "INSERT INTO question_options(question_id,position,content_json) SELECT 100,position,content_json FROM question_options WHERE question_id=1;"
         "INSERT INTO exams(id,mode,owner_id,exam_format,jlpt_level,easy_count,medium_count,duration_seconds,created_at) "
         "VALUES(52,'practice',3,'jlpt','N3',2,1,8400,unixepoch()-8401);"
         "INSERT INTO exam_sections SELECT 52,position,section_code,duration_seconds FROM jlpt_test_sections WHERE jlpt_level='N3';"
-        "INSERT INTO exam_groups SELECT 52,CASE group_id WHEN 100 THEN 1 WHEN 31 THEN 2 ELSE 3 END,1,group_id,payload_json "
-        "FROM bank_group_payloads WHERE group_id IN(31,32,100); COMMIT;");
+        "INSERT INTO exam_snapshots SELECT 52,CASE entry_id WHEN 100 THEN 1 WHEN 31 THEN 2 ELSE 3 END,1,entry_id,payload_json "
+        "FROM exam_snapshot_source WHERE entry_id IN(31,32,100); COMMIT;");
     start(52,now-6000);
     /* Fixture lựa chọn đã lưu từ phần trước; chỉ bỏ guard thời gian lúc seed lịch sử trong DB RAM, rồi khôi phục. */
     char *guard=trigger_sql("answers_insert_open"); sql("DROP TRIGGER answers_insert_open");
     sql("INSERT INTO answers VALUES(52,3,1,1)"); sql(guard); free(guard);
     EventBatch events={0}; AnswerMutation mutation={0};
-    OK(exam_update_answer(&services,&learner,&(AnswerUpdateInput){52,3,1},now,&mutation,&events,NULL)); event_batch_free(&events);
+    OK(service_exam_update_answer(&services,&learner,&(AnswerUpdateInput){52,3,1},now,&mutation,&events,NULL)); event_batch_free(&events);
     AnswerPageInput input={52,2,0,100}; AnswerPage out=get(&learner,input);
     assert(out.count==2 && out.items[0].position==1 && out.items[1].position==3); answer_page_free(&out);
-    Result result={0}; OK(exam_submit(&services,&learner,52,now,&result,&events,NULL)); result_free(&result); event_batch_free(&events);
+    Result result={0}; OK(service_exam_submit(&services,&learner,52,now,&result,&events,NULL)); result_free(&result); event_batch_free(&events);
     out=get(&learner,input); assert(out.count==2 && out.answer_count==2); answer_page_free(&out);
 }
 
@@ -610,19 +610,19 @@ static void test_previous_section_and_submitted(void)
  */
 static void test_large_answer_recovery(void)
 {
-    /* 25 nhóm x 1000 câu, mỗi nhóm vừa frame công khai; snapshot được bắt đầu qua helper thật của Quân. */
-    sql("BEGIN IMMEDIATE; WITH RECURSIVE n(x) AS(VALUES(100) UNION ALL SELECT x+1 FROM n WHERE x<124) "
-        "INSERT INTO question_groups(id,difficulty) SELECT x,1 FROM n;"
+    /* 25.000 câu độc lập, mỗi nhóm vừa frame công khai; snapshot được bắt đầu qua helper thật của Quân. */
+    sql("BEGIN IMMEDIATE; WITH RECURSIVE n(x) AS(VALUES(100) UNION ALL SELECT x+1 FROM n WHERE x<25099) "
+        "INSERT INTO bank_question_ids SELECT x FROM n; INSERT INTO bank_question_details(id,difficulty) SELECT id,1 FROM bank_question_ids WHERE id>=100;"
         "WITH RECURSIVE n(x) AS(VALUES(0) UNION ALL SELECT x+1 FROM n WHERE x<24999) "
-        "INSERT INTO questions(id,group_id,position,topic_id,difficulty,prompt_json,correct_option_position) "
-        "SELECT 1000+x,100+x/1000,1+x%1000,1,1,'{\"blocks\":[{\"type\":\"text\",\"text\":\"Reader bulk\"}]}',1 FROM n;"
+        "INSERT INTO questions(id,entry_id,position,topic_id,difficulty,prompt_json,correct_option_position) "
+        "SELECT 1000+x,100+x,1,1,1,'{\"blocks\":[{\"type\":\"text\",\"text\":\"Reader bulk\"}]}',1 FROM n;"
         "INSERT INTO question_options(question_id,position,content_json) "
         "SELECT id,1,'{\"blocks\":[{\"type\":\"text\",\"text\":\"A\"}]}' FROM questions WHERE id>=1000;"
         "INSERT INTO question_options(question_id,position,content_json) "
         "SELECT id,2,'{\"blocks\":[{\"type\":\"text\",\"text\":\"B\"}]}' FROM questions WHERE id>=1000;"
         "INSERT INTO exams(id,mode,owner_id,easy_count,duration_seconds) VALUES(60,'practice',3,25000,3600);"
         "INSERT INTO exam_sections VALUES(60,1,'custom',3600);"
-        "INSERT INTO exam_groups SELECT 60,1,group_id-99,group_id,payload_json FROM bank_group_payloads WHERE group_id BETWEEN 100 AND 124; COMMIT;");
+        "INSERT INTO exam_snapshots SELECT 60,1,entry_id-99,entry_id,payload_json FROM exam_snapshot_source WHERE entry_id BETWEEN 100 AND 25099; COMMIT;");
     now=clock_unix_seconds(); start(60,now);
     /* Seed batch không chạy lại phép mở/parse 25000 snapshot cho mỗi INSERT; giữ trigger tăng revision. */
     char *guard=trigger_sql("answers_insert_open"); sql("DROP TRIGGER answers_insert_open");

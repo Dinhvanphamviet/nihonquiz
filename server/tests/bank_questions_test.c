@@ -1,5 +1,4 @@
 #define _POSIX_C_SOURCE 200809L
-#include "bank_sql_fixture.h"
 /* T09.2.3 - Đinh Văn Phạm Việt: đọc ngân hàng admin trên schema v6 thật. */
 #include "question_bank.h"
 #include "../src/question_bank/bank_internal.h"
@@ -28,7 +27,8 @@ static void sql_db(sqlite3 *db, const char *text)
 {
     char *message = NULL;
     int rc = sqlite3_exec(db, text, NULL, NULL, &message);
-    if (rc != SQLITE_OK) fprintf(stderr, "Fixture SQL: %s\n", message);
+    if (rc != SQLITE_OK) fprintf(stderr, "Fixture SQL: %s %.180s\n", message,text);
+    if (rc != SQLITE_OK) fprintf(stderr, "%.100s\n",text);
     sqlite3_free(message); assert(rc == SQLITE_OK);
 }
 /**
@@ -72,7 +72,7 @@ static void bind_user(int64_t id, RequestContext *context)
 static void setup(void)
 {
     services = (ServiceContext){0}; assert(sqlite3_open(":memory:", &services.db) == SQLITE_OK);
-    FILE *file = fopen("../sql/schema.sql", "rb"); assert(file && !fseek(file, 0, SEEK_END));
+    FILE *file = fopen("../build/test-schema.sql", "rb"); assert(file && !fseek(file, 0, SEEK_END));
     long length = ftell(file); assert(length > 0); rewind(file);
     char *schema = calloc((size_t)length + 1, 1); assert(schema);
     assert(fread(schema, 1, (size_t)length, file) == (size_t)length); fclose(file); sql(schema); free(schema);
@@ -85,17 +85,17 @@ static void setup(void)
         "('pic-b','image','private/b.png','image/png',printf('%064d',1),20),"
         "('snd-z','audio','private/z.wav','audio/wav',printf('%064d',2),30),"
         "('unused','image','private/unused.png','image/png',printf('%064d',3),40);"
-        "INSERT INTO question_groups(id,difficulty,is_active) VALUES"
-        "(10,2,1),(20,NULL,0),(30,3,1),(40,4,1),(50,NULL,0),(60,1,1),(70,NULL,1),(80,NULL,1),(90,1,1);"
-        "UPDATE question_groups SET transcript='',instructions_json='{" "\"blocks\":[{\"type\":\"image\",\"asset_version_id\":\"pic-a\"},"
+        "INSERT INTO bank_question_ids VALUES(10),(20),(30),(31),(32),(40),(50),(60),(70),(80),(90);INSERT INTO bank_question_details(id,difficulty,is_active) VALUES"
+        "(10,2,1),(20,NULL,0),(30,3,1),(31,5,1),(32,1,1),(40,4,1),(50,NULL,0),(60,1,1),(70,NULL,1),(80,NULL,1),(90,1,1);"
+        "UPDATE bank_question_details SET transcript='',instructions_json='{" "\"blocks\":[{\"type\":\"image\",\"asset_version_id\":\"pic-a\"},"
         "{\"type\":\"blank\",\"id\":\"gap\"}]}' WHERE id=50;"
-        "INSERT INTO stimuli(group_id,position,label,content_json) VALUES"
+        "INSERT INTO stimuli(entry_id,position,label,content_json) VALUES"
         "(50,2,'','{\"blocks\":[{\"type\":\"text\",\"text\":\"二\"}]}'),"
         "(50,1,NULL,'{\"blocks\":[{\"type\":\"audio\",\"asset_version_id\":\"snd-z\"}]}');"
-        "INSERT INTO questions(id,group_id,position,topic_id,jlpt_level,question_type,difficulty,prompt_json,correct_option_position,is_active) VALUES"
+        "INSERT INTO questions(id,entry_id,position,topic_id,jlpt_level,question_type,difficulty,prompt_json,correct_option_position,is_active) VALUES"
         "(100,10,1,1,NULL,NULL,2,'{\"blocks\":[]}',2,1),"
-        "(300,30,2,2,'N5','kanji_reading',5,'{\"blocks\":[]}',2,1),"
-        "(301,30,1,1,'N5','kanji_reading',1,'{\"blocks\":[]}',2,1),"
+        "(300,31,1,2,'N5','kanji_reading',5,'{\"blocks\":[]}',2,1),"
+        "(301,32,1,1,'N5','kanji_reading',1,'{\"blocks\":[]}',2,1),"
         "(400,40,1,1,NULL,NULL,4,'{\"blocks\":[]}',2,0),"
         "(501,50,1,2,NULL,NULL,5,'{\"blocks\":[{\"type\":\"paragraph\",\"children\":[{\"type\":\"image\",\"asset_version_id\":\"pic-a\"}]}]}',2,1),"
         "(502,20,1,1,NULL,NULL,1,'{\"blocks\":[]}',3,0),"
@@ -113,9 +113,8 @@ static void setup(void)
         "(600,3,'{\"blocks\":[{\"type\":\"text\",\"text\":\"三\"}]}');"
         "UPDATE question_options SET content_json='{\"blocks\":[{\"type\":\"image\",\"asset_version_id\":\"pic-b\"}]}' WHERE question_id=501 AND position=1;"
         "INSERT INTO question_options(question_id,position,presentation) SELECT q.id,n,'number_only' FROM questions q "
-        "CROSS JOIN (SELECT 3 n UNION ALL SELECT 1 UNION ALL SELECT 2) WHERE q.id IN (502,900); COMMIT;");
-    bank_fixture_columns(services.db);
-    sql(bank_sql_fixture);
+        "CROSS JOIN (SELECT 3 n UNION ALL SELECT 1 UNION ALL SELECT 2) WHERE q.id IN (502,900); DELETE FROM bank_question_details WHERE id IN (30,80); COMMIT;");
+
     admin = (RequestContext){.hello_complete=true, .connection={1,1}};
     user = (RequestContext){.hello_complete=true, .connection={2,1}};
     anonymous = (RequestContext){.hello_complete=true, .connection={3,1}};
@@ -203,7 +202,7 @@ static void test_repository_contract(void)
     EXPECT(repo_bank_get_question_tx(services.db, NQ_MAX_SAFE_INTEGER+1, &detail, NULL), APP_INVALID_PAYLOAD);
     f.page.limit=101; EXPECT(repo_bank_list_questions_tx(services.db, &f, &page, NULL), APP_INVALID_PAYLOAD);
     f=filter(); OK(repo_bank_list_questions_tx(services.db, &f, &page, NULL));
-    assert(!sqlite3_get_autocommit(services.db) && page.count == 7 && !detail.instructions.json.data);
+    assert(!sqlite3_get_autocommit(services.db) && page.count == 9 && !detail.instructions.json.data);
     bank_question_page_free(&page); OK(database_commit(services.db));
 }
 
@@ -217,8 +216,11 @@ static void test_pagination(void)
     assert(page.count==4 && page.has_more && page.items[0].id==90 && page.items[3].id==50);
     bank_question_page_free(&page); f.page.offset=4;
     OK(service_bank_list_questions(&services,&admin,&f,now,&page,NULL));
-    assert(page.count==3 && !page.has_more && page.items[0].id==40 && page.items[2].id==10);
+    assert(page.count==4 && page.has_more && page.items[0].id==40 && page.items[3].id==20);
     bank_question_page_free(&page); f.page.offset=8;
+    OK(service_bank_list_questions(&services,&admin,&f,now,&page,NULL));
+    assert(page.count==1 && !page.has_more && page.items[0].id==10);
+    bank_question_page_free(&page); f.page.offset=9;
     OK(service_bank_list_questions(&services,&admin,&f,now,&page,NULL));
     assert(page.count==0 && !page.has_more); bank_question_page_free(&page);
     f.page.offset=NQ_MAX_SAFE_INTEGER;
@@ -231,8 +233,8 @@ static void test_pagination(void)
  */
 static void test_summary_question_difficulty(void)
 {
-    sql("UPDATE question_groups SET difficulty=5 WHERE id=60;"
-        "UPDATE question_groups SET difficulty=4 WHERE id=90;");
+    sql("UPDATE bank_question_details SET difficulty=5 WHERE id=60;"
+        "UPDATE bank_question_details SET difficulty=4 WHERE id=90;");
     BankFilter f=filter();BankQuestionPage page={0};
     OK(service_bank_list_questions(&services,&admin,&f,now,&page,NULL));
     for(size_t i=0;i<page.count;++i){
@@ -240,12 +242,12 @@ static void test_summary_question_difficulty(void)
         assert(item->question_difficulty.has_value==(1));
         if(item->id==60)assert(item->difficulty.value==5&&item->question_difficulty.value==1);
         if(item->id==90)assert(item->difficulty.value==4&&item->question_difficulty.value==1);
-        assert(item->id != 30);
+        assert(item->id != 30 && item->id != 80);
     }
     bank_question_page_free(&page);
     f.question_difficulty=(NullableInt){true,5};
     OK(service_bank_list_questions(&services,&admin,&f,now,&page,NULL));
-    assert(page.count==1 && contains(&page,50));
+    assert(page.count==2 && contains(&page,50) && contains(&page,31));
     bank_question_page_free(&page);
     OK(database_begin_read(services.db));
     BankQuestionSummary summary={0};OK(repo_bank_get_question_summary_tx(services.db,60,&summary,NULL));
@@ -272,9 +274,9 @@ static void test_filters(void)
     assert(!contains(&page,30) && !page.count); bank_question_page_free(&page);
     f.topic_id.value=2;
     OK(service_bank_list_questions(&services,&admin,&f,now,&page,NULL));
-    assert(page.count==1 && contains(&page,50)); bank_question_page_free(&page);
+    assert(page.count==2 && contains(&page,50) && contains(&page,31)); bank_question_page_free(&page);
     f.has_jlpt_level=true; f.jlpt_level=LEVEL_N5; f.has_question_type=true; f.question_type=QUESTION_KANJI_READING;
-    OK(service_bank_list_questions(&services,&admin,&f,now,&page,NULL)); assert(!page.count); bank_question_page_free(&page);
+    OK(service_bank_list_questions(&services,&admin,&f,now,&page,NULL)); assert(page.count==1 && contains(&page,31)); bank_question_page_free(&page);
     f.jlpt_level=LEVEL_NONE;
     OK(service_bank_list_questions(&services,&admin,&f,now,&page,NULL)); assert(!page.count); bank_question_page_free(&page);
     f=filter(); f.has_jlpt_level=true; f.has_question_type=true;
@@ -347,11 +349,11 @@ static void test_readiness(void)
         assert(value.eligible_now==eligible[i] && value.jlpt_options_valid.has_value==eligible[i]);
         assert(value.jlpt_options_valid.value==(ids[i]==60 || ids[i]==90));
     }
-    /* ID lưu trữ/nhóm lỗi vẫn còn trong fixture cũ nhưng không phải mục kho schema 8. */
+    /* ID đã cấp không có chi tiết không phải là câu hỏi đọc được. */
     BankReadiness archived={0};
     EXPECT(repo_bank_get_question_readiness_tx(services.db,80,&archived,NULL),APP_QUESTION_NOT_FOUND);
     EXPECT(repo_bank_get_question_readiness_tx(services.db,30,&archived,NULL),APP_QUESTION_NOT_FOUND);
-    assert(scalar("SELECT count(*) FROM question_groups WHERE id IN(30,80)")==2);
+    assert(scalar("SELECT count(*) FROM bank_question_ids WHERE id IN(30,80)")==2);
     OK(database_commit(services.db));
     BankFilter f=filter(); BankQuestionPage page={0}; OK(service_bank_list_questions(&services,&admin,&f,now,&page,NULL));
     for(size_t i=0;i<page.count;++i) {
@@ -375,7 +377,7 @@ static void test_detail_and_ownership(void)
     assert(entry.question->id==501);
     assert(entry.question->topic_id==2 && entry.question->difficulty==5 && !strcmp(entry.question->target_ref_id.data,"gap"));
     assert(entry.asset_count==3 && !strcmp(entry.assets[0].id.data,"pic-a") && !strcmp(entry.assets[1].id.data,"pic-b") && !strcmp(entry.assets[2].id.data,"snd-z"));
-    sql("UPDATE question_groups SET transcript='changed' WHERE id=50; UPDATE stimuli SET label='changed' WHERE group_id=50;");
+    sql("UPDATE bank_question_details SET transcript='changed' WHERE id=50; UPDATE stimuli SET label='changed' WHERE entry_id=50;");
     assert(!entry.transcript.length && !entry.stimuli[0].label.data && entry.assets[2].byte_size==30);
     bank_entry_detail_free(&entry); bank_entry_detail_free(&entry);
     OK(service_bank_get_question(&services,&admin,20,now,&entry,NULL));
@@ -395,7 +397,7 @@ static void test_array_growth(void)
         "INSERT INTO stimuli(entry_id,position,content_json) SELECT 20,x,'{\"blocks\":[{\"type\":\"text\",\"text\":\"stimulus\"}]}' FROM n;"
         "WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n WHERE x<5) "
         "INSERT INTO assets(id,kind,storage_key,media_type,sha256,byte_size) SELECT 'extra-'||x,'image','private-extra-'||x,'image/png',printf('%064d',x),x FROM n;"
-        "UPDATE question_groups SET instructions_json=(SELECT json_object('blocks',json_group_array(json_object('type','image','asset_version_id',id))) "
+        "UPDATE bank_question_details SET instructions_json=(SELECT json_object('blocks',json_group_array(json_object('type','image','asset_version_id',id))) "
         "FROM assets WHERE id LIKE 'extra-%') WHERE id=20; COMMIT;");
     BankEntryDetail entry={0}; OK(service_bank_get_question(&services,&admin,20,now,&entry,NULL));
     assert(entry.stimulus_count==7 && entry.asset_count==5);
@@ -412,13 +414,13 @@ static void test_referenced_waiting_snapshot(void)
 {
     sql("INSERT INTO exams(id,mode,room_code,owner_id,easy_count,duration_seconds) VALUES(1,'room','WAIT',1,1,300);"
         "INSERT INTO exam_sections(exam_id,position,section_code,duration_seconds) VALUES(1,1,'custom',300);"
-        "INSERT INTO exam_groups(exam_id,section_position,position,group_id,payload_json) SELECT 1,1,1,10,payload_json FROM bank_group_payloads WHERE group_id=10;");
+        "INSERT INTO exam_snapshots(exam_id,section_position,position,entry_id,payload_json) SELECT 1,1,1,10,payload_json FROM exam_snapshot_source WHERE entry_id=10;");
     BankEntryDetail entry={0}; OK(service_bank_get_question(&services,&admin,10,now,&entry,NULL)); assert(entry.is_referenced);
     bank_entry_detail_free(&entry);
     BankFilter f=filter(); BankQuestionPage page={0}; OK(service_bank_list_questions(&services,&admin,&f,now,&page,NULL));
     assert(page.items[page.count-1].id==10 && page.items[page.count-1].is_referenced); bank_question_page_free(&page);
     assert(scalar("SELECT started_at IS NULL FROM exams WHERE id=1")==1);
-    assert(scalar("SELECT count(*) FROM exam_groups WHERE group_id=10")==1);
+    assert(scalar("SELECT count(*) FROM exam_snapshots WHERE entry_id=10")==1);
 }
 
 /**
@@ -517,17 +519,17 @@ static int deny_commit(void *context, int action, const char *first, const char 
 static void test_transaction_errors(void)
 {
     BankFilter f=filter(); BankQuestionPage page={0}; BankEntryDetail entry={0};
-    OK(database_begin_immediate(services.db)); sql("UPDATE question_groups SET transcript='caller' WHERE id=20;");
+    OK(database_begin_immediate(services.db)); sql("UPDATE bank_question_details SET transcript='caller' WHERE id=20;");
     EXPECT(service_bank_list_questions(&services,&admin,&f,now,&page,NULL),APP_INVALID_STATE);
     EXPECT(service_bank_get_question(&services,&admin,20,now,&entry,NULL),APP_INVALID_STATE);
-    assert(!sqlite3_get_autocommit(services.db) && scalar("SELECT transcript='caller' FROM question_groups WHERE id=20"));
+    assert(!sqlite3_get_autocommit(services.db) && scalar("SELECT transcript='caller' FROM bank_question_details WHERE id=20"));
     OK(database_rollback(services.db));
     assert(sqlite3_set_authorizer(services.db,deny_commit,NULL)==SQLITE_OK);
     EXPECT(service_bank_list_questions(&services,&admin,&f,now,&page,NULL),APP_INTERNAL_ERROR);
     EXPECT(service_bank_get_question(&services,&admin,50,now,&entry,NULL),APP_INTERNAL_ERROR);
     assert(sqlite3_get_autocommit(services.db) && !page.items && !entry.instructions.json.data);
     assert(sqlite3_set_authorizer(services.db,NULL,NULL)==SQLITE_OK);
-    sql("DROP VIEW bank_ready_groups;"); AppError error={0};
+    sql("DROP VIEW bank_ready_questions;"); AppError error={0};
     EXPECT(service_bank_get_question(&services,&admin,50,now,&entry,&error),APP_INTERNAL_ERROR);
     assert(!entry.instructions.json.data && error.message && !strstr(error.message,"SELECT"));
 }
@@ -539,7 +541,7 @@ static void test_transaction_errors(void)
  */
 static void set_transcript(const char *text, size_t length)
 {
-    sqlite3_stmt *stmt=NULL; assert(sqlite3_prepare_v2(services.db,"UPDATE question_groups SET transcript=? WHERE id=20",-1,&stmt,NULL)==SQLITE_OK);
+    sqlite3_stmt *stmt=NULL; assert(sqlite3_prepare_v2(services.db,"UPDATE bank_question_details SET transcript=? WHERE id=20",-1,&stmt,NULL)==SQLITE_OK);
     assert(sqlite3_bind_text64(stmt,1,text,length,SQLITE_TRANSIENT,SQLITE_UTF8)==SQLITE_OK);
     assert(sqlite3_step(stmt)==SQLITE_DONE); sqlite3_finalize(stmt);
 }
@@ -575,15 +577,15 @@ static void test_large_or_invalid_storage(void)
     /* Kho import có JSON rất nhiều whitespace nhưng wire nhỏ vẫn đọc được. */
     char *text=malloc(NQ_MAX_FRAME_BYTES+64); assert(text); memset(text,' ',NQ_MAX_FRAME_BYTES);
     strcpy(text+NQ_MAX_FRAME_BYTES,"{\"blocks\":[]}");
-    sqlite3_stmt *stmt=NULL; assert(sqlite3_prepare_v2(services.db,"UPDATE question_groups SET instructions_json=? WHERE id=20",-1,&stmt,NULL)==SQLITE_OK);
+    sqlite3_stmt *stmt=NULL; assert(sqlite3_prepare_v2(services.db,"UPDATE bank_question_details SET instructions_json=? WHERE id=20",-1,&stmt,NULL)==SQLITE_OK);
     assert(sqlite3_bind_text(stmt,1,text,-1,SQLITE_TRANSIENT)==SQLITE_OK); assert(sqlite3_step(stmt)==SQLITE_DONE); sqlite3_finalize(stmt); free(text);
     BankEntryDetail entry={0}; OK(service_bank_get_question(&services,&admin,20,now,&entry,NULL));
     assert(!strcmp(entry.instructions.json.data,"{\"blocks\":[]}")); bank_entry_detail_free(&entry);
-    sql("UPDATE question_groups SET transcript=CAST(X'FF' AS TEXT) WHERE id=20;");
+    sql("UPDATE bank_question_details SET transcript=CAST(X'FF' AS TEXT) WHERE id=20;");
     EXPECT(service_bank_get_question(&services,&admin,20,now,&entry,NULL),APP_INTERNAL_ERROR); assert(!entry.instructions.json.data);
-    sql("UPDATE question_groups SET transcript=NULL,instructions_json='{\"blocks\":[],\"blocks\":[]}' WHERE id=20;");
+    sql("UPDATE bank_question_details SET transcript=NULL,instructions_json='{\"blocks\":[],\"blocks\":[]}' WHERE id=20;");
     EXPECT(service_bank_get_question(&services,&admin,20,now,&entry,NULL),APP_INTERNAL_ERROR);
-    sql("UPDATE question_groups SET instructions_json='{\"blocks\":[]}' WHERE id=20;"
+    sql("UPDATE bank_question_details SET instructions_json='{\"blocks\":[]}' WHERE id=20;"
         "WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n WHERE x<20000) "
         "INSERT INTO stimuli(entry_id,position,content_json) SELECT 20,x,'{\"blocks\":[{\"type\":\"text\",\"text\":\"x\"}]}' FROM n;");
     EXPECT(service_bank_get_question(&services,&admin,20,now,&entry,NULL),APP_PAYLOAD_TOO_LARGE); assert(!entry.stimuli && !entry.instructions.json.data);
@@ -605,7 +607,7 @@ static void test_busy_and_snapshot(void)
     assert(!entry.instructions.json.data && !page.items && sqlite3_get_autocommit(file)); sql_db(other,"ROLLBACK;");
     sql_db(file,"PRAGMA journal_mode=WAL;"); OK(database_begin_read(file));
     bool referenced=false; OK(repo_bank_question_is_referenced_tx(file,50,&referenced,NULL));
-    sql_db(other,"UPDATE question_groups SET transcript='other connection' WHERE id=50; UPDATE questions SET difficulty=2 WHERE id=501;"
+    sql_db(other,"UPDATE bank_question_details SET transcript='other connection' WHERE id=50; UPDATE questions SET difficulty=2 WHERE id=501;"
         "INSERT INTO topics(id,name) VALUES(999,'Topic mới sau snapshot');");
     f.topic_id=(NullableInt){true,999};
     EXPECT(repo_bank_list_questions_tx(file,&f,&page,NULL),APP_INVALID_PAYLOAD);
@@ -647,10 +649,10 @@ static void test_page_readiness_is_bounded_to_page(void)
 {
     sql("BEGIN IMMEDIATE;"
         "WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<1000) "
-        "INSERT INTO question_groups(id,is_active) SELECT 10000+x,1 FROM n;"
+        "INSERT INTO bank_question_ids SELECT 10000+x FROM n;INSERT INTO bank_question_details(id,is_active) SELECT id,1 FROM bank_question_ids WHERE id>10000;"
         "INSERT INTO questions(id,entry_id,position,topic_id,difficulty,prompt_json,correct_option_position,is_active) "
         "SELECT id+10000,id,1,1,1,'{\"blocks\":[{\"type\":\"text\",\"text\":\"Question\"}]}',1,1 "
-        "FROM question_groups WHERE id>10000;"
+        "FROM bank_question_details WHERE id>10000;"
         "INSERT INTO question_options(question_id,position,content_json) "
         "SELECT id,1,'{\"blocks\":[{\"type\":\"text\",\"text\":\"A\"}]}' FROM questions WHERE id>20000;"
         "INSERT INTO question_options(question_id,position,content_json) "
@@ -678,7 +680,7 @@ static void test_page_readiness_is_bounded_to_page(void)
 
     /* A star prompt exercises the expensive reference/JSON checks, unlike the
      * plain custom questions above. Keep the same large unrelated bank. */
-    sql("BEGIN IMMEDIATE;INSERT INTO question_groups(id,is_active) VALUES(11001,1);"
+    sql("BEGIN IMMEDIATE;INSERT INTO bank_question_ids VALUES(11001);INSERT INTO bank_question_details(id,is_active) VALUES(11001,1);"
         "INSERT INTO questions(id,entry_id,position,topic_id,difficulty,jlpt_level,question_type,target_ref_id,prompt_json,correct_option_position,is_active) "
         "VALUES(21001,11001,1,1,1,'N5','sentence_composition','star',"
         "json_object('blocks',json_array(json_object('type','blank','id','a'),json_object('type','star','id','star'),"
@@ -690,7 +692,7 @@ static void test_page_readiness_is_bounded_to_page(void)
         "(21001,4,'{\"blocks\":[{\"type\":\"text\",\"text\":\"D\"}]}');COMMIT;");
     OK(database_begin_read(services.db));
     sqlite3_stmt *reference=NULL;
-    assert(sqlite3_prepare_v2(services.db,"SELECT jlpt_options_valid FROM bank_ready_groups WHERE group_id=11001",-1,&reference,NULL)==SQLITE_OK);
+    assert(sqlite3_prepare_v2(services.db,"SELECT jlpt_options_valid FROM bank_ready_questions WHERE entry_id=11001",-1,&reference,NULL)==SQLITE_OK);
     assert(sqlite3_step(reference)==SQLITE_ROW&&sqlite3_column_int(reference,0)==1);
     const int reference_work=sqlite3_stmt_status(reference,SQLITE_STMTSTATUS_VM_STEP,0);
     sqlite3_finalize(reference);
