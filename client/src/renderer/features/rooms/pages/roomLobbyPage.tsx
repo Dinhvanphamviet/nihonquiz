@@ -22,12 +22,12 @@ export function RoomLobbyPage() {
   const { state: auth } = useAuth(), { busy } = useRoomsState()
   const mounted = useRoomPageMounted()
   const [confirm, setConfirm] = useState<'start' | 'close' | 'leave' | null>(null)
-  const [error, setError] = useState<string | null>(null), [joinOpen, setJoinOpen] = useState(false)
+  const [joinOpen, setJoinOpen] = useState(false)
   const id = Number(examId), validId = /^\d+$/.test(examId ?? '') && Number.isSafeInteger(id) && id > 0
   const [entryRequest, setEntryRequest] = useState<{ examId: number; userId: number } | null>(null)
   const userId = auth.user?.id
   useEffect(() => {
-    setEntryRequest(null); setError(null); setConfirm(null)
+    setEntryRequest(null); setConfirm(null)
     store.showRoom(validId ? id : null)
     return () => store.showRoom(null)
   }, [store, validId, id, userId])
@@ -57,7 +57,7 @@ export function RoomLobbyPage() {
         navigate(`/app/rooms/${id}/exam`, { replace: true })
     }).catch(error => {
       if (active && store.isCurrentRoom(id))
-        setError(error instanceof Error ? error.message : 'Không thể vào bài thi. Vui lòng thử lại.')
+        toast.error(error instanceof Error ? error.message : 'Không thể vào bài thi. Vui lòng thử lại.')
     })
     return () => { active = false }
   }, [store, validId, id, auth.status, userId, entryRequest, navigate])
@@ -142,12 +142,11 @@ export function RoomLobbyPage() {
           </div>
         </section>
       </div>
-      <RoomError message={error} />
     </>}
     <Dialog open={confirm !== null} onOpenChange={open => { if (!open && !busy) setConfirm(null) }}><DialogContent>
       <DialogHeader><DialogTitle>{confirm === 'start' ? 'Bắt đầu bài thi?' : confirm === 'close' ? 'Kết thúc phòng thi?' : 'Rời phòng thi?'}</DialogTitle><DialogDescription>{confirm === 'start' ? 'Tất cả thành viên sẽ bắt đầu tính giờ. Người mới sẽ không thể tham gia.' : confirm === 'close' ? 'Bài làm của các thành viên sẽ được chốt. Bạn không thể mở lại phòng.' : 'Bạn sẽ được đưa về danh sách phòng. Bạn có thể tham gia lại khi phòng vẫn đang chờ.'}</DialogDescription></DialogHeader>
       <DialogFooter><Button variant="outline" disabled={busy} onClick={() => setConfirm(null)}>Hủy</Button><Button disabled={busy || !room || disabled} onClick={async () => {
-        const action = confirm; setError(null)
+        const action = confirm
         try {
           const result = action === 'start' ? await store.write('startRoom', { exam_id: id }) : action === 'close' ? await store.write('closeRoom', { exam_id: id }) : await store.write('leaveRoom', { exam_id: id })
           if (result && mounted.current && store.isCurrentRoom(id)) {
@@ -155,7 +154,7 @@ export function RoomLobbyPage() {
             if (action === 'leave') navigate('/app/rooms', { replace: true })
             if (action === 'start') requestEntry()
           }
-        } catch (error) { if (mounted.current && store.isCurrentRoom(id)) { setConfirm(null); setError(error instanceof Error ? error.message : 'Không thể hoàn tất thao tác.') } }
+        } catch (error) { if (mounted.current && store.isCurrentRoom(id)) { setConfirm(null); toast.error(error instanceof Error ? error.message : 'Không thể hoàn tất thao tác.') } }
       }}>{busy ? 'Đang xử lý…' : 'Xác nhận'}</Button></DialogFooter>
     </DialogContent></Dialog>
     <JoinRoomDialog open={joinOpen} onOpenChange={setJoinOpen} />

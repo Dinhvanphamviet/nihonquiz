@@ -13,6 +13,8 @@ const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'nihonquiz-rooms-ui-'))
 app.setPath('userData', path.join(directory, 'electron'))
 app.on('window-all-closed', () => {})
 const root = path.resolve(__dirname, '../..')
+const standaloneExams = process.argv.includes('--standalone-exams') || process.env.NIHONQUIZ_TEST_STANDALONE_EXAMS === '1'
+const wideBank = standaloneExams || process.env.NIHONQUIZ_TEST_WIDE_BANK === '1'
 const modules = new Map()
 function load(file) {
   file = path.resolve(__dirname, '../src', file)
@@ -49,10 +51,10 @@ async function fixture() {
   const folder = linuxPath(directory), workspace = linuxPath(root)
   const serverBinary = linuxPath(path.resolve(root, process.env.NIHONQUIZ_TEST_SERVER ?? 'server/build/nihonquiz-server'))
   shell(`set -e; openssl req -x509 -newkey rsa:2048 -nodes -keyout ${quote(`${folder}/key.pem`)} -out ${quote(`${folder}/cert.pem`)} -days 1 -subj '/CN=localhost' -addext 'subjectAltName=DNS:localhost,IP:127.0.0.1' 2>/dev/null; python3 -B ${quote(`${workspace}/server/sql/init_db.py`)} ${quote(`${folder}/test.sqlite`)}`)
-  shell(`sqlite3 ${quote(`${folder}/test.sqlite`)} < ${quote(`${workspace}/server/sql/demo.sql`)}`)
-  const wide = process.env.NIHONQUIZ_TEST_WIDE_BANK === '1'
+  shell(`sed 's/^INSERT INTO topics/INSERT OR IGNORE INTO topics/' ${quote(`${workspace}/server/sql/demo.sql`)} | sqlite3 ${quote(`${folder}/test.sqlite`)}`)
+  const wide = wideBank
   const mediaRoot = wide ? `${folder}/media` : `${workspace}/server/sql`
-  if (wide) shell(`python3 -B ${quote(`${workspace}/server/sql/seed_mock_bank.py`)} ${quote(`${folder}/test.sqlite`)} --media-root ${quote(mediaRoot)}`)
+  if (wide) shell(`mkdir -p ${quote(mediaRoot)}; cp -a ${quote(`${workspace}/server/sql/demo-assets`)} ${quote(`${mediaRoot}/demo-assets`)}; python3 -B ${quote(`${workspace}/server/sql/seed_mock_bank.py`)} ${quote(`${folder}/test.sqlite`)} --media-root ${quote(mediaRoot)} --questions-per-cell 4`)
   const command = `echo NQ_PID:$$; cd ${quote(workspace)}; exec ${quote(serverBinary)} --host 127.0.0.1 --port ${port} --db ${quote(`${folder}/test.sqlite`)} --media-root ${quote(mediaRoot)} --tls-cert ${quote(`${folder}/cert.pem`)} --tls-key ${quote(`${folder}/key.pem`)}`
   const child = process.platform === 'win32'
     ? spawn('wsl.exe', ['-d', process.env.NIHONQUIZ_TEST_WSL ?? 'Ubuntu', '--', 'bash', '-lc', command], { windowsHide: true })
@@ -152,6 +154,10 @@ async function run() {
     await peer.connectTransport(server.config)
     await peer.sendRequest('REGISTER', { username: 'rooms_quan', display_name: 'Quân peer', password: 'password123!' })
     await peer.sendRequest('LOGIN', { username: 'rooms_quan', password: 'password123!' })
+    if (standaloneExams) {
+      await require('./exam-single-question-live.cjs')({ window, js, wait, waitFor, route, button, network, auth, exam, peer, rooms, server })
+      return
+    }
     await route('/app/rooms')
     await wait(`!!document.querySelector('[data-slot="room-card"]')`)
     await button('Đang thi')
@@ -263,7 +269,7 @@ async function run() {
     await fill('difficulty-0', '0'); const count = server.count('CREATE_ROOM'); await submit()
     await wait(`document.body.textContent.includes('Tổng số câu phải lớn hơn 0')`); assert.equal(server.count('CREATE_ROOM'), count)
     await fill('difficulty-0', '999'); await submit()
-    await wait(`document.querySelector('form [role="alert"]')?.textContent.includes('Kho câu hỏi chưa đủ')`)
+    await wait(`document.querySelector('[data-sonner-toast][data-type="error"]')?.textContent.includes('Kho câu hỏi chưa đủ')`)
     const beforeCreateRetry = await createGeometry()
     let releaseCreate
     createBarrier = new Promise(resolve => { releaseCreate = resolve })
@@ -355,7 +361,7 @@ async function run() {
     assert.equal(await js('document.documentElement.scrollWidth <= innerWidth'), true)
     await route('/app/rooms/create'); await wait(`!!document.getElementById('room-kind')`)
     assert.equal(await js('document.documentElement.scrollWidth <= innerWidth'), true)
-    if (process.env.NIHONQUIZ_TEST_WIDE_BANK === '1') {
+    if (wideBank) {
       for (const level of ['N1', 'N2', 'N3', 'N4', 'N5']) {
         console.log(`Wide bank: checking ${level} 50-question room`)
         const catalog = await peer.sendRequest('LIST_QUESTION_TYPES', { jlpt_level: level, topic_id: null, limit: 100, offset: 0 })
@@ -377,18 +383,18 @@ async function run() {
       assert.equal((await peer.sendRequest('START_ROOM', { exam_id: custom.exam_id })).exam.question_count, 50)
       await peer.sendRequest('CLOSE_ROOM', { exam_id: custom.exam_id })
       for (const [questionType, kind] of [['listening_quick', 'audio'], ['reading_information', 'image']]) {
-        console.log(`Wide bank: checking ${questionType} whole-group start and ${kind}`)
+        console.log(`Wide bank: checking ${questionType} single-question start and ${kind}`)
         const typedTopicId=Number(server.sql(`SELECT id FROM topics WHERE name='${kind==='audio'?'Nghe hiểu':'Đọc hiểu'}';`))
         const typed = (await peer.sendRequest('CREATE_ROOM', { config: {
           exam_format: 'custom', selection_mode: 'by_type', jlpt_level: 'N5', topic_id: typedTopicId, duration_seconds: 1800,
           type_quotas: [{ question_type: questionType, difficulty: 1, quantity: 2 }],
         } })).room
         const typedStarted=(await peer.sendRequest('START_ROOM', { exam_id: typed.exam_id })).exam
-        assert.ok(typedStarted.question_count>=2&&typedStarted.question_count<=4)
-        const section = await peer.sendRequest('GET_EXAM_SECTION', { exam_id: typed.exam_id, section_position: 1, after_group_position: 0, limit: 10 })
-        assert.equal(section.groups.length, 2)
-        assert.equal(section.groups.reduce((sum,group)=>sum+group.questions.length,0),typedStarted.question_count)
-        const asset = section.groups.flatMap(group => group.assets).find(asset => asset.kind === kind)
+        assert.equal(typedStarted.question_count,2)
+        const section = await peer.sendRequest('GET_EXAM_SECTION', { exam_id: typed.exam_id, section_position: 1, after_position: 0, limit: 10 })
+        assert.equal(section.items.length, 2)
+        assert.equal(section.items.length,typedStarted.question_count)
+        const asset = section.items.flatMap(question => question.assets).find(asset => asset.kind === kind)
         assert.ok(asset, `seeded ${kind} is in the public snapshot`)
         const chunks = []
         for (let offset = 0; ;) {
@@ -403,7 +409,7 @@ async function run() {
         assert.equal(createHash('sha256').update(bytes).digest('hex'), asset.sha256)
         await peer.sendRequest('CLOSE_ROOM', { exam_id: typed.exam_id })
       }
-      console.log('Wide mock bank: 83 level/type pairs, N1–N5 JLPT 50-question starts, custom topic quotas, whole-group selection and binary image/audio SHA-256 round trips OK')
+      console.log('Wide mock bank: 83 level/type pairs, N1–N5 JLPT 50-question starts, custom topic quotas, single-question selection and binary image/audio SHA-256 round trips OK')
     }
     console.log('T13 Electron → Preload → IPC → Main → C TLS: membership-aware cards including F5/leave and locked outsiders, stable filter geometry, real catalog, create total/by_type, join card/code, owner start/close, two-client events, pagination/filter reset, reconnect without write replay, responsive layout OK')
   } catch (error) {

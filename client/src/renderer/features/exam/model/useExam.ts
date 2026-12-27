@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
 import { useExamGateway } from "./gateway";
 import { isPreviewExam } from "./previewAdapter";
 import { loadExam, type ExamData } from "./loadExam";
@@ -50,9 +51,9 @@ export function useExam(examId: string) {
       // Phần đang thi dùng bản chụp cố định. Giữ media trên giao diện khi tải lại đáp án.
       const sameSection = !preview && previous?.session.exam.exam_id === next.session.exam.exam_id
         && previous.session.exam.current_section_position === next.session.exam.current_section_position
-        && previous.groups.length > 0 && next.groups.length > 0;
+        && previous.questions.length > 0 && next.questions.length > 0;
       setNow(next.session.server_time);
-      commit(sameSection ? { ...next, groups: previous.groups } : next);
+      commit(sameSection ? { ...next, questions: previous.questions } : next);
     } catch (e) {
       if (request === generation.current) setError(e instanceof Error ? e.message : "Không thể tải bài thi.");
     } finally { if (request === generation.current) setLoading(false); }
@@ -181,7 +182,9 @@ export function useExam(examId: string) {
           answer_count: Object.keys(answers).length } } } });
     } catch (e) {
       if (request !== generation.current) return;
-      setSaveError(e instanceof Error ? e.message : "Chưa lưu được đáp án. Vui lòng bấm Lưu đáp án để thử lại.");
+      const message = e instanceof Error ? e.message : "Chưa lưu được đáp án. Vui lòng bấm Lưu đáp án để thử lại.";
+      setSaveError(message);
+      toast.error(message);
       await reload();
     } finally { savingRef.current = false; setSaving(false); }
   }

@@ -234,9 +234,10 @@ const member = shape({ user_id: positive, display_name: string, is_owner: bool, 
 const availableType = shape({ question_type: questionType, category, selection_unit: literal('question', 'group'), available_count: positive,
   level_1_count: nonnegative, level_2_count: nonnegative, level_3_count: nonnegative, level_4_count: nonnegative, level_5_count: nonnegative, unrated_count: nonnegative })
 const savedAnswer = shape({ position: positive, selected_option_position: positive })
-const examQuestion = shape({ position: positive, position_in_group: positive, jlpt_level: nullable(level), question_type: nullable(questionType),
-  prompt: document, target_ref_id: nullable(string), options: array(option) }, { correct_option_position: positive, explanation: string })
-const group = shape({ group_position: positive, instructions: document, stimuli: array(stimulus), questions: array(examQuestion), assets: array(asset) })
+const examQuestion = all(v => record(v) && !has(v, 'position_in_group') && !has(v, 'questions') && !has(v, 'group_position'),
+  shape({ position: positive, jlpt_level: nullable(level), question_type: nullable(questionType),
+    prompt: document, target_ref_id: nullable(string), options: array(option),
+    instructions: document, stimuli: array(stimulus), assets: array(asset) }, { correct_option_position: positive, explanation: string }))
 /**
  * @brief Kiểm tra chunk base64 có giới hạn và biểu diễn chuẩn.
  * @param v Giá trị chưa tin cậy cần kiểm tra.
@@ -272,9 +273,8 @@ export const requestChecks: Record<Action, Check> = {
   LEAVE_ROOM: examId, START_ROOM: examId, CLOSE_ROOM: examId, GET_ROOM_RESULTS: all(examId, pageInput),
   START_PRACTICE: shape({ config: config(true) }), LIST_MY_EXAMS: all(pageInput, shape({}, { status })), GET_EXAM: examId,
   GET_EXAM_ANSWERS: all(examId, shape({ answers_revision: nonnegative }, { after_position: nonnegative, limit: integer(1, 100) })),
-  GET_EXAM_SECTION: v => record(v) && (v.review === true
-    ? !has(v, 'after_group_position') && all(examId, shape({ section_position: positive, review: literal(true) }, { after_position: nonnegative, limit: integer(1, 100) }))(v)
-    : !has(v, 'after_position') && all(examId, shape({ section_position: positive }, { after_group_position: nonnegative, limit: integer(1, 10), review: literal(false) }))(v)),
+  GET_EXAM_SECTION: all(v => record(v) && !has(v, 'after_group_position'), examId,
+    shape({ section_position: positive }, { after_position: nonnegative, limit: integer(1, 100), review: bool })),
   GET_ASSET: all(examId, assetInput, shape({}, { review: bool })), UPDATE_ANSWER: all(examId, savedAnswer),
   CLEAR_ANSWER: all(examId, shape({ position: positive })), SUBMIT_EXAM: examId,
   GET_HISTORY: all(pageInput, shape({}, { mode })), BANK_LIST_TOPICS: pageInput,
@@ -300,11 +300,8 @@ export const responseChecks: Record<Action, Check> = {
   GET_ROOM_RESULTS: all(page(roomResult), shape({ exam_id: positive, question_count: positive })), START_PRACTICE: shape({ exam: startedExam('practice') }),
   LIST_MY_EXAMS: page(shape({ exam_id: positive, mode, room_code: nullable(text()), status, started_at: nullable(nonnegative), deadline_at: nullable(nonnegative), submitted_at: nullable(nonnegative) })),
   GET_EXAM: shape({ exam }), GET_EXAM_ANSWERS: shape({ exam_id: positive, answers_revision: nonnegative, answer_count: nonnegative, items: array(savedAnswer), next_after_position: nullable(positive) }),
-  GET_EXAM_SECTION: v => (shape({ exam_id: positive, section, groups: array(group), next_after_group_position: nullable(positive) }))(v) || shape({ exam_id: positive, section,
-    items: array(shape({ position: positive, jlpt_level: nullable(level), question_type: nullable(questionType), prompt: document,
-      target_ref_id: nullable(string), options: array(option), correct_option_position: positive,
-      instructions: document, stimuli: array(stimulus), assets: array(asset) }, { explanation: string })),
-    next_after_position: nullable(positive) })(v),
+  GET_EXAM_SECTION: all(v => record(v) && !has(v, 'groups') && !has(v, 'next_after_group_position'),
+    shape({ exam_id: positive, section, items: array(examQuestion), next_after_position: nullable(positive) })),
   GET_ASSET: all(examId, chunk), UPDATE_ANSWER: all(examId, savedAnswer, shape({ answers_revision: nonnegative })),
   CLEAR_ANSWER: shape({ exam_id: positive, position: positive, selected_option_position: literal(null), answers_revision: nonnegative }),
   SUBMIT_EXAM: shape({ result }), GET_HISTORY: page(result),

@@ -96,7 +96,7 @@ for (const [action, payload] of Object.entries(cases)) {
 }
 for (const bad of [null, true, '1', 0, 1.5, Number.MAX_SAFE_INTEGER + 1]) invalid(() => encodeFrame(request('GET_EXAM', { exam_id: bad })))
 invalid(() => encodeFrame(request('GET_EXAM_ANSWERS', { exam_id: 1 })))
-invalid(() => encodeFrame(request('GET_EXAM_SECTION', { exam_id: 1, section_position: 1, limit: 11 })))
+invalid(() => encodeFrame(request('GET_EXAM_SECTION', { exam_id: 1, section_position: 1, limit: 101 })))
 invalid(() => encodeFrame(request('BANK_UPLOAD_CHUNK', { upload_id: 'u', offset: 0, data_base64: 'YR==' })))
 const maximumChunk = Buffer.alloc(49152, 1).toString('base64')
 assert.doesNotThrow(() => encodeFrame(request('BANK_UPLOAD_CHUNK', { upload_id: 'u', offset: 0, data_base64: maximumChunk })))
@@ -164,6 +164,9 @@ for (const action of ['BANK_LIST_QUESTIONS','BANK_SET_QUESTION_ACTIVE']) {
 const reviewQuestion={position:1,jlpt_level:null,question_type:null,prompt:{blocks:[]},target_ref_id:null,
   options:[{position:1,presentation:'number_only',content:null}],correct_option_position:1,instructions:{blocks:[]},stimuli:[],assets:[]}
 assert.doesNotThrow(()=>encodeFrame(request('GET_EXAM_SECTION',{exam_id:1,section_position:1,review:true,after_position:0,limit:100})))
+assert.doesNotThrow(()=>encodeFrame(request('GET_EXAM_SECTION',{exam_id:1,section_position:1,after_position:0,limit:100})))
+invalid(()=>encodeFrame(request('GET_EXAM_SECTION',{exam_id:1,section_position:1,after_group_position:0})))
+
 invalid(()=>encodeFrame(request('GET_EXAM_SECTION',{exam_id:1,section_position:1,review:true,after_group_position:0})))
 
 const responses = {
@@ -178,9 +181,9 @@ const responses = {
   GET_ROOM_RESULTS: { ...page({ ...result, display_name: 'Việt' }), exam_id: 1, question_count: 2 }, START_PRACTICE: { exam },
   LIST_MY_EXAMS: page({ exam_id: 1, mode: 'practice', room_code: null, status: 'running', started_at: 100, deadline_at: 1000, submitted_at: null }),
   GET_EXAM: { exam }, GET_EXAM_ANSWERS: { exam_id: 1, answers_revision: 0, answer_count: 1, items: [{ position: 1, selected_option_position: 1 }], next_after_position: null },
-  GET_EXAM_SECTION: { exam_id: 1, section, groups: [{ group_position: 1, instructions: bankGroup.instructions, stimuli: [], assets: [asset],
-    questions: [{ position: 1, position_in_group: 1, jlpt_level: null, question_type: null, prompt: bankGroup.question.prompt, target_ref_id: null,
-      options: [{ position: 1, presentation: 'number_only', content: null }] }] }], next_after_group_position: null },
+  GET_EXAM_SECTION: { exam_id: 1, section, items: [{position: 1, jlpt_level: null, question_type: null,
+    prompt: bankGroup.question.prompt, target_ref_id: null, instructions: bankGroup.instructions, stimuli: [], assets: [asset],
+    options: [{ position: 1, presentation: 'number_only', content: null }] }], next_after_position: null },
   GET_ASSET: { exam_id: 1, ...chunk }, UPDATE_ANSWER: { exam_id: 1, position: 1, selected_option_position: 1, answers_revision: 1 },
   CLEAR_ANSWER: { exam_id: 1, position: 1, selected_option_position: null, answers_revision: 1 }, SUBMIT_EXAM: { result }, GET_HISTORY: page(result),
   BANK_LIST_TOPICS: page(topic),
@@ -193,7 +196,10 @@ const responses = {
 assert.deepEqual(Object.keys(responses).sort(), Object.keys(cases).sort())
 const flatReview={exam_id:1,section:responses.GET_EXAM_SECTION.section,items:[reviewQuestion],next_after_position:null}
 assert.doesNotThrow(()=>parse(response('GET_EXAM_SECTION',flatReview)))
-invalid(()=>parse(response('GET_EXAM_SECTION',{...flatReview,items:[{...reviewQuestion,correct_option_position:undefined}]})))
+invalid(()=>parse(response('GET_EXAM_SECTION',{...flatReview,items:[{...reviewQuestion,correct_option_position:0}]})))
+invalid(()=>parse(response('GET_EXAM_SECTION',{exam_id:1,section,groups:[],next_after_group_position:null})))
+invalid(()=>parse(response('GET_EXAM_SECTION',{...flatReview,items:[{...reviewQuestion,position_in_group:1}]})))
+
 
 for (const [action, payload] of Object.entries(responses)) {
   assert.deepEqual(parse(response(action, payload)), response(action, payload))

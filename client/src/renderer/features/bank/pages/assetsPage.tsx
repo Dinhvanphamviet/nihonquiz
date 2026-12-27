@@ -15,7 +15,7 @@ import { MediaPreview } from '../components/contentEditor'
 export function AssetsPanel({kind,onChoose}:{kind?:'image'|'audio';onChoose?:(asset:AssetMetadata)=>void}) {
   const ops=useBank(), input=useRef<HTMLInputElement>(null), uploading=useRef(false)
   const [offsets,setOffsets]=useState([0]), [progress,setProgress]=useState<BankUploadProgress|null>(null)
-  const [error,setError]=useState(''), [preview,setPreview]=useState<AssetMetadata|null>(null), [busy,setBusy]=useState(false)
+  const [preview,setPreview]=useState<AssetMetadata|null>(null), [busy,setBusy]=useState(false)
   const previewOpener=useRef<HTMLButtonElement|null>(null)
   const offset=offsets.at(-1)!
   const data=useBankRead(()=>bankData(window.desktop.listBankAssets({limit:12,offset})),[offset])
@@ -23,14 +23,14 @@ export function AssetsPanel({kind,onChoose}:{kind?:'image'|'audio';onChoose?:(as
   useEffect(()=>()=>{if(uploading.current)void window.desktop.cancelBankUpload().catch(()=>{})},[])
   async function upload(file:File|undefined) {
     if(!file||uploading.current)return
-    setError('');setProgress(null)
-    if(!file.size){setError('Tệp đang trống. Hãy chọn tệp khác.');return}
-    if(file.size>DEFAULT_BANK_MAX_FILE_BYTES){setError('Tệp quá lớn. Hãy chọn tệp không quá 100 MB.');return}
+    setProgress(null)
+    if(!file.size){toast.error('Tệp đang trống. Hãy chọn tệp khác.');return}
+    if(file.size>DEFAULT_BANK_MAX_FILE_BYTES){toast.error('Tệp quá lớn. Hãy chọn tệp không quá 100 MB.');return}
     const media_type=uploadMime(file), actualKind=media_type.startsWith('image/')?'image':media_type.startsWith('audio/')?'audio':null
-    if(!actualKind || kind&&kind!==actualKind){setError(kind==='image'?'Hãy chọn tệp ảnh được hỗ trợ.':kind==='audio'?'Hãy chọn tệp âm thanh được hỗ trợ.':'Chọn ảnh PNG/JPEG/GIF/WebP hoặc âm thanh WAV/MP3/Ogg/FLAC.');return}
+    if(!actualKind || kind&&kind!==actualKind){toast.error(kind==='image'?'Hãy chọn tệp ảnh được hỗ trợ.':kind==='audio'?'Hãy chọn tệp âm thanh được hỗ trợ.':'Chọn ảnh PNG/JPEG/GIF/WebP hoặc âm thanh WAV/MP3/Ogg/FLAC.');return}
     uploading.current=true;setBusy(true)
     let bytes:Uint8Array
-    try{bytes=new Uint8Array(await file.arrayBuffer())}catch{uploading.current=false;setBusy(false);setError('Không đọc được tệp đã chọn.');return}
+    try{bytes=new Uint8Array(await file.arrayBuffer())}catch{uploading.current=false;setBusy(false);toast.error('Không đọc được tệp đã chọn.');return}
     const asset=await ops.write(()=>window.desktop.uploadBankAsset({kind:actualKind,media_type,bytes}))
     uploading.current=false;setBusy(false)
     if(input.current)input.current.value=''
@@ -48,8 +48,7 @@ export function AssetsPanel({kind,onChoose}:{kind?:'image'|'audio';onChoose?:(as
         <Button type="button" size="sm" disabled={locked} onClick={()=>input.current?.click()}><Upload aria-hidden="true"/>{busy?'Đang tải lên…':'Tải tệp lên'}</Button>
         <input ref={input} aria-label="Tệp media" className="sr-only" tabIndex={-1} type="file" accept={kind==='image'?'image/png,image/jpeg,image/gif,image/webp':kind==='audio'?'audio/wav,audio/mpeg,audio/ogg,audio/flac':'.png,.jpg,.jpeg,.gif,.webp,.wav,.mp3,.ogg,.opus,.flac'} disabled={locked} onChange={event=>{const file=event.target.files?.[0];event.target.value='';void upload(file)}}/>
       </div>
-      {progress&&<div role="status" className="mt-4 space-y-2"><progress aria-label="Tiến độ tải tệp" className="h-2 w-full accent-[#a53a3d]" max={progress.total} value={progress.sent}/><div className="flex items-center justify-between gap-3 text-xs"><span>{progress.phase==='finishing'?'Đang hoàn tất…':`Đã tải ${Math.floor(progress.sent/progress.total*100)}%`}</span>{progress.phase!=='finishing'&&<Button type="button" size="sm" variant="ghost" onClick={()=>void bankData(window.desktop.cancelBankUpload()).catch(()=>setError('Chưa hủy được. Vui lòng chờ kết quả.'))}>Hủy tải lên</Button>}</div></div>}
-      {error&&<p role="alert" className="mt-3 text-sm text-destructive">{error}</p>}
+      {progress&&<div role="status" className="mt-4 space-y-2"><progress aria-label="Tiến độ tải tệp" className="h-2 w-full accent-[#a53a3d]" max={progress.total} value={progress.sent}/><div className="flex items-center justify-between gap-3 text-xs"><span>{progress.phase==='finishing'?'Đang hoàn tất…':`Đã tải ${Math.floor(progress.sent/progress.total*100)}%`}</span>{progress.phase!=='finishing'&&<Button type="button" size="sm" variant="ghost" onClick={()=>void bankData(window.desktop.cancelBankUpload()).catch(()=>toast.error('Chưa hủy được. Vui lòng chờ kết quả.'))}>Hủy tải lên</Button>}</div></div>}
     </section>
     <div className="my-4 flex h-9 items-center justify-end gap-3">{data.loading&&data.data&&<span role="status" className="text-xs text-muted-foreground">Đang cập nhật…</span>}<Button variant="outline" size="sm" disabled={data.loading} onClick={data.reload}>Tải lại media</Button></div>
     <ReadStatus loading={false} error={data.error} retry={data.reload}/>

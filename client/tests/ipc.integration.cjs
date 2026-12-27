@@ -64,7 +64,8 @@ async function run() {
       ['connect', 'disconnect', 'getAppInfo', 'getAuthState', 'getConnectionSettings', 'getConnectionStatus', 'getProfile', 'login',
         'logout', 'onAuthState', 'onConnectionStatus', 'register', 'saveAndConnect', 'updateProfile',
         'listTopics', 'listQuestionTypes', 'createRoom', 'listRooms', 'joinRoom', 'getRoom', 'listRoomMembers', 'leaveRoom', 'startRoom', 'closeRoom',
-        'onRoomListUpdated', 'onRoomUpdated', 'onExamStarted', 'onExamClosed', 'listBankTopics', 'getBankTypeCatalog', 'listBankQuestions', 'getBankQuestion', 'createBankQuestion', 'updateBankQuestion', 'setBankQuestionActive', 'listBankAssets', 'uploadBankAsset', 'previewBankAsset', 'cancelBankUpload', 'onBankUploadProgress', 'listMyExams', 'getHistory'].sort())
+        'onRoomListUpdated', 'onRoomUpdated', 'onExamStarted', 'onExamClosed', 'listBankTopics', 'getBankTypeCatalog', 'listBankQuestions', 'getBankQuestion', 'createBankQuestion', 'updateBankQuestion', 'setBankQuestionActive', 'listBankAssets', 'uploadBankAsset', 'previewBankAsset', 'cancelBankUpload', 'onBankUploadProgress', 'listMyExams', 'getHistory',
+        'startPractice', 'getExam', 'getExamSection', 'getExamAnswers', 'updateAnswer', 'clearAnswer', 'submitExam', 'getRoomResults', 'downloadAsset', 'onAttemptUpdated', 'onAttemptSubmitted', 'onSectionChanged'].sort())
     assert.equal(await window.webContents.executeJavaScript('typeof window.require'), 'undefined')
     assert.equal(await window.webContents.executeJavaScript('typeof window.process'), 'undefined')
     assert.equal((await window.webContents.executeJavaScript('window.desktop.getAppInfo()')).name, 'NihonQuiz')
@@ -95,7 +96,7 @@ async function run() {
     window.webContents.reload()
     await new Promise(resolve => window.webContents.once('did-finish-load', resolve))
     await window.webContents.executeJavaScript(`document.querySelector('[aria-label="Mở Cài đặt"]').click()`)
-    await waitFor(window, `document.querySelector('[role="alert"]')?.textContent.includes('Không thể kiểm tra kết nối')`)
+    await waitFor(window, `document.querySelector('[data-sonner-toast][data-type="error"]')?.textContent.includes('Không thể kiểm tra kết nối')`)
     assert.equal(network.state, 'connected')
     await window.webContents.executeJavaScript(`
       globalThis.recoveryEvents = [];
@@ -110,6 +111,9 @@ async function run() {
     foreign = new BrowserWindow(options)
     await foreign.loadURL(rendererUrl)
     assert.equal(await foreign.webContents.executeJavaScript(`window.desktop.getConnectionStatus().then(() => false, () => true)`), true)
+    // Kết nối thành công đã tự đóng cài đặt; mở lại trước khi kiểm tra lỗi kết nối.
+    await window.webContents.executeJavaScript(`document.querySelector('[aria-label="Mở Cài đặt"]').click()`)
+    await waitFor(window, `!!document.getElementById('connection-port')`)
     await window.webContents.executeJavaScript('window.desktop.disconnect()')
     const probe = createServer()
     await new Promise((resolve, reject) => { probe.once('error', reject); probe.listen(0, '127.0.0.1', resolve) })
@@ -118,12 +122,12 @@ async function run() {
     config = { ...validConfig, host: '127.0.0.1', port: closedPort }
     const refused = await window.webContents.executeJavaScript('window.desktop.connect()')
     assert.equal(refused.error.code, 'CONNECTION_ERROR')
-    await waitFor(window, `document.querySelector('[role="alert"]')?.textContent.includes('kiểm tra mạng')`)
-    assert.doesNotMatch(await window.webContents.executeJavaScript(`document.querySelector('[role="alert"]').textContent`), /chứng chỉ/)
+    await waitFor(window, `document.querySelector('[data-sonner-toast][data-type="error"]')?.textContent.includes('kiểm tra mạng')`)
+    assert.doesNotMatch(await window.webContents.executeJavaScript(`document.querySelector('[data-sonner-toast][data-type="error"]').textContent`), /chứng chỉ/)
     config = { ...validConfig, serverName: 'wrong.nihonquiz.invalid' }
     const failure = await window.webContents.executeJavaScript('window.desktop.connect()')
     assert.equal(failure.error.code, 'TLS_ERROR')
-    await waitFor(window, `document.querySelector('[role="alert"]')?.textContent.includes('xác minh máy chủ')`)
+    await waitFor(window, `document.querySelector('[data-sonner-toast][data-type="error"]')?.textContent.includes('xác minh máy chủ')`)
     config = validConfig
     await window.webContents.executeJavaScript(`Array.from(document.querySelectorAll('[role="dialog"] button')).find(node => node.textContent.trim() === 'Lưu và kết nối').click()`)
     await waitFor(window, `document.querySelector('[role="status"]')?.textContent.includes('Đã kết nối')`)

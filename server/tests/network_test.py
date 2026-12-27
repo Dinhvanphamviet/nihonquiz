@@ -693,11 +693,12 @@ class NetworkTests(unittest.TestCase):
                   "jlpt_level": None, "duration_seconds": 180,
                   "difficulty_quotas": {"1": 1, "2": 0, "3": 0, "4": 0, "5": 0}}
         with self.ready_client() as owner, self.ready_client() as guest:
-            owner_user = self.register(owner, "tls_room_owner")
-            self.login(owner, owner_user["username"])
             self.request(guest, "anonymous-rooms", "LIST_ROOMS", failure="AUTH_REQUIRED")
             guest_user = self.register(guest, "tls_room_guest")
             self.login(guest, guest_user["username"])
+            owner_user = self.register(owner, "tls_room_owner")
+            self.login(owner, owner_user["username"])
+            self.assertGreater(owner_user["id"], guest_user["id"])
 
             shortage = {**config, "difficulty_quotas": {**config["difficulty_quotas"], "1": 2}}
             self.request(owner, "insufficient", "CREATE_ROOM", {"config": shortage}, failure="INSUFFICIENT_QUESTIONS")
@@ -792,8 +793,9 @@ class NetworkTests(unittest.TestCase):
             second = self.request(guest, "results-second", "GET_ROOM_RESULTS", {**exam, "limit": 1, "offset": 1})
             self.assertEqual((first["exam_id"], first["question_count"], first["has_more"]), (exam_id, 1, True))
             self.assertFalse(second["has_more"])
-            self.assertEqual(first["items"], [{**automatic, "display_name": owner_user["display_name"]}])
-            self.assertEqual(second["items"], [{**submitted, "display_name": guest_user["display_name"]}])
+            # Kết quả vẫn xếp user_id; ưu tiên chủ phòng chỉ áp dụng danh sách thành viên.
+            self.assertEqual(first["items"], [{**submitted, "display_name": guest_user["display_name"]}])
+            self.assertEqual(second["items"], [{**automatic, "display_name": owner_user["display_name"]}])
             self.assertEqual(self.request(guest, "closed-details", "GET_ROOM", exam)["room"]["status"], "finished")
 
     def test_restart_with_overdue_room(self):

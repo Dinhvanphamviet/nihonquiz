@@ -70,6 +70,6 @@ BANK_LIST_QUESTIONS trả các mục có đúng một câu. Bộ lọc nhóm cũ
 
 Chủ đề chỉ đọc: bốn mục Từ vựng, Ngữ pháp, Đọc hiểu và Nghe hiểu. Không còn createBankTopic/updateBankTopic, kênh IPC ghi chủ đề hoặc BANK_CREATE_TOPIC/BANK_UPDATE_TOPIC. Action cũ bị từ chối UNKNOWN_ACTION.
 
-Xem lại lịch sử đã dùng contract câu đơn `HistorySectionPage` cho `GET_EXAM_SECTION` với `review:true`, chờ Quân cập nhật nhánh server này. Chi tiết bàn giao nằm trong docs/protocol.md.
+`GET_EXAM_SECTION` dùng `items`, request `after_position` và response `next_after_position` cho cả đang thi lẫn xem lại. Mỗi câu có `instructions`, `stimuli`, `assets` riêng; không còn `groups` hoặc `position_in_group`. Main từ chối cursor nhóm cũ. Đang thi không được có `correct_option_position`/`explanation`; `review:true` bắt buộc có đáp án đúng. Chi tiết nằm trong docs/protocol.md.
 
 `BANK_GET_TYPE_CATALOG` chỉ trả code/category/position/option_count/levels; `selection_unit` vẫn thuộc `LIST_QUESTION_TYPES` của luồng ghép đề.

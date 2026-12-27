@@ -23,8 +23,8 @@ const api = {
   } : fixture.session.exam, server_time: Math.floor(Date.now() / 1000) }),
   getExamAnswers: async () => ok({ exam_id: 123, answers_revision: 0, answer_count: 0, items: [], next_after_position: null }),
   getExamSection: async () => ok({ exam_id: 123, section: fixture.session.exam.sections[0],
-    groups: reviewing ? fixture.groups.map(group => ({ ...group, questions: group.questions.map(question => ({ ...question, correct_option_position: question.options[0].position })) })) : fixture.groups,
-    next_after_group_position: null }),
+    items: reviewing ? fixture.items.map(question => ({ ...question, correct_option_position: question.options[0].position })) : fixture.items,
+    next_after_position: null }),
   downloadAsset: input => new Promise(resolve => downloads.push({ asset: input.asset_id, resolve })),
 };
 for (const name of ['AuthState', 'ConnectionStatus', 'RoomListUpdated', 'RoomUpdated', 'ExamStarted', 'ExamClosed', 'SectionChanged', 'AttemptUpdated', 'AttemptSubmitted']) {

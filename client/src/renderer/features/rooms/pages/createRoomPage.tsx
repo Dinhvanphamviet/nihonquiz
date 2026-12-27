@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { toast } from 'sonner'
 import { Link, useNavigate } from 'react-router'
 import { ArrowLeft, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import type { AvailableQuestionType, QuestionTypeCode } from '@shared/models'
@@ -17,10 +18,9 @@ export function CreateRoomPage() {
   const store = useRooms(), { busy } = useRoomsState(), navigate = useNavigate()
   const mounted = useRoomPageMounted()
   const [draft, setDraft] = useState<ConfigDraft>(initialConfig)
-  const [error, setError] = useState<string | null>(null)
   const byType = draft.kind === 'custom_by_type'
   const { topics, types, loading, error: catalogError, retry } = useExamCatalog(store.api, byType, draft.level, draft.topic)
-  const update = (patch: Partial<ConfigDraft>) => { setDraft(previous => ({ ...previous, ...patch })); setError(null) }
+  const update = (patch: Partial<ConfigDraft>) => { setDraft(previous => ({ ...previous, ...patch })) }
   if (loading && !topics.length && !catalogError) return <PageSkeleton layout="form" label="Đang tải cấu hình phòng thi" />
   return <>
     <PageHeader title="Tạo phòng thi" compact actions={<Button variant="outline" asChild><Link to="/app/rooms"><ArrowLeft className="size-4" />Danh sách phòng</Link></Button>} />
@@ -32,7 +32,7 @@ export function CreateRoomPage() {
         if (byType && draft.types.some(row => !types.some(type => type.question_type === row.question_type))) throw new Error('Dạng câu hỏi đã thay đổi. Vui lòng chọn lại theo danh mục hiện tại.')
         const result = await store.write('createRoom', { config })
         if (result && mounted.current) navigate(`/app/rooms/${result.room.exam_id}`, { replace: true })
-      } catch (error) { if (mounted.current) setError(error instanceof Error ? error.message : 'Không thể tạo phòng. Vui lòng thử lại.') }
+      } catch (error) { if (mounted.current) toast.error(error instanceof Error ? error.message : 'Không thể tạo phòng. Vui lòng thử lại.') }
     }}>
       <div className="grid min-w-0 items-start gap-5 @min-[880px]/config:grid-cols-[minmax(0,1fr)_280px] @min-[1200px]/config:grid-cols-[minmax(0,1fr)_300px] @min-[1500px]/config:grid-cols-[minmax(0,1fr)_330px]">
       <fieldset disabled={busy} className="min-w-0 rounded-2xl border border-[#dfdbd4] bg-white p-6">
@@ -76,7 +76,7 @@ export function CreateRoomPage() {
         <RoomError message={catalogError} retry={retry} />
         {byType && <p role="status" className="mt-4 min-h-10 text-sm">{!loading && !catalogError && !types.length ? 'Chưa có dạng câu hỏi cho bộ lọc này. Hãy đổi trình độ hoặc chủ đề.' : null}</p>}
       </fieldset>
-      <ExamConfigurationSummary draft={draft} topics={topics} types={types} busy={busy} loading={loading} catalogError={catalogError} error={error} />
+      <ExamConfigurationSummary draft={draft} topics={topics} types={types} busy={busy} loading={loading} catalogError={catalogError} />
       </div>
     </form>
   </>

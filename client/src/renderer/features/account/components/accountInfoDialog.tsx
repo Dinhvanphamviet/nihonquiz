@@ -1,4 +1,5 @@
 import { UserRound } from "lucide-react";
+import { toast } from "sonner";
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 
 import { Button } from "@/components/ui/button";
@@ -30,7 +31,7 @@ export function AccountInfoDialog({ user, open, onOpenChange }: AccountInfoDialo
       if (current !== read.current) return;
       setReading(false);
       if (result?.ok) setName(result.data.user.display_name);
-      else if (result) setError(result.error.message);
+      else if (result) toast.error(result.error.message);
     });
     return () => { ++read.current; };
   }, [open, user.id]);
@@ -44,7 +45,7 @@ export function AccountInfoDialog({ user, open, onOpenChange }: AccountInfoDialo
     const result = await auth.updateProfile({ display_name: name.trim() });
     if (read.current !== current) return;
     if (result?.ok) setEditing(false);
-    else if (result) setError(result.error.message);
+    else if (result) toast.error(result.error.message);
   };
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -69,9 +70,8 @@ export function AccountInfoDialog({ user, open, onOpenChange }: AccountInfoDialo
         </dl>
 
         {reading && <p role="status" className="mb-4 text-sm text-muted-foreground">Đang tải thông tin tài khoản…</p>}
-        {error && <p role="alert" className="mb-4 text-sm text-[#963f3f]">{error}</p>}
         {editing ? <form onSubmit={save} className="grid gap-4">
-          <AuthField id="profile-name" label="Tên hiển thị" value={name} onChange={event => setName(event.target.value)} disabled={auth.pending} autoComplete="name" />
+          <AuthField id="profile-name" label="Tên hiển thị" value={name} error={error} onChange={event => setName(event.target.value)} disabled={auth.pending} autoComplete="name" />
           <div className="flex justify-end gap-2">
             <Button variant="outline" disabled={auth.pending} onClick={() => setEditing(false)}>Hủy</Button>
             <Button type="submit" disabled={auth.pending || reading || connection.status.state !== 'connected'}>{auth.pending ? 'Đang lưu…' : 'Lưu thay đổi'}</Button>

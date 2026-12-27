@@ -44,9 +44,8 @@ export function ExamConfigurationSummary({ model: m, purpose, showSubmit }: { mo
           </ul>
         )}
       </div>
-      {(showSubmit || m.error || m.validationError) && <div className="border-t border-[#e8e3dc] p-6">
-        {m.error && <p role="alert" className="mb-4 rounded-lg border border-[#e0cbc8] bg-[#fffafa] p-3 text-sm leading-6 text-[#a53a3d]">{m.error}</p>}
-        {!m.error && m.validationError && <p className="mb-4 text-xs leading-5 text-[#817b75]">{m.validationError}</p>}
+      {(showSubmit || m.validationError) && <div className="border-t border-[#e8e3dc] p-6">
+        {m.validationError && <p className="mb-4 text-xs leading-5 text-[#817b75]">{m.validationError}</p>}
         {showSubmit && <Button type="submit" className="h-10 w-full" disabled={!m.canSubmit}>
           {m.busy ? <LoaderCircle className="size-4 animate-spin" /> : <ArrowRight className="size-4" />}
           {m.busy ? purpose==="room"?"Đang tạo phòng…":"Đang chuẩn bị…" : purpose==="room"?"Tạo phòng thi":"Bắt đầu luyện tập"}

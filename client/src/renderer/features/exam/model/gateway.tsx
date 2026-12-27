@@ -3,7 +3,7 @@ import { useAuth } from '@/features/auth/hooks/useAuth'
 import { createPreviewAdapter, isPreviewExam } from './previewAdapter'
 import type { ExamUiAdapter } from './types'
 export type { ExamSession, ExamUiAdapter } from './types'
-export type { ExamGroup } from '@shared/models'
+export type { ExamQuestion } from '@shared/models'
 export { ExamTimer } from '../components/examTimer'
 
 export function createExamUiGateway(preview: ExamUiAdapter, live?: ExamUiAdapter): ExamUiAdapter & { previewOnly: boolean } {

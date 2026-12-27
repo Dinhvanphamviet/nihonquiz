@@ -113,7 +113,7 @@ async function run() {
     server.sql(`PRAGMA foreign_keys=ON; BEGIN IMMEDIATE;
       INSERT INTO topics(id,name) VALUES(900,'UI history');
       INSERT INTO bank_question_ids(id) VALUES(900); INSERT INTO bank_question_details(id) VALUES(900);
-      INSERT INTO questions(id,group_id,position,topic_id,difficulty,prompt_json,correct_option_position)
+      INSERT INTO questions(id,entry_id,position,topic_id,difficulty,prompt_json,correct_option_position)
         VALUES(900,900,1,900,1,'{"blocks":[{"type":"text","text":"Test"}]}',1);
       INSERT INTO question_options(question_id,position,content_json) VALUES
         (900,1,'{"blocks":[{"type":"text","text":"A"}]}'),(900,2,'{"blocks":[{"type":"text","text":"B"}]}');
@@ -122,7 +122,7 @@ async function run() {
         SELECT n,CASE n%2 WHEN 0 THEN 'room' ELSE 'practice' END,
           CASE n%2 WHEN 0 THEN 'H'||n ELSE NULL END,${user.id},1,7200,unixepoch()-4000 FROM ids;
       INSERT INTO exam_sections SELECT id,1,'custom',7200 FROM exams;
-      INSERT INTO exam_groups SELECT e.id,1,1,p.group_id,p.payload_json FROM exams e,bank_group_payloads p WHERE p.group_id=900;
+      INSERT INTO exam_snapshots SELECT e.id,1,1,p.entry_id,p.payload_json FROM exams e,exam_snapshot_source p WHERE p.entry_id=900;
       UPDATE exams SET started_at=unixepoch()-3600;
       INSERT INTO answers SELECT id,${user.id},1,1 FROM exams WHERE id%2=1;
       UPDATE attempts SET submitted_at=(SELECT started_at+1700+id FROM exams WHERE id=exam_id),submit_reason='manual';

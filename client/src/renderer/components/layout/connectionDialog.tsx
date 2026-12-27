@@ -1,5 +1,6 @@
 import { LoaderCircle } from 'lucide-react'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { toast } from 'sonner'
 import { useConnection } from '@/app/providers'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
@@ -19,6 +20,11 @@ export function ConnectionDialog() {
   const [hostError, setHostError] = useState<string | null>(null), [portError, setPortError] = useState<string | null>(null)
   const submitting = useRef(false)
   const closeOnConnect = useRef(false)
+  const message = settingsError ?? error ?? status.message
+  useEffect(() => {
+    if (connection.settingsOpen && message) toast.error(message, { id: 'connection-error' })
+    else toast.dismiss('connection-error')
+  }, [connection.settingsOpen, message])
   useEffect(() => {
     if (!connection.settingsOpen) { closeOnConnect.current = false; return }
     if (closeOnConnect.current && !loading && !pending && !error && status.state === 'connected') {
@@ -79,7 +85,6 @@ export function ConnectionDialog() {
         <p role="status" aria-live="polite" className="rounded-full bg-[#f0efed] px-3 py-2 text-sm font-semibold text-[#68635e]">
           {loading ? 'Đang kiểm tra kết nối…' : labels[status.state]}
         </p>
-        {(settingsError || error || status.message) && <p role="alert" className="mt-3 text-sm text-[#963f3f]">{settingsError ?? error ?? status.message}</p>}
       </div>
       <div className="mt-6 flex justify-end gap-2.5">
         <Button variant="outline" disabled={loading || status.state === 'disconnected'} onClick={() => { void connection.disconnect() }}>

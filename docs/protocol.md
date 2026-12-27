@@ -236,7 +236,7 @@ Mục 5.5 định nghĩa kiểu chuẩn của các payload response bằng cú p
 
 `submit_reason`: `manual`, `timeout`, `room_closed`. Chỉ trả kết quả sau khi bài đã nộp. Điểm là số câu đúng, chưa quy đổi sang thang điểm JLPT. Câu chưa trả lời tính là sai.
 
-Danh sách phân trang nhận `limit` là số nguyên trong `1..100`, mặc định 20; `offset` là số nguyên không âm, mặc định 0. Chỉ dùng mặc định khi trường bị bỏ qua. `limit=0`, `offset<0`, null, sai kiểu hoặc vượt giới hạn trả `INVALID_PAYLOAD`; `offset=0` hợp lệ, không tự ép giá trị sai về giới hạn. Response có `items`, `limit`, `offset`, `has_more`. Phòng/lượt cá nhân xếp `exam_id DESC`; lịch sử xếp `submitted_at DESC, exam_id DESC`; thành viên/kết quả phòng xếp `user_id ASC`; chủ đề xếp `id ASC`; dạng bài xếp theo `jlpt_question_types.position`. Dữ liệu thay đổi giữa hai trang có thể làm dịch offset; tải lại từ trang đầu khi làm mới.
+Danh sách phân trang nhận `limit` là số nguyên trong `1..100`, mặc định 20; `offset` là số nguyên không âm, mặc định 0. Chỉ dùng mặc định khi trường bị bỏ qua. `limit=0`, `offset<0`, null, sai kiểu hoặc vượt giới hạn trả `INVALID_PAYLOAD`; `offset=0` hợp lệ, không tự ép giá trị sai về giới hạn. Response có `items`, `limit`, `offset`, `has_more`. Phòng/lượt cá nhân xếp `exam_id DESC`; lịch sử xếp `submitted_at DESC, exam_id DESC`; thành viên xếp chủ phòng trước, sau đó `user_id ASC` rồi mới phân trang; kết quả phòng xếp `user_id ASC`; chủ đề xếp `id ASC`; dạng bài xếp theo `jlpt_question_types.position`. Dữ liệu thay đổi giữa hai trang có thể làm dịch offset; tải lại từ trang đầu khi làm mới.
 
 ### 5.2. Cấu hình đề `ExamConfig`
 

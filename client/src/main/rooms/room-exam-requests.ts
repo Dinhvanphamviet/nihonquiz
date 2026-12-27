@@ -28,6 +28,7 @@ export const roomExamMessages: Record<string, string> = {
   AUTH_REQUIRED: 'Vui lòng đăng nhập để tiếp tục.', INVALID_SESSION: 'Phiên đăng nhập đã kết thúc. Vui lòng đăng nhập lại.',
   CONNECTION_CLOSED: 'Kết nối đã thay đổi. Vui lòng chờ kết nối lại rồi tải lại phòng.',
   INVALID_PAYLOAD: 'Vui lòng kiểm tra lại cấu hình hoặc mã phòng.',
+  PROTOCOL_ERROR: 'Dữ liệu đề thi không hợp lệ. Vui lòng kết nối lại rồi tải lại bài.',
   FORBIDDEN: 'Bạn không có quyền mở hoặc thực hiện thao tác này trong phòng.',
   ROOM_NOT_FOUND: 'Không tìm thấy phòng thi. Vui lòng kiểm tra lại mã phòng.',
   ROOM_NOT_WAITING: 'Phòng đã bắt đầu hoặc kết thúc. Không thể tham gia, rời hoặc bắt đầu lại phòng.',
@@ -93,6 +94,13 @@ export class RoomExamRequests {
       const data = await this.network.sendRequest(action, payload)
       if (generation !== this.network.connectionGeneration || epoch !== this.epoch
         || this.auth.getAuthState().status !== 'authenticated') return fail(writing ? 'OUTCOME_UNKNOWN' : 'CONNECTION_CLOSED')
+      if (action === 'GET_EXAM_SECTION') {
+        const review = (payload as RequestPayloads['GET_EXAM_SECTION']).review === true
+        const page = data as ResponsePayloads['GET_EXAM_SECTION']
+        // Cùng DTO câu đơn, nhưng đáp án chỉ xuất hiện khi xem lại. Không chuyển response sai chế độ ra renderer.
+        if (page.items.some(item => review ? item.correct_option_position === undefined
+          : item.correct_option_position !== undefined || item.explanation !== undefined)) return fail('PROTOCOL_ERROR')
+      }
       return { ok: true, data }
     } catch (error) {
       // Không dùng phản hồi của phiên cũ. Với lệnh ghi, client chưa thể kết luận server đã thực hiện hay chưa.

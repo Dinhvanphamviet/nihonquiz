@@ -20,19 +20,19 @@ async function main() {
   const audioRoot = path.resolve(__dirname, '../src/renderer/public/exam-preview');
   const audio = fs.readFileSync(path.join(audioRoot, fs.readdirSync(audioRoot).find(file => file.endsWith('.wav'))));
   session.exam.exam_id = 123;
-  const groups = Array.from({ length: 4 }, (_, index) => {
+  const items = Array.from({ length: 4 }, (_, index) => {
     const position = index + 1, asset = 'test-audio-' + position;
-    const question = structuredClone(page.groups[0].questions[0]);
+    const question = structuredClone(page.items[0]);
     question.position = position;
     question.prompt.blocks.push({ type: 'audio', asset_version_id: asset });
-    return { ...structuredClone(page.groups[0]), group_position: position, questions: [question],
+    return { ...question,
       instructions: { blocks: [
         { type: 'text', text: 'NihonQuiz mock v1 · Nghe hiểu · N5 · Nghe nhiệm vụ · Mức 1 · Mẫu 019' },
         { type: 'text', text: '音声を聞いて、答えを一つ選んでください。' },
       ] },
       assets: [{ id: asset, kind: 'audio', media_type: 'audio/wav', byte_size: audio.length, sha256: 'a'.repeat(64) }] };
   });
-  ipcMain.on('exam-recovery-fixture', event => { event.returnValue = { session, groups, topics: catalog.topics, audio: [...audio] }; });
+  ipcMain.on('exam-recovery-fixture', event => { event.returnValue = { session, items, topics: catalog.topics, audio: [...audio] }; });
   await app.whenReady();
   window = new BrowserWindow({ show: false, width: 1440, height: 1000, webPreferences: {
     contextIsolation: true, sandbox: true, nodeIntegration: false, backgroundThrottling: false,
@@ -103,6 +103,6 @@ async function main() {
     assert.equal(layout.fits, true, 'review has no horizontal overflow at '+width+'x'+height);
   }
   assert.deepEqual(errors, []);
-  console.log('Exam recovery Electron: uncertain create blocked/reconciled without replay; failed initial IPC retried; rapid media navigation skips obsolete groups and WAV plays OK');
+  console.log('Exam recovery Electron: uncertain create blocked/reconciled without replay; failed initial IPC retried; rapid media navigation skips obsolete questions and WAV plays OK');
 }
 main().then(() => { window?.destroy(); app.quit(); }).catch(error => { console.error(error); window?.destroy(); app.exit(1); });

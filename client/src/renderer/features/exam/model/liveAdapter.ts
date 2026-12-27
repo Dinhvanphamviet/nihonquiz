@@ -34,8 +34,8 @@ export function createLiveExamAdapter(api: DesktopAPI): ExamUiAdapter {
     },
     getExamAnswers: (id, answers_revision, after_position) =>
       unwrap(api.getExamAnswers({ exam_id: examId(id), answers_revision, after_position })),
-    getExamSection: (id, section_position, after_group_position) =>
-      unwrap(api.getExamSection({ exam_id: examId(id), section_position, after_group_position })),
+    getExamSection: (id, section_position, after_position) =>
+      unwrap(api.getExamSection({ exam_id: examId(id), section_position, after_position })),
     async getExamAsset(id, assetId, metadata, review, signal) {
       if (!metadata || metadata.id !== assetId) throw new Error('Thiếu thông tin tệp trong đề thi.')
       const bytes = await downloads.run(() => unwrap(api.downloadAsset({

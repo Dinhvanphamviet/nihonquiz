@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { toast } from "sonner";
 import type { AvailableQuestionType } from "@shared/models";
 import type { ExamConfigInput } from "@shared/protocol";
 import { useExamGateway } from "@/features/exam/model/gateway";
@@ -10,12 +11,11 @@ export function useExamConfiguration(onSubmit?: (config:ExamConfigInput)=>Promis
     counts:{"1":"10","2":"0","3":"0","4":"0","5":"0"},rows:[]});
   const [catalog,setCatalog]=useState<Awaited<ReturnType<typeof api.getRoomCreationCatalog>> | null>(null);
   const [types,setTypes]=useState<AvailableQuestionType[]>([]);
-  const [catalogError,setCatalogError]=useState(""),[typesError,setTypesError]=useState(""),[error,setError]=useState("");
+  const [catalogError,setCatalogError]=useState(""),[typesError,setTypesError]=useState("");
   const [typesLoading,setTypesLoading]=useState(false),[busy,setBusy]=useState(false);
   const [retryVersion,setRetryVersion]=useState(0);
   const nextId=useRef(1),inFlight=useRef(false);
   const loadCatalog=useCallback(()=>setRetryVersion(v=>v+1),[]);
-  useEffect(()=>{if(!blocked)setError("");},[blocked]);
   useEffect(()=>{
     let active=true;setCatalogError("");
     void api.getRoomCreationCatalog().then(value=>{if(active)setCatalog(value);})
@@ -33,7 +33,6 @@ export function useExamConfiguration(onSubmit?: (config:ExamConfigInput)=>Promis
     return()=>{active=false;};
   },[draft.level,draft.topic,draft.mode,retryVersion,api]);
   function update(patch: Partial<ExamConfigDraft>){
-    setError("");
     const changedFilter=("level" in patch && patch.level!==draft.level) || ("topic" in patch && patch.topic!==draft.topic);
     let next={...draft,...patch};
     if(next.mode==="by_type" && !next.level) next.level="N5";
@@ -51,16 +50,16 @@ export function useExamConfiguration(onSubmit?: (config:ExamConfigInput)=>Promis
   const units=draft.rows.reduce((n,row)=>n+(Number(row.quantity)||0),0);
   const invalidTypes=draft.mode==="by_type" && (typesLoading || !!typesError || draft.rows.some(row=>!types.some(t=>t.question_type===row.type)));
   async function handleSubmit(event:FormEvent){
-    event.preventDefault();if(inFlight.current || blocked || !onSubmit)return;setError("");
+    event.preventDefault();if(inFlight.current || blocked || !onSubmit)return;
     try {
       const input=buildExamConfig(draft);
       if(!catalog || catalogError || invalidTypes) throw new Error("Vui lòng kiểm tra lại danh mục và các dạng bài đã chọn.");
       inFlight.current=true;setBusy(true);
       await onSubmit(input);
-    }catch(e){setError(e instanceof Error?e.message:"Không thể gửi cấu hình. Vui lòng thử lại.");}
+    }catch(e){toast.error(e instanceof Error?e.message:"Không thể gửi cấu hình. Vui lòng thử lại.");}
     finally{inFlight.current=false;setBusy(false);}
   }
-  return {previewOnly:api.previewOnly,draft,catalog,catalogError,types,typesError,typesLoading,error,busy,minutes,total,units,validationError,
+  return {previewOnly:api.previewOnly,draft,catalog,catalogError,types,typesError,typesLoading,busy,minutes,total,units,validationError,
     canSubmit:!!config && !!catalog && !catalogError && !invalidTypes && !busy && !blocked,
     update,addRow,patchRow,handleSubmit,retry:loadCatalog};
 }

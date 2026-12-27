@@ -200,7 +200,7 @@ async function run() {
     await click('[aria-label="Cài đặt"]')
     await wait(`!!document.getElementById('connection-port') && !document.getElementById('connection-port').disabled`)
     await fill('connection-port', String(offlinePort)); await button('Lưu và kết nối')
-    await wait(`document.querySelector('[role="dialog"] [role="alert"]')?.textContent.includes('kiểm tra mạng')`)
+    await wait(`document.querySelector('[data-sonner-toast][data-type="error"]')?.textContent.includes('kiểm tra mạng')`)
     assert.notEqual(auth.getAuthState().status, 'authenticated')
     assert.equal(settings.get().port, offlinePort)
     await wait(`!document.getElementById('connection-port').disabled`)

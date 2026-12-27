@@ -78,7 +78,7 @@ test('review uses question cursors across sections and rejects the old grouped r
   assert.deepEqual(requests.map(r=>[r.section_position,r.after_position]),[[1,0],[1,1],[2,0]])
   assert.ok(requests.every(r=>r.review===true && !('after_group_position' in r)))
   api.getExamSection=async()=>ok({exam_id:7,section:{position:1},groups:[],next_after_group_position:null})
-  await assert.rejects(loadPracticeReview(api,'7'),/chưa hỗ trợ/)
+  await assert.rejects(loadPracticeReview(api,'7'),/định dạng câu đơn/)
   api.getExamSection=async()=>ok({exam_id:7,section:{position:1},items:[q(1)],next_after_position:2})
   await assert.rejects(loadPracticeReview(api,'7'),/Không thể đọc tiếp/)
   api.getExamSection=async()=>ok({exam_id:7,section:{position:1},items:[q(2)],next_after_position:null})

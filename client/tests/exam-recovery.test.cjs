@@ -225,7 +225,7 @@ test('an internal create error also requires reconciliation because a response c
   assert.deepEqual((await env.recovery.recover()).items, [{ exam_id: 20, mode: 'practice' }]);
 });
 
-test('media queue keeps cancelled active IPCs within the limit and skips obsolete waiting groups', async () => {
+test('media queue keeps cancelled active IPCs within the limit and skips obsolete waiting questions', async () => {
   const { AssetDownloadQueue } = loader()('renderer/features/exam/model/assetDownloadQueue');
   const queue = new AssetDownloadQueue(), calls = [], pending = [], aborts = [];
   let active = 0, maximum = 0;
@@ -273,7 +273,7 @@ test('live adapter and media hook load the current group after fast navigation w
     });
     const { useExamMedia } = load('renderer/features/exam/model/useExamMedia');
     let setGroup;
-    const group = id => ({ group_position: id, assets: [{ id: String(id), media_type: 'audio/wav', byte_size: 1, sha256: 'a'.repeat(64) }] });
+    const group = id => ({ position: id, assets: [{ id: String(id), media_type: 'audio/wav', byte_size: 1, sha256: 'a'.repeat(64) }] });
     runner.mount(() => {
       const [current, update] = runner.react.useState(group(1)); setGroup = update;
       return useExamMedia('7', current, true);
@@ -290,14 +290,14 @@ test('live adapter and media hook load the current group after fast navigation w
   } finally { adapter?.dispose(); URL.createObjectURL = originalCreate; URL.revokeObjectURL = originalRevoke; }
 });
 
-test('review media reuses downloaded files across groups and releases the cache on unmount', async () => {
+test('review media reuses downloaded files across questions and releases the cache on unmount', async () => {
   const runner = hooks(), calls = [], revoked = [];
   const originalRevoke = URL.revokeObjectURL;
   URL.revokeObjectURL = url => revoked.push(url);
   try {
     const api = { getExamAsset: async (_exam, id) => { calls.push(id); return { url: 'blob:' + id } } };
     const { useExamMedia } = loader({ react: runner.react, './gateway': { useExamGateway: () => api } })('renderer/features/exam/model/useExamMedia');
-    const group = (position, id) => ({ group_position: position, assets: [{ id, sha256: 'a'.repeat(64), byte_size: 1 }] });
+    const group = (position, id) => ({ position, assets: [{ id, sha256: 'a'.repeat(64), byte_size: 1 }] });
     let change;
     runner.mount(() => { const [current, set] = runner.react.useState(group(1, 'audio')); change = set; return useExamMedia('18', current, true, true) });
     await flush(); assert.deepEqual(calls, ['audio']);
@@ -337,7 +337,7 @@ for (const target of ['exam', 'results']) for (const failure of ['getConnectionS
         current_section_position: 1, sections: [{ position: 1, start_offset_seconds: 0, duration_seconds: 300 }],
         attempt: { submitted_at: null, answers_revision: 0 } } }),
       getExamAnswers: async () => ({ exam_id: 7, answers_revision: 0, items: [], next_after_position: null }),
-      getExamSection: async () => ({ exam_id: 7, section: { position: 1 }, groups: [], next_after_group_position: null }),
+      getExamSection: async () => ({ exam_id: 7, section: { position: 1 }, items: [], next_after_position: null }),
       getRoomDetails: async () => ({ room: { exam_id: 7, status: 'finished', member_count: 1 } }),
       getRoomResults: async () => ({ offset: 0, limit: 100, has_more: false, items: [{ exam_id: 7, user_id: 7 }] }),
     };

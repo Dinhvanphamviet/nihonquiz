@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { toast } from 'sonner'
 import { useNavigate } from 'react-router'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -58,7 +59,7 @@ export function ResumeExams({ userId }: { userId: number }) {
       else if (exam.mode === 'room' && exam.status === 'waiting') navigate(base)
       else throw new Error('Bài thi này chưa có kết quả để mở.')
     } catch (error) {
-      if (ticket === scope.current) setError(error instanceof Error ? error.message : 'Không thể mở bài thi.')
+      if (ticket === scope.current) toast.error(error instanceof Error ? error.message : 'Không thể mở bài thi.')
     } finally {
       if (ticket === scope.current) { openingRef.current = false; setOpening(null) }
     }

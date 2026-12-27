@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { toast } from 'sonner'
 import { Link, useNavigate } from 'react-router'
 import { Plus, RefreshCw, Search } from 'lucide-react'
 import type { Page, RoomSummary } from '@shared/models'
@@ -19,7 +20,6 @@ export function RoomsPage() {
   const { busy, authError } = useRoomsState(), { state: auth } = useAuth(), mounted = useRoomPageMounted()
   const access = useRoomAccess()
   const [joinOpen, setJoinOpen] = useState(false), [filter, setFilter] = useState(() => store.getFilter())
-  const [error, setError] = useState<string | null>(null)
   useEffect(() => { store.showList(true); return () => store.showList(false) }, [store])
   const page = state.data
   const previousPage = useRef<Page<RoomSummary> | null>(null)
@@ -39,7 +39,6 @@ export function RoomsPage() {
       <Button size="sm" variant="ghost" disabled={state.loading} onClick={() => store.refreshList()}><RefreshCw className={`size-4 ${state.loading ? 'animate-spin' : ''}`} />Tải lại</Button>
     </div>
     <RoomError message={state.error} retry={() => store.refreshList()} />
-    <RoomError message={error} />
     <p role="status" className="sr-only">{state.loading ? 'Đang tải danh sách phòng…' : state.stale ? 'Danh sách đang chờ cập nhật.' : ''}</p>
     <section aria-label="Danh sách phòng thi" aria-busy={updating} data-slot="room-results" className="relative mt-4 min-h-[180px]">
       {displayPage && <div inert={updating}>
@@ -48,14 +47,13 @@ export function RoomsPage() {
         return <RoomCard key={room.exam_id} room={room} action={<>
         {(owner || access[room.exam_id] === 'member') && <span className="mr-auto self-center pr-2 text-xs text-muted-foreground">{owner ? 'Bạn là chủ phòng' : 'Đã tham gia'}</span>}
         <Button disabled={busy || updating || action.kind === 'none'} onClick={async () => {
-        setError(null)
         if (action.kind === 'retry') { store.access.retry(); return }
         if (action.kind === 'open') { navigate(`/app/rooms/${room.exam_id}`); return }
         if (action.kind !== 'join') return
         try {
           const result = await store.write('joinRoom', { room_code: room.room_code })
           if (result && mounted.current) navigate(`/app/rooms/${result.room.exam_id}`)
-        } catch (error) { if (mounted.current) setError(error instanceof Error ? error.message : 'Không thể tham gia phòng.') }
+        } catch (error) { if (mounted.current) toast.error(error instanceof Error ? error.message : 'Không thể tham gia phòng.') }
       }}>{action.label}</Button></>} />
       })}</div>}
       {displayPage.items.length === 0 && <div className="flex min-h-[180px] items-center justify-center rounded-xl border bg-white p-12 text-center text-muted-foreground">Chưa có phòng phù hợp. Bạn có thể tạo phòng mới hoặc đổi bộ lọc.</div>}

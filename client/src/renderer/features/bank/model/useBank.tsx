@@ -1,4 +1,5 @@
 import { BankConfirmProvider } from '../components/bankConfirm'
+import { toast } from 'sonner'
 import { createContext, useContext, useEffect, useRef, useState, type DependencyList, type ReactNode } from 'react'
 import { Navigate, NavLink, Outlet } from 'react-router'
 import type { IpcResult } from '@shared/ipc'
@@ -24,8 +25,10 @@ function useOperations() {
       setPending(true); setError('')
       try { const result=await bankData(call());return alive.current?result:undefined } catch (error) {
         if(!alive.current)return
-        setError(error instanceof Error ? error.message : 'Chưa thể lưu dữ liệu.')
+        const message = error instanceof Error ? error.message : 'Chưa thể lưu dữ liệu.'
+        setError(message)
         if (error && typeof error === 'object' && 'code' in error && error.code === 'OUTCOME_UNKNOWN') setUncertain(true)
+        else toast.error(message)
       } finally { busy.current=false;if(alive.current)setPending(false) }
     },
   }
@@ -36,7 +39,7 @@ function Workspace({ children }: { children: ReactNode }) {
   return <Context.Provider value={operations}><BankConfirmProvider>
     <div className="mb-6 flex flex-wrap gap-2 border-b border-[#e2ded7] pb-4">{[['/app/bank','Câu hỏi'],['/app/bank/assets','Media']].map(([to,label]) =>
       <NavLink key={to} end to={to} className={({isActive})=>`rounded-lg px-4 py-2 text-sm font-semibold ${isActive?'bg-[#f0e4e2] text-[#91363a]':'text-muted-foreground hover:bg-white'}`}>{label}</NavLink>)}</div>
-    {operations.error && <div role="alert" className="mb-5 rounded-xl border border-[#e1c6c3] bg-white p-4 text-sm">
+    {operations.uncertain && operations.error && <div role="alert" className="mb-5 rounded-xl border border-[#e1c6c3] bg-white p-4 text-sm">
       <p>{operations.error}</p>{operations.uncertain && <div className="mt-3 flex gap-3"><NavLink className="underline" to="/app/bank">Kiểm tra danh sách</NavLink><Button size="sm" variant="outline" onClick={operations.acknowledge}>Đã kiểm tra</Button></div>}
     </div>}{children}
   </BankConfirmProvider></Context.Provider>

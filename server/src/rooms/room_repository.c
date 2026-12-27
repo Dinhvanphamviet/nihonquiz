@@ -338,7 +338,8 @@ AppErrorCode repo_room_members_page_tx(sqlite3 *db, const RoomPageInput *in, Mem
      */
     int rc = result.items ? sqlite3_prepare_v2(db, "SELECT a.user_id,u.display_name,a.user_id=e.owner_id,a.joined_at,a.submitted_at "
         "FROM attempts a JOIN users u ON u.id=a.user_id JOIN exams e ON e.id=a.exam_id "
-        "WHERE a.exam_id=?1 AND e.mode='room' ORDER BY a.user_id LIMIT ?2 OFFSET ?3", -1, &stmt, NULL) : SQLITE_NOMEM;
+        /* Xếp chủ phòng trước khi phân trang; các thành viên còn lại giữ thứ tự user_id. */
+        "WHERE a.exam_id=?1 AND e.mode='room' ORDER BY (a.user_id=e.owner_id) DESC,a.user_id LIMIT ?2 OFFSET ?3", -1, &stmt, NULL) : SQLITE_NOMEM;
     /* Bước 2: Gắn dữ liệu của lượt gọi vào tham số SQL trước khi chạy câu lệnh. */
     if (rc == SQLITE_OK) rc = sqlite3_bind_int64(stmt, 1, in->exam_id);
     AppErrorCode code = read_page(stmt, rc, result.page, result.items, sizeof *result.items,

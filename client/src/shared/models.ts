@@ -172,7 +172,6 @@ export type QuestionOption =
   | { position: PositiveInt; presentation: 'number_only'; content: null }
 export interface ExamQuestion {
   position: PositiveInt
-  position_in_group: PositiveInt
   jlpt_level: JlptLevel | null
   question_type: QuestionTypeCode | null
   prompt: ContentDocument
@@ -180,6 +179,9 @@ export interface ExamQuestion {
   options: QuestionOption[]
   correct_option_position?: PositiveInt
   explanation?: string
+  instructions: ContentDocument
+  stimuli: Stimulus[]
+  assets: AssetMetadata[]
 }
 export interface Stimulus {
   position: PositiveInt
@@ -193,18 +195,11 @@ export interface AssetMetadata {
   sha256: string /* Đúng 64 ký tự hex chữ thường. */
   byte_size: PositiveInt
 }
-export interface ExamGroup {
-  group_position: PositiveInt
-  instructions: ContentDocument
-  stimuli: Stimulus[]
-  questions: ExamQuestion[]
-  assets: AssetMetadata[]
-}
 export interface SectionPage {
   exam_id: PositiveInt
   section: Section
-  groups: ExamGroup[]
-  next_after_group_position: PositiveInt | null
+  items: ExamQuestion[]
+  next_after_position: PositiveInt | null
 }
 export interface AssetChunk {
   exam_id: PositiveInt
@@ -289,16 +284,10 @@ export interface BankUploadState {
 }
 
 /** Câu xem lại độc lập cùng ngữ liệu của snapshot; lựa chọn đã lưu đọc qua GET_EXAM_ANSWERS. */
-export interface HistoryQuestion extends Omit<ExamQuestion, 'position_in_group' | 'correct_option_position'> {
+export interface HistoryQuestion extends ExamQuestion {
   correct_option_position: PositiveInt
-  instructions: ContentDocument
-  stimuli: Stimulus[]
-  assets: AssetMetadata[]
 }
-/** Contract xem lại câu đơn; phần đọc snapshot trên server do Quân cập nhật. */
-export interface HistorySectionPage {
-  exam_id: PositiveInt
-  section: Section
+/** Trang xem lại câu đơn từ snapshot, dùng cùng cursor với trang đang thi. */
+export interface HistorySectionPage extends Omit<SectionPage, 'items'> {
   items: HistoryQuestion[]
-  next_after_position: PositiveInt | null
 }
