@@ -89,8 +89,8 @@ static void test_catalog(void)
     QuestionTypePage types = {0};
     OK(question_type_list_available(&services, &context, &filter, &types, NULL));
     assert(types.count == 1 && types.has_more && types.items[0].question_type == QUESTION_READING_SHORT);
-    assert(types.items[0].selection_unit == UNIT_GROUP && types.items[0].available_count == 2);
-    assert(types.items[0].level_counts[1] == 1 && types.items[0].level_counts[3] == 1);
+    assert(types.items[0].selection_unit == UNIT_QUESTION && types.items[0].available_count == 5);
+    assert(types.items[0].level_counts[0] == 2 && types.items[0].level_counts[2] == 2 && types.items[0].level_counts[4] == 1);
     question_type_page_free(&types);
 
     const char request_json[] = "{\"version\":1,\"type\":\"request\",\"request_id\":\"catalog\","
@@ -103,7 +103,7 @@ static void test_catalog(void)
     OK(router_dispatch(&services, &context, &request, now, &response, &events, NULL));
     json_t *item = json_array_get(json_object_get(response.payload, "items"), 0);
     assert(strcmp(json_string_value(json_object_get(item, "question_type")), "reading_short") == 0);
-    assert(json_integer_value(json_object_get(item, "level_4_count")) == 1);
+    assert(json_integer_value(json_object_get(item, "level_5_count")) == 1);
     assert(json_is_true(json_object_get(response.payload, "has_more")));
     protocol_request_free(&request);
     protocol_response_free(&response);
@@ -123,25 +123,25 @@ static void test_snapshot_and_rollback(void)
     OK(exam_plan_build_tx(&services, &total, &plan, NULL));
     assert(plan.section_count == 1 && plan.question_count == 2);
     OK(exam_plan_store_tx(&services, 11, &plan, NULL));
-    assert(scalar("SELECT count(*) FROM exam_groups WHERE exam_id=11") > 0);
+    assert(scalar("SELECT count(*) FROM exam_snapshots WHERE exam_id=11") > 0);
     /* A stale payload must leave the previous draft in place inside the caller transaction. */
-    const int64_t first = scalar("SELECT group_id FROM exam_groups WHERE exam_id=11 AND position=1");
-    char *snapshot = plan.groups[0].snapshot_json.data;
+    const int64_t first = scalar("SELECT entry_id FROM exam_snapshots WHERE exam_id=11 AND position=1");
+    char *snapshot = plan.snapshots[0].snapshot_json.data;
     assert(snapshot[0] == '{');
-    char *value = strstr(snapshot, "\"transcript\":");
+    char *value = strstr(snapshot, "\"difficulty\":");
     assert(value);
     value[1] = 'X';
     assert(exam_plan_store_tx(&services, 11, &plan, NULL) == APP_INSUFFICIENT_QUESTIONS);
     assert(!sqlite3_get_autocommit(services.db));
-    assert(scalar("SELECT group_id FROM exam_groups WHERE exam_id=11 AND position=1") == first);
+    assert(scalar("SELECT entry_id FROM exam_snapshots WHERE exam_id=11 AND position=1") == first);
     OK(database_rollback(services.db));
-    assert(scalar("SELECT count(*) FROM exam_groups WHERE exam_id=11") == 0);
+    assert(scalar("SELECT count(*) FROM exam_snapshots WHERE exam_id=11") == 0);
     exam_plan_free(&plan);
 
     TypeQuota quotas[] = {
         { QUESTION_READING_SHORT, {false, 0}, 1 },
         { QUESTION_SENTENCE_COMPOSITION, {true, 3}, 1 },
-        { QUESTION_READING_SHORT, {true, 2}, 1 }
+        { QUESTION_READING_SHORT, {true, 1}, 1 }
     };
     ExamConfig by_type = { .selection_mode = SELECT_BY_TYPE, .jlpt_level = LEVEL_N3,
         .duration_seconds = {true, 1800}, .type_quotas = quotas, .type_quota_count = 3 };
@@ -151,17 +151,17 @@ static void test_snapshot_and_rollback(void)
     assert(copy.type_quotas != quotas && copy.type_quota_count == 3);
     exam_config_free(&copy);
     OK(exam_plan_build_tx(&services, &by_type, &plan, NULL));
-    assert(plan.group_count == 3 && plan.question_count == 6);
-    assert(plan.groups[0].placement.group_id == 31);
+    assert(plan.snapshot_count == 3 && plan.question_count == 3);
+    assert(plan.snapshots[0].placement.entry_id == 31);
     OK(exam_plan_store_tx(&services, 12, &plan, NULL));
     sql("UPDATE exams SET started_at=unixepoch() WHERE id=12");
-    assert(scalar("SELECT count(*) FROM exam_payload WHERE exam_id=12") == 6);
+    assert(scalar("SELECT count(*) FROM exam_payload WHERE exam_id=12") == 3);
     assert(exam_plan_store_tx(&services, 12, &plan, NULL) == APP_INVALID_STATE);
     exam_plan_free(&plan);
     OK(database_rollback(services.db));
 
     OK(database_begin_immediate(services.db));
-    quotas[0].quantity = 2;
+    quotas[0].quantity = 5;
     assert(exam_plan_build_tx(&services, &by_type, &plan, NULL) == APP_INSUFFICIENT_QUESTIONS);
     quotas[0] = quotas[2];
     assert(exam_plan_build_tx(&services, &by_type, &plan, NULL) == APP_INVALID_PAYLOAD);
@@ -187,7 +187,7 @@ static void test_jlpt(void)
     OK(question_candidates_load_tx(&services, &normalized, &sections, &candidates, NULL));
     bool seen_listening = false;
     for (size_t i = 0; i < candidates.count; ++i)
-        if (candidates.items[i].group_id == 32) seen_listening = candidates.items[i].section_position == 3;
+        if (candidates.items[i].entry_id == 32) seen_listening = candidates.items[i].section_position == 3;
     assert(seen_listening);
     ExamPlan plan = {0};
     assert(exam_plan_build_tx(&services, &config, &plan, NULL) == APP_INSUFFICIENT_QUESTIONS);
@@ -197,8 +197,8 @@ static void test_jlpt(void)
     OK(database_rollback(services.db));
 
     OK(database_begin_immediate(services.db));
-    sql("INSERT INTO question_groups(id) VALUES(100);"
-        "INSERT INTO questions(id,group_id,position,topic_id,jlpt_level,question_type,difficulty,"
+    sql("INSERT INTO bank_question_ids VALUES(100); INSERT INTO bank_question_details(id) VALUES(100);"
+        "INSERT INTO questions(id,entry_id,position,topic_id,jlpt_level,question_type,difficulty,"
         "prompt_json,correct_option_position) "
         "SELECT 100,100,1,topic_id,'N3',question_type,difficulty,prompt_json,correct_option_position "
         "FROM questions WHERE id=1;"
@@ -206,10 +206,10 @@ static void test_jlpt(void)
         "SELECT 100,position,content_json FROM question_options WHERE question_id=1;");
     config.difficulty_quotas[0] = 2;
     OK(exam_plan_build_tx(&services, &config, &plan, NULL));
-    assert(plan.group_count == 3 && plan.question_count == 3);
-    for (size_t i = 0; i < plan.group_count; ++i)
-        assert(plan.groups[i].placement.section_position == (int64_t)i + 1);
-    assert(plan.groups[0].placement.group_id == 100 && plan.groups[2].placement.group_id == 32);
+    assert(plan.snapshot_count == 3 && plan.question_count == 3);
+    for (size_t i = 0; i < plan.snapshot_count; ++i)
+        assert(plan.snapshots[i].placement.section_position == (int64_t)i + 1);
+    assert(plan.snapshots[0].placement.entry_id == 100 && plan.snapshots[2].placement.entry_id == 32);
     exam_plan_free(&plan);
     OK(database_rollback(services.db));
 }
@@ -223,14 +223,14 @@ static void test_jlpt(void)
  * @param[in] medium Giá trị <code>medium</code> do bên gọi truyền vào.
  * @return Giá trị số đã tính cho <code>check</code> <code>subset</code>.
  */
-static int check_subset(const GroupCandidate groups[], size_t count, unsigned mask, int64_t easy, int64_t medium)
+static int check_subset(const QuestionCandidate groups[], size_t count, unsigned mask, int64_t easy, int64_t medium)
 {
     unsigned sections = 0;
     for (size_t i = 0; i < count; ++i) {
         if (!(mask & (1u << i))) continue;
         sections |= 1u << (groups[i].section_position - 1);
-        easy -= groups[i].difficulty_counts[0];
-        medium -= groups[i].difficulty_counts[2];
+        easy -= (groups[i].difficulty == 1);
+        medium -= (groups[i].difficulty == 3);
     }
     return sections == 7 && easy == 0 && medium == 0;
 }
@@ -240,15 +240,15 @@ static int check_subset(const GroupCandidate groups[], size_t count, unsigned ma
  */
 static void test_exact_selection(void)
 {
-    GroupCandidate groups[8] = {
-        {.group_id=1,.section_position=1,.question_count=2,.difficulty_counts={1,0,1}},
-        {.group_id=2,.section_position=1,.question_count=1,.difficulty_counts={1}},
-        {.group_id=3,.section_position=2,.question_count=3,.difficulty_counts={1,0,2}},
-        {.group_id=4,.section_position=2,.question_count=1,.difficulty_counts={1}},
-        {.group_id=5,.section_position=2,.question_count=2,.difficulty_counts={1,0,1}},
-        {.group_id=6,.section_position=3,.question_count=1,.difficulty_counts={0,0,1}},
-        {.group_id=7,.section_position=3,.question_count=1,.difficulty_counts={1}},
-        {.group_id=8,.section_position=3,.question_count=2,.difficulty_counts={0,0,2}}
+    QuestionCandidate groups[8] = {
+        {.entry_id=1,.section_position=1,.difficulty=1},
+        {.entry_id=2,.section_position=1,.difficulty=1},
+        {.entry_id=3,.section_position=2,.difficulty=3},
+        {.entry_id=4,.section_position=2,.difficulty=1},
+        {.entry_id=5,.section_position=2,.difficulty=1},
+        {.entry_id=6,.section_position=3,.difficulty=3},
+        {.entry_id=7,.section_position=3,.difficulty=1},
+        {.entry_id=8,.section_position=3,.difficulty=3}
     };
     CandidateList list = { groups, 8 };
     for (int easy = 0; easy <= 7; ++easy) {
@@ -257,33 +257,32 @@ static void test_exact_selection(void)
             bool possible = false;
             for (unsigned mask = 0; mask < 256; ++mask)
                 if (check_subset(groups, list.count, mask, easy, medium)) possible = true;
-            GroupSelection selected = {0};
+            QuestionSelection selected = {0};
             const int64_t quotas[5] = {easy, 0, medium};
-            AppErrorCode code = select_groups_total(&list, quotas, 3, &selected, NULL);
+            AppErrorCode code = select_questions_total(&list, quotas, 3, &selected, NULL);
             assert(code == (possible ? APP_OK : APP_INSUFFICIENT_QUESTIONS));
             if (possible) {
                 unsigned mask = 0;
                 for (size_t i = 0; i < selected.count; ++i)
-                    mask |= 1u << (selected.items[i].group_id - 1);
+                    mask |= 1u << (selected.items[i].entry_id - 1);
                 assert(check_subset(groups, list.count, mask, easy, medium));
             }
-            group_selection_free(&selected);
+            question_selection_free(&selected);
         }
     }
-    GroupCandidate *singletons = calloc(1500, sizeof *singletons);
+    QuestionCandidate *singletons = calloc(1500, sizeof *singletons);
     assert(singletons);
     for (size_t i = 0; i < 1500; ++i) {
-        singletons[i].group_id = (int64_t)i + 1;
+        singletons[i].entry_id = (int64_t)i + 1;
         singletons[i].section_position = (int64_t)(i % 3) + 1;
-        singletons[i].question_count = 1;
-        singletons[i].difficulty_counts[i % 5] = 1;
+        singletons[i].difficulty = (int64_t)(i % 5) + 1;
     }
     list = (CandidateList){ singletons, 1500 };
-    GroupSelection selected = {0};
+    QuestionSelection selected = {0};
     const int64_t quotas[5] = {120, 120, 120, 120, 120};
-    OK(select_groups_total(&list, quotas, 3, &selected, NULL));
+    OK(select_questions_total(&list, quotas, 3, &selected, NULL));
     assert(selected.count == 600);
-    group_selection_free(&selected);
+    question_selection_free(&selected);
     free(singletons);
 }
 
@@ -296,7 +295,7 @@ static void test_size(void)
     ExamConfig config = { .duration_seconds = {true, 900}, .difficulty_quotas = {2, 0, 0, 0, 0} };
     ExamPlan plan = {0};
     OK(exam_plan_build_tx(&services, &config, &plan, NULL));
-    PlannedGroup *group = &plan.groups[0];
+    PlannedQuestion *group = &plan.snapshots[0];
     json_t *snapshot = json_loads(group->snapshot_json.data, 0, NULL);
     assert(snapshot);
     char *large = malloc(NQ_MAX_FRAME_BYTES + 1);
@@ -330,7 +329,7 @@ static void test_size(void)
 int main(void)
 {
     assert(sqlite3_open(":memory:", &services.db) == SQLITE_OK);
-    load_sql("../sql/schema.sql");
+    load_sql("../build/test-schema.sql");
     load_sql("../sql/demo.sql");
     OK(session_registry_create(&services.sessions, NULL));
     test_catalog();

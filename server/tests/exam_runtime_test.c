@@ -58,7 +58,7 @@ static void setup(void)
 {
     services = (ServiceContext){ .config=&config };
     assert(sqlite3_open(":memory:", &services.db) == SQLITE_OK);
-    load_sql("../sql/schema.sql");
+    load_sql("../build/test-schema.sql");
     load_sql("../sql/demo.sql");
     OK(session_registry_create(&services.sessions, NULL));
 }
@@ -173,15 +173,15 @@ static void test_practice(void)
     response = call(&learner, "GET_EXAM_SECTION", "{\"exam_id\":21,\"section_position\":1,\"limit\":2}", now);
     char *wire = json_dumps(response.payload, JSON_COMPACT);
     assert(wire && !strstr(wire,"correct_option_position") && !strstr(wire,"transcript") && !strstr(wire,"storage_key"));
-    assert(json_array_size(json_object_get(response.payload,"groups")) == 2);
-    assert(json_integer_value(json_object_get(response.payload,"next_after_group_position")) == 2);
+    assert(json_array_size(json_object_get(response.payload,"items")) == 2);
+    assert(json_integer_value(json_object_get(response.payload,"next_after_position")) == 2);
     free(wire);
     protocol_response_free(&response);
     response = call(&learner, "GET_EXAM_SECTION",
-                    "{\"exam_id\":21,\"section_position\":1,\"after_group_position\":2}", now);
-    json_t *first = json_array_get(json_object_get(response.payload, "groups"), 0);
-    assert(json_integer_value(json_object_get(json_array_get(json_object_get(first,"questions"),0),"position")) == 4);
-    assert(json_is_null(json_object_get(response.payload,"next_after_group_position")));
+                    "{\"exam_id\":21,\"section_position\":1,\"after_position\":2}", now);
+    json_t *first = json_array_get(json_object_get(response.payload, "items"), 0);
+    assert(json_integer_value(json_object_get(first,"position")) == 3);
+    assert(json_is_null(json_object_get(response.payload,"next_after_position")));
     protocol_response_free(&response);
 
     AssetChunk asset = {0};
@@ -242,7 +242,7 @@ static void test_timeout(bool close_by_request)
         "VALUES(50,'room',1,'TIMEOUT',1,3,unixepoch()-20);"
         "INSERT INTO attempts(exam_id,user_id,joined_at) SELECT id,2,created_at FROM exams WHERE id=50;"
         "INSERT INTO exam_sections VALUES(50,1,'custom',3);"
-        "INSERT INTO exam_groups SELECT 50,1,1,group_id,payload_json FROM bank_group_payloads WHERE group_id=1;");
+        "INSERT INTO exam_snapshots SELECT 50,1,1,entry_id,payload_json FROM exam_snapshot_source WHERE entry_id=1;");
     EventBatch events = {0};
     start(50, now-5, &events);
     assert(events.count == 2 && events.items[0].payload.type == EVENT_EXAM_STARTED);
@@ -297,29 +297,29 @@ static void test_frame_budget(void)
     int64_t now = clock_unix_seconds();
     RequestContext owner = authenticate(1,now);
     sql("UPDATE questions SET prompt_json=json_object('blocks',json_array(json_object('type','text',"
-        "'text',replace(hex(zeroblob(275000)),'0','x')))) WHERE group_id IN (1,2);"
+        "'text',replace(hex(zeroblob(275000)),'0','x')))) WHERE entry_id IN (1,2);"
         "INSERT INTO exams(id,mode,owner_id,easy_count,duration_seconds) VALUES(51,'practice',1,2,120);"
         "INSERT INTO exam_sections VALUES(51,1,'custom',120);"
-        "INSERT INTO exam_groups SELECT 51,1,group_id,group_id,payload_json FROM bank_group_payloads WHERE group_id IN (1,2);");
+        "INSERT INTO exam_snapshots SELECT 51,1,entry_id,entry_id,payload_json FROM exam_snapshot_source WHERE entry_id IN (1,2);");
     EventBatch events = {0};
     now = clock_unix_seconds();
     start(51,now,&events);
     ProtocolResponse first = call(&owner,"GET_EXAM_SECTION","{\"exam_id\":51,\"section_position\":1}",now);
-    assert(json_array_size(json_object_get(first.payload,"groups")) == 1);
-    assert(json_integer_value(json_object_get(first.payload,"next_after_group_position")) == 1);
+    assert(json_array_size(json_object_get(first.payload,"items")) == 1);
+    assert(json_integer_value(json_object_get(first.payload,"next_after_position")) == 1);
     protocol_response_free(&first);
     ProtocolResponse last = call(&owner,"GET_EXAM_SECTION",
-        "{\"exam_id\":51,\"section_position\":1,\"after_group_position\":1}",now);
-    assert(json_array_size(json_object_get(last.payload,"groups")) == 1);
-    assert(json_is_null(json_object_get(last.payload,"next_after_group_position")));
+        "{\"exam_id\":51,\"section_position\":1,\"after_position\":1}",now);
+    assert(json_array_size(json_object_get(last.payload,"items")) == 1);
+    assert(json_is_null(json_object_get(last.payload,"next_after_position")));
     protocol_response_free(&last);
 
     /* A draft may also have been imported before the C planner checked frame sizes. */
     sql("UPDATE questions SET prompt_json=json_object('blocks',json_array(json_object('type','text',"
-        "'text',replace(hex(zeroblob(530000)),'0','x')))) WHERE group_id=2;"
+        "'text',replace(hex(zeroblob(530000)),'0','x')))) WHERE entry_id=2;"
         "INSERT INTO exams(id,mode,owner_id,easy_count,duration_seconds) VALUES(53,'practice',2,1,120);"
         "INSERT INTO exam_sections VALUES(53,1,'custom',120);"
-        "INSERT INTO exam_groups SELECT 53,1,1,group_id,payload_json FROM bank_group_payloads WHERE group_id=2;");
+        "INSERT INTO exam_snapshots SELECT 53,1,1,entry_id,payload_json FROM exam_snapshot_source WHERE entry_id=2;");
     OK(database_begin_immediate(services.db));
     CHECK(exam_start_tx(&services,53,clock_unix_seconds(),&events,NULL), APP_PAYLOAD_TOO_LARGE);
     ExamRecord draft = {0};
@@ -337,8 +337,8 @@ static void test_section_change(void)
     const int64_t now = clock_unix_seconds();
     const int64_t started = now - 6000;
     RequestContext learner = authenticate(3,started);
-    sql("BEGIN IMMEDIATE;INSERT INTO question_groups(id) VALUES(100);"
-        "INSERT INTO questions(id,group_id,position,topic_id,jlpt_level,question_type,difficulty,"
+    sql("BEGIN IMMEDIATE;INSERT INTO bank_question_ids VALUES(100); INSERT INTO bank_question_details(id) VALUES(100);"
+        "INSERT INTO questions(id,entry_id,position,topic_id,jlpt_level,question_type,difficulty,"
         "prompt_json,correct_option_position) "
         "SELECT 100,100,1,topic_id,'N3',question_type,difficulty,prompt_json,correct_option_position FROM questions WHERE id=1;"
         "INSERT INTO question_options(question_id,position,content_json) "
@@ -346,8 +346,8 @@ static void test_section_change(void)
         "INSERT INTO exams(id,mode,owner_id,exam_format,jlpt_level,easy_count,medium_count,duration_seconds,created_at) "
         "VALUES(52,'practice',3,'jlpt','N3',2,1,8400,unixepoch()-8401);"
         "INSERT INTO exam_sections SELECT 52,position,section_code,duration_seconds FROM jlpt_test_sections WHERE jlpt_level='N3';"
-        "INSERT INTO exam_groups SELECT 52,CASE group_id WHEN 100 THEN 1 WHEN 31 THEN 2 ELSE 3 END,"
-        "1,group_id,payload_json FROM bank_group_payloads WHERE group_id IN (31,32,100);COMMIT;");
+        "INSERT INTO exam_snapshots SELECT 52,CASE entry_id WHEN 100 THEN 1 WHEN 31 THEN 2 ELSE 3 END,"
+        "1,entry_id,payload_json FROM exam_snapshot_source WHERE entry_id IN (31,32,100);COMMIT;");
     EventBatch events = {0};
     start(52,started,&events);
     OK(exam_timer_tick(&services,started,&events,NULL));
@@ -399,8 +399,8 @@ static void test_write_crosses_deadline(void)
         "VALUES(54,'practice',1,1,3,unixepoch()-20),(55,'practice',1,1,3,unixepoch()-20),"
         "(56,'practice',1,1,3,unixepoch()-20);"
         "INSERT INTO exam_sections SELECT id,1,'custom',3 FROM exams WHERE id IN (54,55,56);"
-        "INSERT INTO exam_groups SELECT e.id,1,1,p.group_id,p.payload_json FROM exams e,bank_group_payloads p "
-        "WHERE e.id IN (54,55,56) AND p.group_id=1;");
+        "INSERT INTO exam_snapshots SELECT e.id,1,1,p.entry_id,p.payload_json FROM exams e,exam_snapshot_source p "
+        "WHERE e.id IN (54,55,56) AND p.entry_id=1;");
     EventBatch events = {0};
     start(54,now-5,&events);
     start(55,now-5,&events);

@@ -277,9 +277,8 @@ AppErrorCode question_type_list_available(ServiceContext *services, const Reques
         "count(CASE WHEN selection_difficulty=3 THEN 1 END),"
         "count(CASE WHEN selection_difficulty=4 THEN 1 END),"
         "count(CASE WHEN selection_difficulty=5 THEN 1 END),"
-        "count(*)-count(selection_difficulty) FROM bank_ready_groups "
+        "count(*)-count(selection_difficulty) FROM exam_inventory "
         "WHERE jlpt_level=?1 AND (?2 IS NULL OR topic_id=?2) "
-        "AND (selection_unit='group' OR question_count=1) "
         "GROUP BY question_type,category,selection_unit,type_position ORDER BY type_position "
         "LIMIT ?3 OFFSET ?4", -1, &stmt, NULL) : SQLITE_NOMEM;
     /* Bước 2: Gắn dữ liệu của lượt gọi vào tham số SQL trước khi chạy câu lệnh. */
@@ -293,7 +292,7 @@ AppErrorCode question_type_list_available(ServiceContext *services, const Reques
             const int category = lookup(column(stmt, 1), category_names, 4);
             AvailableQuestionType item = {
                 .question_type = question_type(column(stmt, 0)), .category = (Category)category,
-                .selection_unit = strcmp(column(stmt, 2), "group") == 0 ? UNIT_GROUP : UNIT_QUESTION,
+                .selection_unit = UNIT_QUESTION,
                 .available_count = sqlite3_column_int64(stmt, 3), .unrated_count = sqlite3_column_int64(stmt, 9)
             };
             if (category < 0 || !item.question_type) { rc = SQLITE_ERROR; break; }
@@ -390,7 +389,7 @@ AppErrorCode exam_sections_build_tx(ServiceContext *services, const ExamConfig *
  *   cung cấp.
  * @param[in] sections Các phần thi của cấu hình; nếu tham số là số, đây là số phần được phép
  *   khi ghép.
- * @param[out] out Ô của bên gọi nhận các nhóm câu đủ điều kiện từ kho khi thao tác có kết
+ * @param[out] out Ô của bên gọi nhận các câu đủ điều kiện từ kho khi thao tác có kết
  *   quả.
  * @param[out] error Ô nhận mã và chi tiết lỗi; các lời gọi không cần chi tiết có thể truyền
  *   NULL.
@@ -409,54 +408,48 @@ AppErrorCode question_candidates_load_tx(ServiceContext *services, const ExamCon
     /* Bước 1: Chuẩn bị câu lệnh SQL. Bước gắn tham số và chạy câu lệnh chỉ tiếp tục khi SQLite
      * trả trạng thái phù hợp.
      */
-    /* Nguồn ứng viên là các nhóm sẵn sàng trong exam_group_candidates. Bước này tải các nhóm phù
-     * hợp, còn exam_selection mới chọn nhóm nào được đưa vào đề.
+    /* Nguồn ứng viên là các câu sẵn sàng trong exam_question_candidates. Bước này tải các câu phù
+     * hợp, còn exam_selection mới chọn câu nào được đưa vào đề.
      */
     int rc = sqlite3_prepare_v2(services->db,
-        "SELECT group_id,coalesce(type_position,0),question_type,selection_unit,selection_difficulty,"
-        "question_count,easy_count,level_2_count,medium_count,level_4_count,hard_count,"
+        "SELECT entry_id,coalesce(type_position,0),question_type,selection_difficulty,"
         "CASE WHEN ?3=0 THEN 1 ELSE s.position END "
-        "FROM bank_ready_groups AS g LEFT JOIN jlpt_section_categories AS m"
+        "FROM exam_inventory AS g LEFT JOIN jlpt_section_categories AS m"
         " ON ?3=1 AND m.category=g.category LEFT JOIN jlpt_test_sections AS s"
         " ON s.section_code=m.section_code AND s.jlpt_level=?1 "
         "WHERE (?1 IS NULL OR g.jlpt_level=?1) AND (?2 IS NULL OR g.topic_id=?2) "
         "AND (?3=0 OR (jlpt_options_valid AND s.position IS NOT NULL)) "
-        "AND (?4=0 OR g.selection_unit='group' OR g.question_count=1) "
-        "AND (?4=1 OR (g.easy_count<=?5 AND g.level_2_count<=?6 AND g.medium_count<=?7 "
-        "AND g.level_4_count<=?8 AND g.hard_count<=?9)) ORDER BY group_id",
+        "AND (?4=1 OR CASE selection_difficulty WHEN 1 THEN ?5 WHEN 2 THEN ?6 "
+        "WHEN 3 THEN ?7 WHEN 4 THEN ?8 WHEN 5 THEN ?9 END > 0) ORDER BY entry_id",
         -1, &stmt, NULL);
     /* Bước 2: Gắn dữ liệu của lượt gọi vào tham số SQL trước khi chạy câu lệnh. */
     if (rc == SQLITE_OK) rc = sqlite3_bind_text(stmt, 1, jlpt_level_name(config->jlpt_level), -1, SQLITE_STATIC);
     if (rc == SQLITE_OK) rc = bind_topic(stmt, 2, config->topic_id);
     if (rc == SQLITE_OK) rc = sqlite3_bind_int(stmt, 3, config->exam_format == FORMAT_JLPT);
     if (rc == SQLITE_OK) rc = sqlite3_bind_int(stmt, 4, config->selection_mode == SELECT_BY_TYPE);
-    /* Loại nhóm vượt số câu ở bất kỳ mức độ khó nào, vì bộ đề phải khớp từng mức. */
+    /* Loại câu vượt số câu ở bất kỳ mức độ khó nào, vì bộ đề phải khớp từng mức. */
     for (int i = 0; rc == SQLITE_OK && i < 5; ++i)
         rc = sqlite3_bind_int64(stmt, 5 + i, config->difficulty_quotas[i]);
     CandidateList result = {0};
     size_t capacity = 0;
     if (rc == SQLITE_OK) {
         while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
-            const char *unit = column(stmt, 3);
-            GroupCandidate group = {
-                .group_id = sqlite3_column_int64(stmt, 0), .type_position = sqlite3_column_int64(stmt, 1),
-                .question_type = question_type(column(stmt, 2)),
-                .selection_unit = unit && strcmp(unit, "group") == 0 ? UNIT_GROUP : UNIT_QUESTION,
-                .selection_difficulty = { sqlite3_column_type(stmt, 4) != SQLITE_NULL, sqlite3_column_int64(stmt, 4) },
-                .question_count = sqlite3_column_int64(stmt, 5), .section_position = sqlite3_column_int64(stmt, 11)
+            QuestionCandidate candidate = {
+                .entry_id = sqlite3_column_int64(stmt, 0), .type_position = sqlite3_column_int64(stmt, 1),
+                .question_type = question_type(column(stmt, 2)), .difficulty = sqlite3_column_int64(stmt, 3),
+                .section_position = sqlite3_column_int64(stmt, 4)
             };
-            if (group.group_id <= 0 || group.section_position < 1 || group.section_position > (int64_t)sections->count) {
+            if (candidate.entry_id <= 0 || candidate.section_position < 1 || candidate.section_position > (int64_t)sections->count) {
                 rc = SQLITE_ERROR; break;
             }
-            for (int i = 0; i < 5; ++i) group.difficulty_counts[i] = sqlite3_column_int64(stmt, 6 + i);
             if (result.count == capacity) {
                 if (capacity > SIZE_MAX / 2 / sizeof *result.items) { rc = SQLITE_NOMEM; break; }
                 capacity = capacity ? 2 * capacity : 32;
-                GroupCandidate *items = realloc(result.items, capacity * sizeof *items);
+                QuestionCandidate *items = realloc(result.items, capacity * sizeof *items);
                 if (!items) { rc = SQLITE_NOMEM; break; }
                 result.items = items;
             }
-            result.items[result.count++] = group;
+            result.items[result.count++] = candidate;
         }
     }
     /* Bước 3: Giải phóng câu lệnh SQLite khi không còn đọc hoặc ghi thêm qua câu lệnh này. */

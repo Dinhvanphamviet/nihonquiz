@@ -110,9 +110,9 @@ class NetworkTests(unittest.TestCase):
             self.assert_reply(other, "after-timeout", "PING")
 
     def test_slow_reader_preserves_large_replies_and_other_client(self):
-        _, group_id = seed_room_stock(self.database, "T16 slow reader")
+        _, entry_id = seed_room_stock(self.database, "T16 slow reader")
         transcript = "abcdefgh" * (64 * 1024)
-        self.update_db("UPDATE question_groups SET transcript=? WHERE id=?", (transcript, group_id))
+        self.update_db("UPDATE bank_question_details SET transcript=? WHERE id=?", (transcript, entry_id))
 
         with self.ready_client() as slow, self.ready_client() as other:
             user = self.register(slow, "tls_slow_reader")
@@ -120,7 +120,7 @@ class NetworkTests(unittest.TestCase):
             self.login(slow, user["username"])
             slow.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 16 * 1024)
             slow.settimeout(10)
-            payload = {"group_id": group_id}
+            payload = {"question_id": entry_id}
             slow.sendall(make_frame("first", "BANK_GET_QUESTION", payload)
                          + make_frame("second", "BANK_GET_QUESTION", payload)
                          + make_frame("after-groups", "PING"))
@@ -130,8 +130,8 @@ class NetworkTests(unittest.TestCase):
             self.assertEqual(self.request(other, "while-unread", "PING"), {})
 
             for request_id in ("first", "second"):
-                group = self.assert_reply(slow, request_id, "BANK_GET_QUESTION")["payload"]["group"]
-                self.assertEqual(group["id"], group_id)
+                group = self.assert_reply(slow, request_id, "BANK_GET_QUESTION")["payload"]["entry"]
+                self.assertEqual(group["id"], entry_id)
                 self.assertTrue(group["transcript"] == transcript, "Large transcript changed in transit")
             self.assertEqual(self.assert_reply(slow, "after-groups", "PING")["payload"], {})
 
@@ -324,11 +324,11 @@ class NetworkTests(unittest.TestCase):
         with closing(sqlite3.connect(self.database)) as db, db:
             db.execute("PRAGMA foreign_keys=ON")
             topic_id = db.execute("INSERT INTO topics(name) VALUES('Chủ đề đọc nhóm TLS')").lastrowid
-            group_id = create_question_key(db, transcript="Ngữ liệu thử", active=False)
+            entry_id = create_question_key(db, transcript="Ngữ liệu thử", active=False)
             document = json.dumps({"blocks": [{"type": "text", "text": "Nội dung thử"}]})
             question_id = db.execute(
-                "INSERT INTO questions(group_id,position,topic_id,difficulty,prompt_json,correct_option_position) "
-                "VALUES(?,1,?,1,?,2)", (group_id, topic_id, document),
+                "INSERT INTO questions(entry_id,position,topic_id,difficulty,prompt_json,correct_option_position) "
+                "VALUES(?,1,?,1,?,2)", (entry_id, topic_id, document),
             ).lastrowid
             db.executemany(
                 "INSERT INTO question_options(question_id,position,content_json) VALUES(?,?,?)",
@@ -336,7 +336,7 @@ class NetworkTests(unittest.TestCase):
             )
 
         group_filter = {"topic_id": topic_id, "is_active": False, "limit": 1}
-        group_lookup = {"question_id": group_id}
+        group_lookup = {"question_id": entry_id}
         with self.client() as peer:
             self.request(peer, "early-list", "BANK_LIST_QUESTIONS", group_filter, failure="HANDSHAKE_REQUIRED")
             self.request(peer, "early-detail", "BANK_GET_QUESTION", group_lookup, failure="HANDSHAKE_REQUIRED")
@@ -352,11 +352,12 @@ class NetworkTests(unittest.TestCase):
             self.update_db("UPDATE users SET role='admin' WHERE id=?", (user["id"],))
             page = self.request(peer, "admin-list", "BANK_LIST_QUESTIONS", group_filter)
             self.assertEqual((page["limit"], page["has_more"]), (1, False))
-            self.assertEqual([(item["id"], item["is_active"], item["question_count"]) for item in page["items"]],
-                             [(group_id, False, 1)])
+            self.assertEqual([(item["id"], item["is_active"]) for item in page["items"]],
+                             [(entry_id, False)])
+            self.assertNotIn("question_count", page["items"][0])
             detail = self.request(peer, "admin-detail", "BANK_GET_QUESTION", group_lookup)["entry"]
             self.assertEqual((detail["id"], detail["is_active"], detail["transcript"]),
-                             (group_id, False, "Ngữ liệu thử"))
+                             (entry_id, False, "Ngữ liệu thử"))
             self.assertNotIn("questions", detail)
             question = detail["question"]
             self.assertEqual(question["correct_option_position"], 2)
@@ -402,7 +403,7 @@ class NetworkTests(unittest.TestCase):
                 db.execute("INSERT INTO topics(id,name) VALUES(900,'TLS test')")
                 create_question_key(db, key=900)
                 db.execute(
-                    "INSERT INTO questions(id,group_id,position,topic_id,difficulty,prompt_json,correct_option_position) "
+                    "INSERT INTO questions(id,entry_id,position,topic_id,difficulty,prompt_json,correct_option_position) "
                     "VALUES(900,900,1,900,1,?,1)",
                     ('{"blocks":[{"type":"text","text":"Question"}]}',),
                 )
@@ -412,16 +413,16 @@ class NetworkTests(unittest.TestCase):
                 db.execute("INSERT INTO exams(id,mode,owner_id,easy_count,duration_seconds) "
                            "VALUES(900,'practice',?,1,120)", (account["id"],))
                 db.execute("INSERT INTO exam_sections VALUES(900,1,'custom',120)")
-                db.execute("INSERT INTO exam_groups SELECT 900,1,1,group_id,payload_json "
-                           "FROM bank_group_payloads WHERE group_id=900")
+                db.execute("INSERT INTO exam_snapshots SELECT 900,1,1,entry_id,payload_json "
+                           "FROM exam_snapshot_source WHERE entry_id=900")
                 db.execute("UPDATE exams SET started_at=unixepoch() WHERE id=900")
             exam = {"exam_id": 900}
             self.request(other, "foreign", "GET_EXAM", exam, failure="FORBIDDEN")
             state = self.request(owner, "state", "GET_EXAM", exam)["exam"]
             self.assertEqual((state["status"], state["attempt"]["answers_revision"]), ("running", 0))
             section = self.request(owner, "section", "GET_EXAM_SECTION", {**exam, "section_position": 1})
-            self.assertEqual(section["groups"][0]["questions"][0]["position"], 1)
-            self.assertNotIn("correct_option_position", section["groups"][0]["questions"][0])
+            self.assertEqual(section["items"][0]["position"], 1)
+            self.assertNotIn("correct_option_position", section["items"][0])
             answer = self.request(owner, "answer", "UPDATE_ANSWER",
                                   {**exam, "position": 1, "selected_option_position": 1})
             self.assertEqual(answer["answers_revision"], 1)
@@ -438,8 +439,8 @@ class NetworkTests(unittest.TestCase):
                 db.execute("INSERT INTO exams(id,mode,room_code,owner_id,easy_count,duration_seconds,created_at) "
                            "VALUES(901,'room','TLS-T10',?,1,5,unixepoch()-10)", (account["id"],))
                 db.execute("INSERT INTO exam_sections VALUES(901,1,'custom',5)")
-                db.execute("INSERT INTO exam_groups SELECT 901,1,1,group_id,payload_json "
-                           "FROM bank_group_payloads WHERE group_id=900")
+                db.execute("INSERT INTO exam_snapshots SELECT 901,1,1,entry_id,payload_json "
+                           "FROM exam_snapshot_source WHERE entry_id=900")
                 db.execute("UPDATE exams SET started_at=unixepoch()-5 WHERE id=901")
             submitted = receive_frame(owner)
             self.assertEqual((submitted["event"], submitted["payload"]["result"]["submit_reason"]),
@@ -467,7 +468,7 @@ class NetworkTests(unittest.TestCase):
                 ).lastrowid
                 db.execute("INSERT INTO exam_sections VALUES(?,1,'custom',120)", (exam_id,))
                 db.executemany(
-                    "INSERT INTO exam_groups SELECT ?,1,?,group_id,payload_json FROM bank_group_payloads WHERE group_id=?",
+                    "INSERT INTO exam_snapshots SELECT ?,1,?,entry_id,payload_json FROM exam_snapshot_source WHERE entry_id=?",
                     ((exam_id, 1, first_group), (exam_id, 2, second_group)),
                 )
                 db.execute("UPDATE exams SET started_at=unixepoch() WHERE id=?", (exam_id,))
@@ -543,8 +544,8 @@ class NetworkTests(unittest.TestCase):
                         db.execute("INSERT INTO attempts(exam_id,user_id) VALUES(?,?)",
                                    (exam_id, member_user["id"]))
                         db.execute("INSERT INTO exam_sections VALUES(?,1,'custom',5)", (exam_id,))
-                        db.execute("INSERT INTO exam_groups SELECT ?,1,1,group_id,payload_json "
-                                   "FROM bank_group_payloads WHERE group_id=?", (exam_id, group))
+                        db.execute("INSERT INTO exam_snapshots SELECT ?,1,1,entry_id,payload_json "
+                                   "FROM exam_snapshot_source WHERE entry_id=?", (exam_id, group))
                         db.execute("UPDATE exams SET started_at=unixepoch() WHERE id=?", (exam_id,))
                         db.execute("INSERT INTO answers(exam_id,user_id,position,selected_option_position) "
                                    "VALUES(?,?,1,1)", (exam_id, owner_user["id"]))
@@ -621,10 +622,10 @@ class NetworkTests(unittest.TestCase):
     def test_room_draws_distinct_persistent_versions_and_scores_each_member(self):
         topic, template_group = seed_room_stock(self.database, "Distinct room draws")
         with closing(sqlite3.connect(self.database)) as db, db:
-            question = db.execute("SELECT id FROM questions WHERE group_id=?", (template_group,)).fetchone()[0]
+            question = db.execute("SELECT id FROM questions WHERE entry_id=?", (template_group,)).fetchone()[0]
             group = create_question_key(db)
             alternate = db.execute(
-                "INSERT INTO questions(group_id,position,topic_id,difficulty,prompt_json,correct_option_position) "
+                "INSERT INTO questions(entry_id,position,topic_id,difficulty,prompt_json,correct_option_position) "
                 "VALUES(?,1,?,1,?,2)",
                 (group, topic, '{"blocks":[{"type":"text","text":"Đề khác"}]}'),
             ).lastrowid
@@ -658,7 +659,7 @@ class NetworkTests(unittest.TestCase):
 
             def load(peer, request_id, review=False):
                 payload = {**section, **({"review": True} if review else {})}
-                return self.request(peer, request_id, "GET_EXAM_SECTION", payload)["groups"][0]["questions"][0]
+                return self.request(peer, request_id, "GET_EXAM_SECTION", payload)["items"][0]
 
             a = load(owner, "section-owner")
             b = load(guest, "section-guest")
@@ -748,10 +749,10 @@ class NetworkTests(unittest.TestCase):
                 self.assert_room_event(peer, "ROOM_LIST_UPDATED")
             self.request(guest, "start-member", "START_ROOM", exam, failure="FORBIDDEN")
 
-            self.update_db("UPDATE question_groups SET is_active=0 WHERE id=?", (group,))
+            self.update_db("UPDATE bank_question_details SET is_active=0 WHERE id=?", (group,))
             self.request(owner, "stock-changed", "START_ROOM", exam, failure="INSUFFICIENT_QUESTIONS")
             self.assertEqual(self.request(owner, "still-waiting", "GET_ROOM", exam)["room"]["status"], "waiting")
-            self.update_db("UPDATE question_groups SET is_active=1 WHERE id=?", (group,))
+            self.update_db("UPDATE bank_question_details SET is_active=1 WHERE id=?", (group,))
             started = self.request(owner, "start", "START_ROOM", exam)["exam"]
             self.assertEqual((started["mode"], started["status"], started["question_count"]), ("room", "running", 1))
             for peer in (owner, guest):
@@ -764,8 +765,8 @@ class NetworkTests(unittest.TestCase):
             self.request(guest, "close-member", "CLOSE_ROOM", exam, failure="FORBIDDEN")
 
             one = {**exam, "section_position": 1}
-            owner_groups = self.request(owner, "single-stock-owner", "GET_EXAM_SECTION", one)["groups"]
-            guest_groups = self.request(guest, "single-stock-guest", "GET_EXAM_SECTION", one)["groups"]
+            owner_groups = self.request(owner, "single-stock-owner", "GET_EXAM_SECTION", one)["items"]
+            guest_groups = self.request(guest, "single-stock-guest", "GET_EXAM_SECTION", one)["items"]
             self.assertEqual(owner_groups, guest_groups)
             self.request(guest, "answer", "UPDATE_ANSWER", {**exam, "position": 1, "selected_option_position": 1})
             self.assert_room_event(guest, "ATTEMPT_UPDATED", exam_id)
@@ -861,7 +862,7 @@ class NetworkTests(unittest.TestCase):
 
     def test_room_by_type_and_legacy_code_over_tls(self):
         topic, group = seed_room_stock(self.database, "Chủ đề T12 theo dạng")
-        self.update_db("UPDATE questions SET jlpt_level='N5',question_type='kanji_reading' WHERE group_id=?", (group,))
+        self.update_db("UPDATE questions SET jlpt_level='N5',question_type='kanji_reading' WHERE entry_id=?", (group,))
         with self.ready_client() as owner:
             user = self.register(owner, "tls_room_typed")
             self.login(owner, user["username"])

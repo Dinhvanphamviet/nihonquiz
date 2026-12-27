@@ -63,7 +63,7 @@ static void setup(void)
 {
     services = (ServiceContext){ .config=&config };
     assert(sqlite3_open(":memory:", &services.db) == SQLITE_OK);
-    load_sql("../sql/schema.sql");
+    load_sql("../build/test-schema.sql");
     load_sql("../sql/demo.sql");
     OK(session_registry_create(&services.sessions, NULL));
 }
@@ -236,10 +236,10 @@ static void test_start_total_and_shared_core(void)
     assert(events.count == 0); /* Bắt đầu luyện tập không được phát sự kiện của phòng thi. */
     int64_t id = state.exam_id; exam_state_free(&state);
     CHECK(exam_get_state(&services,&other,id,now,&state,&events,NULL),APP_FORBIDDEN);
-    GroupPage groups = {0};
-    OK(exam_get_section(&services,&learner,&(GroupPageInput){.exam_id=id,.section_position=1,.limit=10},now,&groups,&events,NULL));
-    assert(groups.count == 1 && groups.groups[0].question_count == 1);
-    group_page_free(&groups);
+    QuestionPage groups = {0};
+    OK(exam_get_section(&services,&learner,&(QuestionPageInput){.exam_id=id,.section_position=1,.limit=10},now,&groups,&events,NULL));
+    assert(groups.count == 1 && groups.items[0].question.position == 1);
+    question_page_free(&groups);
     /* Đọc đáp án chuẩn từ snapshot đã ghép; không viết lại cách chấm điểm trong test. */
     char query[256]; snprintf(query,sizeof query,"SELECT correct_option_position FROM exam_questions WHERE exam_id=%lld",(long long)id);
     int64_t correct = number(query);
@@ -265,26 +265,26 @@ static void test_start_total_and_shared_core(void)
  * @brief Kiểm chứng <code>by</code> kiểu <code>preserves</code> <code>groups</code>
  *   <code>and</code> bản dữ liệu cố định bằng dữ liệu thử.
  */
-static void test_by_type_preserves_groups_and_snapshot(void)
+static void test_by_type_preserves_questions_and_snapshot(void)
 {
     int64_t now = clock_unix_seconds(); RequestContext learner = authenticate(3,now);
-    TypeQuota quota = {.question_type=QUESTION_READING_SHORT,.difficulty={true,2},.quantity=1};
+    TypeQuota quota = {.question_type=QUESTION_READING_SHORT,.difficulty={true,1},.quantity=1};
     ExamConfig config = {.exam_format=FORMAT_CUSTOM,.selection_mode=SELECT_BY_TYPE,.jlpt_level=LEVEL_N3,
         .duration_seconds={true,120},.type_quotas=&quota,.type_quota_count=1};
     ExamState state = {0}; EventBatch events = {0};
     OK(service_start_practice(&services,&learner,&config,now,&state,&events,NULL));
     assert(state.config.type_quota_count == 1 && state.config.type_quotas != &quota);
-    assert(state.question_count.value > 1 && !events.count);
+    assert(state.question_count.value == 1 && !events.count);
     int64_t id = state.exam_id; exam_state_free(&state);
-    GroupPage before = {0}, after = {0};
-    GroupPageInput input = {.exam_id=id,.section_position=1,.limit=10};
+    QuestionPage before = {0}, after = {0};
+    QuestionPageInput input = {.exam_id=id,.section_position=1,.limit=10};
     OK(exam_get_section(&services,&learner,&input,now,&before,&events,NULL));
-    assert(before.count == 1 && before.groups[0].question_count > 1);
+    assert(before.count == 1 && before.items[0].question.position == 1);
     sql("UPDATE questions SET prompt_json='{\"blocks\":[{\"type\":\"text\",\"text\":\"changed bank\"}]}' WHERE question_type='reading_short';");
     OK(exam_get_section(&services,&learner,&input,now,&after,&events,NULL));
-    assert(before.groups[0].questions[0].prompt.json.length == after.groups[0].questions[0].prompt.json.length);
-    assert(!memcmp(before.groups[0].questions[0].prompt.json.data,after.groups[0].questions[0].prompt.json.data,before.groups[0].questions[0].prompt.json.length));
-    group_page_free(&before); group_page_free(&after); event_batch_free(&events);
+    assert(before.items[0].question.prompt.json.length == after.items[0].question.prompt.json.length);
+    assert(!memcmp(before.items[0].question.prompt.json.data,after.items[0].question.prompt.json.data,before.items[0].question.prompt.json.length));
+    question_page_free(&before); question_page_free(&after); event_batch_free(&events);
 }
 
 /**
@@ -295,9 +295,9 @@ static void test_failures_rollback_every_creation_stage(void)
 {
     const int64_t now = clock_unix_seconds(); RequestContext learner = authenticate(3,now);
     ExamConfig config = custom(); EventBatch events = {0}; ExamState state = {0};
-    const char *counts[] = {"SELECT count(*) FROM exams","SELECT count(*) FROM attempts","SELECT count(*) FROM exam_groups","SELECT count(*) FROM exam_sections","SELECT count(*) FROM exam_type_quotas"};
+    const char *counts[] = {"SELECT count(*) FROM exams","SELECT count(*) FROM attempts","SELECT count(*) FROM exam_snapshots","SELECT count(*) FROM exam_sections","SELECT count(*) FROM exam_type_quotas"};
     int64_t before[5]; for(int i=0;i<5;++i) before[i]=number(counts[i]);
-    TypeQuota quota = {.question_type=QUESTION_READING_SHORT,.difficulty={true,2},.quantity=1};
+    TypeQuota quota = {.question_type=QUESTION_READING_SHORT,.difficulty={true,1},.quantity=1};
     for(int mode=0;mode<2;++mode) {
         config = mode ? (ExamConfig){.exam_format=FORMAT_CUSTOM,.selection_mode=SELECT_BY_TYPE,.jlpt_level=LEVEL_N3,
             .duration_seconds={true,120},.type_quotas=&quota,.type_quota_count=1} : custom();
@@ -422,12 +422,12 @@ int main(void)
 {
     setup(); test_repository_and_transaction_ownership(); teardown();
     setup(); test_start_total_and_shared_core(); teardown();
-    setup(); test_by_type_preserves_groups_and_snapshot(); teardown();
+    setup(); test_by_type_preserves_questions_and_snapshot(); teardown();
     setup(); test_failures_rollback_every_creation_stage(); teardown();
     setup(); test_auth_and_input(); teardown();
     setup(); test_timeout_uses_existing_lifecycle(); teardown();
     setup(); test_creation_uses_one_server_timestamp(); teardown();
     setup(); test_handler_wire_and_extensions(); teardown();
-    puts("T11 practice: 8 groups; shared draft/plan/start/read/answers/score/timeout, auth, whole groups/snapshots, rollback at every stage and wire OK");
+    puts("T11 practice: 8 groups; shared draft/plan/start/read/answers/score/timeout, auth, standalone questions/snapshots, rollback at every stage and wire OK");
     return 0;
 }

@@ -146,7 +146,7 @@ AppErrorCode handle_list_question_types(ServiceContext *services, const RequestC
 {
     /*
      * Bước 1: Đọc bộ lọc catalog và gọi question_type_list_available.
-     * Bước 2: Dựng từng item gồm loại câu, nhóm kỹ năng, đơn vị chọn, tổng số và số lượng theo độ khó.
+     * Bước 2: Dựng từng item gồm loại câu, câu kỹ năng, đơn vị chọn, tổng số và số lượng theo độ khó.
      * Bước 3: Dựng response phân trang khi thành công, luôn dọn items và QuestionTypePage trước khi
      * trả.
      */
@@ -161,7 +161,7 @@ AppErrorCode handle_list_question_types(ServiceContext *services, const RequestC
         const AvailableQuestionType *type = &result.items[i];
         json_t *item = json_pack("{s:s,s:s,s:s,s:I,s:I,s:I,s:I,s:I,s:I,s:I}",
             "question_type", question_type_string(type->question_type), "category", category_names[type->category],
-            "selection_unit", type->selection_unit == UNIT_GROUP ? "group" : "question",
+            "selection_unit", "question",
             "available_count", (json_int_t)type->available_count,
             "level_1_count", (json_int_t)type->level_counts[0], "level_2_count", (json_int_t)type->level_counts[1],
             "level_3_count", (json_int_t)type->level_counts[2], "level_4_count", (json_int_t)type->level_counts[3],

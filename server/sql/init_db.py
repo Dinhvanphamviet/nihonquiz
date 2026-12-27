@@ -21,16 +21,10 @@ def initialize(destination, demo):
         database = Path(temporary_dir) / "nihonquiz.sqlite"
         database.touch(mode=0o600)
         with closing(sqlite3.connect(database)) as connection:
-            # Giữ nguyên DDL phòng thi của Quân; thay riêng phần kho bằng schema câu đơn.
-            # Không nạp nhóm cũ rồi chuyển đổi hoặc tạo view tương thích question_groups.
+            # Bước 1: Ghép DDL kho chính thức vào trước phần đề thi trong cùng giao dịch.
             shared = (SQL_DIR / "schema.sql").read_text(encoding="utf-8")
-            before, bank_and_exams = shared.split("CREATE TABLE question_groups (", 1)
-            _, exams = bank_and_exams.split("CREATE TABLE exams (", 1)
-            exams = "CREATE TABLE exams (" + exams
-            # Snapshot của Quân giữ tên bảng/cột hiện tại, chỉ nối FK vào sổ ID câu.
-            exams = exams.replace("REFERENCES question_groups(id)", "REFERENCES bank_question_ids(id)")
-            exams = exams.replace("PRAGMA user_version = 7", "PRAGMA user_version = 8")
-            connection.executescript(before + (SQL_DIR / "bank.sql").read_text(encoding="utf-8") + exams)
+            bank = (SQL_DIR / "bank.sql").read_text(encoding="utf-8")
+            connection.executescript(shared.replace("-- @bank.sql", bank))
             with connection:
                 connection.executemany(
                     'INSERT INTO topics(name) VALUES(?)',

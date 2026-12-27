@@ -171,7 +171,7 @@ AppErrorCode exam_finalize_due_tx(ServiceContext *services, int64_t id, int64_t 
 }
 
 /**
- * @brief Tính hoặc chuyển <code>draft</code> <code>groups</code> <code>fit</code> dùng trong
+ * @brief Tính hoặc chuyển kích thước câu trong đề chờ dùng trong
  *   luồng làm và chấm bài thi.
  * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần
  *   server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
@@ -179,12 +179,12 @@ AppErrorCode exam_finalize_due_tx(ServiceContext *services, int64_t id, int64_t 
  * @return APP_OK khi bước xử lý thành công; APP_INTERNAL_ERROR khi không hoàn tất được bước
  *   nội bộ; mã từ bước được gọi nếu lỗi phát sinh ở đó.
  */
-static AppErrorCode draft_groups_fit(ServiceContext *services, int64_t id)
+static AppErrorCode draft_questions_fit(ServiceContext *services, int64_t id)
 {
     sqlite3_stmt *stmt = NULL;
     const char *query = "SELECT g.position,g.payload_json,s.position,s.section_code,s.duration_seconds,"
         "coalesce((SELECT sum(x.duration_seconds) FROM exam_sections x WHERE x.exam_id=s.exam_id "
-        "AND x.position<s.position),0) FROM exam_groups g JOIN exam_sections s ON s.exam_id=g.exam_id "
+        "AND x.position<s.position),0) FROM exam_snapshots g JOIN exam_sections s ON s.exam_id=g.exam_id "
         "AND s.position=g.section_position WHERE g.exam_id=?1";
     /* Bước 1: Chuẩn bị câu lệnh SQL. Bước gắn tham số và chạy câu lệnh chỉ tiếp tục khi SQLite
      * trả trạng thái phù hợp. Độ dài SQL là -1 để SQLite đọc tới dấu kết thúc chuỗi. Hàm ghi câu
@@ -201,7 +201,7 @@ static AppErrorCode draft_groups_fit(ServiceContext *services, int64_t id)
             Section part = {sqlite3_column_int64(stmt, 2), (SectionCode)section,
                             sqlite3_column_int64(stmt, 4), sqlite3_column_int64(stmt, 5)};
             const char *payload = (const char *)sqlite3_column_text(stmt, 1);
-            code = exam_plan_group_fits((StringView){payload, (size_t)sqlite3_column_bytes(stmt, 1)},
+            code = exam_plan_question_fits((StringView){payload, (size_t)sqlite3_column_bytes(stmt, 1)},
                                         sqlite3_column_int64(stmt, 0), &part);
         }
     /* Bước 3: Giải phóng câu lệnh SQLite khi không còn đọc hoặc ghi thêm qua câu lệnh này. */
@@ -240,7 +240,7 @@ AppErrorCode exam_start_tx(ServiceContext *services, int64_t id, int64_t now, Ev
     /* Bước 2: Kiểm các nhóm đã lưu rồi ghi started_at. Snapshot phải có sẵn trước khi chuyển sang
      * đang thi.
      */
-    if (code == APP_OK) code = draft_groups_fit(services, id);
+    if (code == APP_OK) code = draft_questions_fit(services, id);
     if (code == APP_OK) {
         rc = sqlite3_prepare_v2(services->db, "UPDATE exams SET started_at=?2 WHERE id=?1", -1, &stmt, NULL);
         if (rc == SQLITE_OK) rc = sqlite3_bind_int64(stmt, 1, id);

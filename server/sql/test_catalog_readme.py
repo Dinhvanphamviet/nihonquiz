@@ -24,7 +24,7 @@ class DocumentedCatalogTest(unittest.TestCase):
             expected[code] = (category, {f'N{number}' for number in numbers})
             labels[code] = label.strip()
         with closing(sqlite3.connect(':memory:')) as db:
-            db.executescript((SQL_DIR / 'schema.sql').read_text(encoding='utf-8'))
+            db.executescript((SQL_DIR / 'schema.sql').read_text(encoding='utf-8').replace("-- @bank.sql", (SQL_DIR / 'bank.sql').read_text(encoding='utf-8')))
             for code, category in db.execute('SELECT code,category FROM jlpt_question_types'):
                 actual = {row[0] for row in db.execute('SELECT jlpt_level FROM jlpt_level_question_types WHERE question_type=?', (code,))}
                 self.assertEqual((category, actual), expected[code], code)

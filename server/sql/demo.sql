@@ -10,11 +10,9 @@ INSERT INTO users(id, username, display_name, password_hash) VALUES
 INSERT INTO topics(id, name) VALUES
     (1, 'Từ vựng'), (2, 'Ngữ pháp'), (3, 'Đọc hiểu'), (4, 'Nghe hiểu');
 
-INSERT INTO question_groups(id) VALUES (1), (2), (3), (4), (5), (6), (30), (31), (33);
-INSERT INTO question_groups(id, difficulty) VALUES (34, 4);
-UPDATE question_groups SET difficulty = 2 WHERE id = 30;
-INSERT INTO question_groups(id, transcript, difficulty) VALUES
-    (32, 'お待たせしてすみません。1. いいえ、今来たところです。2. はい、お先に失礼します。3. どうぞ、いただきます。', 1);
+INSERT INTO bank_question_ids(id) VALUES (1),(2),(3),(4),(5),(6),(30),(31),(32),(33),(34),(35),(36),(37);
+INSERT INTO bank_question_details(id) SELECT id FROM bank_question_ids;
+UPDATE bank_question_details SET transcript='お待たせしてすみません。1. いいえ、今来たところです。2. はい、お先に失礼します。3. どうぞ、いただきます。' WHERE id=32;
 
 INSERT INTO assets(id, kind, storage_key, media_type, sha256, byte_size) VALUES
     ('demo-quick-v1', 'audio', 'demo-assets/quick-response-v1.wav', 'audio/wav',
@@ -22,7 +20,7 @@ INSERT INTO assets(id, kind, storage_key, media_type, sha256, byte_size) VALUES
     ('demo-library-v1', 'image', 'demo-assets/library-hours-v1.png', 'image/png',
      'd8b48b529d39c03aea3c9ee02dfb349db5f03beaf5931e8ee889bcc66db0b194', 13073);
 
-INSERT INTO stimuli(group_id, position, label, content_json) VALUES
+INSERT INTO stimuli(entry_id, position, label, content_json) VALUES
     (30, 1, NULL, '{"blocks":[
         {"type":"paragraph","children":[{"type":"text","text":"昨日、"},
           {"type":"ruby","base":"田中","reading":"たなか"},
@@ -36,7 +34,12 @@ INSERT INTO stimuli(group_id, position, label, content_json) VALUES
     (34, 1, NULL, '{"blocks":[{"type":"text",
          "text":"来週の土曜日、駅前で古本の市が開かれます。雨のときは市役所の中で行います。午前十時からで、入場は無料です。"}]}');
 
-WITH plain(id, group_id, position, topic_id, jlpt_level, question_type, difficulty, prompt, target, correct) AS (
+-- Mỗi câu đọc có ngữ liệu riêng.
+INSERT INTO stimuli SELECT 35,position,label,content_json FROM stimuli WHERE entry_id=30;
+INSERT INTO stimuli SELECT 36,position,label,content_json FROM stimuli WHERE entry_id=34;
+INSERT INTO stimuli SELECT 37,position,label,content_json FROM stimuli WHERE entry_id=34;
+
+WITH plain(id, entry_id, position, topic_id, jlpt_level, question_type, difficulty, prompt, target, correct) AS (
     VALUES
         (1, 1, 1, 1, 'N5', 'kanji_reading', 1, '「水」 được đọc thế nào?', NULL, 1),
         (2, 2, 1, 1, NULL, NULL, 1, '「犬」 có nghĩa là gì?', NULL, 2),
@@ -52,16 +55,16 @@ WITH plain(id, group_id, position, topic_id, jlpt_level, question_type, difficul
         (14, 34, 3, 3, 'N3', 'reading_short', 5, '入場料はいくらですか。', NULL, 1)
 )
 INSERT INTO questions
-    (id, group_id, position, topic_id, jlpt_level, question_type, difficulty,
+    (id, entry_id, position, topic_id, jlpt_level, question_type, difficulty,
      prompt_json, target_ref_id, correct_option_position)
-SELECT id, group_id, position, topic_id, jlpt_level, question_type, difficulty,
+SELECT id, CASE id WHEN 8 THEN 35 WHEN 13 THEN 36 WHEN 14 THEN 37 ELSE entry_id END, 1, topic_id, jlpt_level, question_type, difficulty,
        json_object('blocks', json_array(json_object('type', 'text', 'text', prompt))), target, correct
 FROM plain;
 
 UPDATE questions SET prompt_json=json_set(prompt_json, '$.explanation', 'Chữ 水 đứng riêng được đọc là みず, nghĩa là nước.') WHERE id=1;
 
 INSERT INTO questions
-    (id, group_id, position, topic_id, jlpt_level, question_type, difficulty,
+    (id, entry_id, position, topic_id, jlpt_level, question_type, difficulty,
      prompt_json, target_ref_id, correct_option_position)
 VALUES
     (9, 31, 1, 2, 'N3', 'sentence_composition', 3, '{"blocks":[
@@ -71,6 +74,7 @@ VALUES
            {"type":"text","text":"。"}]}]}', 'slot_3', 2),
     (10, 32, 1, 4, 'N3', 'listening_quick', 1, '{"blocks":[]}', NULL, 1);
 
+-- Mỗi câu đọc có ngữ liệu riêng.
 WITH plain(question_id, position, text) AS (
     VALUES
         (1, 1, 'みず'), (1, 2, 'ひ'), (1, 3, 'つき'), (1, 4, 'はな'),
@@ -109,36 +113,32 @@ INSERT INTO attempts(exam_id, user_id) VALUES (10, 2);
 INSERT INTO exams(id, mode, owner_id, jlpt_level, easy_count, medium_count, hard_count, duration_seconds)
 VALUES (21, 'practice', 3, 'N3', 2, 3, 0, 900);
 
--- Waiting N3 room configured by type. One star question and two reading groups make six questions.
+-- Waiting N3 room configured by type. One star question and two independent reading questions.
 INSERT INTO exams(id, mode, room_code, owner_id, jlpt_level, selection_mode, duration_seconds)
 VALUES (12, 'room', 'JP-103', 1, 'N3', 'by_type', 1800);
 INSERT INTO exam_type_quotas(exam_id, question_type, difficulty, quantity) VALUES
     (12, 'sentence_composition', 3, 1),
-    (12, 'reading_short', 2, 1),
-    (12, 'reading_short', 4, 1);
+    (12, 'reading_short', 1, 1),
+    (12, 'reading_short', 3, 1);
 
 INSERT INTO exam_sections(exam_id, position, section_code, duration_seconds)
 SELECT id, 1, 'custom', duration_seconds FROM exams WHERE id IN (10, 20, 21);
 
--- The first two examples randomly sample whole singleton groups by difficulty.
+-- Bốc câu đơn theo chỉ tiêu độ khó, không lặp trong một đề.
 WITH ranked AS (
-    SELECT c.exam_id, c.group_id,
-           row_number() OVER (PARTITION BY c.exam_id, c.easy_count, c.medium_count, c.hard_count
-                             ORDER BY random()) AS pick,
-           CASE WHEN c.easy_count = 1 THEN e.easy_count
-                WHEN c.medium_count = 1 THEN e.medium_count ELSE e.hard_count END AS quota
-    FROM exam_group_candidates AS c JOIN exams AS e ON e.id = c.exam_id
-    WHERE c.exam_id IN (10, 20) AND c.question_count = 1 AND c.group_id <= 6
+    SELECT c.exam_id, c.entry_id,
+           row_number() OVER (PARTITION BY c.exam_id,c.selection_difficulty ORDER BY random()) AS pick,
+           CASE c.selection_difficulty WHEN 1 THEN e.easy_count WHEN 3 THEN e.medium_count WHEN 5 THEN e.hard_count END AS quota
+    FROM exam_question_candidates c JOIN exams e ON e.id=c.exam_id
+    WHERE c.exam_id IN (10,20) AND c.entry_id<=6
 )
-INSERT INTO exam_groups(exam_id, section_position, position, group_id, payload_json)
-SELECT r.exam_id, 1, row_number() OVER (PARTITION BY r.exam_id ORDER BY random()), r.group_id, p.payload_json
-FROM ranked AS r JOIN bank_group_payloads AS p ON p.group_id = r.group_id
-WHERE r.pick <= r.quota;
+INSERT INTO exam_snapshots(exam_id, section_position, position, entry_id, payload_json)
+SELECT r.exam_id,1,row_number() OVER (PARTITION BY r.exam_id ORDER BY random()),r.entry_id,p.payload_json
+FROM ranked r JOIN exam_snapshot_source p ON p.entry_id=r.entry_id WHERE r.pick<=r.quota;
 
--- Practice 21 is preassembled and can be started later. The reading group stays together.
-INSERT INTO exam_groups(exam_id, section_position, position, group_id, payload_json)
-SELECT 21, 1, group_id - 29, group_id, payload_json FROM bank_group_payloads
-WHERE group_id BETWEEN 30 AND 33;
+INSERT INTO exam_snapshots(exam_id, section_position, position, entry_id, payload_json)
+SELECT 21,1,row_number() OVER (ORDER BY q.id),q.entry_id,p.payload_json
+FROM questions q JOIN exam_snapshot_source p ON p.entry_id=q.entry_id WHERE q.id BETWEEN 7 AND 11;
 
 UPDATE exams SET started_at = unixepoch() WHERE id IN (10, 20);
 

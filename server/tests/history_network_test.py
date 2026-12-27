@@ -61,8 +61,8 @@ class HistoryNetworkTests(unittest.TestCase):
                 db.execute("INSERT INTO attempts(exam_id,user_id,joined_at) "
                            "SELECT id,?,created_at FROM exams WHERE id=?", (member["id"], exam_id))
             db.execute("INSERT INTO exam_sections VALUES(?,1,'custom',?)", (exam_id, duration))
-            db.execute("INSERT INTO exam_groups SELECT ?,1,1,group_id,payload_json "
-                       "FROM bank_group_payloads WHERE group_id=?", (exam_id, self.group))
+            db.execute("INSERT INTO exam_snapshots SELECT ?,1,1,entry_id,payload_json "
+                       "FROM exam_snapshot_source WHERE entry_id=?", (exam_id, self.group))
             db.execute("UPDATE exams SET started_at=unixepoch()-? WHERE id=?", (seconds_ago, exam_id))
 
     def test_guards_validation_and_empty_pages(self):
@@ -130,8 +130,8 @@ class HistoryNetworkTests(unittest.TestCase):
             self.assertEqual(self.request(other, "GET_HISTORY")["items"], [])
             practice = self.draft(user)
             self.start_fixture(practice, 300)
-            self.sql("UPDATE questions SET correct_option_position=2 WHERE group_id=?", (self.group,))
-            self.sql("UPDATE question_groups SET is_active=0 WHERE id=?", (self.group,))
+            self.sql("UPDATE questions SET correct_option_position=2 WHERE entry_id=?", (self.group,))
+            self.sql("UPDATE bank_question_details SET is_active=0 WHERE id=?", (self.group,))
             self.assertEqual(self.request(owner, "GET_HISTORY")["items"], [saved])
             result = self.request(owner, "SUBMIT_EXAM", {"exam_id": practice})["result"]
             self.assertIsNone(result["room_code"])

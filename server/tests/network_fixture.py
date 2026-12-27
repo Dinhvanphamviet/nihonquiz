@@ -59,7 +59,7 @@ def seed_room_stock(database, topic_name="Chủ đề T12 TLS"):
         group = create_question_key(db)
         document = '{"blocks":[{"type":"text","text":"T12 TLS"}]}'
         question = db.execute(
-            "INSERT INTO questions(group_id,position,topic_id,difficulty,prompt_json,correct_option_position) "
+            "INSERT INTO questions(entry_id,position,topic_id,difficulty,prompt_json,correct_option_position) "
             "VALUES(?,1,?,1,?,1)", (group, topic, document),
         ).lastrowid
         db.executemany("INSERT INTO question_options(question_id,position,content_json) VALUES(?,?,?)",

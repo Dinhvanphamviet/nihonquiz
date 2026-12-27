@@ -1,5 +1,4 @@
 #define _POSIX_C_SOURCE 200809L
-#include "bank_sql_fixture.h"
 /* T09.2.5 - Đinh Văn Phạm Việt: bật/tắt nhóm trên DB v6, bảo toàn nội dung và đề cũ. */
 #include "question_bank.h"
 #include "database.h"
@@ -29,7 +28,7 @@ static int64_t now;
 static void sql_db(sqlite3 *db,const char *query)
 {
     char *message=NULL; int rc=sqlite3_exec(db,query,NULL,NULL,&message);
-    if(rc!=SQLITE_OK) fprintf(stderr,"Fixture: %s\n",message);
+    if(rc!=SQLITE_OK) fprintf(stderr,"Fixture: %s %.80s\n",message,query);
     sqlite3_free(message); assert(rc==SQLITE_OK);
 }
 /**
@@ -94,13 +93,11 @@ static void bind_user(int64_t id,RequestContext *context)
 static void setup(void)
 {
     services=(ServiceContext){0}; assert(sqlite3_open(":memory:",&services.db)==SQLITE_OK);
-    load("../sql/schema.sql"); load("../sql/demo.sql");
+    load("../build/test-schema.sql"); load("../sql/demo.sql");
     sql("UPDATE users SET role='admin' WHERE id=1;"
-        "DELETE FROM exam_groups WHERE exam_id=21;"
-        "INSERT INTO question_groups(id,is_active) VALUES(35,0);"
-        "UPDATE questions SET group_id=35,position=1 WHERE id=8;");
-    bank_fixture_columns(services.db);
-    sql(bank_sql_fixture);
+        "DELETE FROM exam_snapshots WHERE exam_id=21;"
+        "UPDATE bank_question_details SET is_active=0 WHERE id IN(35,36,37);");
+
     now=clock_unix_seconds(); OK(session_registry_create(&services.sessions,NULL));
     admin=(RequestContext){.connection={1,1},.hello_complete=true}; user=(RequestContext){.connection={2,1},.hello_complete=true};
     anonymous=(RequestContext){.connection={3,1},.hello_complete=true}; bind_user(1,&admin); bind_user(2,&user);
@@ -156,12 +153,12 @@ static void test_repository(void)
     EXPECT(repo_bank_set_question_active_tx(services.db,999,false,NULL),APP_QUESTION_NOT_FOUND);
     assert(!sqlite3_get_autocommit(services.db));
     OK(repo_bank_set_question_active_tx(services.db,30,false,NULL));
-    assert(!scalar("SELECT is_active FROM question_groups WHERE id=30"));
-    assert(scalar("SELECT min(is_active) FROM questions WHERE group_id=30")==1);
+    assert(!scalar("SELECT is_active FROM bank_question_details WHERE id=30"));
+    assert(scalar("SELECT min(is_active) FROM questions WHERE entry_id=30")==1);
     OK(repo_bank_set_question_active_tx(services.db,30,false,NULL)); OK(database_rollback(services.db));
-    assert(scalar("SELECT is_active FROM question_groups WHERE id=30")==1);
+    assert(scalar("SELECT is_active FROM bank_question_details WHERE id=30")==1);
     OK(database_begin_immediate(services.db)); OK(repo_bank_set_question_active_tx(services.db,30,false,NULL));
-    OK(database_commit(services.db)); assert(!scalar("SELECT count(*) FROM bank_ready_groups WHERE group_id=30"));
+    OK(database_commit(services.db)); assert(!scalar("SELECT count(*) FROM bank_ready_questions WHERE entry_id=30"));
 }
 
 /**
@@ -170,7 +167,7 @@ static void test_repository(void)
 static void test_summary_and_repeat(void)
 {
     BankQuestionSummary out=set_active(30,false);
-    assert(out.difficulty.has_value && out.difficulty.value==2 && !out.is_referenced);
+    assert(!out.difficulty.has_value && !out.is_referenced);
     assert(!out.readiness.jlpt_options_valid.has_value); set_active(30,false);
     out=set_active(30,true); assert(out.readiness.jlpt_options_valid.has_value && out.readiness.jlpt_options_valid.value);
     set_active(30,true);
@@ -191,7 +188,7 @@ static void test_summary_and_repeat(void)
 static void test_custom_jlpt_and_difficulty(void)
 {
     /* N5 kanji chỉ còn hai lựa chọn: hợp lệ custom, không tự cấm vì khác option_count JLPT. */
-    sql("DELETE FROM question_options WHERE question_id=1 AND position>2; UPDATE question_groups SET is_active=0 WHERE id=1;");
+    sql("DELETE FROM question_options WHERE question_id=1 AND position>2; UPDATE bank_question_details SET is_active=0 WHERE id=1;");
     BankQuestionSummary out=set_active(1,true);
     assert(!out.difficulty.has_value && out.readiness.jlpt_options_valid.has_value && !out.readiness.jlpt_options_valid.value);
     set_active(1,false);
@@ -200,7 +197,7 @@ static void test_custom_jlpt_and_difficulty(void)
     assert(out.readiness.jlpt_options_valid.has_value && out.readiness.jlpt_options_valid.value);
     set_active(30,false); out=set_active(30,true); assert(out.readiness.jlpt_options_valid.value);
     /* Nhóm theo dạng có thể chưa gắn difficulty: bật không tự gán và không sửa difficulty câu. */
-    sql("UPDATE question_groups SET is_active=0,difficulty=NULL WHERE id=30"); out=set_active(30,true);
+    sql("UPDATE bank_question_details SET is_active=0,difficulty=NULL WHERE id=30"); out=set_active(30,true);
     assert(!out.difficulty.has_value && scalar("SELECT difficulty FROM questions WHERE id=7")==1
         && scalar("SELECT difficulty FROM questions WHERE id=8")==3);
 }
@@ -211,11 +208,11 @@ static void test_custom_jlpt_and_difficulty(void)
  */
 static void test_draft_and_disabled_question(void)
 {
-    sql("INSERT INTO question_groups(id,is_active) VALUES(100,0);"
-        "UPDATE question_groups SET is_active=0 WHERE id=30;"
+    sql("INSERT INTO bank_question_ids VALUES(100);"
+        "UPDATE bank_question_details SET is_active=0 WHERE id=30;"
         "UPDATE questions SET is_active=0 WHERE id=7;");
     reject(100,APP_QUESTION_NOT_FOUND);
-    reject(34,APP_QUESTION_NOT_FOUND);
+    reject(999999,APP_QUESTION_NOT_FOUND);
     reject(30,APP_INVALID_PAYLOAD);
     BankQuestionSummary out=set_active(30,false);
     assert(!out.is_active && !out.readiness.eligible_now);
@@ -232,22 +229,22 @@ static void test_draft_and_disabled_question(void)
 static void test_snapshot_and_inventory(void)
 {
     sql("CREATE TEMP TABLE prior_questions AS SELECT * FROM questions; CREATE TEMP TABLE prior_options AS SELECT * FROM question_options;"
-        "CREATE TEMP TABLE prior_stimuli AS SELECT * FROM stimuli; CREATE TEMP TABLE prior_snapshots AS SELECT * FROM exam_groups;"
+        "CREATE TEMP TABLE prior_stimuli AS SELECT * FROM stimuli; CREATE TEMP TABLE prior_snapshots AS SELECT * FROM exam_snapshots;"
         "CREATE TEMP TABLE prior_history AS SELECT * FROM attempt_history; CREATE TEMP TABLE prior_attempts AS SELECT * FROM attempts;"
         "CREATE TEMP TABLE prior_answers AS SELECT * FROM answers;"
-        "CREATE TEMP VIEW group_content AS SELECT id,instructions_json,transcript,difficulty FROM question_groups;"
+        "CREATE TEMP VIEW group_content AS SELECT id,instructions_json,transcript,difficulty FROM bank_question_details;"
         "CREATE TEMP TABLE prior_group_content AS SELECT * FROM group_content;");
     /* Chỉ làm biến mất khỏi kho chọn mới, không thay canonical nội dung nhóm hoặc đề đang chờ/đã đóng. */
     set_active(30,false); set_active(1,false); set_active(32,false);
-    assert(!scalar("SELECT count(*) FROM bank_ready_groups WHERE group_id IN(1,30,32)"));
+    assert(!scalar("SELECT count(*) FROM bank_ready_questions WHERE entry_id IN(1,30,32)"));
     assert(!scalar("SELECT count(*) FROM (SELECT * FROM questions EXCEPT SELECT * FROM prior_questions)"));
     assert(!scalar("SELECT count(*) FROM (SELECT * FROM prior_questions EXCEPT SELECT * FROM questions)"));
     assert(!scalar("SELECT count(*) FROM (SELECT * FROM question_options EXCEPT SELECT * FROM prior_options)"));
     assert(!scalar("SELECT count(*) FROM (SELECT * FROM prior_options EXCEPT SELECT * FROM question_options)"));
     assert(!scalar("SELECT count(*) FROM (SELECT * FROM stimuli EXCEPT SELECT * FROM prior_stimuli)"));
     assert(!scalar("SELECT count(*) FROM (SELECT * FROM prior_stimuli EXCEPT SELECT * FROM stimuli)"));
-    assert(!scalar("SELECT count(*) FROM (SELECT * FROM exam_groups EXCEPT SELECT * FROM prior_snapshots)"));
-    assert(!scalar("SELECT count(*) FROM (SELECT * FROM prior_snapshots EXCEPT SELECT * FROM exam_groups)"));
+    assert(!scalar("SELECT count(*) FROM (SELECT * FROM exam_snapshots EXCEPT SELECT * FROM prior_snapshots)"));
+    assert(!scalar("SELECT count(*) FROM (SELECT * FROM prior_snapshots EXCEPT SELECT * FROM exam_snapshots)"));
     assert(!scalar("SELECT count(*) FROM (SELECT * FROM attempt_history EXCEPT SELECT * FROM prior_history)"));
     assert(!scalar("SELECT count(*) FROM (SELECT * FROM prior_history EXCEPT SELECT * FROM attempt_history)"));
     assert(!scalar("SELECT count(*) FROM (SELECT * FROM attempts EXCEPT SELECT * FROM prior_attempts)"));
@@ -257,7 +254,7 @@ static void test_snapshot_and_inventory(void)
     assert(!scalar("SELECT count(*) FROM (SELECT * FROM group_content EXCEPT SELECT * FROM prior_group_content)"));
     assert(!scalar("SELECT count(*) FROM (SELECT * FROM prior_group_content EXCEPT SELECT * FROM group_content)"));
     set_active(30,true); set_active(1,true); set_active(32,true);
-    assert(scalar("SELECT count(*) FROM bank_ready_groups WHERE group_id IN(1,30,32)")==3);
+    assert(scalar("SELECT count(*) FROM bank_ready_questions WHERE entry_id IN(1,30,32)")==3);
 }
 
 /**
@@ -276,7 +273,7 @@ static void test_permissions(void)
     EXPECT(service_bank_set_question_active(&services,&stale,30,false,now,&out,NULL),APP_INVALID_SESSION);
     sql("UPDATE user_sessions SET revoked_at=created_at WHERE user_id=1");
     EXPECT(service_bank_set_question_active(&services,&admin,30,false,now,&out,NULL),APP_INVALID_SESSION); empty(&out);
-    assert(scalar("SELECT is_active FROM question_groups WHERE id=30")==1);
+    assert(scalar("SELECT is_active FROM bank_question_details WHERE id=30")==1);
 }
 
 /**
@@ -296,14 +293,14 @@ static void test_transaction_failures(void)
     sqlite3_commit_hook(services.db,veto_commit,NULL);
     EXPECT(service_bank_set_question_active(&services,&admin,30,false,now,&out,NULL),APP_INTERNAL_ERROR);
     sqlite3_commit_hook(services.db,NULL,NULL); empty(&out);
-    assert(scalar("SELECT is_active FROM question_groups WHERE id=30")==sqlite3_get_autocommit(services.db));
-    sql("CREATE TRIGGER reject_status BEFORE UPDATE OF is_active ON question_groups BEGIN SELECT RAISE(ABORT,'private SQL'); END;");
+    assert(scalar("SELECT is_active FROM bank_question_details WHERE id=30")==sqlite3_get_autocommit(services.db));
+    sql("CREATE TRIGGER reject_status BEFORE UPDATE OF is_active ON bank_question_details BEGIN SELECT RAISE(ABORT,'private SQL'); END;");
     AppError error={0}; EXPECT(service_bank_set_question_active(&services,&admin,30,false,now,&out,&error),APP_INTERNAL_ERROR);
     assert(error.message && !strstr(error.message,"private") && !strstr(error.message,"SQL"));
-    empty(&out); assert(scalar("SELECT is_active FROM question_groups WHERE id=30")==1);
-    sql("DROP TRIGGER reject_status; DROP VIEW bank_ready_groups;");
+    empty(&out); assert(scalar("SELECT is_active FROM bank_question_details WHERE id=30")==1);
+    sql("DROP TRIGGER reject_status; DROP VIEW bank_ready_questions;");
     EXPECT(service_bank_set_question_active(&services,&admin,30,false,now,&out,NULL),APP_INTERNAL_ERROR); empty(&out);
-    assert(scalar("SELECT is_active FROM question_groups WHERE id=30")==sqlite3_get_autocommit(services.db));
+    assert(scalar("SELECT is_active FROM bank_question_details WHERE id=30")==sqlite3_get_autocommit(services.db));
 }
 
 /**
@@ -317,11 +314,11 @@ static void test_busy(void)
     ServiceContext target=services; target.db=file; BankQuestionSummary out={0};
     sql_db(other,"BEGIN IMMEDIATE");
     EXPECT(service_bank_set_question_active(&target,&admin,30,false,now,&out,NULL),APP_SERVER_BUSY);
-    empty(&out); assert(sqlite3_get_autocommit(file) && scalar_db(file,"SELECT is_active FROM question_groups WHERE id=30")==1);
+    empty(&out); assert(sqlite3_get_autocommit(file) && scalar_db(file,"SELECT is_active FROM bank_question_details WHERE id=30")==1);
     sql_db(other,"ROLLBACK; BEGIN; SELECT * FROM users;");
     /* Reader khác không cản BEGIN IMMEDIATE nhưng cản COMMIT; service phải rollback cờ đã ghi. */
     EXPECT(service_bank_set_question_active(&target,&admin,30,false,now,&out,NULL),APP_SERVER_BUSY);
-    empty(&out); assert(sqlite3_get_autocommit(file) && scalar_db(file,"SELECT is_active FROM question_groups WHERE id=30")==1);
+    empty(&out); assert(sqlite3_get_autocommit(file) && scalar_db(file,"SELECT is_active FROM bank_question_details WHERE id=30")==1);
     sql_db(other,"ROLLBACK");
     OK(service_bank_set_question_active(&target,&admin,30,true,now,&out,NULL)); assert(out.is_active);
     assert(sqlite3_close(other)==SQLITE_OK && sqlite3_close(file)==SQLITE_OK); assert(!unlink(path));
@@ -333,11 +330,11 @@ static void test_busy(void)
 static void test_large_legacy_group(void)
 {
     /* Transcript không nằm trong frame thí sinh; vị trí stimuli v6 bị hổng vẫn được giữ nguyên. */
-    sql("UPDATE question_groups SET transcript=replace(hex(zeroblob(600000)),'0','x'),is_active=0 WHERE id=30;"
-        "UPDATE stimuli SET position=2 WHERE group_id=30;");
+    sql("UPDATE bank_question_details SET transcript=replace(hex(zeroblob(600000)),'0','x'),is_active=0 WHERE id=30;"
+        "UPDATE stimuli SET position=2 WHERE entry_id=30;");
     BankQuestionSummary out=set_active(30,true); assert(out.readiness.eligible_now);
-    assert(scalar("SELECT length(transcript) FROM question_groups WHERE id=30")==1200000);
-    assert(scalar("SELECT position FROM stimuli WHERE group_id=30")==2); set_active(30,false);
+    assert(scalar("SELECT length(transcript) FROM bank_question_details WHERE id=30")==1200000);
+    assert(scalar("SELECT position FROM stimuli WHERE entry_id=30")==2); set_active(30,false);
 }
 
 /**
@@ -351,7 +348,7 @@ static void assert_alternative_group_can_be_selected(void)
         .duration_seconds={true,180},.type_quotas=&quota,.type_quota_count=1};
     ExamPlan plan={0}; OK(database_begin_read(services.db));
     OK(exam_plan_build_tx(&services,&config,&plan,NULL));
-    assert(plan.group_count==1 && plan.groups[0].placement.group_id==34);
+    assert(plan.snapshot_count==1 && plan.snapshots[0].placement.entry_id==34);
     exam_plan_free(&plan); OK(database_commit(services.db));
 }
 
@@ -360,12 +357,12 @@ static void assert_alternative_group_can_be_selected(void)
  */
 static void test_public_payload_limit(void)
 {
-    sql("UPDATE question_groups SET is_active=0 WHERE id=30; UPDATE question_groups SET difficulty=2 WHERE id=34;");
+    sql("UPDATE bank_question_details SET is_active=0 WHERE id=30; UPDATE questions SET difficulty=2 WHERE entry_id=34;");
     assert_alternative_group_can_be_selected();
     sqlite3 *baseline=NULL; assert(sqlite3_open(":memory:",&baseline)==SQLITE_OK); copy_db(baseline,services.db);
     const char *const mutations[]={
-        "UPDATE question_groups SET instructions_json=json_object('blocks',json_array(json_object('type','text','text',replace(hex(zeroblob(550000)),'0','x')))) WHERE id=30",
-        "UPDATE stimuli SET content_json=json_insert(content_json,'$.blocks[#]',json_object('type','text','text',replace(hex(zeroblob(550000)),'0','x'))) WHERE group_id=30",
+        "UPDATE bank_question_details SET instructions_json=json_object('blocks',json_array(json_object('type','text','text',replace(hex(zeroblob(550000)),'0','x')))) WHERE id=30",
+        "UPDATE stimuli SET content_json=json_insert(content_json,'$.blocks[#]',json_object('type','text','text',replace(hex(zeroblob(550000)),'0','x'))) WHERE entry_id=30",
         "UPDATE questions SET prompt_json=json_insert(prompt_json,'$.blocks[#]',json_object('type','text','text',replace(hex(zeroblob(550000)),'0','x'))) WHERE id=7",
         "UPDATE question_options SET content_json=json_insert(content_json,'$.blocks[#]',json_object('type','text','text',replace(hex(zeroblob(550000)),'0','x'))) WHERE question_id=7 AND position=1"
     };
@@ -373,18 +370,18 @@ static void test_public_payload_limit(void)
         copy_db(services.db,baseline); sql(mutations[i]);
         /* View vẫn coi nhóm là sẵn sàng: lỗi phải đến từ frame, không phải cấu trúc nội dung. */
         OK(database_begin_immediate(services.db)); OK(repo_bank_set_question_active_tx(services.db,30,true,NULL));
-        assert(scalar("SELECT count(*) FROM bank_ready_groups WHERE group_id=30")==1); OK(database_rollback(services.db));
+        assert(scalar("SELECT count(*) FROM bank_ready_questions WHERE entry_id=30")==1); OK(database_rollback(services.db));
         reject(30,APP_PAYLOAD_TOO_LARGE);
-        assert(!scalar("SELECT is_active FROM question_groups WHERE id=30"));
+        assert(!scalar("SELECT is_active FROM bank_question_details WHERE id=30"));
         assert_alternative_group_can_be_selected();
         /* Nhóm v6 đã bật mà quá cỡ: gọi bật lặp không tự tắt cờ cũ; vẫn tắt được bằng API. */
-        sql("UPDATE question_groups SET is_active=1 WHERE id=30"); reject(30,APP_PAYLOAD_TOO_LARGE);
-        assert(scalar("SELECT is_active FROM question_groups WHERE id=30")==1); set_active(30,false);
+        sql("UPDATE bank_question_details SET is_active=1 WHERE id=30"); reject(30,APP_PAYLOAD_TOO_LARGE);
+        assert(scalar("SELECT is_active FROM bank_question_details WHERE id=30")==1); set_active(30,false);
     }
     assert(sqlite3_close(baseline)==SQLITE_OK);
     /* Lỗi đọc snapshot sau UPDATE cũng phải rollback; thao tác tắt không phụ thuộc view payload. */
-    sql("DROP VIEW bank_group_payloads"); reject(30,APP_INTERNAL_ERROR);
-    assert(!scalar("SELECT is_active FROM question_groups WHERE id=30")); set_active(30,false);
+    sql("DROP VIEW bank_public_questions"); reject(30,APP_INTERNAL_ERROR);
+    assert(!scalar("SELECT is_active FROM bank_question_details WHERE id=30")); set_active(30,false);
 }
 
 /**
@@ -396,7 +393,7 @@ static void instruction_text_size(size_t length)
 {
     char *text=malloc(length+1); assert(text); memset(text,'x',length); text[length]=0;
     sqlite3_stmt *stmt=NULL;
-    assert(sqlite3_prepare_v2(services.db,"UPDATE question_groups SET instructions_json=json_object('blocks',json_array("
+    assert(sqlite3_prepare_v2(services.db,"UPDATE bank_question_details SET instructions_json=json_object('blocks',json_array("
         "json_object('type','text','text',?1))) WHERE id=30",-1,&stmt,NULL)==SQLITE_OK);
     assert(sqlite3_bind_text(stmt,1,text,(int)length,SQLITE_STATIC)==SQLITE_OK);
     assert(sqlite3_step(stmt)==SQLITE_DONE); sqlite3_finalize(stmt); free(text);
@@ -431,11 +428,11 @@ static void test_public_frame_boundary(void)
     assert(low>NQ_MAX_FRAME_BYTES-4096 && low<NQ_MAX_FRAME_BYTES);
     instruction_text_size(low);
     /* Raw snapshot/admin detail vượt trần do transcript riêng tư vẫn không chặn frame hợp lệ. */
-    sql("UPDATE question_groups SET is_active=0,transcript=replace(hex(zeroblob(600000)),'0','x') WHERE id=30");
+    sql("UPDATE bank_question_details SET is_active=0,transcript=replace(hex(zeroblob(600000)),'0','x') WHERE id=30");
     set_active(30,true);
-    assert(scalar("SELECT length(payload_json) FROM bank_group_payloads WHERE group_id=30")>NQ_MAX_FRAME_BYTES);
-    instruction_text_size(low+1); sql("UPDATE question_groups SET is_active=0 WHERE id=30");
-    reject(30,APP_PAYLOAD_TOO_LARGE); assert(!scalar("SELECT is_active FROM question_groups WHERE id=30"));
+    assert(scalar("SELECT length(payload_json) FROM exam_snapshot_source WHERE entry_id=30")>NQ_MAX_FRAME_BYTES);
+    instruction_text_size(low+1); sql("UPDATE bank_question_details SET is_active=0 WHERE id=30");
+    reject(30,APP_PAYLOAD_TOO_LARGE); assert(!scalar("SELECT is_active FROM bank_question_details WHERE id=30"));
     set_active(30,false);
 }
 
@@ -445,34 +442,36 @@ static void test_public_frame_boundary(void)
 static void test_readiness_rules(void)
 {
     const struct { int64_t question_id; const char *mutation; } cases[]={
-        {1,"UPDATE questions SET position=3 WHERE id=1"},
+
         {1,"UPDATE questions SET is_active=0 WHERE id=1"},
         {1,"DELETE FROM question_options WHERE question_id=1 AND position>1"},
         {1,"UPDATE question_options SET position=9 WHERE question_id=1 AND position=4"},
         {30,"UPDATE questions SET target_ref_id='missing' WHERE id=7"},
-        {30,"INSERT INTO stimuli SELECT group_id,2,label,content_json FROM stimuli WHERE group_id=30"},
+        {30,"INSERT INTO stimuli SELECT entry_id,2,label,content_json FROM stimuli WHERE entry_id=30"},
         {1,"UPDATE questions SET prompt_json='{\"blocks\":[7]}' WHERE id=1"},
         {1,"UPDATE questions SET prompt_json='{\"blocks\":[{\"type\":\"unknown\"}]}' WHERE id=1"},
         {1,"UPDATE questions SET prompt_json='{\"blocks\":[{\"type\":\"blank\",\"id\":\"\"}]}' WHERE id=1"},
         {1,"UPDATE questions SET prompt_json='{\"blocks\":[{\"type\":\"image\",\"asset_version_id\":\"missing\"}]}' WHERE id=1"},
         {1,"UPDATE questions SET prompt_json='{\"blocks\":[{\"type\":\"image\",\"asset_version_id\":\"demo-quick-v1\"}]}' WHERE id=1"},
-        {30,"UPDATE questions SET target_ref_id=NULL WHERE id=7; DELETE FROM stimuli WHERE group_id=30"},
+        {30,"UPDATE questions SET target_ref_id=NULL WHERE id=7; DELETE FROM stimuli WHERE entry_id=30"},
         {31,"UPDATE questions SET prompt_json='{\"blocks\":[{\"type\":\"star\",\"id\":\"slot_3\"}]}' WHERE id=9"},
         {31,"UPDATE questions SET target_ref_id='slot_1' WHERE id=9"},
         {31,"DELETE FROM question_options WHERE question_id=9 AND position=4"},
-        {32,"DELETE FROM stimuli WHERE group_id=32"},
+        {32,"DELETE FROM stimuli WHERE entry_id=32"},
         {32,"UPDATE questions SET question_type='listening_utterance' WHERE id=10"},
-        {30,"UPDATE questions SET jlpt_level='N2',question_type='reading_integrated',target_ref_id=NULL WHERE group_id=30"},
+        {30,"UPDATE questions SET jlpt_level='N2',question_type='reading_integrated',target_ref_id=NULL WHERE entry_id=30"},
         {1,"PRAGMA foreign_keys=OFF; DELETE FROM question_options WHERE question_id=1 AND position=1; PRAGMA foreign_keys=ON"}
     };
+    /* Bước 1: Schema câu đơn từ chối vị trí kho khác 1 ngay tại SQLite. */
+    assert(sqlite3_exec(services.db,"UPDATE questions SET position=3 WHERE id=1",NULL,NULL,NULL)==SQLITE_CONSTRAINT);
     sqlite3 *baseline=NULL; assert(sqlite3_open(":memory:",&baseline)==SQLITE_OK); copy_db(baseline,services.db);
     for(size_t i=0;i<sizeof cases/sizeof *cases;++i) {
         copy_db(services.db,baseline); sql(cases[i].mutation);
-        char query[128]; snprintf(query,sizeof query,"UPDATE question_groups SET is_active=0 WHERE id=%lld",(long long)cases[i].question_id); sql(query);
+        char query[128]; snprintf(query,sizeof query,"UPDATE bank_question_details SET is_active=0 WHERE id=%lld",(long long)cases[i].question_id); sql(query);
         BankQuestionSummary out={0}; AppErrorCode code=service_bank_set_question_active(&services,&admin,cases[i].question_id,true,now,&out,NULL);
         if(code!=APP_INVALID_PAYLOAD) fprintf(stderr,"Readiness case %zu failed: %s\n",i,cases[i].mutation);
         EXPECT(code,APP_INVALID_PAYLOAD); empty(&out);
-        snprintf(query,sizeof query,"SELECT is_active FROM question_groups WHERE id=%lld",(long long)cases[i].question_id);
+        snprintf(query,sizeof query,"SELECT is_active FROM bank_question_details WHERE id=%lld",(long long)cases[i].question_id);
         assert(!scalar(query) && sqlite3_get_autocommit(services.db));
     }
     assert(sqlite3_close(baseline)==SQLITE_OK);

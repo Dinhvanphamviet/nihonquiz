@@ -76,7 +76,7 @@ static void setup(void)
 {
     services = (ServiceContext){0};
     assert(sqlite3_open(":memory:", &services.db) == SQLITE_OK);
-    FILE *file = fopen("../sql/schema.sql", "rb");
+    FILE *file = fopen("../build/test-schema.sql", "rb");
     assert(file && fseek(file, 0, SEEK_END) == 0);
     long length = ftell(file); assert(length > 0); rewind(file);
     char *schema = calloc((size_t)length + 1, 1);

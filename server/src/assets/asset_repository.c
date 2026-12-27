@@ -27,7 +27,7 @@ AppErrorCode asset_find_for_section_tx(ServiceContext *services, int64_t exam, i
     int rc = sqlite3_prepare_v2(services->db,
         "SELECT json_extract(a.value,'$.kind'),json_extract(a.value,'$.storage_key'),"
         "json_extract(a.value,'$.media_type'),json_extract(a.value,'$.sha256'),json_extract(a.value,'$.byte_size') "
-        "FROM attempt_groups g CROSS JOIN json_each(g.payload_json,'$.assets') a WHERE g.exam_id=?1 AND g.user_id=?4 "
+        "FROM attempt_questions g CROSS JOIN json_each(g.payload_json,'$.assets') a WHERE g.exam_id=?1 AND g.user_id=?4 "
         "AND (?2=0 OR g.section_position=?2) AND json_extract(a.value,'$.id')=?3 LIMIT 1", -1, &stmt, NULL);
     /* Bước 2: Gắn dữ liệu của lượt gọi vào tham số SQL trước khi chạy câu lệnh. */
     if (rc == SQLITE_OK) rc = sqlite3_bind_int64(stmt, 1, exam);

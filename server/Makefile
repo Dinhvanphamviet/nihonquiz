@@ -23,7 +23,7 @@ SOURCES := src/main.c src/app.c src/config.c src/router.c \
            src/question_bank/bank_validation.c src/question_bank/bank_handler.c \
            src/question_bank/bank_entry_validation.c src/question_bank/bank_entry_write.c \
            src/question_bank/bank_media_repository.c src/question_bank/bank_media_service.c src/question_bank/bank_upload.c \
-           src/exam/exam_repository.c src/exam/exam_groups.c src/exam/exam_service.c \
+           src/exam/exam_repository.c src/exam/exam_questions.c src/exam/exam_service.c \
            src/exam/exam_timer.c src/exam/exam_handler.c src/exam/exam_creation.c \
            src/exam/answer_reader_repository.c src/exam/answer_reader_service.c src/exam/answer_reader_handler.c \
            src/history/history_repository.c src/history/history_service.c src/history/history_handler.c \

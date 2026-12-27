@@ -69,8 +69,8 @@ static json_t *question_json(const ExamQuestion *question)
             "content",doc(&option->content));
         if (json_array_append_new(options, value) != 0) { json_decref(options); return NULL; }
     }
-    json_t *value = json_pack("{s:I,s:I,s:o,s:o,s:o,s:o,s:o}", "position",WIRE_INT(question->position),
-        "position_in_group",WIRE_INT(question->position_in_group),"jlpt_level",text(exam_levels[question->jlpt_level]),
+    json_t *value = json_pack("{s:I,s:o,s:o,s:o,s:o,s:o}", "position",WIRE_INT(question->position),
+        "jlpt_level",text(exam_levels[question->jlpt_level]),
         "question_type",text(question_type_string(question->question_type)),"prompt",doc(&question->prompt),
         "target_ref_id",owned(&question->target_ref_id),"options",options);
     if (value && question->correct_option_position &&
@@ -83,34 +83,37 @@ static json_t *question_json(const ExamQuestion *question)
 }
 
 /**
- * @brief Tạo dữ liệu JSON cho nhóm câu hỏi.
- * @param[in] group Giá trị nhóm câu hỏi do bên gọi truyền vào.
+ * @brief Tạo dữ liệu JSON cho câu hỏi.
+ * @param[in] entry Giá trị câu hỏi do bên gọi truyền vào.
  * @return Nút JSON trả về khi tạo được; NULL nếu không dựng được kết quả. Bên gọi chuyển
  *   quyền sở hữu hoặc giảm tham chiếu theo nơi sử dụng.
  */
-static json_t *group_json(const ExamGroup *group)
+static json_t *item_json(const ExamItem *entry)
 {
-    json_t *stimuli = json_array(), *questions = json_array(), *assets = json_array();
+    json_t *stimuli = json_array(), *assets = json_array();
     json_t *value = NULL;
-    if (!stimuli || !questions || !assets) goto done;
-    for (size_t i = 0; i < group->stimulus_count; ++i) {
-        const Stimulus *item = &group->stimuli[i];
+    if (!stimuli || !assets) goto done;
+    /* Bước 1: Sao chép ngữ liệu và metadata, loại khóa tệp nội bộ. */
+    for (size_t i = 0; i < entry->stimulus_count; ++i) {
+        const Stimulus *item = &entry->stimuli[i];
         if (json_array_append_new(stimuli, json_pack("{s:I,s:o,s:o}", "position",WIRE_INT(item->position),
             "label",owned(&item->label),"content",doc(&item->content))) != 0) goto done;
     }
-    for (size_t i = 0; i < group->question_count; ++i)
-        if (json_array_append_new(questions, question_json(&group->questions[i])) != 0) goto done;
-    for (size_t i = 0; i < group->asset_count; ++i) {
-        const AssetMetadata *item = &group->assets[i];
+    for (size_t i = 0; i < entry->asset_count; ++i) {
+        const AssetMetadata *item = &entry->assets[i];
         if (json_array_append_new(assets, json_pack("{s:o,s:s,s:o,s:s,s:I}", "id",owned(&item->id),
             "kind",item->kind == ASSET_AUDIO ? "audio" : "image","media_type",owned(&item->media_type),
             "sha256",item->sha256,"byte_size",WIRE_INT(item->byte_size))) != 0) goto done;
     }
-    value = json_pack("{s:I,s:o,s:O,s:O,s:O}","group_position",WIRE_INT(group->group_position),
-        "instructions",doc(&group->instructions),"stimuli",stimuli,"questions",questions,"assets",assets);
+    /* Bước 2: Ghép ngữ liệu và metadata vào cùng câu; chỉ xuất các trường cho phép. */
+    value = question_json(&entry->question);
+    if (value && (json_object_set_new(value, "instructions", doc(&entry->instructions)) ||
+                  json_object_set(value, "stimuli", stimuli) || json_object_set(value, "assets", assets))) {
+        json_decref(value);
+        value = NULL;
+    }
 done:
     json_decref(stimuli);
-    json_decref(questions);
     json_decref(assets);
     return value;
 }
@@ -228,7 +231,7 @@ AppErrorCode handle_get_exam(ServiceContext *services, const RequestContext *con
                             int64_t now, ProtocolResponse *out, EventBatch *events, AppError *error)
 {
     ExamState state = {0};
-    /* Đọc trạng thái bài và lượt của người đang đăng nhập. Nội dung nhóm câu được tải ở
+    /* Đọc trạng thái bài và lượt của người đang đăng nhập. Nội dung câu được tải ở
      * GET_EXAM_SECTION.
      */
     AppErrorCode code = exam_get_state(services, context, integer(request,"exam_id",0), now, &state, events, error);
@@ -240,7 +243,7 @@ AppErrorCode handle_get_exam(ServiceContext *services, const RequestContext *con
 /**
  * @brief Tính hoặc chuyển trang dữ liệu phản hồi dùng trong luồng làm và chấm bài thi.
  * @param[in] request Request đã giải mã ở tầng giao thức, được mượn trong lời gọi này.
- * @param[in] page Các nhóm câu thuộc một trang của phần thi do bên gọi cung cấp.
+ * @param[in] page Các câu thuộc một trang của phần thi do bên gọi cung cấp.
  * @param[in] now Thời gian UTC theo giây, server dùng để kiểm hạn phiên hoặc hạn bài.
  * @param[out] out Ô của bên gọi nhận phản hồi chứa ID/action của request và nội dung hoặc mã
  *   lỗi khi thao tác có kết quả.
@@ -249,18 +252,18 @@ AppErrorCode handle_get_exam(ServiceContext *services, const RequestContext *con
  * @return APP_OK khi bước xử lý thành công; APP_INTERNAL_ERROR khi không hoàn tất được bước
  *   nội bộ; mã từ bước được gọi nếu lỗi phát sinh ở đó.
  */
-static AppErrorCode page_response(const ProtocolRequest *request, const GroupPage *page, int64_t now,
+static AppErrorCode page_response(const ProtocolRequest *request, const QuestionPage *page, int64_t now,
                                   ProtocolResponse *out, AppError *error)
 {
-    json_t *groups = json_array();
-    AppErrorCode code = groups ? APP_OK : APP_INTERNAL_ERROR;
+    json_t *items = json_array();
+    AppErrorCode code = items ? APP_OK : APP_INTERNAL_ERROR;
     for (size_t i = 0; code == APP_OK && i < page->count; ++i)
-        if (json_array_append_new(groups, group_json(&page->groups[i])) != 0) code = APP_INTERNAL_ERROR;
+        if (json_array_append_new(items, item_json(&page->items[i])) != 0) code = APP_INTERNAL_ERROR;
     for (size_t count = page->count; code == APP_OK;) {
-        NullableInt next = count == page->count ? page->next_after_group_position
-            : (NullableInt){true,page->groups[count - 1].group_position};
+        NullableInt next = count == page->count ? page->next_after_position
+            : (NullableInt){true,page->items[count - 1].question.position};
         json_t *payload = json_pack("{s:I,s:o,s:O,s:o}", "exam_id",WIRE_INT(page->exam_id),
-            "section",section_json(&page->section),"groups",groups,"next_after_group_position",nullable(next));
+            "section",section_json(&page->section),"items",items,"next_after_position",nullable(next));
         ProtocolResponse response = {0};
         code = exam_respond(request, payload, now, &response, NULL);
         OwnedBytes bytes = {0};
@@ -269,10 +272,10 @@ static AppErrorCode page_response(const ProtocolRequest *request, const GroupPag
         if (code == APP_OK) { *out = response; break; }
         protocol_response_free(&response);
         if (code != APP_PAYLOAD_TOO_LARGE || count <= 1) break;
-        if (json_array_remove(groups, --count) != 0) { code = APP_INTERNAL_ERROR; break; }
+        if (json_array_remove(items, --count) != 0) { code = APP_INTERNAL_ERROR; break; }
         code = APP_OK;
     }
-    json_decref(groups);
+    json_decref(items);
     return exam_error(error, code);
 }
 
@@ -296,19 +299,19 @@ static AppErrorCode page_response(const ProtocolRequest *request, const GroupPag
 AppErrorCode handle_get_exam_section(ServiceContext *services, const RequestContext *context,
     const ProtocolRequest *request, int64_t now, ProtocolResponse *out, EventBatch *events, AppError *error)
 {
-    /* Bước 1: Nhận vị trí phần và vị trí nhóm cuối của trang trước. Nếu không có limit thì lấy
-     * tối đa 5 nhóm trong lượt gọi.
+    /* Bước 1: Nhận vị trí phần và vị trí câu cuối của trang trước. Nếu không có limit thì lấy
+     * tối đa 5 câu trong lượt gọi.
      */
-    GroupPageInput in = {integer(request,"exam_id",0),integer(request,"section_position",0),
-        integer(request,"after_group_position",0),integer(request,"limit",5),
+    QuestionPageInput in = {integer(request,"exam_id",0),integer(request,"section_position",0),
+        integer(request,"after_position",0),integer(request,"limit",5),
         json_is_true(json_object_get(request->payload, "review"))};
-    GroupPage page = {0};
-    /* Bước 2: Nghiệp vụ kiểm quyền để trả nhóm câu từ snapshot của lượt này. Sau đó handler đổi
+    QuestionPage page = {0};
+    /* Bước 2: Nghiệp vụ kiểm quyền để trả câu từ snapshot của lượt này. Sau đó handler đổi
      * trang C thành phản hồi giao thức.
      */
     AppErrorCode code = exam_get_section(services, context, &in, now, &page, events, error);
     if (code == APP_OK) code = page_response(request, &page, now, out, error);
-    group_page_free(&page);
+    question_page_free(&page);
     return code;
 }
 

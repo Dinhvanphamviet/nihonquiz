@@ -1152,3 +1152,8 @@ Nhánh `feat/practice-exam-results-ui` chuyển các màn từ prototype của V
 Phần dưới ghi lại trạng thái lúc bàn giao UI. Sau đó, PR #44 đã nối luồng thi và luyện tập với server qua Main/IPC/Preload. Kết quả kiểm tra thực tế của luồng đã nối nằm trong [nghiệm thu T16 cùng máy](t16-local-acceptance.md).
 
 Đã xác minh source: luồng tạo/vào/sảnh/bắt đầu/đóng phòng chạy thật; chưa nối từ sảnh sang player và các method làm bài/kết quả vẫn ở PlannedDesktopAPI. START_PRACTICE đã có implementation/route C trên nhánh feat/practice-server; Main/IPC/Preload và liveAdapter vẫn chưa nối. Người nhận làm theo [checklist nối từng tầng](exam-ui-handover.md#checklist-người-nhận-phải-nối-theo-thứ-tự), gồm backend T11, 9 method/3 event Main–IPC–Preload, liveAdapter, điều hướng, recovery/media, submit và kết quả. Không coi UI có nút hoặc contract có type là đã tích hợp.
+
+
+## Bàn giao Quân sau schema câu đơn
+
+Bộ ghép T09.1 và API thi T10 chuyển sang câu đơn. Snapshot dùng exam_snapshots/room_attempt_snapshots, quota theo số câu. GET_EXAM_SECTION dùng items và after_position cho cả đang thi và xem lại theo xác nhận của Quân. Việt cập nhật client theo contract mới. Chi tiết luồng, phạm vi và điểm tích hợp tại [bàn giao backend câu đơn](quan-single-question-handoff.md).

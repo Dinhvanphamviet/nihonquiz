@@ -31,8 +31,8 @@ AppErrorCode exam_find_tx(ServiceContext *, int64_t exam_id, ExamRecord *out, Ap
 AppErrorCode attempt_find_tx(ServiceContext *, int64_t exam_id, int64_t user_id, AttemptRecord *out, AppError *);
 AppErrorCode exam_sections_load_tx(ServiceContext *, int64_t exam_id, SectionList *out, AppError *);
 
-/** @brief Đọc từng nhóm theo bản đề đã lưu của user_id; bên gọi kiểm quyền trước khi đọc. */
-AppErrorCode exam_groups_page_tx(ServiceContext *, int64_t user_id, const GroupPageInput *, GroupPage *out, AppError *);
+/** @brief Đọc từng câu theo bản đề đã lưu của user_id; bên gọi kiểm quyền trước khi đọc. */
+AppErrorCode exam_questions_page_tx(ServiceContext *, int64_t user_id, const QuestionPageInput *, QuestionPage *out, AppError *);
 AppErrorCode answer_upsert_tx(ServiceContext *, int64_t user_id, const AnswerUpdateInput *, AppError *);
 AppErrorCode answer_delete_tx(ServiceContext *, int64_t user_id, const AnswerClearInput *, AppError *);
 AppErrorCode attempt_submit_tx(ServiceContext *, int64_t exam_id, int64_t user_id,
@@ -55,8 +55,8 @@ AppErrorCode exam_require_active_section_tx(ServiceContext *, int64_t user_id, i
 
 AppErrorCode exam_get_state(ServiceContext *, const RequestContext *, int64_t exam_id,
                              int64_t now, ExamState *out, EventBatch *events, AppError *);
-AppErrorCode exam_get_section(ServiceContext *, const RequestContext *, const GroupPageInput *,
-                               int64_t now, GroupPage *out, EventBatch *events, AppError *);
+AppErrorCode exam_get_section(ServiceContext *, const RequestContext *, const QuestionPageInput *,
+                               int64_t now, QuestionPage *out, EventBatch *events, AppError *);
 AppErrorCode exam_update_answer(ServiceContext *, const RequestContext *, const AnswerUpdateInput *,
                                  int64_t now, AnswerMutation *out, EventBatch *events, AppError *);
 AppErrorCode exam_clear_answer(ServiceContext *, const RequestContext *, const AnswerClearInput *,

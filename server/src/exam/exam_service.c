@@ -316,14 +316,14 @@ AppErrorCode exam_get_state(ServiceContext *services, const RequestContext *cont
 }
 
 /**
- * @brief Trả nhóm câu của chính người gọi trong phần đang mở hoặc chế độ xem lại được phép.
+ * @brief Trả câu của chính người gọi trong phần đang mở hoặc chế độ xem lại được phép.
  * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần
  *   server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
  * @param[in] context Ngữ cảnh do bên gọi chuyển xuống, dùng để xác định kết nối và quyền khi
  *   cần.
- * @param[in] in ID bài, vị trí phần và mốc trang nhóm do bên gọi cung cấp.
+ * @param[in] in ID bài, vị trí phần và mốc trang câu do bên gọi cung cấp.
  * @param[in] now Thời gian UTC theo giây, server dùng để kiểm hạn phiên hoặc hạn bài.
- * @param[out] out Ô của bên gọi nhận các nhóm câu thuộc một trang của phần thi khi thao tác
+ * @param[out] out Ô của bên gọi nhận các câu thuộc một trang của phần thi khi thao tác
  *   có kết quả.
  * @param[in,out] events Lô sự kiện phía gọi giữ. Hàm có thể nối thêm sự kiện; chỉ phát phần
  *   đã commit.
@@ -332,8 +332,8 @@ AppErrorCode exam_get_state(ServiceContext *services, const RequestContext *cont
  * @return APP_OK khi bước xử lý thành công; APP_INVALID_PAYLOAD khi tham số hoặc dữ liệu sai;
  *   APP_SECTION_NOT_ACTIVE khi phần thi không mở; mã từ bước được gọi nếu lỗi phát sinh ở đó.
  */
-AppErrorCode exam_get_section(ServiceContext *services, const RequestContext *context, const GroupPageInput *in,
-                               int64_t now, GroupPage *out, EventBatch *events, AppError *error)
+AppErrorCode exam_get_section(ServiceContext *services, const RequestContext *context, const QuestionPageInput *in,
+                               int64_t now, QuestionPage *out, EventBatch *events, AppError *error)
 {
     if (!in || !out || !exam_events_ready(events)) return exam_error(error, APP_INVALID_PAYLOAD);
     int64_t user = 0;
@@ -342,7 +342,7 @@ AppErrorCode exam_get_section(ServiceContext *services, const RequestContext *co
     AppErrorCode code = exam_begin_owned(services, context, in->exam_id, now, &user, &pending);
     if (code != APP_OK) return exam_error(error, code);
     SectionWindow section = {0};
-    GroupPage result = {0};
+    QuestionPage result = {0};
     /* Bước 2: Kiểm quyền xem lại hoặc so vị trí phần được yêu cầu với phần đang mở theo thời gian
      * server.
      */
@@ -352,13 +352,13 @@ AppErrorCode exam_get_section(ServiceContext *services, const RequestContext *co
         if (code == APP_OK && section.section.position != in->section_position) code = APP_SECTION_NOT_ACTIVE;
     }
     /* Bước 3: Đọc đúng trang câu hỏi theo exam_id và user. Hai thành viên cùng phòng có thể nhận
-     * nội dung nhóm khác nhau.
+     * nội dung câu khác nhau.
      */
-    if (code == APP_OK) code = exam_groups_page_tx(services, user, in, &result, NULL);
+    if (code == APP_OK) code = exam_questions_page_tx(services, user, in, &result, NULL);
     /* Bước 4: Chốt giao dịch rồi bàn giao trang kết quả. Nếu thất bại, dọn trang vừa dựng. */
     code = exam_finish_request(services, in->exam_id, now, code, &pending, events, error);
     if (code == APP_OK) *out = result;
-    else group_page_free(&result);
+    else question_page_free(&result);
     return code;
 }
 

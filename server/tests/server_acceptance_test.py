@@ -47,7 +47,7 @@ class ServerAcceptanceTests(unittest.TestCase):
 
     def room(self, peer):
         topic, group = seed_room_stock(self.server.database, 'Server acceptance')
-        self.sql('UPDATE question_groups SET transcript=? WHERE id=?', ('PRIVATE-TRANSCRIPT-CANARY', group))
+        self.sql('UPDATE bank_question_details SET transcript=? WHERE id=?', ('PRIVATE-TRANSCRIPT-CANARY', group))
         config = {'exam_format': 'custom', 'selection_mode': 'total', 'topic_id': topic, 'jlpt_level': None,
                   'duration_seconds': 120, 'difficulty_quotas': {'1': 1, '2': 0, '3': 0, '4': 0, '5': 0}}
         room = self.request(peer, 'CREATE_ROOM', {'config': config})['payload']['room']
@@ -253,8 +253,8 @@ class ServerAcceptanceTests(unittest.TestCase):
                     exam = db.execute("INSERT INTO exams(mode,room_code,owner_id,easy_count,duration_seconds,created_at) "
                                       "VALUES('room','LOG-DUE',?,1,1,unixepoch()-2)", (user['id'],)).lastrowid
                     db.execute("INSERT INTO exam_sections VALUES(?,1,'custom',1)", (exam,))
-                    db.execute('INSERT INTO exam_groups SELECT ?,1,1,group_id,payload_json FROM bank_group_payloads '
-                               'WHERE group_id=?', (exam, group))
+                    db.execute('INSERT INTO exam_snapshots SELECT ?,1,1,entry_id,payload_json FROM exam_snapshot_source '
+                               'WHERE entry_id=?', (exam, group))
                     db.execute('UPDATE exams SET started_at=unixepoch()-1 WHERE id=?', (exam,))
                 owner.sendall(make_frame('trigger-tick', 'PING'))
             self.assertEqual(receive_frame(owner)['request_id'], 'trigger-tick')

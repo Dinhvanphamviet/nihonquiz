@@ -182,7 +182,7 @@ static void bind_user(int64_t id,RequestContext *context)
 static void setup(void)
 {
     services=(ServiceContext){0}; config=(ServerConfig){0}; registry=NULL;
-    assert(sqlite3_open(":memory:",&services.db)==SQLITE_OK); load("../sql/schema.sql"); load("../sql/demo.sql");
+    assert(sqlite3_open(":memory:",&services.db)==SQLITE_OK); load("../build/test-schema.sql"); load("../sql/demo.sql");
     sql("UPDATE users SET role='admin' WHERE id=1"); now=clock_unix_seconds();
     OK(session_registry_create(&services.sessions,NULL));
     admin=(RequestContext){.connection={1,1},.hello_complete=true}; other=(RequestContext){.connection={2,1},.hello_complete=true};
@@ -314,10 +314,10 @@ static void test_roundtrip_and_versions(void)
     BankAssetChunkInput eof={SV(png.id.data),png.byte_size,49152}; BankAssetChunk chunk={0};
     OK(service_bank_get_asset_chunk(&services,&admin,&eof,now,&chunk,NULL)); assert(chunk.eof && chunk.data_base64.length==0); bank_asset_chunk_free(&chunk);
     ++eof.offset; EXPECT(service_bank_get_asset_chunk(&services,&admin,&eof,now,&chunk,NULL),APP_INVALID_PAYLOAD);
-    sql("CREATE TEMP TABLE old_snapshots AS SELECT * FROM exam_groups");
+    sql("CREATE TEMP TABLE old_snapshots AS SELECT * FROM exam_snapshots");
     assert(sqlite3_exec(services.db,"UPDATE assets SET byte_size=1",NULL,NULL,NULL)==SQLITE_CONSTRAINT);
     assert(sqlite3_exec(services.db,"DELETE FROM assets",NULL,NULL,NULL)==SQLITE_CONSTRAINT);
-    assert(!scalar("SELECT count(*) FROM (SELECT * FROM exam_groups EXCEPT SELECT * FROM old_snapshots)"));
+    assert(!scalar("SELECT count(*) FROM (SELECT * FROM exam_snapshots EXCEPT SELECT * FROM old_snapshots)"));
     bank_upload_registry_destroy(&registry); assert(file_count("bank-assets")==3);
     eof.offset=0; OK(service_bank_get_asset_chunk(&services,&admin,&eof,now,&chunk,NULL)); bank_asset_chunk_free(&chunk);
     asset_metadata_free(&png); asset_metadata_free(&png2); asset_metadata_free(&wav);

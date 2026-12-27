@@ -60,7 +60,7 @@ class PracticeNetworkTests(unittest.TestCase):
         return value
 
     def test_total_answers_submit_history_and_private_events(self):
-        self.sql("UPDATE questions SET prompt_json=json_set(prompt_json, '$.explanation', ?) WHERE group_id=?",
+        self.sql("UPDATE questions SET prompt_json=json_set(prompt_json, '$.explanation', ?) WHERE entry_id=?",
                  ('This explanation belongs to the snapshot', self.group))
         with closing(self.server.connect()) as peer, closing(self.server.connect()) as outsider:
             user = self.account(peer, 'practice_owner')
@@ -109,11 +109,11 @@ class PracticeNetworkTests(unittest.TestCase):
             self.assertEqual(history['items'],[result])
             self.assertEqual(self.request(outsider,'GET_HISTORY',{})['items'],[])
             self.request(peer,'GET_ROOM_RESULTS',{'exam_id':exam_id},'ROOM_NOT_FOUND')
-            self.sql("UPDATE questions SET prompt_json=json_remove(prompt_json, '$.explanation') WHERE group_id=?",
+            self.sql("UPDATE questions SET prompt_json=json_remove(prompt_json, '$.explanation') WHERE entry_id=?",
                      (self.group,))
             self.request(peer, 'GET_EXAM_SECTION', section_input, 'EXAM_CLOSED')
             self.request(outsider, 'GET_EXAM_SECTION', review, 'FORBIDDEN')
-            review_question = self.request(peer, 'GET_EXAM_SECTION', review)['groups'][0]['questions'][0]
+            review_question = self.request(peer, 'GET_EXAM_SECTION', review)['items'][0]
             self.assertEqual(review_question['correct_option_position'], 1)
             self.assertEqual(review_question['explanation'], 'This explanation belongs to the snapshot')
             self.assertNotIn('explanation', review_question['prompt'])
@@ -124,18 +124,18 @@ class PracticeNetworkTests(unittest.TestCase):
             self.request(peer, 'GET_EXAM_SECTION', {**review, 'exam_id': room_id}, 'FORBIDDEN')
             self.request(peer, 'CLOSE_ROOM', {'exam_id': room_id})
             room_review = self.request(peer, 'GET_EXAM_SECTION', {**review, 'exam_id': room_id})
-            self.assertIn('correct_option_position', room_review['groups'][0]['questions'][0])
+            self.assertIn('correct_option_position', room_review['items'][0])
             self.request(outsider, 'GET_EXAM_SECTION', {**review, 'exam_id': room_id}, 'FORBIDDEN')
 
     def test_by_type_single_question_and_immutable_snapshot(self):
-        self.sql("UPDATE question_groups SET difficulty=2 WHERE id=?", (self.group,))
-        self.sql("UPDATE questions SET jlpt_level='N3',question_type='reading_short' WHERE group_id=?", (self.group,))
-        original = self.sql('SELECT prompt_json FROM questions WHERE group_id=?',(self.group,))[0][0]
+        self.sql("UPDATE questions SET difficulty=2 WHERE entry_id=?", (self.group,))
+        self.sql("UPDATE questions SET jlpt_level='N3',question_type='reading_short' WHERE entry_id=?", (self.group,))
+        original = self.sql('SELECT prompt_json FROM questions WHERE entry_id=?',(self.group,))[0][0]
         with closing(sqlite3.connect(self.server.database)) as db, db:
             db.execute('PRAGMA foreign_keys=ON')
-            first=db.execute('SELECT id FROM questions WHERE group_id=? AND position=1',(self.group,)).fetchone()[0]
+            first=db.execute('SELECT id FROM questions WHERE entry_id=? AND position=1',(self.group,)).fetchone()[0]
             db.executemany('INSERT INTO question_options(question_id,position,content_json) VALUES(?,?,?)',[(first,pos,original) for pos in (3,4)])
-        self.sql('INSERT INTO stimuli(group_id,position,content_json) VALUES(?,1,?)',(self.group,original))
+        self.sql('INSERT INTO stimuli(entry_id,position,content_json) VALUES(?,1,?)',(self.group,original))
         config = dict(exam_format='custom',selection_mode='by_type',jlpt_level='N3',topic_id=self.topic,duration_seconds=120,
                       type_quotas=[dict(question_type='reading_short',difficulty=2,quantity=1)])
         with closing(self.server.connect()) as peer:
@@ -145,9 +145,9 @@ class PracticeNetworkTests(unittest.TestCase):
             self.assertEqual(state['config']['type_quotas'],config['type_quotas'])
             query = {'exam_id':state['exam_id'],'section_position':1}
             page = self.request(peer,'GET_EXAM_SECTION',query)
-            self.assertEqual(len(page['groups']),1)
-            self.assertEqual(len(page['groups'][0]['questions']),1)
-            self.sql('UPDATE questions SET prompt_json=? WHERE group_id=?',(json.dumps({'blocks':[{'type':'text','text':'updated bank'}]}),self.group))
+            self.assertEqual(len(page['items']),1)
+            self.assertEqual(page['items'][0]['position'], 1)
+            self.sql('UPDATE questions SET prompt_json=? WHERE entry_id=?',(json.dumps({'blocks':[{'type':'text','text':'updated bank'}]}),self.group))
             self.assertEqual(self.request(peer,'GET_EXAM_SECTION',query),page)
 
     def test_invalid_auth_shortage_and_busy_leave_no_drafts(self):
@@ -175,14 +175,14 @@ class PracticeNetworkTests(unittest.TestCase):
         self.sql('INSERT INTO assets(id,kind,storage_key,media_type,sha256,byte_size) VALUES(?,?,?,?,?,?)',
                  ('practice-img','image','practice-image.png','image/png',hashlib.sha256(data).hexdigest(),len(data)))
         content=json.dumps({'blocks':[{'type':'text','text':'画像を見てください。'},{'type':'image','asset_version_id':'practice-img'}]})
-        self.sql('INSERT INTO stimuli(group_id,position,content_json) VALUES(?,1,?)',(self.group,content))
+        self.sql('INSERT INTO stimuli(entry_id,position,content_json) VALUES(?,1,?)',(self.group,content))
         with closing(self.server.connect()) as peer, closing(self.server.connect()) as other:
             self.account(peer,'practice_media')
             self.account(other,'practice_nomedia')
             state=self.request(peer,'START_PRACTICE',{'config':self.config()})['exam']
             exam_id=state['exam_id']
             section=self.request(peer,'GET_EXAM_SECTION',{'exam_id':exam_id,'section_position':1})
-            self.assertEqual(section['groups'][0]['assets'][0]['id'],'practice-img')
+            self.assertEqual(section['items'][0]['assets'][0]['id'],'practice-img')
             chunks=bytearray()
             while True:
                 chunk=self.request(peer,'GET_ASSET',{'exam_id':exam_id,'asset_id':'practice-img','offset':len(chunks),'length':4096})
