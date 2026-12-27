@@ -53,6 +53,7 @@
     "test:bank:new-type": "npm run typecheck && node --test tests/new-question-type.test.cjs",
     "test:bank:new-type:electron": "electron tests/bank.integration.cjs --new-type",
     "test:exam:ui": "node --test tests/exam-ui.test.cjs tests/room-results.test.cjs tests/exam-recovery.test.cjs",
+    "test:exam:live:electron": "electron tests/rooms.integration.cjs --standalone-exams",
     "test:exam:ui:electron": "electron tests/exam-ui.integration.cjs",
     "test:exam:recovery:electron": "electron tests/exam-recovery.integration.cjs",
     "test:render:recovery:electron": "electron tests/render-recovery.integration.cjs",

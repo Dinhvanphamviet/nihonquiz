@@ -4,7 +4,7 @@ import { unwrap } from "@/features/rooms/model/store";
 
 export type ReviewedQuestion = HistoryQuestion & { selected: number | undefined };
 
-/** @par Luồng Client → Server — getExamSection({review:true}) → GET_EXAM_SECTION → dữ liệu items câu đơn (server do Quân cập nhật) */
+/** @par Luồng Client → Server — getExamSection({review:true}) → GET_EXAM_SECTION → service_exam_get_section() → repo_exam_questions_page_tx() → items câu đơn */
 export async function loadPracticeReview(
   api: Pick<DesktopAPI, "getExam" | "getExamAnswers" | "getExamSection">,
   examId: string,
@@ -37,8 +37,8 @@ export async function loadPracticeReview(
     while (cursor !== null) {
       const page: HistorySectionPage = await unwrap(api.getExamSection({ exam_id,
         section_position: section.position, review: true, after_position: cursor }));
-      // Chờ server cập nhật contract xem lại; không âm thầm dựng lại nhóm ở client.
-      if (!Array.isArray(page.items)) throw new Error("Máy chủ chưa hỗ trợ xem lại lịch sử theo câu đơn.");
+      // Không ghép response thiếu items vì có thể làm sai thứ tự và tổng số câu khi xem lại.
+      if (!Array.isArray(page.items)) throw new Error("Dữ liệu xem lại không đúng định dạng câu đơn.");
       if (page.exam_id !== exam_id || page.section.position !== section.position ||
           (page.next_after_position !== null && page.next_after_position <= cursor)) {
         throw new Error("Không thể đọc tiếp câu hỏi đã lưu.");

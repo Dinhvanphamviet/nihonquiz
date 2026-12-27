@@ -30,7 +30,7 @@ function* elements(node) {
 
 // Drive the real component's file-change handler; only its hooks, IPC and UI shell are fixtures.
 function mount(t, { kind, choose = true, upload = async () => asset(kind), items = [] } = {}) {
-  const effects = [], chosen = [], calls = [], messages = [], states = []
+  const effects = [], chosen = [], calls = [], messages = [], errors = [], states = []
   let reloads = 0, slot = 0
   const previousWindow = global.window
   global.window = { desktop: {
@@ -46,7 +46,7 @@ function mount(t, { kind, choose = true, upload = async () => asset(kind), items
   }
   const component = load('renderer/features/bank/pages/assetsPage.tsx', {
     react,
-    'sonner': { toast: { success: message => messages.push(message) } },
+    'sonner': { toast: { success: message => messages.push(message), error: message => errors.push(message) } },
     'lucide-react': { FileAudio: 'icon', Image: 'icon', Upload: 'icon' },
     '@shared/protocol': { DEFAULT_BANK_MAX_FILE_BYTES: 100 * 1024 * 1024 },
     '@/components/ui/skeleton': { Skeleton: 'skeleton' },
@@ -67,7 +67,7 @@ function mount(t, { kind, choose = true, upload = async () => asset(kind), items
   const cleanups = effects.map(effect => effect()).filter(value => typeof value === 'function')
   t.after(() => cleanups.forEach(cleanup => cleanup()))
   return {
-    chosen, calls, messages, states, tree,
+    chosen, calls, messages, errors, states, tree,
     get reloads() { return reloads },
     select(value) {
       const target = { files: value ? [value] : [], value: 'selected-file' }
@@ -112,13 +112,14 @@ test('empty files, wrong media kind and cancelling file selection never upload o
   h.select({ ...file('audio'), size: 0 })
   h.select(file('image')); await flush()
   assert.deepEqual(h.calls, []); assert.deepEqual(h.chosen, []); assert.deepEqual(h.messages, [])
+  assert.deepEqual(h.errors, ['Tệp đang trống. Hãy chọn tệp khác.', 'Hãy chọn tệp âm thanh được hỗ trợ.'])
 })
 
 test('unreadable file never uploads or attaches and reports the read error', async t => {
   const h = mount(t, { kind: 'image' })
   h.select({ ...file('image'), arrayBuffer: async () => { throw new Error('Cannot read') } }); await flush()
   assert.deepEqual(h.calls, []); assert.deepEqual(h.chosen, [])
-  assert.ok(h.states.some(state => state.value === 'Không đọc được tệp đã chọn.'))
+  assert.deepEqual(h.errors, ['Không đọc được tệp đã chọn.'])
 })
 
 test('upload in the standalone media library still refreshes the list without attaching', async t => {

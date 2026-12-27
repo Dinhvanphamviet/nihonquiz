@@ -41,9 +41,9 @@ test('connected adapter errors stay errors; preview routing is explicit', async 
 })
 test('all 21 types renderable, quick responses numeric, target IDs present and no solutions in public data', async () => {
   const api = createPreviewAdapter(7), data = await loadExam('preview-all', api)
-  assert.equal(new Set(data.groups.flatMap(g => g.questions.map(q => q.question_type))).size, 21)
-  assert.ok(data.groups.some(g => g.stimuli.length === 2))
-  const quick = data.groups.flatMap(g => g.questions).find(q => q.question_type === 'listening_quick')
+  assert.equal(new Set(data.questions.map(q => q.question_type)).size, 21)
+  assert.ok(data.questions.some(q => q.stimuli.length === 2))
+  const quick = data.questions.find(q => q.question_type === 'listening_quick')
   assert.ok(quick.options.every(o => o.presentation === 'number_only' && o.content === null))
   assert.ok(!JSON.stringify(data).includes('correct_option_position'))
   assert.ok(!JSON.stringify(data).includes('solutions'))
@@ -51,8 +51,8 @@ test('all 21 types renderable, quick responses numeric, target IDs present and n
 })
 test('practice honors exact total, validates options, clear and revision; result is private and immutable after submission', async () => {
   const api = createPreviewAdapter(7), created = await api.startPractice(config), id = created.id
-  const data = await loadExam(id, api), question = data.groups[0].questions[0]
-  assert.equal(data.groups.flatMap(g=>g.questions).length,10)
+  const data = await loadExam(id, api), question = data.questions[0]
+  assert.equal(data.questions.length,10)
   await assert.rejects(api.saveExamAnswer(id, question.position, 999), /không hợp lệ/)
   await api.saveExamAnswer(id, question.position, question.options[0].position)
   await assert.rejects(api.getExamAnswers(id, 0), e => e.code === 'ANSWERS_CHANGED')
@@ -74,7 +74,7 @@ test('section timing locks earlier answers and timeout comes from adapter state'
   assert.equal(first.exam.current_section_position, 1)
   now += first.exam.sections[0].duration_seconds
   assert.equal((await api.getExamState('preview-sections')).exam.current_section_position, 2)
-  await assert.rejects(api.saveExamAnswer('preview-sections', data.groups[0].questions[0].position, 1), /không hợp lệ/)
+  await assert.rejects(api.saveExamAnswer('preview-sections', data.questions[0].position, 1), /không hợp lệ/)
   now = first.exam.deadline_at
   const ended = await api.getExamState('preview-sections')
   assert.equal(ended.exam.result.submit_reason, 'timeout')
@@ -103,12 +103,39 @@ test('preview state is scoped to identity; disposal and detached snapshots preve
 test('loader follows pagination, rejects non-advancing cursors and keeps text usable if media fails', async () => {
   const api = createPreviewAdapter(7), all = await loadExam('preview-all',api)
   const noMedia = await loadExam('preview-all',{...api,getExamAsset: async () => { throw new Error('missing media') }})
-  assert.equal(noMedia.groups.length,all.groups.length)
+  assert.equal(noMedia.questions.length,all.questions.length)
   assert.deepEqual(noMedia.assets,{})
   await assert.rejects(loadExam('preview-all',{...api,getExamAnswers: async (...args) => ({...await api.getExamAnswers(...args),items:[],next_after_position:0})}), /đọc tiếp đáp án/)
-  await assert.rejects(loadExam('preview-all',{...api,getExamSection: async (...args) => ({...await api.getExamSection(...args),groups:[],next_after_group_position:0})}), /đọc tiếp đề/)
+  await assert.rejects(loadExam('preview-all',{...api,getExamSection: async (...args) => ({...await api.getExamSection(...args),items:[],next_after_position:0})}), /đọc tiếp đề/)
   const many = await api.startPractice({...config,difficulty_quotas:{1:120,2:0,3:0,4:0,5:0}})
-  assert.equal((await loadExam(many.id,api)).groups.flatMap(g=>g.questions).length,120)
+  assert.equal((await loadExam(many.id,api)).questions.length,120)
+})
+
+test('standalone preview quotas count questions and keep each question material independent', async () => {
+  const api = createPreviewAdapter(7)
+  const created = await api.startPractice({ exam_format: 'custom', selection_mode: 'by_type', jlpt_level: 'N3', topic_id: null,
+    duration_seconds: 1800, type_quotas: [{ question_type: 'reading_short', difficulty: null, quantity: 3 },
+      { question_type: 'text_grammar', difficulty: null, quantity: 2 }] })
+  const data = await loadExam(created.id, api)
+  assert.equal(data.session.exam.question_count, 5)
+  assert.deepEqual(data.questions.map(q => q.position), [1, 2, 3, 4, 5])
+  assert.equal(data.questions.filter(q => q.question_type === 'reading_short').length, 3)
+  assert.equal(data.questions.filter(q => q.question_type === 'text_grammar').length, 2)
+  assert.ok(data.questions.every(q => q.instructions && Array.isArray(q.stimuli) && Array.isArray(q.assets)))
+  assert.ok(data.questions.every(q => !('questions' in q) && !('position_in_group' in q)))
+  const before = structuredClone(data.questions[1].stimuli)
+  data.questions[0].stimuli[0].content.blocks.length = 0
+  assert.deepEqual(data.questions[1].stimuli, before)
+  assert.notDeepEqual((await loadExam(created.id, api)).questions[0].stimuli, data.questions[0].stimuli)
+})
+
+test('question loader rejects duplicate positions, gaps, wrong cursors and legacy pages', async () => {
+  const source = createPreviewAdapter(7)
+  const broken = change => ({ ...source, async getExamSection(...args) { return change(await source.getExamSection(...args)) } })
+  await assert.rejects(loadExam('preview-all', broken(page => ({ ...page, items: page.items.map((q, i) => i === 1 ? { ...q, position: page.items[0].position } : q) }))), /Thứ tự câu hỏi/)
+  await assert.rejects(loadExam('preview-all', broken(page => ({ ...page, items: page.items.map((q, i) => i === 1 ? { ...q, position: q.position + 1 } : q) }))), /Thứ tự câu hỏi/)
+  await assert.rejects(loadExam('preview-all', broken(page => ({ ...page, next_after_position: page.items[0].position }))), /đọc tiếp đề/)
+  await assert.rejects(loadExam('preview-all', broken(page => ({ exam_id: page.exam_id, section: page.section, groups: [], next_after_group_position: null }))), /định dạng câu đơn/)
 })
 test('configuration rejects duplicate rows, out-of-range difficulties and fractional counts', () => {
   const draft = {mode:'by_type',level:'N5',topic:'',minutes:'30',counts:{1:'10'},rows:[{id:1,type:'kanji_reading',difficulty:'6',quantity:'1'}]}
@@ -146,6 +173,6 @@ test('live recovery discards a running snapshot if submission completes during t
   } }
   const restored = await loadExam(id, api, false)
   assert.equal(restored.session.exam.result.submit_reason, 'manual')
-  assert.deepEqual(restored.groups, [])
+  assert.deepEqual(restored.questions, [])
   assert.deepEqual(restored.answers, {})
 })

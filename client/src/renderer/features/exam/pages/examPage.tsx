@@ -49,16 +49,13 @@ export function ExamPage() {
   } = useExam(examId);
   const [activePosition, setActivePosition] = useState<number | null>(null);
   const exam = data?.session.exam;
-  const entries =
-    data?.groups.flatMap((group) =>
-      group.questions.map((question) => ({ group, question })),
-    ) ?? [];
+  const entries = data?.questions ?? [];
   const index = Math.max(
     0,
-    entries.findIndex((entry) => entry.question.position === activePosition),
+    entries.findIndex((entry) => entry.position === activePosition),
   );
   const entry = entries[index];
-  const media = useExamMedia(examId, entry?.group, !closed);
+  const media = useExamMedia(examId, entry, !closed);
   const answered = data ? Object.keys(data.answers).length : 0;
   const total = exam?.question_count ?? 0;
   const result = exam?.result;
@@ -149,21 +146,19 @@ export function ExamPage() {
                 </div>}
                 <QuestionWorkspace
                   embedded
-                  key={`${exam.current_section_position}:${entry.question.position}`}
-                  group={entry.group}
-                  question={entry.question}
+                  key={`${exam.current_section_position}:${entry.position}`}
+                  question={entry}
                   answers={data.answers}
                   assets={examId.startsWith("preview-") ? data.assets : media.assets}
                   mediaPending={media.pending}
                   disabled={disabled || saving}
-                  marked={marked.includes(entry.question.position)}
+                  marked={marked.includes(entry.position)}
                   markDisabled={closed || loading || submitting}
-                  onToggleMark={()=>toggleMark(entry.question.position)}
+                  onToggleMark={()=>toggleMark(entry.position)}
                   saveError={saveError}
-                  draftChoice={getDraft(entry.question.position)}
-                  onDraftChange={option => setDraft(entry.question.position, option)}
-                  onSave={() => void saveAnswer(entry.question.position)}
-                  onNavigate={goTo}
+                  draftChoice={getDraft(entry.position)}
+                  onDraftChange={option => setDraft(entry.position, option)}
+                  onSave={() => void saveAnswer(entry.position)}
                 />
               </>) : (
                 <div
@@ -180,7 +175,7 @@ export function ExamPage() {
                   <Button
                     variant="outline"
                     disabled={index === 0 || loading || submitting}
-                    onClick={() => goTo(entries[index - 1].question.position)}
+                    onClick={() => goTo(entries[index - 1].position)}
                   >
                     <ArrowLeft className="size-4" />
                     Câu trước
@@ -188,7 +183,7 @@ export function ExamPage() {
                   <Button
                     variant="outline"
                     disabled={index === entries.length - 1 || loading || submitting}
-                    onClick={() => goTo(entries[index + 1].question.position)}
+                    onClick={() => goTo(entries[index + 1].position)}
                   >
                     Câu tiếp
                     <ArrowRight className="size-4" />
@@ -237,22 +232,22 @@ export function ExamPage() {
                 aria-label="Chọn câu hỏi"
                 className="mb-3 mt-3 grid min-h-0 flex-1 auto-rows-min grid-cols-5 content-start gap-2 overflow-y-auto overscroll-contain p-1"
               >
-                {entries.map(({ question }) => (
+                {entries.map((question) => (
                   <Button variant="outline" size="icon"
                     key={question.position}
                     type="button"
                     disabled={loading || submitting}
                     aria-label={`Câu ${question.position}${data.answers[question.position] !== undefined ? ", đã trả lời" : ", chưa trả lời"}${marked.includes(question.position) ? ", đã đánh dấu" : ""}`}
                     aria-current={
-                      entry?.question.position === question.position
+                      entry.position === question.position
                         ? "true"
                         : undefined
                     }
                     onClick={() => goTo(question.position)}
-                    className={`relative h-9 w-full p-0 min-h-9 rounded-lg border text-xs font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#a53a3d]/35 ${entry?.question.position === question.position ? "border-[#a53a3d] bg-[#a53a3d] text-white hover:bg-[#8e3034] hover:text-white" : data.answers[question.position] !== undefined ? "border-[#d9c1bd] bg-[#f5eae8] text-[#91363a]" : "border-[#dfdbd4] bg-[#fcfbf8] text-[#746f69]"}`}
+                    className={`relative h-9 w-full p-0 min-h-9 rounded-lg border text-xs font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#a53a3d]/35 ${entry.position === question.position ? "border-[#a53a3d] bg-[#a53a3d] text-white hover:bg-[#8e3034] hover:text-white" : data.answers[question.position] !== undefined ? "border-[#d9c1bd] bg-[#f5eae8] text-[#91363a]" : "border-[#dfdbd4] bg-[#fcfbf8] text-[#746f69]"}`}
                   >
                     {question.position}
-                    {marked.includes(question.position) && <Flag aria-hidden="true" className={`pointer-events-none absolute -right-1 -top-1 size-[18px] fill-current ${entry?.question.position===question.position?"text-white":"text-[#9a702e]"}`} />}
+                    {marked.includes(question.position) && <Flag aria-hidden="true" className={`pointer-events-none absolute -right-1 -top-1 size-[18px] fill-current ${entry.position===question.position?"text-white":"text-[#9a702e]"}`} />}
                   </Button>
                 ))}
               </nav>

@@ -77,12 +77,12 @@ module.exports=async({js,wait,button,route,fill,chooseEditor,mouseClick,key,wind
   const topic=Number(server.sql("SELECT id FROM topics WHERE name='Ngữ pháp';"))
   const room=(await network.sendRequest('CREATE_ROOM',{config:{exam_format:'custom',selection_mode:'total',topic_id:topic,jlpt_level:null,duration_seconds:300,difficulty_quotas:{'1':1,'2':0,'3':0,'4':0,'5':0}}})).room
   await network.sendRequest('START_ROOM',{exam_id:room.exam_id})
-  const snapshot=server.sql(`SELECT payload_json FROM exam_groups WHERE exam_id=${room.exam_id};`)
+  const snapshot=server.sql(`SELECT payload_json FROM exam_snapshots WHERE exam_id=${room.exam_id};`)
   await fill(beginning,'田中さんは');await button('Lưu và sử dụng')
   await wait(`new RegExp("bank/questions/[0-9]+$").test(location.hash) && location.hash!=="#/app/bank/questions/${id}"`)
   const version=Number(await js('location.hash.split("/").pop()'))
   assert.notEqual(version,id);assert.equal(server.sql(`SELECT is_active FROM bank_question_details WHERE id=${id};`),'0')
-  assert.equal(server.sql(`SELECT payload_json FROM exam_groups WHERE exam_id=${room.exam_id};`),snapshot)
+  assert.equal(server.sql(`SELECT payload_json FROM exam_snapshots WHERE exam_id=${room.exam_id};`),snapshot)
   assert.deepEqual(getSlots((await read(version)).question.prompt).map(n=>n.id),ids)
   // Legacy root slots with ruby, rich choices and an extra choice remain editable without truncation.
   const doc=text=>({blocks:[{type:'text',text}]})

@@ -13,9 +13,9 @@ function sum(values: (number | null)[]): number | null {
   return Number.isSafeInteger(total) ? total : null
 }
 
-export function ExamConfigurationSummary({ draft, topics, types, busy, loading, catalogError, error }: {
+export function ExamConfigurationSummary({ draft, topics, types, busy, loading, catalogError }: {
   draft: ConfigDraft; topics: Topic[]; types: AvailableQuestionType[];
-  busy: boolean; loading: boolean; catalogError: string | null; error: string | null
+  busy: boolean; loading: boolean; catalogError: string | null
 }) {
   const byType = draft.kind === 'custom_by_type'
   const minutes = count(draft.minutes)
@@ -51,7 +51,6 @@ export function ExamConfigurationSummary({ draft, topics, types, busy, loading, 
         </ul>}
     </div>
     <div className="border-t border-[#e8e3dc] p-6">
-      {error && <p role="alert" className="mb-4 rounded-lg border border-[#e0cbc8] bg-[#fffafa] p-3 text-sm leading-6 text-[#a53a3d]">{error}</p>}
       <Button type="submit" className="h-10 w-full" disabled={busy || loading || !!catalogError}>
         {busy ? <LoaderCircle className="size-4 animate-spin" /> : <ArrowRight className="size-4" />}
         {busy ? 'Đang tạo phòng…' : 'Tạo phòng thi'}

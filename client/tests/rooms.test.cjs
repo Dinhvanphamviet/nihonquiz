@@ -296,6 +296,24 @@ function mainFixture() {
   const shared = new RoomExamRequests(network, auth)
   return { shared, rooms: new RoomsController(shared), exam: new ExamController(shared), auth, network, requests, failures, RequestError, events, load, setAuth(value) { state = value; events.emit('auth', value) } }
 }
+
+test('Main uses question cursors and enforces active versus review answer fields', async () => {
+  const e = mainFixture()
+  const ask = async (review, item) => {
+    const call = e.exam.sendExamRequest('GET_EXAM_SECTION', { exam_id: 7, section_position: 1, after_position: 0, limit: 100, review })
+    e.requests.at(-1).resolve({ exam_id: 7, section: { position: 1 }, items: [item], next_after_position: null })
+    return call
+  }
+  assert.equal((await ask(false, { position: 1 })).ok, true)
+  assert.equal((await ask(false, { position: 1, correct_option_position: 1 })).error.code, 'PROTOCOL_ERROR')
+  assert.equal((await ask(false, { position: 1, explanation: 'private' })).error.code, 'PROTOCOL_ERROR')
+  assert.equal((await ask(true, { position: 1 })).error.code, 'PROTOCOL_ERROR')
+  assert.equal((await ask(true, { position: 1, correct_option_position: 1 })).ok, true)
+  const sent = e.requests.length
+  assert.equal((await e.exam.sendExamRequest('GET_EXAM_SECTION', { exam_id: 7, section_position: 1, after_group_position: 0 })).error.code, 'INVALID_PAYLOAD')
+  assert.equal(e.requests.length, sent)
+  e.shared.dispose()
+})
 test('Main rejects unauthenticated/malformed calls and serializes writes; stale responses cannot change UI', async () => {
   const e = mainFixture(); e.setAuth({ status: 'unauthenticated', user: null })
   assert.equal((await e.rooms.sendRoomRequest('LIST_ROOMS', {})).error.code, 'AUTH_REQUIRED')
