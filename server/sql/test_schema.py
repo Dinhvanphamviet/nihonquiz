@@ -407,6 +407,11 @@ class SchemaTest(unittest.TestCase):
 
     def test_start_rejects_wrong_jlpt_presentation_and_type_order(self):
         self.create_n3_exam()
+        # Bảo đảm phần grammar_reading có hai dạng khác nhau dù bốc đề theo thứ tự nào.
+        # Vocab, nghe và câu đọc mức 1 là ba câu easy duy nhất, hai medium được lấy
+        # từ composition, reading_short và reading_information, mỗi dạng chỉ một câu.
+        with self.db:
+            self.db.execute("UPDATE questions SET is_active=0 WHERE entry_id IN (34,36,37)")
         prepare_exam(self.db, 40)
         self.db.execute("SAVEPOINT presentation_case")
         self.db.execute("""UPDATE question_options SET presentation='content',
