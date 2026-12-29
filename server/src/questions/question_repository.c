@@ -351,8 +351,7 @@ AppErrorCode service_question_type_list_available(ServiceContext *services, cons
 }
 
 /**
- * @brief Dựng thứ tự phần thi từ cấu hình custom hoặc catalog JLPT trong transaction của
- *   bên gọi.
+ * @brief Dựng phần thi tùy chỉnh từ thời lượng trong transaction của bên gọi.
  * @par Luồng gọi
  * service_exam_config_validate_tx() / service_exam_plan_build_tx() → service_exam_sections_build_tx().
  *
@@ -373,57 +372,15 @@ AppErrorCode service_exam_sections_build_tx(ServiceContext *services, const Exam
 {
     if (!services || !services->db || sqlite3_get_autocommit(services->db))
         return questions_result(error, APP_INVALID_STATE);
-    if (!config || !out) return questions_result(error, APP_INVALID_PAYLOAD);
-    /* Đề tùy chọn có một phần duy nhất dùng thời lượng chủ phòng nhập. Đề JLPT đọc các phần định
-     * sẵn từ bảng jlpt_test_sections.
-     */
-    if (config->exam_format == FORMAT_CUSTOM) {
-        if (!config->duration_seconds.has_value || config->duration_seconds.value <= 0 ||
-            config->duration_seconds.value > NQ_MAX_SAFE_INTEGER)
-            return questions_result(error, APP_INVALID_PAYLOAD);
-        Section *section = malloc(sizeof *section);
-        if (!section) return questions_result(error, APP_INTERNAL_ERROR);
-        *section = (Section){ 1, SECTION_CUSTOM, config->duration_seconds.value, 0 };
-        *out = (SectionList){ section, 1 };
-        return questions_result(error, APP_OK);
-    }
-    const char *level = jlpt_level_name(config->jlpt_level);
-    if (!level || config->exam_format != FORMAT_JLPT) return questions_result(error, APP_INVALID_PAYLOAD);
-    SectionList result = { .items = calloc(3, sizeof *result.items) };
-    if (!result.items) return questions_result(error, APP_INTERNAL_ERROR);
-    sqlite3_stmt *stmt = NULL;
-    /* Bước 1: Chuẩn bị câu lệnh SQL. Bước gắn tham số và chạy câu lệnh chỉ tiếp tục khi SQLite
-     * trả trạng thái phù hợp.
-     */
-    int rc = sqlite3_prepare_v2(services->db, "SELECT position,section_code,duration_seconds "
-        "FROM jlpt_test_sections WHERE jlpt_level=?1 ORDER BY position", -1, &stmt, NULL);
-    /* Bước 2: Gắn dữ liệu của lượt gọi vào tham số SQL trước khi chạy câu lệnh. */
-    if (rc == SQLITE_OK) rc = sqlite3_bind_text(stmt, 1, level, -1, SQLITE_STATIC);
-    /* offset là số giây tính từ đầu bài đến đầu phần. Ví dụ phần 1 dài 600 giây thì phần 2 mở ở
-     * giây thứ 600.
-     */
-    int64_t offset = 0;
-    if (rc == SQLITE_OK) {
-        while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
-            const int section = lookup(column(stmt, 1), section_codes, 5);
-            const int64_t duration = sqlite3_column_int64(stmt, 2);
-            if (result.count == 3 || section <= SECTION_CUSTOM ||
-                sqlite3_column_int64(stmt, 0) != (int64_t)result.count + 1 ||
-                duration <= 0 || duration > NQ_MAX_SAFE_INTEGER - offset) { rc = SQLITE_ERROR; break; }
-            result.items[result.count] = (Section){ (int64_t)result.count + 1, (SectionCode)section, duration, offset };
-            ++result.count;
-            offset += duration;
-        }
-    }
-    /* Bước 3: Giải phóng câu lệnh SQLite khi không còn đọc hoặc ghi thêm qua câu lệnh này. */
-    sqlite3_finalize(stmt);
-    AppErrorCode code = questions_db_result(rc);
-    if (code == APP_OK && result.count == 0) code = APP_INTERNAL_ERROR;
-    if (code == APP_OK && config->duration_seconds.has_value && config->duration_seconds.value != offset)
-        code = APP_INVALID_PAYLOAD;
-    if (code == APP_OK) *out = result;
-    else section_list_free(&result);
-    return questions_result(error, code);
+    /* Đề tùy chỉnh có một phần; cấp N chỉ dùng để lọc kho câu hỏi. */
+    if (!config || !out || config->exam_format != FORMAT_CUSTOM || !config->duration_seconds.has_value
+        || config->duration_seconds.value <= 0 || config->duration_seconds.value > NQ_MAX_SAFE_INTEGER)
+        return questions_result(error, APP_INVALID_PAYLOAD);
+    Section *section = malloc(sizeof *section);
+    if (!section) return questions_result(error, APP_INTERNAL_ERROR);
+    *section = (Section){1, SECTION_CUSTOM, config->duration_seconds.value, 0};
+    *out = (SectionList){section, 1};
+    return questions_result(error, APP_OK);
 }
 
 /**
@@ -461,23 +418,18 @@ AppErrorCode repo_question_candidates_load_tx(ServiceContext *services, const Ex
      */
     int rc = sqlite3_prepare_v2(services->db,
         "SELECT entry_id,coalesce(type_position,0),question_type,selection_difficulty,"
-        "CASE WHEN ?3=0 THEN 1 ELSE s.position END "
-        "FROM exam_inventory AS g LEFT JOIN jlpt_section_categories AS m"
-        " ON ?3=1 AND m.category=g.category LEFT JOIN jlpt_test_sections AS s"
-        " ON s.section_code=m.section_code AND s.jlpt_level=?1 "
+        "1 FROM exam_inventory AS g "
         "WHERE (?1 IS NULL OR g.jlpt_level=?1) AND (?2 IS NULL OR g.topic_id=?2) "
-        "AND (?3=0 OR (jlpt_options_valid AND s.position IS NOT NULL)) "
-        "AND (?4=1 OR CASE selection_difficulty WHEN 1 THEN ?5 WHEN 2 THEN ?6 "
-        "WHEN 3 THEN ?7 WHEN 4 THEN ?8 WHEN 5 THEN ?9 END > 0) ORDER BY entry_id",
+        "AND (?3=1 OR CASE selection_difficulty WHEN 1 THEN ?4 WHEN 2 THEN ?5 "
+        "WHEN 3 THEN ?6 WHEN 4 THEN ?7 WHEN 5 THEN ?8 END > 0) ORDER BY entry_id",
         -1, &stmt, NULL);
     /* Bước 2: Gắn dữ liệu của lượt gọi vào tham số SQL trước khi chạy câu lệnh. */
     if (rc == SQLITE_OK) rc = sqlite3_bind_text(stmt, 1, jlpt_level_name(config->jlpt_level), -1, SQLITE_STATIC);
     if (rc == SQLITE_OK) rc = bind_topic(stmt, 2, config->topic_id);
-    if (rc == SQLITE_OK) rc = sqlite3_bind_int(stmt, 3, config->exam_format == FORMAT_JLPT);
-    if (rc == SQLITE_OK) rc = sqlite3_bind_int(stmt, 4, config->selection_mode == SELECT_BY_TYPE);
+    if (rc == SQLITE_OK) rc = sqlite3_bind_int(stmt, 3, config->selection_mode == SELECT_BY_TYPE);
     /* Loại câu vượt số câu ở bất kỳ mức độ khó nào, vì bộ đề phải khớp từng mức. */
     for (int i = 0; rc == SQLITE_OK && i < 5; ++i)
-        rc = sqlite3_bind_int64(stmt, 5 + i, config->difficulty_quotas[i]);
+        rc = sqlite3_bind_int64(stmt, 4 + i, config->difficulty_quotas[i]);
     CandidateList result = {0};
     size_t capacity = 0;
     if (rc == SQLITE_OK) {

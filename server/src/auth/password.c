@@ -3,7 +3,9 @@
 #include <sodium.h>
 
 /**
- * @brief Kiểm tra mật khẩu đăng ký: ít nhất 9 ký tự Unicode, có số và ký hiệu ASCII.
+ * @brief Kiểm tra mật khẩu có đáp ứng chính sách đăng ký tài khoản hay không.
+ *
+ * Kiểm tra mật khẩu đăng ký: ít nhất 9 ký tự Unicode, có số và ký hiệu ASCII.
  * @param[in] password Chuỗi UTF-8 mượn, tối đa 128 byte; không trim, cấm NUL ẩn.
  * @return true khi hợp lệ; khoảng trắng/chữ Unicode không thay thế ký hiệu đặc biệt.
  */
@@ -26,7 +28,9 @@ bool password_registration_valid(StringView password)
 }
 
 /**
- * @brief Băm mật khẩu UTF-8 8–128 byte bằng Argon2id, salt ngẫu nhiên của libsodium.
+ * @brief Tạo chuỗi băm Argon2id để lưu mật khẩu dưới dạng băm.
+ *
+ * Băm mật khẩu UTF-8 8–128 byte bằng Argon2id, salt ngẫu nhiên của libsodium.
  * @param[in] password Chuỗi mượn, không trim; cấm NUL ẩn.
  * @param[out] out Ô của bên gọi nhận chuỗi có vùng nhớ riêng và độ dài nội dung khi thao tác
  *   có kết quả.
@@ -56,7 +60,9 @@ AppErrorCode password_hash(StringView password, OwnedString *out, AppError *erro
 }
 
 /**
- * @brief Xác minh theo tham số trong hash encoded, không tự đổi hash trong DB.
+ * @brief Kiểm tra mật khẩu nhập vào có khớp với chuỗi băm được cung cấp hay không.
+ *
+ * Xác minh theo tham số trong hash encoded, không tự đổi hash trong DB.
  * @param[in] password Mật khẩu mượn, giữ nguyên khoảng trắng.
  * @param[in] encoded Hash mượn; không yêu cầu NUL kết thúc.
  * @param[out] out_matches true khi khớp, false khi sai; đặt false trước kiểm tra.

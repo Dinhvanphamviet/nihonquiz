@@ -19,10 +19,10 @@ SOURCES := src/main.c src/app.c src/config.c src/router.c \
            src/auth/permissions.c src/auth/auth_service.c src/auth/auth_handler.c \
            src/questions/catalog_handler.c src/questions/question_repository.c \
            src/questions/exam_selection.c src/questions/exam_plan.c \
-           src/question_bank/bank_repository.c src/question_bank/bank_service.c \
-           src/question_bank/bank_validation.c src/question_bank/bank_handler.c \
-           src/question_bank/bank_entry_validation.c src/question_bank/bank_entry_write.c \
-           src/question_bank/bank_media_repository.c src/question_bank/bank_media_service.c src/question_bank/bank_upload.c \
+           src/question_bank/questions/bank_repository.c src/question_bank/questions/bank_service.c \
+           src/question_bank/bank_validation.c src/question_bank/bank_handler_common.c src/question_bank/questions/bank_handler.c src/question_bank/media/bank_media_handler.c \
+           src/question_bank/questions/bank_entry_validation.c src/question_bank/questions/bank_entry_write.c \
+           src/question_bank/media/bank_media_repository.c src/question_bank/media/bank_media_service.c src/question_bank/media/bank_upload.c \
            src/exam/exam_repository.c src/exam/exam_questions.c src/exam/exam_service.c \
            src/exam/exam_timer.c src/exam/exam_handler.c src/exam/exam_creation.c \
            src/exam/answer_reader_repository.c src/exam/answer_reader_service.c src/exam/answer_reader_handler.c \

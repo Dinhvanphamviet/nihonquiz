@@ -345,7 +345,7 @@ static void test_section_change(void)
         "SELECT 100,position,content_json FROM question_options WHERE question_id=1;"
         "INSERT INTO exams(id,mode,owner_id,exam_format,jlpt_level,easy_count,medium_count,duration_seconds,created_at) "
         "VALUES(52,'practice',3,'jlpt','N3',2,1,8400,unixepoch()-8401);"
-        "INSERT INTO exam_sections SELECT 52,position,section_code,duration_seconds FROM jlpt_test_sections WHERE jlpt_level='N3';"
+        "INSERT INTO exam_sections VALUES(52,1,'vocabulary',1800),(52,2,'grammar_reading',4200),(52,3,'listening',2400);"
         "INSERT INTO exam_snapshots SELECT 52,CASE entry_id WHEN 100 THEN 1 WHEN 31 THEN 2 ELSE 3 END,"
         "1,entry_id,payload_json FROM exam_snapshot_source WHERE entry_id IN (31,32,100);COMMIT;");
     EventBatch events = {0};

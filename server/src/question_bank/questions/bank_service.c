@@ -1,9 +1,10 @@
 /* T09.2.2–T09.2.5 - Đinh Văn Phạm Việt: quyền admin và transaction danh mục/đọc/ghi/trạng thái ngân hàng. */
-#include "bank_internal.h"
+#include "../bank_internal.h"
 #include <stdlib.h>
 
 /**
- * @brief Mượn chuỗi đã được DTO đọc sở hữu, không sao chép hoặc thay nội dung.
+ * @brief Tạo StringView mượn từ OwnedString để dùng lại dữ liệu chuỗi đã đọc mà không cấp phát hoặc sao chép
+ *   nội dung.
  * @param[in] text Chuỗi có vùng nhớ riêng và độ dài nội dung do bên gọi cung cấp.
  * @return Giá trị kiểu <code>StringView</code> tương ứng với kết quả xử lý.
  */
@@ -14,7 +15,8 @@ static StringView borrowed(const OwnedString *text)
 }
 
 /**
- * @brief So sánh vị trí không dùng phép trừ để tránh tràn số.
+ * @brief So sánh vị trí của hai ngữ liệu để sắp xếp theo thứ tự tăng dần, tránh lấy hiệu hai số có thể gây
+ *   tràn.
  * @param[in] first Giá trị <code>first</code> do bên gọi truyền vào.
  * @param[in] second Giá trị <code>second</code> do bên gọi truyền vào.
  * @return Số âm, 0 hoặc số dương theo thứ tự của hai phần tử khi so sánh.
@@ -28,7 +30,8 @@ static int stimulus_order(const void *first, const void *second)
 }
 
 /**
- * @brief Chỉ dọn mảng đã cấp; chuỗi và document vẫn thuộc DTO nguồn.
+ * @brief Giải phóng các mảng tạm của dữ liệu biên tập và đặt struct về rỗng; chuỗi, tài liệu mượn vẫn do dữ
+ *   liệu nguồn sở hữu.
  * @param[out] edit Ô nhận <code>edit</code> do hàm tính từ dữ liệu đầu vào.
  */
 void bank_entry_edit_free(BankEntryEdit *edit)
@@ -41,7 +44,8 @@ void bank_entry_edit_free(BankEntryEdit *edit)
 }
 
 /**
- * @brief Chuẩn bị input biên tập từ DTO đọc, xem ownership đầy đủ tại question_bank.h.
+ * @brief Chuyển chi tiết câu hỏi đã đọc thành dữ liệu nhập để biên tập, cấp các mảng tạm và đánh lại vị trí
+ *   ngữ liệu liên tiếp theo thứ tự cũ.
  * @param[in] entry Giá trị câu hỏi do bên gọi truyền vào.
  * @param[out] out Ô của bên gọi nhận kết quả của thao tác này.
  * @param[out] error Ô nhận mã và chi tiết lỗi; các lời gọi không cần chi tiết có thể truyền
@@ -103,7 +107,8 @@ AppErrorCode bank_entry_prepare_edit(const BankEntryDetail *entry, BankEntryEdit
 }
 
 /**
- * @brief Chỉ rollback transaction do dịch vụ này đã mở; không phá transaction bên gọi.
+ * @brief Mở giao dịch đọc hoặc ghi và xác minh admin trước nghiệp vụ câu hỏi; giữ giao dịch mở khi thành
+ *   công, rollback giao dịch vừa mở nếu xác thực lỗi.
  * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần
  *   server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
  * @param[in] context Ngữ cảnh do bên gọi chuyển xuống, dùng để xác định kết nối và quyền khi
@@ -135,7 +140,8 @@ static AppErrorCode begin(ServiceContext *services, const RequestContext *contex
 }
 
 /**
- * @brief COMMIT chỉ khi nghiệp vụ thành công; COMMIT lỗi vẫn phải dọn transaction.
+ * @brief Kết thúc giao dịch câu hỏi: commit nếu nghiệp vụ thành công, rollback khi có lỗi hoặc commit thất
+ *   bại và trả kết quả cuối cùng.
  * @param[in] db Kết nối SQLite do tầng trên mở, dùng để thực hiện truy vấn của thao tác này.
  * @param[in] code Mã kết quả của bước xử lý trước đó do bên gọi cung cấp.
  * @param[out] error Ô nhận mã và chi tiết lỗi; các lời gọi không cần chi tiết có thể truyền
@@ -154,8 +160,8 @@ static AppErrorCode finish(sqlite3 *db, AppErrorCode code, AppError *error)
 }
 
 /**
- * @brief Tự mở transaction đọc, xác minh admin và chặn payload trang vượt trần V1. Handler
- *   kiểm tra toàn response bằng codec theo envelope thực tế của request.
+ * @brief Xác minh admin và đọc trang chủ đề trong giao dịch riêng, kiểm tra kích thước phần dữ liệu rồi trả
+ *   kết quả sau commit.
  *
  * @par Luồng Client → Server — listBankTopics() → sendBankRequest() → BANK_LIST_TOPICS → handle_bank_list_topics() → service_bank_list_topics() → repo_bank_list_topics_tx()
  *
@@ -187,7 +193,8 @@ AppErrorCode service_bank_list_topics(ServiceContext *services, const RequestCon
 }
 
 /**
- * @brief Tự mở transaction đọc, xác minh admin rồi lấy toàn bộ catalog dạng/cấp JLPT.
+ * @brief Xác minh admin và đọc toàn bộ danh mục dạng câu cùng trình độ JLPT được phép trong giao dịch đọc
+ *   riêng.
  *
  * @par Luồng Client → Server — getBankTypeCatalog() → sendBankRequest() → BANK_GET_TYPE_CATALOG → handle_bank_get_type_catalog() → service_bank_get_type_catalog() → repo_bank_get_type_catalog_tx()
  *
@@ -216,7 +223,8 @@ AppErrorCode service_bank_get_type_catalog(ServiceContext *services, const Reque
 }
 
 /**
- * @brief Mở snapshot đọc và xác minh admin hiện tại trước khi lấy danh sách câu hỏi.
+ * @brief Xác minh admin rồi đọc trang câu hỏi theo bộ lọc trong một giao dịch đọc, chỉ chuyển kết quả cho
+ *   handler sau commit thành công.
  *
  * @par Luồng Client → Server — listBankQuestions() → sendBankRequest() → BANK_LIST_QUESTIONS → handle_bank_list_questions() → service_bank_list_questions() → repo_bank_list_questions_tx() → repo_bank_get_question_readiness_tx()
  *
@@ -250,7 +258,8 @@ AppErrorCode service_bank_list_questions(ServiceContext *services, const Request
 }
 
 /**
- * @brief Mở snapshot đọc đầy đủ câu hỏi dành cho admin, gồm transcript và đáp án đúng.
+ * @brief Xác minh admin rồi đọc đầy đủ chi tiết câu hỏi trong một giao dịch, cho phép trả cả transcript và
+ *   đáp án đúng để biên tập.
  *
  * @par Luồng Client → Server — getBankQuestion() → sendBankRequest() → BANK_GET_QUESTION → handle_bank_get_question() → service_bank_get_question() → repo_bank_get_question_tx() → repo_bank_question_is_referenced_tx() → repo_bank_get_question_readiness_tx()
  *
@@ -284,7 +293,8 @@ AppErrorCode service_bank_get_question(ServiceContext *services, const RequestCo
 }
 
 /**
- * @brief Ghi aggregate với một transaction; không sửa bài làm, snapshot hoặc phát event.
+ * @brief Điều phối tạo/sửa câu trong giao dịch ghi có quyền admin; tạo phiên bản và tắt bản cũ khi đã tham
+ *   chiếu, kiểm tra readiness khi bật và kích thước đọc lại trước commit.
  * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần
  *   server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
  * @param[in] context Ngữ cảnh do bên gọi chuyển xuống, dùng để xác định kết nối và quyền khi
@@ -339,8 +349,8 @@ static AppErrorCode write_question(ServiceContext *services, const RequestContex
 }
 
 /**
- * @brief Tạo câu hỏi admin nguyên tử, trả BankWriteResult sau COMMIT; contract đầy đủ ở
- *   question_bank.h.
+ * @brief Tạo mục câu hỏi mới bằng quyền admin qua luồng ghi nguyên tử, trả ID của mục mới sau khi toàn bộ dữ
+ *   liệu được commit.
  *
  * @par Luồng Client → Server — createBankQuestion() → sendBankRequest() → BANK_CREATE_QUESTION → handle_bank_create_question() → service_bank_create_question() → repo_bank_create_question_tx() → repo_bank_get_question_tx()
  *
@@ -366,8 +376,8 @@ AppErrorCode service_bank_create_question(ServiceContext *services, const Reques
 }
 
 /**
- * @brief Sửa hoặc tạo phiên bản mới trong cùng transaction, bảo toàn mọi snapshot/bài làm
- *   hiện có.
+ * @brief Sửa mục câu hỏi bằng quyền admin; cập nhật mục chưa được tham chiếu hoặc tạo mục mới và tắt mục cũ
+ *   trong cùng giao dịch khi đã được dùng.
  *
  * @par Luồng Client → Server — updateBankQuestion() → sendBankRequest() → BANK_UPDATE_QUESTION → handle_bank_update_question() → service_bank_update_question() → repo_bank_question_is_referenced_tx()
  *
@@ -397,8 +407,8 @@ AppErrorCode service_bank_update_question(ServiceContext *services, const Reques
 }
 
 /**
- * @brief Bật/tắt câu hỏi nguyên tử và trả summary sau COMMIT; contract đầy đủ tại
- *   question_bank.h.
+ * @brief Bật/tắt câu hỏi trong giao dịch ghi có quyền admin; khi bật phải đủ điều kiện ra đề và vừa phản hồi
+ *   công khai, sau đó trả summary đã commit.
  *
  * @par Luồng Client → Server — setBankQuestionActive() → sendBankRequest() → BANK_SET_QUESTION_ACTIVE → handle_bank_set_question_active() → service_bank_set_question_active() → repo_bank_set_question_active_tx() → repo_bank_get_question_summary_tx() → repo_bank_get_question_readiness_tx()
  *

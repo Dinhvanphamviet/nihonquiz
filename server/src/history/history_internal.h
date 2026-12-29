@@ -8,7 +8,7 @@
 #include "service_context.h"
 
 /**
- * @brief Đặt lỗi tĩnh an toàn, không chuyển lỗi SQLite hoặc đường dẫn ra giao thức.
+ * @brief Điền thông tin lỗi theo mã được cung cấp và trả lại mã đó cho bên gọi.
  * @param[out] error Ô nhận mã và chi tiết lỗi; các lời gọi không cần chi tiết có thể truyền
  *   NULL.
  * @param[in] code Mã kết quả của bước xử lý trước đó do bên gọi cung cấp.

@@ -132,6 +132,8 @@ const config = (request: boolean): Check => /* Bước 1: Tạo schema cấu hì
 }), v => {
   // Bước 1: Sau schema trường cơ bản, kiểm tra quan hệ định dạng đề và thời lượng.
   const p = v as RecordValue
+  if (request && p.exam_format !== 'custom') return false
+  // Đọc được snapshot cũ; tạo mới chỉ dùng cấu hình tùy chỉnh.
   if (p.exam_format === 'jlpt') {
     if (!level(p.jlpt_level) || p.selection_mode !== 'total') return false
     if (request ? has(p, 'duration_seconds') : !positive(p.duration_seconds)) return false

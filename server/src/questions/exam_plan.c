@@ -89,13 +89,12 @@ AppErrorCode service_exam_config_validate_tx(ServiceContext *services, const Exa
      * dùng số lượng theo độ khó.
      */
     if (!transaction_open(services)) return questions_result(error, APP_INVALID_STATE);
-    if (!input || !out || (input->exam_format != FORMAT_CUSTOM && input->exam_format != FORMAT_JLPT) ||
+    if (!input || !out || input->exam_format != FORMAT_CUSTOM ||
         (input->selection_mode != SELECT_TOTAL && input->selection_mode != SELECT_BY_TYPE) ||
         (input->jlpt_level != LEVEL_NONE && !jlpt_level_name(input->jlpt_level)))
         return questions_result(error, APP_INVALID_PAYLOAD);
     const char *level = jlpt_level_name(input->jlpt_level);
-    if ((input->exam_format == FORMAT_JLPT && (!level || input->selection_mode != SELECT_TOTAL)) ||
-        (input->selection_mode == SELECT_BY_TYPE && (!level || !input->type_quotas || !input->type_quota_count)) ||
+    if ((input->selection_mode == SELECT_BY_TYPE && (!level || !input->type_quotas || !input->type_quota_count)) ||
         (input->selection_mode == SELECT_TOTAL && (input->type_quota_count || input->type_quotas)))
         return questions_result(error, APP_INVALID_PAYLOAD);
 

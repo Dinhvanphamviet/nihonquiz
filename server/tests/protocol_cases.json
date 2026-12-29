@@ -18,7 +18,7 @@
   "START_ROOM": {"exam_id":1},
   "CLOSE_ROOM": {"exam_id":1},
   "GET_ROOM_RESULTS": {"exam_id":1},
-  "START_PRACTICE": {"config":{"exam_format":"jlpt","selection_mode":"total","topic_id":null,"jlpt_level":"N5","difficulty_quotas":{"1":1,"2":0,"3":0,"4":0,"5":0}}},
+  "START_PRACTICE": {"config":{"exam_format":"custom","selection_mode":"total","topic_id":null,"jlpt_level":"N5","duration_seconds":900,"difficulty_quotas":{"1":1,"2":0,"3":0,"4":0,"5":0}}},
   "LIST_MY_EXAMS": {},
   "GET_EXAM": {"exam_id":1},
   "GET_EXAM_ANSWERS": {"exam_id":1,"answers_revision":0},

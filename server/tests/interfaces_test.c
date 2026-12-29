@@ -551,6 +551,8 @@ static void test_application_lifecycle(void)
     assert(sqlite3_exec(db, "PRAGMA user_version = 7", NULL, NULL, NULL) == SQLITE_OK);
     assert(database_open(db_path) == NULL);
     assert(sqlite3_exec(db, "PRAGMA user_version = 8", NULL, NULL, NULL) == SQLITE_OK);
+    assert(database_open(db_path) == NULL);
+    assert(sqlite3_exec(db, "PRAGMA user_version = 9", NULL, NULL, NULL) == SQLITE_OK);
     assert(sqlite3_close(db) == SQLITE_OK);
 
     char *args[] = { "server", "--db", db_path, "--log", log_path };

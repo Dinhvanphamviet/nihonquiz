@@ -2,7 +2,9 @@
 #include "auth_internal.h"
 
 /**
- * @brief Xác minh như require_authenticated nhưng dùng transaction bên gọi.
+ * @brief Xác thực phiên và lấy tài khoản hiện tại trong transaction của bên gọi.
+ *
+ * Xác minh như require_authenticated nhưng dùng transaction bên gọi.
  * @param[in,out] services DB/registry mượn.
  * @param[in] context Kết nối đã được server tạo.
  * @param[in] now Thời gian giây dùng kiểm tra hạn phiên.
@@ -33,7 +35,9 @@ AppErrorCode require_authenticated_tx(ServiceContext *services, const RequestCon
 }
 
 /**
- * @brief Tự mở transaction đọc, xác minh binding/DB rồi lấy User hiện tại.
+ * @brief Xác thực phiên và lấy tài khoản hiện tại bằng transaction đọc do hàm tự quản lý.
+ *
+ * Tự mở transaction đọc, xác minh binding/DB rồi lấy User hiện tại.
  * @param[in,out] services DB/registry mượn; không được có transaction lồng.
  * @param[in] context Snapshot kết nối; không dùng user_id/role do payload khai báo.
  * @param[in] now Unix timestamp giây.
@@ -57,7 +61,9 @@ AppErrorCode require_authenticated(ServiceContext *services, const RequestContex
 }
 
 /**
- * @brief Xác minh phiên và role admin hiện tại, không có bypass quyền phòng/bài.
+ * @brief Xác thực phiên và kiểm tra tài khoản hiện tại có quyền quản trị viên hay không.
+ *
+ * Xác minh phiên và role admin hiện tại, không có bypass quyền phòng/bài.
  * @param[in,out] services DB có transaction và registry hiện hành.
  * @param[in] context Kết nối đã xác minh phía server.
  * @param[in] now Thời gian giây.
@@ -77,7 +83,9 @@ AppErrorCode require_admin_tx(ServiceContext *services, const RequestContext *co
 }
 
 /**
- * @brief Kiểm tra resource trước quyền; không có ngoại lệ cho role admin.
+ * @brief Kiểm tra quyền thành viên phòng, chủ phòng hoặc chủ lượt làm bài theo loại quyền được yêu cầu.
+ *
+ * Kiểm tra resource trước quyền; không có ngoại lệ cho role admin.
  * @param[in] db Kết nối SQLite do tầng trên mở, dùng để thực hiện truy vấn của thao tác này.
  * @param[in] user_id ID tài khoản mà thao tác đang áp dụng.
  * @param[in] exam_id ID bài thi hoặc phòng được yêu cầu.
@@ -120,7 +128,9 @@ static AppErrorCode require_resource(sqlite3 *db, int64_t user_id, int64_t exam_
 }
 
 /**
- * @brief Kiểm tra membership attempts của phòng; không tự xác thực user.
+ * @brief Kiểm tra người dùng đã xác thực có lượt tham gia trong phòng thi được yêu cầu hay không.
+ *
+ * Kiểm tra membership attempts của phòng; không tự xác thực user.
  * @param[in] db DB trong transaction bên gọi.
  * @param[in] user_id ID đã được require_authenticated xác minh.
  * @param[in] exam_id Phải là phòng mode room.
@@ -133,7 +143,9 @@ AppErrorCode require_room_member_tx(sqlite3 *db, int64_t user_id, int64_t exam_i
     return require_resource(db, user_id, exam_id, 0, error);
 }
 /**
- * @brief Kiểm tra chủ phòng theo owner_id, không yêu cầu role admin.
+ * @brief Kiểm tra người dùng đã xác thực có phải chủ phòng thi được yêu cầu hay không.
+ *
+ * Kiểm tra chủ phòng theo owner_id, không yêu cầu role admin.
  * @param[in] db DB trong transaction bên gọi.
  * @param[in] user_id Danh tính đã được xác minh.
  * @param[in] exam_id Phòng cần kiểm tra.
@@ -146,7 +158,9 @@ AppErrorCode require_room_owner_tx(sqlite3 *db, int64_t user_id, int64_t exam_id
     return require_resource(db, user_id, exam_id, 1, error);
 }
 /**
- * @brief Kiểm tra user có attempt của bài, áp dụng cả room/practice.
+ * @brief Kiểm tra người dùng đã xác thực có lượt làm bài trong bài thi được yêu cầu hay không.
+ *
+ * Kiểm tra user có attempt của bài, áp dụng cả room/practice.
  * @param[in] db DB trong transaction bên gọi.
  * @param[in] user_id Danh tính đã xác minh, không lấy từ payload.
  * @param[in] exam_id ID bài cần kiểm tra.

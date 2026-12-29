@@ -16,8 +16,7 @@
 
 /**
  * @brief Đọc cấu hình từ JSON bằng parser dùng chung cho phòng và luyện tập.
- * @par Luồng gọi
- * handle_start_practice() / handle_create_room() → exam_config_parse().
+ * @par Luồng gọi handle_start_practice() / handle_create_room() → exam_config_parse().
  *
  * @param[in] source Nút dữ liệu JSON gồm object, mảng hoặc một giá trị do bên gọi cung cấp.
  * @param[out] out Ô của bên gọi nhận cấu hình cấp JLPT, thời lượng, chủ đề và chỉ tiêu chọn
@@ -34,11 +33,11 @@ AppErrorCode exam_config_parse(const json_t *source, ExamConfig *out)
      */
     const char *format = json_string_value(json_object_get(source, "exam_format"));
     const char *mode = json_string_value(json_object_get(source, "selection_mode"));
-    if (!format || !mode) return APP_INVALID_PAYLOAD;
+    if (!format || strcmp(format, "custom") || !mode) return APP_INVALID_PAYLOAD;
     const json_t *topic = json_object_get(source, "topic_id"), *duration = json_object_get(source, "duration_seconds");
     const int level = exam_enum(json_string_value(json_object_get(source, "jlpt_level")), exam_levels, 6);
     *out = (ExamConfig){
-        .exam_format = strcmp(format, "jlpt") ? FORMAT_CUSTOM : FORMAT_JLPT,
+        .exam_format = FORMAT_CUSTOM,
         .selection_mode = strcmp(mode, "by_type") ? SELECT_TOTAL : SELECT_BY_TYPE,
         .topic_id = {json_is_integer(topic), json_integer_value(topic)},
         .duration_seconds = {json_is_integer(duration), json_integer_value(duration)},
@@ -157,7 +156,8 @@ AppErrorCode repo_insert_exam_draft_tx(sqlite3 *db, ExamMode mode, int64_t owner
 {
     /* Việc tạo đề và ghi chỉ tiêu phải nằm trong cùng giao dịch để có thể hủy cả hai khi lỗi. */
     if (!db || sqlite3_get_autocommit(db)) return exam_error(error, APP_INVALID_STATE);
-    if (!out || !config || (created_at.has_value && (created_at.value < 0 || created_at.value > NQ_MAX_SAFE_INTEGER)) ||
+    if (!out || !config || config->exam_format != FORMAT_CUSTOM ||
+        (created_at.has_value && (created_at.value < 0 || created_at.value > NQ_MAX_SAFE_INTEGER)) ||
         (mode != MODE_ROOM && mode != MODE_PRACTICE) || owner < 1 || owner > NQ_MAX_SAFE_INTEGER ||
         (mode == MODE_ROOM && (!code.data || !code.length)) ||
         (mode == MODE_PRACTICE && (code.data || code.length)) || (unsigned)config->jlpt_level > LEVEL_N5 ||
@@ -176,7 +176,7 @@ AppErrorCode repo_insert_exam_draft_tx(sqlite3 *db, ExamMode mode, int64_t owner
     if (rc == SQLITE_OK) rc = mode == MODE_ROOM ? sqlite3_bind_text64(stmt, 2, code.data, code.length, SQLITE_TRANSIENT, SQLITE_UTF8)
                                                     : sqlite3_bind_null(stmt, 2);
     if (rc == SQLITE_OK) rc = bind_optional(stmt, 3, config->topic_id);
-    if (rc == SQLITE_OK) rc = sqlite3_bind_text(stmt, 4, config->exam_format == FORMAT_JLPT ? "jlpt" : "custom", -1, SQLITE_STATIC);
+    if (rc == SQLITE_OK) rc = sqlite3_bind_text(stmt, 4, "custom", -1, SQLITE_STATIC);
     if (rc == SQLITE_OK) rc = sqlite3_bind_text(stmt, 5, exam_levels[config->jlpt_level], -1, SQLITE_STATIC);
     if (rc == SQLITE_OK) rc = sqlite3_bind_text(stmt, 6, config->selection_mode == SELECT_BY_TYPE ? "by_type" : "total", -1, SQLITE_STATIC);
     for (int i = 0; rc == SQLITE_OK && i < 5; ++i) rc = sqlite3_bind_int64(stmt, 7 + i, config->difficulty_quotas[i]);

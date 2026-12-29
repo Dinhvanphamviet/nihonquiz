@@ -7,7 +7,7 @@
 #include <string.h>
 
 /**
- * @brief Giữ timestamp chưa có giá trị ở dạng JSON null.
+ * @brief Chuyển giá trị số tùy chọn sang JSON: có giá trị thì trả số, chưa có thì trả null.
  * @param[in] value Giá trị số có cờ cho biết đã được cung cấp hay chưa do bên gọi cung cấp.
  * @return Nút JSON trả về khi tạo được; NULL nếu không dựng được kết quả. Bên gọi chuyển
  *   quyền sở hữu hoặc giảm tham chiếu theo nơi sử dụng.
@@ -19,7 +19,7 @@ static json_t *nullable_json(NullableInt value)
 }
 
 /**
- * @brief Chỉ đưa các trường MyExamSummary của V1 ra wire.
+ * @brief Chuyển thông tin tóm tắt một bài thi sang JSON để trả cho client.
  * @param[in] item Giá trị <code>item</code> do bên gọi truyền vào.
  * @return Nút JSON trả về khi tạo được; NULL nếu không dựng được kết quả. Bên gọi chuyển
  *   quyền sở hữu hoặc giảm tham chiếu theo nơi sử dụng.
@@ -34,7 +34,7 @@ static json_t *exam_json(const MyExamSummary *item)
 }
 
 /**
- * @brief Dựng trang JSON sở hữu mới và dọn cây dở nếu thiếu bộ nhớ/UTF-8 không hợp lệ.
+ * @brief Chuyển trang danh sách bài thi hoặc lịch sử sang JSON, kèm thông tin phân trang.
  * @param[in] exams Giá trị <code>exams</code> do bên gọi truyền vào.
  * @param[in] history Giá trị lịch sử do bên gọi truyền vào.
  * @return Nút JSON trả về khi tạo được; NULL nếu không dựng được kết quả. Bên gọi chuyển
@@ -59,8 +59,8 @@ static json_t *page_json(const MyExamPage *exams, const HistoryPage *history)
 }
 
 /**
- * @brief Chuẩn hóa request đã qua validator, gọi service rồi kiểm cả envelope trước khi bàn
- *   giao response.
+ * @brief Kiểm tra yêu cầu lấy danh sách bài thi hoặc lịch sử, đọc bộ lọc, gọi service
+ *   và dựng response JSON trả cho client.
  * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần
  *   server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
  * @param[in] context Ngữ cảnh do bên gọi chuyển xuống, dùng để xác định kết nối và quyền khi
@@ -82,15 +82,35 @@ static AppErrorCode handle_page(ServiceContext *services, const RequestContext *
                                  int64_t now, bool history, ProtocolResponse *out, EventBatch *events, AppError *error)
 {
     ProtocolAction action = history ? ACTION_GET_HISTORY : ACTION_LIST_MY_EXAMS;
+    /*
+     * Bước 1: Kiểm tra điều kiện đầu vào.
+     * - Xác định action cần xử lý dựa trên history.
+     * - Request và nơi nhận response phải tồn tại.
+     * - Action trong request phải đúng với nhánh đang xử lý.
+     * - Payload phải đúng kiểu dữ liệu và giới hạn của giao thức.
+     */
     if (!request || !out || request->action != action) return history_error(error, APP_INVALID_PAYLOAD);
     AppErrorCode code = protocol_validate_request_payload(action, request->payload);
     /* Từ chối bộ lọc sai trước khi lấy giá trị từ JSON hoặc mở giao dịch. */
     if (code != APP_OK) return history_error(error, code);
-    /* Bước 1: chỉ omit dùng mặc định; null hoặc sai kiểu đã bị validator từ chối. */
+    /*
+     * Bước 2: Đọc thông tin phân trang và bộ lọc từ JSON.
+     * - Không truyền limit thì mặc định 20.
+     * - Không truyền offset thì mặc định 0.
+     * - GET_HISTORY dùng bộ lọc mode.
+     * - LIST_MY_EXAMS dùng bộ lọc status.
+     * Các giá trị null hoặc sai kiểu đã bị từ chối ở bước 1.
+     */
     const json_t *limit = json_object_get(request->payload, "limit"), *offset = json_object_get(request->payload, "offset");
     Pagination page = {limit ? json_integer_value(limit) : 20, offset ? json_integer_value(offset) : 0};
     const json_t *filter = json_object_get(request->payload, history ? "mode" : "status");
     MyExamPage exams = {0}; HistoryPage results = {0};
+    /*
+     * Bước 3: Chuyển bộ lọc JSON thành cấu trúc C và gọi service.
+     * Service kiểm tra phiên, xác định người dùng và lấy dữ liệu.
+     * - code nhận mã thành công hoặc lỗi.
+     * - results hoặc exams nhận trang dữ liệu trả về.
+     */
     if (history) {
         HistoryFilter input = {.page = page, .has_mode = filter != NULL};
         if (filter) input.mode = strcmp(json_string_value(filter), "room") == 0 ? MODE_ROOM : MODE_PRACTICE;
@@ -100,27 +120,41 @@ static AppErrorCode handle_page(ServiceContext *services, const RequestContext *
         if (filter) for (int i = 0; i < 3; ++i) if (!strcmp(json_string_value(filter), history_statuses[i])) input.status = (ExamStatus)i;
         code = service_list_my_exams(services, context, &input, now, &exams, events, error);
     }
-    /* Bước 2: dựng response sở hữu độc lập; không phụ thuộc vòng đời trang hoặc request. */
+    /*
+     * Bước 4: Nếu service thành công, tạo payload JSON từ trang dữ liệu
+     * rồi dựng response thành công vào out.
+     * Nếu không tạo được payload hoặc response không hợp lệ,
+     * trả lỗi nội bộ vì dữ liệu này do server tạo.
+     */
     if (code == APP_OK) {
         json_t *payload = page_json(history ? NULL : &exams, history ? &results : NULL);
         code = payload ? protocol_build_success(request, payload, now, out, error) : history_error(error, APP_INTERNAL_ERROR);
         /* Payload do server vừa dựng mà sai cấu trúc là lỗi nội bộ, không quy cho yêu cầu của client. */
         if (code == APP_INVALID_PAYLOAD) code = history_error(error, APP_INTERNAL_ERROR);
+        // Bỏ tham chiếu payload tạm sau khi đã dựng response.
         json_decref(payload);
     }
-    /* Bước 3: dữ liệu nhập offline có mã phòng dài; đo toàn envelope, không gửi trang dở hoặc vượt frame. */
+    /*
+     * Bước 5: Mã hóa thử toàn bộ response để kiểm tra có thể gửi đúng định dạng và trong giới hạn kích thước hay không.
+     * Đây chưa phải bước gửi dữ liệu qua socket.
+     * Nếu mã hóa thất bại, hủy response thành công đã dựng.
+     */
     if (code == APP_OK) {
         OwnedBytes bytes = {0}; code = protocol_response_encode(out, &bytes, error); owned_bytes_free(&bytes);
         if (code == APP_INVALID_PAYLOAD) code = history_error(error, APP_INTERNAL_ERROR);
         /* Nếu mã hóa thử thất bại thì hủy phản hồi thành công đã dựng để router trả lỗi. */
         if (code != APP_OK) protocol_response_free(out);
     }
+    /*
+     * Bước 6: Giải phóng các trang dữ liệu tạm và trả mã kết quả.
+     * Response thành công đã được dựng độc lập trong out.
+     * Tầng gọi phía trên tiếp tục xử lý việc gửi response hoặc trả lỗi.
+     */
     my_exam_page_free(&exams); history_page_free(&results); return code;
 }
 
 /**
- * @brief Nhận LIST_MY_EXAMS đã parse; xem contract quyền/ownership và bàn giao router tại
- *   history.h.
+ * @brief Xử lý yêu cầu LIST_MY_EXAMS để trả một trang danh sách bài thi của người đang đăng nhập.
  *
  * @par Luồng Client → Server — listMyExams() → sendHistoryRequest() → LIST_MY_EXAMS → handle_list_my_exams() → handle_page() → service_list_my_exams() → list_personal() → read_page() → repo_list_my_exams_tx()
  *
@@ -147,7 +181,7 @@ AppErrorCode handle_list_my_exams(ServiceContext *services, const RequestContext
 }
 
 /**
- * @brief Nhận GET_HISTORY đã parse; không phát event hoặc thao tác socket.
+ * @brief Xử lý yêu cầu GET_HISTORY để trả một trang kết quả đã nộp của người đang đăng nhập.
  *
  * @par Luồng Client → Server — getHistory() → sendHistoryRequest() → GET_HISTORY → handle_get_history() → handle_page() → service_get_history() → list_personal() → read_page() → repo_get_history_tx()
  *

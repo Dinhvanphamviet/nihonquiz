@@ -1,11 +1,12 @@
 /* T09.2.4 - Đinh Văn Phạm Việt: kiểm tra aggregate ngân hàng, không xử lý socket. */
-#include "bank_internal.h"
+#include "../bank_internal.h"
 #include <errno.h>
 #include <stdlib.h>
 #include <string.h>
 
 /**
- * @brief Giữ nguyên lỗi nhập đã biết; NULL từ thao tác JSON hợp lệ là lỗi cấp phát.
+ * @brief Ghi APP_INTERNAL_ERROR khi thao tác tạo JSON trả NULL mà chưa có lỗi trước đó, đồng thời giữ nguyên
+ *   lỗi đã được xác định.
  * @param[in] value Nút dữ liệu JSON gồm object, mảng hoặc một giá trị do bên gọi cung cấp.
  * @param[in,out] code Mã kết quả của bước xử lý trước đó do bên gọi cung cấp; hàm cập nhật
  *   phần trạng thái liên quan.
@@ -21,7 +22,8 @@ static json_t *allocated(json_t *value, AppErrorCode *code)
 }
 
 /**
- * @brief Xác minh UTF-8/NUL trước cấp phát để không gộp chuỗi sai với lỗi bộ nhớ.
+ * @brief Kiểm tra UTF-8 và NUL rồi chuyển StringView thành chuỗi JSON hoặc JSON null, phân biệt dữ liệu sai
+ *   với lỗi cấp phát.
  * @param[in] value Chuỗi mượn gồm địa chỉ và số byte nội dung do bên gọi cung cấp.
  * @param[in,out] code Mã kết quả của bước xử lý trước đó do bên gọi cung cấp; hàm cập nhật
  *   phần trạng thái liên quan.
@@ -39,7 +41,8 @@ static json_t *text_view(StringView value, AppErrorCode *code)
 }
 
 /**
- * @brief Parse document độc lập; codec T03 kiểm tra tiếp nodes, Unicode và miền số.
+ * @brief Phân tích chuỗi nội dung thành cây JSON để các bước sau kiểm tra cấu trúc câu hỏi; từ chối NUL và
+ *   phân biệt lỗi JSON với lỗi bộ nhớ.
  * @param[in] value Chuỗi mượn gồm địa chỉ và số byte nội dung do bên gọi cung cấp.
  * @param[in,out] code Mã kết quả của bước xử lý trước đó do bên gọi cung cấp; hàm cập nhật
  *   phần trạng thái liên quan.
@@ -71,7 +74,8 @@ static json_t *document_view(StringView value, AppErrorCode *code)
 }
 
 /**
- * @brief Dựng options từ input C; không sửa hoặc giữ con trỏ của bên gọi.
+ * @brief Chuyển mảng lựa chọn từ cấu trúc C sang JSON để kiểm tra payload; kiểm tra kiểu trình bày và nội
+ *   dung của lựa chọn number_only.
  * @param[in] question Giá trị câu hỏi do bên gọi truyền vào.
  * @param[in,out] code Mã kết quả của bước xử lý trước đó do bên gọi cung cấp; hàm cập nhật
  *   phần trạng thái liên quan.
@@ -108,7 +112,8 @@ fail:
 }
 
 /**
- * @brief Dựng aggregate wire để dùng lại kiểm tra kiểu/nodes của T03.
+ * @brief Chuyển toàn bộ dữ liệu nhập của một mục câu hỏi từ các struct C thành JSON, gồm hướng dẫn, ngữ liệu,
+ *   câu hỏi và lựa chọn.
  * @param[in] input Giá trị <code>input</code> do bên gọi truyền vào.
  * @param[out] code Mã kết quả của bước xử lý trước đó do bên gọi cung cấp.
  * @return Nút JSON trả về khi tạo được; NULL nếu không dựng được kết quả. Bên gọi chuyển
@@ -152,8 +157,8 @@ done:
 }
 
 /**
- * @brief Vị trí là hoán vị 1..count; chấp nhận mảng gửi không theo thứ tự, không cho
- *   trùng/lỗ.
+ * @brief Kiểm tra các vị trí trong danh sách tạo thành dãy 1..n không trùng và không thiếu, dù thứ tự phần tử
+ *   gửi lên có thể khác nhau.
  * @param[in] items Nút dữ liệu JSON gồm object, mảng hoặc một giá trị do bên gọi cung cấp.
  * @return APP_OK khi bước xử lý thành công; APP_INTERNAL_ERROR khi không hoàn tất được bước
  *   nội bộ; APP_INVALID_PAYLOAD khi tham số hoặc dữ liệu sai; mã từ bước được gọi nếu lỗi
@@ -178,8 +183,8 @@ static AppErrorCode positions(const json_t *items)
 }
 
 /**
- * @brief Thu ID target từ cây đã qua parser dùng chung với luồng đọc, không áp trần lồng
- *   riêng.
+ * @brief Duyệt cây nội dung để thu ID của marked_text, blank và star cùng nguồn chứa; từ chối ID rỗng hoặc bị
+ *   trùng trong mục câu hỏi.
  * @param[in] nodes Nút dữ liệu JSON gồm object, mảng hoặc một giá trị do bên gọi cung cấp.
  * @param[in] refs Nút dữ liệu JSON gồm object, mảng hoặc một giá trị do bên gọi cung cấp.
  * @param[in] source Giá trị <code>source</code> do bên gọi truyền vào.
@@ -214,7 +219,8 @@ static AppErrorCode collect_refs(const json_t *nodes, json_t *refs, int64_t sour
 }
 
 /**
- * @brief Kiểm tra thứ tự, options không rỗng và target liên kết đúng stimulus/prompt của câu.
+ * @brief Kiểm tra vị trí ngữ liệu/lựa chọn, đáp án đúng và các ID tham chiếu để bảo đảm target của câu trỏ
+ *   đúng nội dung trong prompt hoặc ngữ liệu.
  * @param[in] entry Nút dữ liệu JSON gồm object, mảng hoặc một giá trị do bên gọi cung cấp.
  * @return APP_OK khi bước xử lý thành công; APP_INTERNAL_ERROR khi không hoàn tất được bước
  *   nội bộ; APP_INVALID_PAYLOAD khi tham số hoặc dữ liệu sai; mã từ bước được gọi nếu lỗi
@@ -265,7 +271,8 @@ static AppErrorCode structure(const json_t *entry)
 }
 
 /**
- * @brief Kiểm tra NUL trong cây Jansson đã xác minh UTF-8 khi tạo/parse; không cấp phát.
+ * @brief Duyệt đệ quy các giá trị trong cây JSON để phát hiện ký tự NUL trong chuỗi trước khi dữ liệu được xử
+ *   lý hoặc lưu bằng C.
  * @param[in] value Nút dữ liệu JSON gồm object, mảng hoặc một giá trị do bên gọi cung cấp.
  * @return true khi điều kiện kiểm tra trong hàm được thỏa; false khi điều kiện không đúng.
  */
@@ -285,7 +292,8 @@ static bool no_nul(const json_t *value)
 }
 
 /**
- * @brief Dùng validator payload T03 trên cây đã parse, giữ nguyên nguyên nhân lỗi cấp phát.
+ * @brief Chuyển dữ liệu câu hỏi C sang JSON và kiểm tra kích thước, kiểu dữ liệu, nội dung cùng liên kết
+ *   target; trả cây JSON hợp lệ cho bước kiểm tra tiếp theo.
  * @param[in] input Giá trị <code>input</code> do bên gọi truyền vào.
  * @param[out] out Ô của bên gọi nhận nút dữ liệu JSON gồm object, mảng hoặc một giá trị khi
  *   thao tác có kết quả.
@@ -317,7 +325,8 @@ AppErrorCode bank_entry_input_prepare(const BankEntryInput *input, json_t **out)
 }
 
 /**
- * @brief Ghi một lỗi kiểm tra sở hữu chuỗi; bên gọi giải phóng kể cả khi validator trả lỗi.
+ * @brief Tạo một mô tả lỗi kiểm tra gồm trường và thông báo cho bên gọi; giữ nguyên mã kết quả và không tạo
+ *   issue cho lỗi nội bộ hoặc database bận.
  * @param[out] out Ô của bên gọi nhận kết quả của thao tác này.
  * @param[in] code Mã kết quả của bước xử lý trước đó do bên gọi cung cấp.
  * @param[in] field Chuỗi hoặc dãy byte <code>field</code> do bên gọi cung cấp.
@@ -344,7 +353,8 @@ static AppErrorCode issue(BankValidation *out, AppErrorCode code, const char *fi
 }
 
 /**
- * @brief Kiểm tra thuần; issues thuộc bên gọi kể cả khi lỗi, xem contract question_bank.h.
+ * @brief Kiểm tra dữ liệu câu hỏi trong bộ nhớ và trả mô tả lỗi nếu không hợp lệ; không truy vấn database để
+ *   kiểm tra các ID liên quan.
  * @param[in] input Giá trị <code>input</code> do bên gọi truyền vào.
  * @param[out] out Ô của bên gọi nhận kết quả của thao tác này.
  * @param[out] error Ô nhận mã và chi tiết lỗi; các lời gọi không cần chi tiết có thể truyền
@@ -364,7 +374,8 @@ AppErrorCode bank_entry_validate_input(const BankEntryInput *input, BankValidati
 }
 
 /**
- * @brief Kiểm tra tồn tại trong snapshot hiện hành, bind tham số thay vì ghép SQL.
+ * @brief Chạy truy vấn có bind tham số để kiểm tra một bản ghi liên quan có tồn tại trong giao dịch hiện tại
+ *   hay không và trả mã thiếu do bên gọi chọn.
  * @param[in] db Kết nối SQLite do tầng trên mở, dùng để thực hiện truy vấn của thao tác này.
  * @param[in] query Chuỗi SQL sắp được chuẩn bị và gắn tham số.
  * @param[in] id ID của đối tượng được xác định bởi thao tác và bảng đang truy vấn.
@@ -388,7 +399,8 @@ static AppErrorCode exists(sqlite3 *db, const char *query, int64_t id, const cha
 }
 
 /**
- * @brief Duyệt riêng các node media đã biết, kiểm tra cả asset tồn tại và kind.
+ * @brief Duyệt nội dung câu hỏi để kiểm tra mỗi asset_version_id của node ảnh/audio tồn tại và có loại asset
+ *   khớp loại node.
  * @param[in] db Kết nối SQLite do tầng trên mở, dùng để thực hiện truy vấn của thao tác này.
  * @param[in] nodes Nút dữ liệu JSON gồm object, mảng hoặc một giá trị do bên gọi cung cấp.
  * @return APP_OK khi bước xử lý thành công; APP_ASSET_NOT_FOUND khi không tìm thấy tệp trong
@@ -416,8 +428,8 @@ static AppErrorCode media_links(sqlite3 *db, const json_t *nodes)
 }
 
 /**
- * @brief Kiểm tra links trên snapshot bên gọi sau khi xác minh cấu trúc, không tự đổi
- *   transaction.
+ * @brief Kiểm tra cấu trúc câu hỏi và các liên kết database tới chủ đề, cặp trình độ/dạng câu và media trong
+ *   giao dịch do bên gọi quản lý.
  * @param[in] db Kết nối SQLite do tầng trên mở, dùng để thực hiện truy vấn của thao tác này.
  * @param[in] input Giá trị <code>input</code> do bên gọi truyền vào.
  * @param[out] out Ô của bên gọi nhận kết quả của thao tác này.

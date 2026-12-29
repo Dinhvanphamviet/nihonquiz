@@ -4,7 +4,7 @@
 
 enum {
     MIN_SQLITE_VERSION = 3038000,
-    SCHEMA_VERSION = 8
+    SCHEMA_VERSION = 9
 };
 
 /**

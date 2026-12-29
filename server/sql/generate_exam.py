@@ -168,16 +168,9 @@ def prepare_exam(db, exam_id, start=False):
         if exam is None:
             raise ValueError("Exam does not exist or has already started.")
         exam_format, level, duration, selection_mode, *difficulty_quotas = exam
-        if exam_format == "jlpt":
-            sections = db.execute(
-                """SELECT position, section_code, duration_seconds FROM jlpt_test_sections
-                   WHERE jlpt_level = ? ORDER BY position""",
-                (level,),
-            ).fetchall()
-            if not sections or sum(section[2] for section in sections) != duration:
-                raise ValueError("Exam duration does not match the selected JLPT level.")
-        else:
-            sections = [(1, "custom", duration)]
+        if exam_format != "custom":
+            raise ValueError("Only custom exams can be generated.")
+        sections = [(1, "custom", duration)]
 
         if selection_mode == "by_type":
             shortage = db.execute(
@@ -216,7 +209,7 @@ def prepare_exam(db, exam_id, start=False):
             )
             chosen = list(select_questions(candidates, difficulty_quotas, len(sections)))
         random.shuffle(chosen)
-        ordered_types = exam_format == "jlpt" or selection_mode == "by_type"
+        ordered_types = selection_mode == "by_type"
         chosen.sort(key=lambda item: (item[0], item[2] if ordered_types else 0))
         for section, groups in groupby(chosen, key=lambda item: item[0]):
             db.executemany(

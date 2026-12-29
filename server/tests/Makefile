@@ -15,10 +15,10 @@ COMMON_SOURCES := ../src/common/errors.c ../src/common/models.c \
            ../src/auth/permissions.c ../src/auth/auth_service.c ../src/auth/auth_handler.c \
            ../src/questions/catalog_handler.c ../src/questions/question_repository.c \
            ../src/questions/exam_selection.c ../src/questions/exam_plan.c \
-           ../src/question_bank/bank_repository.c ../src/question_bank/bank_service.c \
-           ../src/question_bank/bank_validation.c ../src/question_bank/bank_handler.c \
-           ../src/question_bank/bank_entry_validation.c ../src/question_bank/bank_entry_write.c \
-           ../src/question_bank/bank_media_repository.c ../src/question_bank/bank_media_service.c ../src/question_bank/bank_upload.c \
+           ../src/question_bank/questions/bank_repository.c ../src/question_bank/questions/bank_service.c \
+           ../src/question_bank/bank_validation.c ../src/question_bank/bank_handler_common.c ../src/question_bank/questions/bank_handler.c ../src/question_bank/media/bank_media_handler.c \
+           ../src/question_bank/questions/bank_entry_validation.c ../src/question_bank/questions/bank_entry_write.c \
+           ../src/question_bank/media/bank_media_repository.c ../src/question_bank/media/bank_media_service.c ../src/question_bank/media/bank_upload.c \
            ../src/exam/exam_repository.c ../src/exam/exam_questions.c ../src/exam/exam_service.c \
            ../src/exam/exam_timer.c ../src/exam/exam_handler.c ../src/exam/exam_creation.c \
            ../src/exam/answer_reader_repository.c ../src/exam/answer_reader_service.c ../src/exam/answer_reader_handler.c \
@@ -26,7 +26,7 @@ COMMON_SOURCES := ../src/common/errors.c ../src/common/models.c \
            ../src/assets/asset_repository.c ../src/assets/asset_service.c ../src/assets/asset_handler.c \
            ../src/practice/practice_repository.c ../src/practice/practice_service.c ../src/practice/practice_handler.c \
            ../src/rooms/room_repository.c ../src/rooms/room_service.c ../src/rooms/room_handler.c
-HEADERS := $(wildcard ../include/*.h ../src/protocol/*.h ../src/net/*.h ../src/auth/*.h ../src/questions/*.h ../src/question_bank/*.h ../src/exam/*.h ../src/rooms/*.h ../src/history/*.h ../src/practice/*.h)
+HEADERS := $(wildcard ../include/*.h ../src/protocol/*.h ../src/net/*.h ../src/auth/*.h ../src/questions/*.h ../src/question_bank/*.h ../src/question_bank/questions/*.h ../src/question_bank/media/*.h ../src/exam/*.h ../src/rooms/*.h ../src/history/*.h ../src/practice/*.h)
 UPLOAD_LIFECYCLE_WRAPS := -Wl,--wrap=bank_upload_registry_create -Wl,--wrap=bank_upload_registry_destroy -Wl,--wrap=bank_upload_expire
 TARGET := ../build/interfaces-test
 PROTOCOL_TARGET := ../build/protocol-test

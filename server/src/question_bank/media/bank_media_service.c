@@ -6,8 +6,8 @@
 #include "bank_media_internal.h"
 
 /**
- * @brief Mở transaction riêng rồi xác minh lại role/phiên trong DB, không tin identity trong
- *   request.
+ * @brief Mở giao dịch đọc hoặc ghi và xác minh phiên admin hiện tại trong database; giữ giao dịch mở khi
+ *   thành công để bên gọi xử lý media.
  * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần
  *   server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
  * @param[in] context Ngữ cảnh do bên gọi chuyển xuống, dùng để xác định kết nối và quyền khi
@@ -43,7 +43,8 @@ AppErrorCode bank_media_authorize(ServiceContext *services, const RequestContext
 }
 
 /**
- * @brief Giữ lỗi gốc, COMMIT lỗi phải rollback; không phát sự kiện hoặc thao tác socket.
+ * @brief Kết thúc giao dịch media: commit khi nghiệp vụ thành công, rollback khi có lỗi hoặc commit thất bại
+ *   và trả mã kết quả cuối cùng.
  * @param[in] db Kết nối SQLite do tầng trên mở, dùng để thực hiện truy vấn của thao tác này.
  * @param[in] code Mã kết quả của bước xử lý trước đó do bên gọi cung cấp.
  * @param[out] error Ô nhận mã và chi tiết lỗi; các lời gọi không cần chi tiết có thể truyền
@@ -62,7 +63,8 @@ AppErrorCode bank_media_end(sqlite3 *db, AppErrorCode code, AppError *error)
 }
 
 /**
- * @brief Danh sách chỉ trả metadata công khai, không trả storage_key.
+ * @brief Xác minh quyền admin, đọc một trang metadata media trong giao dịch riêng và chỉ trả kết quả sau khi
+ *   commit thành công.
  *
  * @par Luồng Client → Server — listBankAssets() → sendBankRequest() → BANK_LIST_ASSETS → handle_bank_list_assets() → service_bank_list_assets() → repo_bank_list_assets_tx()
  * @par Luồng Client → Server — previewBankAsset() → previewAsset() → previewBankMedia() → BANK_LIST_ASSETS → handle_bank_list_assets() → service_bank_list_assets() → repo_bank_list_assets_tx()
@@ -97,8 +99,8 @@ AppErrorCode service_bank_list_assets(ServiceContext *services, const RequestCon
 }
 
 /**
- * @brief Preview admin không phụ thuộc đề/phần thi; helper assets.h đọc byte an toàn dưới
- *   media_root.
+ * @brief Xác minh quyền admin, tìm tệp theo asset_id và đọc một đoạn media để xem trước; kiểm tra kích thước
+ *   phản hồi trước khi trả kết quả.
  *
  * @par Luồng Client → Server — previewBankAsset() → previewAsset() → previewBankMedia() → BANK_GET_ASSET_CHUNK → handle_bank_get_asset_chunk() → service_bank_get_asset_chunk() → repo_bank_find_asset_tx() → asset_read_chunk()
  *

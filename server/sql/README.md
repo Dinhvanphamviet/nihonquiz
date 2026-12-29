@@ -1,6 +1,17 @@
 # Database NihonQuiz
 
-Phần kho của Việt dùng schema 8 câu đơn mới. Database nhóm cũ không được chuyển đổi hoặc nạp lại. `init_db.py` tạo file mới và từ chối ghi đè file đã tồn tại.
+Cơ sở dữ liệu hiện hành có 18 bảng, dùng câu đơn và chỉ tạo đề tùy chỉnh. Cấp N5–N1 phân loại/lọc câu hỏi; không phải chế độ thi JLPT. `init_db.py` tạo file mới và từ chối ghi đè file đã tồn tại.
+
+## Nâng cấp database đang dùng
+
+Dừng server, sau đó chạy từ gốc repo trong Ubuntu/WSL:
+
+```sh
+python3 -B server/sql/migrate_v8_to_v9.py server/data/nihonquiz-questions-v8.sqlite
+```
+
+Migration từ phiên bản 8 lên 9 bỏ bảng mẫu `jlpt_test_sections` và view phân loại phần mẫu, cập nhật view/trigger trong một giao dịch. Tài khoản, phiên, kho, đề, snapshot, đáp án và lịch sử được giữ nguyên. Backup SQLite nằm ở thư mục `backups/` cạnh database. Có thể chạy lại an toàn. Để hoàn tác, dừng server, khôi phục backup cùng phiên bản server trước khi nâng cấp. Tên file database không cần đổi.
+
 
 ## Khởi tạo và seed
 

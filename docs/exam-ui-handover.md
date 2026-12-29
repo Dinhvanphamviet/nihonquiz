@@ -53,7 +53,7 @@ Các method sau **chưa có trong API window.desktop đang phát hành**:
 | getRoomResults | GET_ROOM_RESULTS | Đã có route C |
 
 - [ ] Viết controller Main cho các method trên, theo mẫu RoomsController/HistoryController. Guard auth + kết nối + generation/identity; kiểm payload/response bằng validator hiện có; trả IpcResult với lỗi an toàn.
-- [ ] Khởi tạo/dọn controller trong `client/src/main/index.ts`; đăng ký handler trong `main/ipc/handlers.ts` với trusted sender và whitelist cố định. IPC_CHANNELS đã có tên, dùng lại; không tạo bản trùng.
+- [ ] Khởi tạo/dọn controller trong `client/src/main/index.ts`; đăng ký handler trong `main/ipc/ipc-handlers.ts` với trusted sender và whitelist cố định. IPC_CHANNELS đã có tên, dùng lại; không tạo bản trùng.
 - [ ] Expose đúng method qua `preload/index.ts`. Chỉ chuyển từng method đã implement từ PlannedDesktopAPI sang DesktopAPI; không ép kiểu window.desktop thành PlannedDesktopAPI để lách phần còn thiếu.
 - [ ] Bridge thêm onSectionChanged, onAttemptUpdated, onAttemptSubmitted. onExamStarted/onExamClosed đã có, cần dùng lại. Lọc event đúng phiên/audience, hủy đăng ký khi không còn dùng.
 - [ ] Viết test IPC/controller/Preload: sender lạ, payload sai, mất phiên, đổi user/server, response cũ, cleanup và không tự phát lại lệnh ghi.

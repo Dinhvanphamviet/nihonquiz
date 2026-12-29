@@ -43,8 +43,7 @@ export class HistoryController {
    * @par Luồng Client → Server — getHistory() → sendHistoryRequest() → GET_HISTORY → handle_get_history() → service_get_history() → repo_get_history_tx()
    * @par Luồng Client → Server — listMyExams() → sendHistoryRequest() → LIST_MY_EXAMS → handle_list_my_exams() → service_list_my_exams() → repo_list_my_exams_tx()
    *
-   * Hai handler dùng handle_page(). Hai service dùng list_personal() và read_page() để chọn truy vấn
-   * phân trang.
+   * Hai handler dùng handle_page(). Hai service dùng list_personal() và read_page() để chọn truy vấn phân trang.
    *
    * @param action Tên thao tác được phép gửi theo giao thức.
    * @param input Dữ liệu đầu vào theo hợp đồng API của thao tác.
