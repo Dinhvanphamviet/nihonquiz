@@ -147,3 +147,18 @@ test-business-load: $(TARGET)
 
 test-server-acceptance: $(TARGET)
 	python3 -B tests/server_acceptance_test.py --server $(TARGET)
+
+
+.PHONY: test-exam-e2e
+test-exam-e2e: $(TARGET)
+	python3 -B tests/exam_e2e_test.py --server $(TARGET)
+
+
+# Toàn bộ unit/integration, SQL, TLS E2E, đo tải và ASan/UBSan phía server.
+.PHONY: test-server-all
+test-server-all:
+	$(MAKE) all test
+	cd sql && python3 -B -m unittest discover
+	$(MAKE) test-bank-admin-network test-practice-network test-history-network test-network test-server-acceptance test-exam-e2e
+	$(MAKE) test-tls-load test-login-ping-levels test-room-load test-business-load
+	$(MAKE) sanitize sanitize-practice
