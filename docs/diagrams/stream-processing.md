@@ -23,18 +23,21 @@ flowchart TB
     class PAYLOAD,JSON payload;
 ```
 
-1. Client gửi request đến server
+## 1. Client gửi request đến server
 
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"fontFamily": "Segoe UI, Arial, sans-serif", "fontSize": "15px", "primaryColor": "#eaf2fc", "primaryTextColor": "#1e293b", "primaryBorderColor": "#7da4d0", "secondaryColor": "#f1f5f9", "tertiaryColor": "#f8fafc", "clusterBkg": "#f8fafc", "clusterBorder": "#cbd5e1", "titleColor": "#334155", "textColor": "#1e293b", "lineColor": "#94a3b8", "edgeLabelBackground": "#f8fafc"}}}%%
 flowchart TD
     subgraph CLIENT["CLIENT — TypeScript / Node.js"]
         REQ["Tạo yêu cầu cần gửi đến server"]
+        BROKER["RequestBroker.sendRequest()<br/>Tạo mã request và quản lý<br/>lời gọi chờ phản hồi"]
         ENCODE["encodeFrame()<br/>Kiểm tra yêu cầu và đóng gói JSON<br/>thành frame có header độ dài"]
-        REQ --> ENCODE
+        TRACK["Lưu request đang chờ và thời hạn<br/>trước khi chuyển frame sang tầng truyền"]
+        SENT["RequestBroker.markSent()<br/>Đánh dấu bắt đầu gửi ngay trước khi ghi socket<br/>Bỏ frame nếu request đã hết hạn"]
+        REQ --> BROKER --> ENCODE --> TRACK --> SENT
     end
 
-    ENCODE --> NET["Tầng mạng truyền qua TCP/TLS"]
+    SENT -->|Request còn chờ| NET["Tầng mạng truyền qua TCP/TLS"]
 
     subgraph SERVER["SERVER — C"]
         CREATE["frame_decoder_create()<br/>Tạo decoder riêng khi tiếp nhận kết nối"]
@@ -73,7 +76,7 @@ flowchart TD
     classDef viet fill:#eaf2fc,stroke:#7da4d0,color:#1e293b,stroke-width:1.2px;
     classDef common fill:#f1f5f9,stroke:#b3c0ce,color:#334155,stroke-width:1px;
     classDef error fill:#fff1f2,stroke:#d9a0a7,color:#881337,stroke-width:1px;
-    class ENCODE,CREATE,FEED,WAIT,FULL,CALLBACK,PARSE,VALID,NEXT viet;
+    class BROKER,ENCODE,TRACK,SENT,CREATE,FEED,WAIT,FULL,CALLBACK,PARSE,VALID,NEXT viet;
     class REQ,NET,RECEIVE,INTEGRATE,BUSINESS common;
     class REJECT,BAD,SENDERR error;
 ```
@@ -114,7 +117,15 @@ flowchart TD
         WAIT["Giữ dữ liệu dở<br/>Chờ đợt byte tiếp theo"]
         CALLBACK["onFrame()<br/>Bàn giao nội dung thông điệp hoàn chỉnh<br/>để kiểm tra JSON"]
         PARSE["parseServerMessage()<br/>Phân tích JSON và kiểm tra<br/>cấu trúc phản hồi từ server"]
-        HANDOFF["Bàn giao ResponseMessage hợp lệ<br/>Kết thúc phạm vi codec đang trình bày"]
+        BROKER["RequestBroker.handleResponse()<br/>Đối chiếu mã request, action<br/>và trạng thái đã gửi"]
+        LATE{"Request còn chờ?"}
+        SETTLE["Hoàn tất Promise đang chờ<br/>Trả payload hoặc lỗi từ server"]
+        IGNORE["Ghi nhận phản hồi đến muộn<br/>Không hoàn tất lại Promise cũ"]
+        TIMER["Bộ định thời request"]
+        EXPIRE["RequestBroker.expirePendingRequests()<br/>Kết thúc lời gọi quá hạn<br/>Giữ thông tin request đã gửi để đối chiếu"]
+        SENT{"Request đã bắt đầu gửi?"}
+        UNSENT["Báo hết hạn trước khi gửi"]
+        UNCERTAIN["Báo chưa xác định kết quả<br/>Không kết luận server chưa xử lý"]
         NEXT["Tiếp tục tách frame kế tiếp<br/>nếu callback cho phép và còn byte"]
         ERROR["Ném ProtocolError<br/>feed() dọn dữ liệu dở và khóa decoder<br/>Tầng gọi xử lý transport"]
         EOF["finish()<br/>Kiểm tra thông điệp còn dở<br/>khi kết nối kết thúc luồng"]
@@ -124,7 +135,13 @@ flowchart TD
         RECEIVE --> FEED --> FULL
         FULL -->|Chưa| WAIT
         WAIT --> RECEIVE
-        FULL -->|Đủ| CALLBACK --> PARSE --> HANDOFF
+        FULL -->|Đủ| CALLBACK --> PARSE --> BROKER --> LATE
+        BROKER -->|ID, action hoặc trạng thái không khớp| ERROR
+        LATE -->|Có| SETTLE
+        LATE -->|Không, đã timeout| IGNORE
+        TIMER --> EXPIRE --> SENT
+        SENT -->|Chưa| UNSENT
+        SENT -->|Rồi| UNCERTAIN
         CALLBACK -.-> NEXT
         NEXT -.-> FEED
         FEED -->|Độ dài sai hoặc lỗi xử lý| ERROR
@@ -142,7 +159,7 @@ flowchart TD
     classDef viet fill:#eaf2fc,stroke:#7da4d0,color:#1e293b,stroke-width:1.2px;
     classDef common fill:#f1f5f9,stroke:#b3c0ce,color:#334155,stroke-width:1px;
     classDef error fill:#fff1f2,stroke:#d9a0a7,color:#881337,stroke-width:1px;
-    class SUCCESS,FAILURE,RESPONSE,JSON,FRAME,FEED,FULL,WAIT,CALLBACK,PARSE,NEXT,PENDING,EOF viet;
-    class RESULT,OK,NET,RECEIVE,HANDOFF,END common;
-    class BUILDERR,ERROR,TRUNCATED error;
+    class SUCCESS,FAILURE,RESPONSE,JSON,FRAME,FEED,FULL,WAIT,CALLBACK,PARSE,BROKER,LATE,SETTLE,IGNORE,EXPIRE,SENT,NEXT,PENDING,EOF viet;
+    class RESULT,OK,NET,RECEIVE,TIMER,END common;
+    class BUILDERR,ERROR,TRUNCATED,UNSENT,UNCERTAIN error;
 ```
