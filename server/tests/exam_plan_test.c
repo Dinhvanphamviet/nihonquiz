@@ -138,8 +138,9 @@ static void test_snapshot_and_rollback(void)
     assert(scalar("SELECT count(*) FROM exam_snapshots WHERE exam_id=11") == 0);
     exam_plan_free(&plan);
 
+    /* Kế hoạch dùng đúng quota của đề 12 trong fixture, không dùng wildcard thay mức 3. */
     TypeQuota quotas[] = {
-        { QUESTION_READING_SHORT, {false, 0}, 1 },
+        { QUESTION_READING_SHORT, {true, 3}, 1 },
         { QUESTION_SENTENCE_COMPOSITION, {true, 3}, 1 },
         { QUESTION_READING_SHORT, {true, 1}, 1 }
     };
@@ -171,46 +172,16 @@ static void test_snapshot_and_rollback(void)
 /**
  * @brief Kiểm chứng <code>jlpt</code> bằng dữ liệu thử.
  */
-static void test_jlpt(void)
+static void test_rejects_unavailable_format(void)
 {
-    ExamConfig config = { .exam_format = FORMAT_JLPT, .jlpt_level = LEVEL_N3,
-        .difficulty_quotas = {1, 0, 1, 0, 0} };
-    ExamConfig normalized = {0};
-    SectionList sections = {0};
-    CandidateList candidates = {0};
+    ExamConfig config = {.exam_format=FORMAT_JLPT,.jlpt_level=LEVEL_N3,
+        .duration_seconds={true,600},.difficulty_quotas={1,0,0,0,0}};
+    ExamConfig normalized = {0}; SectionList sections = {0}; ExamPlan plan = {0};
     OK(database_begin_read(services.db));
-    OK(service_exam_config_validate_tx(&services, &config, &normalized, NULL));
-    assert(normalized.duration_seconds.value == 8400);
-    OK(service_exam_sections_build_tx(&services, &normalized, &sections, NULL));
-    assert(sections.count == 3 && sections.items[1].start_offset_seconds == 1800);
-    assert(sections.items[2].start_offset_seconds == 6000 && sections.items[2].section_code == SECTION_LISTENING);
-    OK(repo_question_candidates_load_tx(&services, &normalized, &sections, &candidates, NULL));
-    bool seen_listening = false;
-    for (size_t i = 0; i < candidates.count; ++i)
-        if (candidates.items[i].entry_id == 32) seen_listening = candidates.items[i].section_position == 3;
-    assert(seen_listening);
-    ExamPlan plan = {0};
-    assert(service_exam_plan_build_tx(&services, &config, &plan, NULL) == APP_INSUFFICIENT_QUESTIONS);
-    candidate_list_free(&candidates);
-    section_list_free(&sections);
-    exam_config_free(&normalized);
-    OK(database_rollback(services.db));
-
-    OK(database_begin_immediate(services.db));
-    sql("INSERT INTO bank_question_ids VALUES(100); INSERT INTO bank_question_details(id) VALUES(100);"
-        "INSERT INTO questions(id,entry_id,position,topic_id,jlpt_level,question_type,difficulty,"
-        "prompt_json,correct_option_position) "
-        "SELECT 100,100,1,topic_id,'N3',question_type,difficulty,prompt_json,correct_option_position "
-        "FROM questions WHERE id=1;"
-        "INSERT INTO question_options(question_id,position,content_json) "
-        "SELECT 100,position,content_json FROM question_options WHERE question_id=1;");
-    config.difficulty_quotas[0] = 2;
-    OK(service_exam_plan_build_tx(&services, &config, &plan, NULL));
-    assert(plan.snapshot_count == 3 && plan.question_count == 3);
-    for (size_t i = 0; i < plan.snapshot_count; ++i)
-        assert(plan.snapshots[i].placement.section_position == (int64_t)i + 1);
-    assert(plan.snapshots[0].placement.entry_id == 100 && plan.snapshots[2].placement.entry_id == 32);
-    exam_plan_free(&plan);
+    assert(service_exam_config_validate_tx(&services,&config,&normalized,NULL) == APP_INVALID_PAYLOAD);
+    assert(service_exam_sections_build_tx(&services,&config,&sections,NULL) == APP_INVALID_PAYLOAD);
+    assert(service_exam_plan_build_tx(&services,&config,&plan,NULL) == APP_INVALID_PAYLOAD);
+    assert(!normalized.type_quotas && !sections.items && !plan.snapshots);
     OK(database_rollback(services.db));
 }
 
@@ -334,7 +305,7 @@ int main(void)
     OK(session_registry_create(&services.sessions, NULL));
     test_catalog();
     test_snapshot_and_rollback();
-    test_jlpt();
+    test_rejects_unavailable_format();
     test_exact_selection();
     test_size();
     session_registry_destroy(&services.sessions);

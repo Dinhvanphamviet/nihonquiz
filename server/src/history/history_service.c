@@ -8,7 +8,7 @@
 #include <stdlib.h>
 
 /**
- * @brief Lấy user hiện hành trong DB; role admin không thay đổi phạm vi cá nhân.
+ * @brief Xác thực phiên hiện tại và lấy ID người dùng để truy vấn dữ liệu cá nhân.
  * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần
  *   server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
  * @param[in] context Ngữ cảnh do bên gọi chuyển xuống, dùng để xác định kết nối và quyền khi
@@ -32,7 +32,7 @@ static AppErrorCode authorize_tx(ServiceContext *services, const RequestContext 
 }
 
 /**
- * @brief COMMIT transaction do service mở; khi lỗi chỉ rollback transaction đang sở hữu.
+ * @brief Kết thúc transaction: commit nếu xử lý thành công, rollback nếu xử lý hoặc commit bị lỗi.
  * @param[in] db Kết nối SQLite do tầng trên mở, dùng để thực hiện truy vấn của thao tác này.
  * @param[in] code Mã kết quả của bước xử lý trước đó do bên gọi cung cấp.
  * @param[out] error Ô nhận mã và chi tiết lỗi; các lời gọi không cần chi tiết có thể truyền
@@ -51,7 +51,7 @@ static AppErrorCode finish(sqlite3 *db, AppErrorCode code, AppError *error)
 }
 
 /**
- * @brief Tìm lượt quá hạn của đúng user, không giới hạn theo trang/filter đang yêu cầu.
+ * @brief Chuẩn bị truy vấn tìm ID các bài thi người dùng đã tham gia, đã quá hạn nhưng chưa đóng.
  * @param[in] db Kết nối SQLite do tầng trên mở, dùng để thực hiện truy vấn của thao tác này.
  * @param[in] user Giá trị người dùng do bên gọi truyền vào.
  * @param[in] now Thời gian UTC theo giây, server dùng để kiểm hạn phiên hoặc hạn bài.
@@ -73,7 +73,7 @@ static int due_query(sqlite3 *db, int64_t user, int64_t now, sqlite3_stmt **out)
 }
 
 /**
- * @brief Kiểm tra có cần ghi hay không; luồng đọc bình thường không lấy khóa ghi SQLite.
+ * @brief Kiểm tra người dùng có bài thi đã quá hạn nhưng chưa đóng hay không.
  * @param[in] db Kết nối SQLite do tầng trên mở, dùng để thực hiện truy vấn của thao tác này.
  * @param[in] user Giá trị người dùng do bên gọi truyền vào.
  * @param[in] now Thời gian UTC theo giây, server dùng để kiểm hạn phiên hoặc hạn bài.
@@ -92,7 +92,7 @@ static AppErrorCode has_due_tx(sqlite3 *db, int64_t user, int64_t now, bool *due
 }
 
 /**
- * @brief Chốt danh sách ID trước khi cập nhật, tránh thay dữ liệu trong cursor đang duyệt.
+ * @brief Tìm các bài thi quá hạn chưa đóng của người dùng và gọi bộ xử lý chốt bài dùng chung.
  * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần
  *   server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
  * @param[in] user Giá trị người dùng do bên gọi truyền vào.
@@ -137,7 +137,7 @@ static AppErrorCode finalize_due_tx(ServiceContext *services, int64_t user, int6
 }
 
 /**
- * @brief Gọi đúng repository theo kiểu trang; bộ lọc đã được xác minh sau quyền phiên.
+ * @brief Gọi repository lấy một trang danh sách bài thi hoặc lịch sử theo người dùng và bộ lọc.
  * @param[in] db Kết nối SQLite do tầng trên mở, dùng để thực hiện truy vấn của thao tác này.
  * @param[in] user Giá trị người dùng do bên gọi truyền vào.
  * @param[in] history Giá trị lịch sử do bên gọi truyền vào.
@@ -156,12 +156,10 @@ static AppErrorCode read_page(sqlite3 *db, int64_t user, bool history, const voi
 }
 
 /**
- * @brief Điều phối transaction; batch timeout đã COMMIT vẫn trả cho bên gọi nếu đọc trang sau
- *   đó lỗi.
- * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần
- *   server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
- * @param[in] context Ngữ cảnh do bên gọi chuyển xuống, dùng để xác định kết nối và quyền khi
- *   cần.
+ * @brief Lấy một trang danh sách bài thi hoặc lịch sử của người đang đăng nhập,
+ *   sau khi xác thực phiên, kiểm tra bộ lọc và chốt bài quá hạn nếu có.
+ * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
+ * @param[in] context Ngữ cảnh do bên gọi chuyển xuống, dùng để xác định kết nối và quyền khi cần.
  * @param[in] filter Giá trị bộ lọc do bên gọi truyền vào.
  * @param[in] history Giá trị lịch sử do bên gọi truyền vào.
  * @param[in] now Thời gian UTC theo giây, server dùng để kiểm hạn phiên hoặc hạn bài.
@@ -177,37 +175,67 @@ static AppErrorCode read_page(sqlite3 *db, int64_t user, bool history, const voi
 static AppErrorCode list_personal(ServiceContext *services, const RequestContext *context, const void *filter,
                                   bool history, int64_t now, void *out, EventBatch *events, AppError *error)
 {
+    /*
+     * Bước 1: Kiểm tra điều kiện đầu vào.
+     * - Phải có database, bộ quản lý phiên và context.
+     * - Phải có nơi nhận dữ liệu và batch sự kiện rỗng.
+     * - Thời gian phải nằm trong miền hợp lệ.
+     */
     if (!services || !services->db || !services->sessions || !context) return history_error(error, APP_INVALID_STATE);
     if (!out || !events || events->items || events->count || now < 0 || now > NQ_MAX_SAFE_INTEGER)
         return history_error(error, APP_INVALID_PAYLOAD);
+
+    // Biến tạm chứa trang dữ liệu, lỗi, ID người dùng và cờ có bài quá hạn.
     union { MyExamPage exams; HistoryPage history; } page = {0};
     AppError failure = {0}; int64_t user = 0; bool due = false;
-    /* Bước 1: xác minh phiên/filter và đọc ngay trong snapshot đọc nếu không có bài quá hạn. */
+    /*
+     * Bước 2: Mở transaction đọc.
+     * Nếu không mở được, chuyển đến phần kết thúc; không rollback vì hàm chưa mở được transaction của mình.
+     */
     AppErrorCode code = history_error(&failure, database_begin_read(services->db));
-    /* Chưa mở được giao dịch thì chỉ dọn đầu ra tại done. Không rollback giao dịch của bên khác. */
     if (code != APP_OK) goto done;
+    /*
+     * Bước 3: Xác thực phiên để lấy user_id
+     */
     code = authorize_tx(services, context, now, &user, &failure);
+    // Bước 4: Nếu xác thực thành công, kiểm tra bộ lọc tương ứng.
     if (code == APP_OK && !(history ? history_filter_valid(filter) : my_exams_filter_valid(filter)))
         code = history_error(&failure, APP_INVALID_PAYLOAD);
+    // Bước 5: Nếu chưa có lỗi, kiểm tra bài quá hạn và ghi kết quả vào due.
     if (code == APP_OK) code = history_error(&failure, has_due_tx(services->db, user, now, &due));
+    // Bước 6: Nếu không có bài quá hạn, đọc trang dữ liệu ngay.
     if (code == APP_OK && !due) code = read_page(services->db, user, history, filter,
         history ? (void *)&page.history : (void *)&page.exams, &failure);
+    // Bước 7: Kết thúc transaction đọc; commit nếu thành công, rollback nếu lỗi.
     code = finish(services->db, code, &failure);
     /* Nếu lần đọc đầu lỗi, không chuyển sang giao dịch ghi để chốt bài. */
     if (code != APP_OK || !due) goto done;
 
-    /* Bước 2: quyền được kiểm lại sau khi đổi snapshot; helper public của Quân đóng/chấm và tạo event. */
+    /*
+     * Bước 8: Chỉ đến đây khi có bài quá hạn.
+     * Mở transaction ghi, xác thực lại phiên rồi chốt bài quá hạn.
+     * Các sự kiện phát sinh được giữ tạm trong pending.
+     */
     EventBatch pending = {0};
     code = history_error(&failure, database_begin_immediate(services->db));
     if (code != APP_OK) goto done;
     code = authorize_tx(services, context, now, &user, &failure);
     if (code == APP_OK) code = finalize_due_tx(services, user, now, &pending, &failure);
+    /*
+     * Bước 9: Kết thúc transaction chốt bài.
+     * Chỉ chuyển sự kiện ra ngoài khi commit thành công.
+     * Nếu lỗi, rollback và giải phóng sự kiện tạm.
+     */
     code = finish(services->db, code, &failure);
     /* Chưa commit được việc chốt bài thì bỏ sự kiện tạm để không thông báo kết quả chưa lưu. */
     if (code != APP_OK) { event_batch_free(&pending); goto done; }
     *events = pending;
 
-    /* Bước 3: đọc trang bằng snapshot mới; lỗi đọc/encode không thu hồi sự kiện đã commit ở bước 2. */
+    /*
+     * Bước 10: Sau khi chốt bài thành công, mở transaction đọc mới.
+     * Xác thực lại phiên rồi đọc trang dữ liệu đã cập nhật.
+     * Kết thúc transaction bằng commit hoặc rollback.
+     */
     code = history_error(&failure, database_begin_read(services->db));
     if (code != APP_OK) goto done;
     code = authorize_tx(services, context, now, &user, &failure);
@@ -215,7 +243,12 @@ static AppErrorCode list_personal(ServiceContext *services, const RequestContext
         history ? (void *)&page.history : (void *)&page.exams, &failure);
     code = finish(services->db, code, &failure);
 done:
-    /* Chỉ giải phóng đúng loại trang đang dùng khi lỗi. Các sự kiện đã commit trước đó vẫn có hiệu lực. */
+    /*
+     * Bước 11: Trả kết quả và dọn dữ liệu.
+     * - Thành công: chuyển trang dữ liệu cho out.
+     * - Thất bại: giải phóng trang dữ liệu tạm.
+     * - Giữ nguyên các sự kiện chốt bài đã commit thành công, kể cả khi bước đọc dữ liệu sau đó bị lỗi.
+     */
     if (code == APP_OK) { if (history) *(HistoryPage *)out = page.history; else *(MyExamPage *)out = page.exams; }
     else if (history) history_page_free(&page.history);
     else my_exam_page_free(&page.exams);
@@ -224,8 +257,7 @@ done:
 }
 
 /**
- * @brief Đọc lượt cá nhân, không trả lượt của người khác; ownership/transaction xem
- *   history.h.
+ * @brief Lấy danh sách bài thi của người đang đăng nhập, có phân trang và bộ lọc trạng thái.
  *
  * @par Luồng Client → Server — listMyExams() → sendHistoryRequest() → LIST_MY_EXAMS → handle_list_my_exams() → handle_page() → service_list_my_exams() → list_personal() → read_page() → repo_list_my_exams_tx()
  *
@@ -251,7 +283,7 @@ AppErrorCode service_list_my_exams(ServiceContext *services, const RequestContex
 }
 
 /**
- * @brief Đọc kết quả đã nộp của cá nhân, không thay đổi lý do/thời điểm nộp sớm.
+ * @brief Lấy lịch sử kết quả đã nộp của người đang đăng nhập, có phân trang và bộ lọc chế độ.
  *
  * @par Luồng Client → Server — getHistory() → sendHistoryRequest() → GET_HISTORY → handle_get_history() → handle_page() → service_get_history() → list_personal() → read_page() → repo_get_history_tx()
  *

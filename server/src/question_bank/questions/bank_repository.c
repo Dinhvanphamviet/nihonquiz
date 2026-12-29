@@ -1,11 +1,12 @@
 /* T09.2.2–T09.2.5 - Đinh Văn Phạm Việt: SQL danh mục, đọc và bật/tắt ngân hàng admin trên schema 8. */
-#include "bank_internal.h"
+#include "../bank_internal.h"
 #include "exam_plan.h"
 #include <stdlib.h>
 #include <string.h>
 
 /**
- * @brief Ánh xạ lỗi ràng buộc tên chủ đề, không trả thông báo SQL cho bên gọi.
+ * @brief Đổi mã SQLite thành mã ứng dụng; với thao tác nhận dữ liệu nhập, ánh xạ ràng buộc
+ *   UNIQUE/CHECK/NOTNULL thành APP_INVALID_PAYLOAD.
  * @param[in] db Kết nối SQLite do tầng trên mở, dùng để thực hiện truy vấn của thao tác này.
  * @param[in] rc Mã trạng thái do SQLite hoặc thao tác ngay trước đó trả về.
  * @param[in] input Giá trị <code>input</code> do bên gọi truyền vào.
@@ -24,6 +25,10 @@ static AppErrorCode db_result(sqlite3 *db, int rc, bool input)
 }
 
 /* Bên gọi giữ statement để đọc kết quả và finalize, kể cả khi bind lỗi. */
+/**
+ * @brief Chuẩn bị statement SQL và bind ID vào tham số thứ nhất; bên gọi giữ statement để chạy và phải
+ *   finalize kể cả khi bind lỗi.
+ */
 static int prepare_id(sqlite3 *db, const char *sql, int64_t id, sqlite3_stmt **stmt)
 {
     int rc = sqlite3_prepare_v2(db, sql, -1, stmt, NULL);
@@ -31,7 +36,8 @@ static int prepare_id(sqlite3 *db, const char *sql, int64_t id, sqlite3_stmt **s
 }
 
 /**
- * @brief Sao chép ID/tên từ statement trước khi finalize.
+ * @brief Đọc ID và sao chép tên chủ đề từ dòng SQLite sang Topic có vùng nhớ riêng để dùng sau khi statement
+ *   kết thúc.
  * @param[in,out] stmt Statement SQLite do tầng gọi chuẩn bị; trạng thái dòng hiện tại dùng để
  *   đọc cột hoặc chạy truy vấn.
  * @param[out] out Ô của bên gọi nhận kết quả của thao tác này.
@@ -58,7 +64,8 @@ static AppErrorCode read_topic(sqlite3_stmt *stmt, Topic *out)
 }
 
 /**
- * @brief Đọc trang chủ đề admin theo id giảm dần, lấy thêm một dòng để xác định has_more.
+ * @brief Đọc trang chủ đề theo ID giảm dần trong giao dịch hiện tại, lấy thêm một dòng để xác định còn trang
+ *   tiếp theo hay không.
  *
  * @par Luồng Client → Server — listBankTopics() → sendBankRequest() → BANK_LIST_TOPICS → handle_bank_list_topics() → service_bank_list_topics() → repo_bank_list_topics_tx()
  *
@@ -96,7 +103,8 @@ AppErrorCode repo_bank_list_topics_tx(sqlite3 *db, const Pagination *page, Topic
 }
 
 /**
- * @brief INSERT/UPDATE có RETURNING; mọi thay đổi vẫn thuộc transaction bên gọi.
+ * @brief Kiểm tra và trim tên rồi thêm mới hoặc đổi tên chủ đề bằng SQL RETURNING; trả Topic đọc lại, chưa
+ *   kết thúc giao dịch bên gọi.
  * @param[in] db Kết nối SQLite do tầng trên mở, dùng để thực hiện truy vấn của thao tác này.
  * @param[in] id ID của đối tượng được xác định bởi thao tác và bảng đang truy vấn.
  * @param[in] input Chuỗi mượn gồm địa chỉ và số byte nội dung do bên gọi cung cấp.
@@ -137,7 +145,7 @@ static AppErrorCode topic_write(sqlite3 *db, int64_t id, StringView input, Topic
 }
 
 /**
- * @brief Trim tên UTF-8, thêm chủ đề và đọc lại id/name bằng statement có bind.
+ * @brief Thêm chủ đề có tên UTF-8 đã trim và trả ID cùng tên được lưu trong giao dịch hiện tại.
  *
  * @par Phạm vi sử dụng
  * Được gọi trực tiếp trong server/tests/bank_catalog_test.c.
@@ -156,7 +164,8 @@ AppErrorCode repo_bank_create_topic_tx(sqlite3 *db, StringView name, Topic *out,
 }
 
 /**
- * @brief Đổi tên chủ đề, giữ nguyên ID và các tham chiếu trong câu hỏi/đề.
+ * @brief Đổi tên một chủ đề hiện có sau khi kiểm tra ID và tên, giữ nguyên ID cùng các tham chiếu từ câu hỏi
+ *   hoặc đề thi.
  *
  * @par Phạm vi sử dụng
  * Được gọi trực tiếp trong server/tests/bank_catalog_test.c.
@@ -178,7 +187,8 @@ AppErrorCode repo_bank_update_topic_tx(sqlite3 *db, int64_t id, StringView name,
 }
 
 /**
- * @brief Tra enum từ chuỗi catalog, không chấp nhận chuỗi tùy ý từ DB.
+ * @brief Tìm chuỗi trong bảng tên và trả chỉ số tương ứng để chuyển dữ liệu catalog sang enum; trả -1 nếu
+ *   không tìm thấy.
  * @param[in] text Chuỗi hoặc dãy byte đoạn chữ do bên gọi cung cấp.
  * @param[in] names Chuỗi hoặc dãy byte <code>names</code> do bên gọi cung cấp.
  * @param[in] count Số phần tử thực tế trong tập dữ liệu ở lượt này.
@@ -192,7 +202,8 @@ static int lookup(const char *text, const char *const *names, size_t count)
 }
 
 /**
- * @brief Dùng bảng tên công khai của models, không phụ thuộc nội bộ bộ ghép đề.
+ * @brief Đổi mã dạng câu trong database thành enum QuestionType bằng bảng tên công khai; trả
+ *   QUESTION_TYPE_NONE nếu mã không được nhận diện.
  * @param[in] text Chuỗi hoặc dãy byte đoạn chữ do bên gọi cung cấp.
  * @return Giá trị kiểu <code>QuestionType</code> tương ứng với kết quả xử lý.
  */
@@ -205,7 +216,8 @@ static QuestionType type_code(const char *text)
 }
 
 /**
- * @brief Đọc quy tắc dạng/cấp từ catalog JLPT, không lọc theo kho câu hỏi sẵn sàng.
+ * @brief Đọc danh mục dạng câu và các trình độ được phép từ hai bảng JLPT để phục vụ phân loại, không phụ
+ *   thuộc số câu hiện có trong kho.
  *
  * @par Luồng Client → Server — getBankTypeCatalog() → sendBankRequest() → BANK_GET_TYPE_CATALOG → handle_bank_get_type_catalog() → service_bank_get_type_catalog() → repo_bank_get_type_catalog_tx()
  *
@@ -258,7 +270,8 @@ AppErrorCode repo_bank_get_type_catalog_tx(sqlite3 *db, BankTypeCatalog *out, Ap
 }
 
 /**
- * @brief Ánh xạ summary; cờ readiness NULL chỉ khi không có dòng trong view.
+ * @brief Ánh xạ ID, hai trường độ khó, trạng thái và cờ tham chiếu từ dòng SQL vào summary; kiểm tra ID/độ
+ *   khó, còn readiness được nạp riêng.
  * @param[in,out] stmt Statement SQLite do tầng gọi chuẩn bị; trạng thái dòng hiện tại dùng để
  *   đọc cột hoặc chạy truy vấn.
  * @param[out] out Ô của bên gọi nhận kết quả của thao tác này.
@@ -280,8 +293,8 @@ static AppErrorCode read_summary(sqlite3_stmt *stmt, BankQuestionSummary *out)
 }
 
 /**
- * @brief Đọc summary sau cập nhật trong cùng snapshot; không tải document hoặc giới hạn frame
- *   chi tiết.
+ * @brief Đọc thông tin tóm tắt của một mục câu hỏi và bổ sung readiness trong cùng giao dịch, không tải các
+ *   tài liệu nội dung chi tiết.
  *
  * @par Luồng Client → Server — setBankQuestionActive() → sendBankRequest() → BANK_SET_QUESTION_ACTIVE → handle_bank_set_question_active() → service_bank_set_question_active() → repo_bank_set_question_active_tx() → repo_bank_get_question_summary_tx() → repo_bank_get_question_readiness_tx()
  *
@@ -315,8 +328,8 @@ AppErrorCode repo_bank_get_question_summary_tx(sqlite3 *db, int64_t id, BankQues
 }
 
 /**
- * @brief Kiểm tra câu hỏi vừa một response phần thi; chỉ gọi sau khi câu hỏi đã có trong
- *   bank_ready_questions.
+ * @brief Dựng thử phản hồi GET_EXAM_SECTION chứa một câu để kiểm tra câu đang sẵn sàng có thể được gửi cho
+ *   người làm bài trong giới hạn frame.
  *
  * @par Luồng Client → Server — setBankQuestionActive() → sendBankRequest() → BANK_SET_QUESTION_ACTIVE → handle_bank_set_question_active() → service_bank_set_question_active() → repo_bank_set_question_active_tx() → repo_bank_get_question_summary_tx() → repo_bank_get_question_readiness_tx()
  *
@@ -365,8 +378,8 @@ AppErrorCode repo_bank_question_public_fits_tx(sqlite3 *db, int64_t id, AppError
 }
 
 /**
- * @brief Cập nhật riêng cờ câu hỏi, không đổi nội dung/cờ câu; bên gọi kiểm tra readiness và
- *   commit/rollback.
+ * @brief Cập nhật bank_question_details.is_active; chặn tắt câu được snapshot của đề chưa bắt đầu tham chiếu,
+ *   để bên gọi kiểm tra readiness và kết thúc giao dịch.
  *
  * @par Luồng Client → Server — setBankQuestionActive() → sendBankRequest() → BANK_SET_QUESTION_ACTIVE → handle_bank_set_question_active() → service_bank_set_question_active() → repo_bank_set_question_active_tx() → repo_bank_get_question_summary_tx() → repo_bank_get_question_readiness_tx()
  *
@@ -414,8 +427,8 @@ AppErrorCode repo_bank_set_question_active_tx(sqlite3 *db, int64_t id, bool acti
 }
 
 /**
- * @brief Kiểm tra topic trong snapshot bên gọi, sau quyền admin của service; thiếu không phải
- *   trang rỗng.
+ * @brief Kiểm tra chủ đề được chọn trong bộ lọc tồn tại; nếu có ID nhưng không tìm thấy thì trả lỗi đầu vào
+ *   thay vì danh sách câu rỗng.
  * @param[in] db Kết nối SQLite do tầng trên mở, dùng để thực hiện truy vấn của thao tác này.
  * @param[in] topic Giá trị số có cờ cho biết đã được cung cấp hay chưa do bên gọi cung cấp.
  * @return APP_OK khi bước xử lý thành công; APP_INVALID_PAYLOAD khi tham số hoặc dữ liệu sai;
@@ -437,7 +450,8 @@ static AppErrorCode filter_topic_exists(sqlite3 *db, NullableInt topic)
 }
 
 /**
- * @brief Đọc trang câu hỏi admin theo ID giảm dần, kể cả câu hỏi tắt hoặc chưa sẵn sàng.
+ * @brief Lọc và phân trang câu hỏi theo trạng thái, chủ đề, trình độ, dạng và độ khó; trả summary cùng
+ *   readiness theo ID giảm dần.
  *
  * @par Luồng Client → Server — listBankQuestions() → sendBankRequest() → BANK_LIST_QUESTIONS → handle_bank_list_questions() → service_bank_list_questions() → repo_bank_list_questions_tx() → repo_bank_get_question_readiness_tx()
  *
@@ -499,7 +513,8 @@ AppErrorCode repo_bank_list_questions_tx(sqlite3 *db, const BankFilter *filter, 
 }
 
 /**
- * @brief Hai phép đọc metadata cùng dùng transaction bên gọi, kể cả với đề chưa bắt đầu.
+ * @brief Đọc cờ câu hỏi đã được snapshot tham chiếu hoặc trạng thái sẵn sàng ra đề, tùy yêu cầu, trong giao
+ *   dịch hiện tại.
  * @param[in] db Kết nối SQLite do tầng trên mở, dùng để thực hiện truy vấn của thao tác này.
  * @param[in] id ID của đối tượng được xác định bởi thao tác và bảng đang truy vấn.
  * @param[in] referenced Giá trị <code>referenced</code> do bên gọi truyền vào.
@@ -536,7 +551,8 @@ static AppErrorCode question_status(sqlite3 *db, int64_t id, bool referenced, bo
 }
 
 /**
- * @brief Kiểm tra mọi exam_snapshots, bao gồm đề đang chờ; không thay snapshot hoặc nội dung.
+ * @brief Kiểm tra mục câu hỏi có được exam_snapshots hoặc room_attempt_snapshots tham chiếu hay không, kể cả
+ *   snapshot của đề chưa bắt đầu.
  *
  * @par Luồng Client → Server — getBankQuestion() → sendBankRequest() → BANK_GET_QUESTION → handle_bank_get_question() → service_bank_get_question() → repo_bank_get_question_tx() → repo_bank_question_is_referenced_tx() → repo_bank_get_question_readiness_tx()
  *
@@ -556,7 +572,8 @@ AppErrorCode repo_bank_question_is_referenced_tx(sqlite3 *db, int64_t id, bool *
 }
 
 /**
- * @brief Đọc readiness từ view; không có dòng trả false/null, không tự kiểm tra quy tắc ghép.
+ * @brief Đọc điều kiện sẵn sàng từ bank_ready_questions; mục tồn tại nhưng không có trong view được trả
+ *   eligible_now=false và jlpt_options_valid chưa có giá trị.
  *
  * @par Luồng Client → Server — listBankQuestions() → sendBankRequest() → BANK_LIST_QUESTIONS → handle_bank_list_questions() → service_bank_list_questions() → repo_bank_list_questions_tx() → repo_bank_get_question_readiness_tx()
  *
@@ -576,8 +593,8 @@ AppErrorCode repo_bank_get_question_readiness_tx(sqlite3 *db, int64_t id, BankRe
 }
 
 /**
- * @brief Chỉ cộng cận dưới của wire; không dùng dự trù envelope để từ chối nhầm câu hỏi vừa
- *   trần.
+ * @brief Cộng số byte dữ liệu đang đọc và từ chối khi tổng vượt giới hạn frame, nhằm chặn chi tiết câu hỏi
+ *   quá lớn ngay trong quá trình nạp.
  * @param[in] used Giá trị <code>used</code> do bên gọi truyền vào.
  * @param[in] bytes Địa chỉ dãy byte đã nhận; chỉ đọc đúng số byte do tham số độ dài cho biết.
  * @return APP_OK khi bước xử lý thành công; APP_PAYLOAD_TOO_LARGE khi dữ liệu vượt giới hạn;
@@ -594,7 +611,8 @@ static AppErrorCode read_budget(size_t *used, size_t bytes)
 }
 
 /**
- * @brief Sao chép text SQLite, phân biệt SQL NULL với chuỗi rỗng và từ chối NUL/UTF-8 lỗi.
+ * @brief Sao chép cột text SQLite sang chuỗi độc lập, kiểm tra NULL theo yêu cầu, UTF-8, NUL và ngân sách
+ *   kích thước đang đọc.
  * @param[in,out] stmt Statement SQLite do tầng gọi chuẩn bị; trạng thái dòng hiện tại dùng để
  *   đọc cột hoặc chạy truy vấn.
  * @param[in] column Chỉ số cột cần lấy từ dòng SQLite đang đứng.
@@ -629,7 +647,8 @@ static AppErrorCode copy_column(sqlite3_stmt *stmt, int column, bool nullable, O
 }
 
 /**
- * @brief Chuẩn hóa JSON lưu trong DB; khoảng trắng import không làm sai giới hạn wire.
+ * @brief Đọc và kiểm tra tài liệu JSON có mảng blocks rồi lưu bản JSON gọn vào bộ nhớ kết quả, tránh tính
+ *   khoảng trắng lưu trữ vào kích thước truyền.
  * @param[in,out] stmt Statement SQLite do tầng gọi chuẩn bị; trạng thái dòng hiện tại dùng để
  *   đọc cột hoặc chạy truy vấn.
  * @param[in] column Chỉ số cột cần lấy từ dòng SQLite đang đứng.
@@ -666,7 +685,8 @@ static AppErrorCode copy_document(sqlite3_stmt *stmt, int column, ContentDocumen
 }
 
 /**
- * @brief Tăng mảng theo cấp số nhân; phần tử mới luôn zero để free an toàn khi đọc lỗi.
+ * @brief Mở rộng sức chứa mảng khi cần và đặt vùng mới về 0 để các hàm nạp dữ liệu có thể thêm phần tử, dọn
+ *   an toàn nếu đọc lỗi.
  * @param[in] items Giá trị <code>items</code> do bên gọi truyền vào.
  * @param[in] count Số phần tử thực tế trong tập dữ liệu ở lượt này.
  * @param[out] capacity Sức chứa tối đa mà lượt này được phép dùng.
@@ -690,7 +710,8 @@ static void *grow_items(void *items, size_t count, size_t *capacity, size_t item
 }
 
 /**
- * @brief Đọc stimuli trực tiếp theo position; không phụ thuộc readiness của câu hỏi.
+ * @brief Nạp ngữ liệu của một mục câu hỏi theo vị trí tăng dần, gồm nhãn và tài liệu nội dung, vào
+ *   BankEntryDetail.
  * @param[in] db Kết nối SQLite do tầng trên mở, dùng để thực hiện truy vấn của thao tác này.
  * @param[in] id ID của đối tượng được xác định bởi thao tác và bảng đang truy vấn.
  * @param[in,out] entry Giá trị câu hỏi của bên gọi, được cập nhật trong lượt này.
@@ -722,7 +743,8 @@ static AppErrorCode load_stimuli(sqlite3 *db, int64_t id, BankEntryDetail *entry
 }
 
 /**
- * @brief Đọc metadata câu một lần; giữ cả câu tắt và mức độ khó riêng của câu.
+ * @brief Đọc và kiểm tra các trường của một câu hỏi từ dòng SQLite, gồm phân loại, độ khó, prompt, đáp án
+ *   đúng và trạng thái.
  * @param[in,out] stmt Statement SQLite do tầng gọi chuẩn bị; trạng thái dòng hiện tại dùng để
  *   đọc cột hoặc chạy truy vấn.
  * @param[out] out Ô của bên gọi nhận kết quả của thao tác này.
@@ -754,7 +776,8 @@ static AppErrorCode read_question(sqlite3_stmt *stmt, BankQuestion *out, size_t 
 }
 
 /**
- * @brief Một JOIN lấy toàn bộ câu/options; thứ tự q.position/o.position không phụ thuộc ID.
+ * @brief Dùng một truy vấn JOIN để nạp câu hỏi và toàn bộ lựa chọn theo vị trí vào chi tiết mục ngân hàng, kể
+ *   cả câu đang tắt.
  * @param[in] db Kết nối SQLite do tầng trên mở, dùng để thực hiện truy vấn của thao tác này.
  * @param[in] id ID của đối tượng được xác định bởi thao tác và bảng đang truy vấn.
  * @param[in,out] entry Giá trị câu hỏi của bên gọi, được cập nhật trong lượt này.
@@ -802,8 +825,8 @@ static AppErrorCode load_question(sqlite3 *db, int64_t id, BankEntryDetail *entr
 }
 
 /**
- * @brief Chỉ đọc metadata phiên bản media được nhắc trong document, không đọc byte/đường dẫn
- *   tệp.
+ * @brief Nạp metadata của các phiên bản ảnh/audio được nội dung câu hỏi tham chiếu để trả chi tiết admin;
+ *   không đọc byte hoặc storage_key.
  * @param[in] db Kết nối SQLite do tầng trên mở, dùng để thực hiện truy vấn của thao tác này.
  * @param[in] id ID của đối tượng được xác định bởi thao tác và bảng đang truy vấn.
  * @param[in,out] entry Giá trị câu hỏi của bên gọi, được cập nhật trong lượt này.
@@ -843,7 +866,8 @@ static AppErrorCode load_assets(sqlite3 *db, int64_t id, BankEntryDetail *entry,
 }
 
 /**
- * @brief Đọc toàn bộ câu hỏi và con trong snapshot bên gọi; không lấy payload đã lọc của bộ ghép.
+ * @brief Đọc đầy đủ một mục câu hỏi dành cho admin trong cùng giao dịch, gồm metadata, ngữ liệu, câu, lựa
+ *   chọn, media, cờ tham chiếu và readiness.
  *
  * @par Luồng Client → Server — getBankQuestion() → sendBankRequest() → BANK_GET_QUESTION → handle_bank_get_question() → service_bank_get_question() → repo_bank_get_question_tx() → repo_bank_question_is_referenced_tx() → repo_bank_get_question_readiness_tx()
  *

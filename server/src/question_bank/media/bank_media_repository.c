@@ -8,8 +8,8 @@
 #include <string.h>
 
 /**
- * @brief Kiểm tra chuỗi wire UTF-8 không rỗng, không chứa NUL; không nhận đường dẫn từ
- *   client.
+ * @brief Kiểm tra chuỗi dùng trong dữ liệu media có nội dung, không vượt giới hạn frame, hợp lệ UTF-8 và
+ *   không chứa NUL.
  * @param[in] text Chuỗi mượn gồm địa chỉ và số byte nội dung do bên gọi cung cấp.
  * @return true khi điều kiện kiểm tra trong hàm được thỏa; false khi điều kiện không đúng.
  */
@@ -20,7 +20,8 @@ bool bank_media_text(StringView text)
 }
 
 /**
- * @brief Sao chép chuỗi mượn; output chỉ thay khi cấp phát thành công.
+ * @brief Sao chép một chuỗi mượn sang OwnedString có vùng nhớ riêng để kết quả còn dùng được sau khi dữ liệu
+ *   nguồn hết hiệu lực.
  * @param[in] text Chuỗi mượn gồm địa chỉ và số byte nội dung do bên gọi cung cấp.
  * @param[out] out Ô của bên gọi nhận chuỗi có vùng nhớ riêng và độ dài nội dung khi thao tác
  *   có kết quả.
@@ -40,7 +41,8 @@ AppErrorCode bank_media_copy(StringView text, OwnedString *out)
 }
 
 /**
- * @brief DTO wire không có storage_key.
+ * @brief Chuyển metadata của một asset thành JSON công khai để kiểm tra kích thước phản hồi, không đưa
+ *   storage_key vào JSON.
  * @param[in] value Giá trị <code>value</code> do bên gọi truyền vào.
  * @return Nút JSON trả về khi tạo được; NULL nếu không dựng được kết quả. Bên gọi chuyển
  *   quyền sở hữu hoặc giảm tham chiếu theo nơi sử dụng.
@@ -55,8 +57,8 @@ static json_t *metadata_json(const AssetMetadata *value)
 }
 
 /**
- * @brief Đo envelope thật với ID/thời gian tối đa V1; không cộng một trần phỏng đoán vào
- *   payload.
+ * @brief Dựng phản hồi JSON với request_id và thời gian dài tối đa để kiểm tra payload có vừa giới hạn frame
+ *   của action hay không.
  * @param[in] payload Nội dung của yêu cầu hoặc phản hồi trước khi thêm header frame.
  * @param[in] action Chuỗi hoặc dãy byte lệnh do bên gọi cung cấp.
  * @return APP_OK khi bước xử lý thành công; APP_INTERNAL_ERROR khi không hoàn tất được bước
@@ -81,7 +83,8 @@ static AppErrorCode payload_fits(json_t *payload, const char *action)
 }
 
 /**
- * @brief Preview vẫn phải vừa envelope nếu DB cũ có asset_id dài; không trả DTO đã quá frame.
+ * @brief Kiểm tra đoạn media đã mã hóa base64 và thông tin đi kèm có vừa một phản hồi BANK_GET_ASSET_CHUNK
+ *   hay không.
  * @param[in] value Giá trị <code>value</code> do bên gọi truyền vào.
  * @return APP_OK khi hoàn thành; truyền mã lỗi từ bước kiểm tra hoặc thao tác được gọi nếu
  *   bước đó thất bại.
@@ -98,8 +101,8 @@ AppErrorCode bank_media_chunk_fits(const BankAssetChunk *value)
 }
 
 /**
- * @brief Một asset mới phải đọc lại được cả trong response FINISH lẫn trang danh sách
- *   limit=1.
+ * @brief Kiểm tra metadata media mới có thể trả được trong phản hồi hoàn tất upload và trong trang danh sách
+ *   chứa một asset.
  * @param[in] value Giá trị <code>value</code> do bên gọi truyền vào.
  * @return APP_OK khi bước xử lý thành công; APP_INTERNAL_ERROR khi không hoàn tất được bước
  *   nội bộ; mã từ bước được gọi nếu lỗi phát sinh ở đó.
@@ -121,7 +124,8 @@ AppErrorCode bank_media_metadata_fits(const AssetMetadata *value)
 }
 
 /**
- * @brief Sao chép cột text thuộc SQLite; nội dung DB lỗi không phải lỗi input client.
+ * @brief Đọc và sao chép cột text SQLite thành chuỗi độc lập, đồng thời kiểm tra UTF-8, NUL, độ rỗng và giới
+ *   hạn kích thước.
  * @param[in,out] stmt Statement SQLite do tầng gọi chuẩn bị; trạng thái dòng hiện tại dùng để
  *   đọc cột hoặc chạy truy vấn.
  * @param[in] column Chỉ số cột cần lấy từ dòng SQLite đang đứng.
@@ -143,8 +147,8 @@ static AppErrorCode text_column(sqlite3_stmt *stmt, int column, OwnedString *out
 }
 
 /**
- * @brief Kiểm tra miền metadata trước INSERT hoặc sau đọc, kể cả hash hex và MIME tương ứng
- *   kind.
+ * @brief Kiểm tra metadata asset gồm ID, loại, MIME, kích thước và mã SHA-256 dạng hex trước khi lưu hoặc sau
+ *   khi đọc database.
  * @param[in] value Giá trị <code>value</code> do bên gọi truyền vào.
  * @return true khi dữ liệu đạt các điều kiện của hàm; false khi có điều kiện không đạt.
  */
@@ -165,7 +169,8 @@ static bool valid_metadata(const AssetMetadata *value)
 }
 
 /**
- * @brief Ánh xạ id/kind/MIME/hash/size, không lộ đường dẫn lưu trữ.
+ * @brief Chuyển các cột ID, loại, MIME, mã băm và kích thước của dòng SQLite thành AssetMetadata độc lập đã
+ *   được kiểm tra hợp lệ.
  * @param[in,out] stmt Statement SQLite do tầng gọi chuẩn bị; trạng thái dòng hiện tại dùng để
  *   đọc cột hoặc chạy truy vấn.
  * @param[out] out Ô của bên gọi nhận kết quả của thao tác này.
@@ -196,8 +201,8 @@ static AppErrorCode read_metadata(sqlite3_stmt *stmt, AssetMetadata *out)
 }
 
 /**
- * @brief Phân trang theo id tăng dần và rút ngắn trang nếu cần giữ nguyên frame, không cắt
- *   metadata.
+ * @brief Đọc danh sách metadata media theo ID tăng dần trong giao dịch hiện tại; phân trang và rút ngắn trang
+ *   nếu phản hồi vượt giới hạn frame.
  *
  * @par Luồng Client → Server — listBankAssets() → sendBankRequest() → BANK_LIST_ASSETS → handle_bank_list_assets() → service_bank_list_assets() → repo_bank_list_assets_tx()
  * @par Luồng Client → Server — previewBankAsset() → previewAsset() → previewBankMedia() → BANK_LIST_ASSETS → handle_bank_list_assets() → service_bank_list_assets() → repo_bank_list_assets_tx()
@@ -250,7 +255,8 @@ AppErrorCode repo_bank_list_assets_tx(sqlite3 *db, const Pagination *page, BankA
 }
 
 /**
- * @brief Tra metadata và storage_key nội bộ trong transaction bên gọi.
+ * @brief Tìm asset theo ID và đọc metadata cùng storage_key để tầng service có thể truy cập đúng tệp media
+ *   trên server.
  *
  * @par Luồng Client → Server — previewBankAsset() → previewAsset() → previewBankMedia() → BANK_GET_ASSET_CHUNK → handle_bank_get_asset_chunk() → service_bank_get_asset_chunk() → repo_bank_find_asset_tx() → asset_read_chunk()
  *
@@ -296,8 +302,8 @@ AppErrorCode repo_bank_find_asset_tx(sqlite3 *db, StringView id, AssetAccess *ou
 }
 
 /**
- * @brief INSERT duy nhất, không ghi đè; output đọc lại thuộc bên gọi và transaction chưa được
- *   commit.
+ * @brief Thêm một phiên bản media mới vào database, từ chối ID hoặc storage_key trùng và trả metadata đọc
+ *   lại; bên gọi quyết định commit/rollback.
  *
  * @par Luồng Client → Server — uploadBankAsset() → uploadAsset() → uploadBankMedia() → BANK_UPLOAD_FINISH → handle_bank_upload_finish() → upload_handler() → service_bank_upload_finish() → inspect_file() → publish_file() → repo_bank_insert_asset_tx() → repo_bank_find_asset_tx()
  *

@@ -68,7 +68,7 @@ class MockBankSeedTest(unittest.TestCase):
                 self.seed(questions_per_cell=count)
         with closing(sqlite3.connect(self.database)) as db, db:
             db.execute("PRAGMA user_version=7")
-        with self.assertRaisesRegex(ValueError, 'fresh single-question'):
+        with self.assertRaisesRegex(ValueError, 'single-question schema-9'):
             self.seed()
 
 

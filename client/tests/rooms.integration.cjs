@@ -366,14 +366,15 @@ async function run() {
         console.log(`Wide bank: checking ${level} 50-question room`)
         const catalog = await peer.sendRequest('LIST_QUESTION_TYPES', { jlpt_level: level, topic_id: null, limit: 100, offset: 0 })
         assert.equal(catalog.items.length, Number(server.sql(`SELECT count(*) FROM jlpt_level_question_types WHERE jlpt_level='${level}';`)))
-        const { duration_seconds, ...jlptConfig } = { ...config, exam_format: 'jlpt', jlpt_level: level,
+        const levelConfig = { ...config, jlpt_level: level,
           difficulty_quotas: { '1': 10, '2': 10, '3': 10, '4': 10, '5': 10 } }
-        const room = (await peer.sendRequest('CREATE_ROOM', { config: jlptConfig })).room
+        const room = (await peer.sendRequest('CREATE_ROOM', { config: levelConfig })).room
         const startAt = Date.now()
         const started = (await peer.sendRequest('START_ROOM', { exam_id: room.exam_id })).exam
         console.log(`Wide bank: ${level} START_ROOM completed in ${Date.now() - startAt} ms`)
         assert.equal(started.question_count, 50)
-        assert.equal(started.sections.length, Number(server.sql(`SELECT count(*) FROM jlpt_test_sections WHERE jlpt_level='${level}';`)))
+        assert.equal(started.sections.length, 1)
+        assert.equal(started.sections[0].section_code, 'custom')
         await peer.sendRequest('CLOSE_ROOM', { exam_id: room.exam_id })
       }
       const topicId = Number(server.sql("SELECT id FROM topics WHERE name='Từ vựng';"))
@@ -409,7 +410,7 @@ async function run() {
         assert.equal(createHash('sha256').update(bytes).digest('hex'), asset.sha256)
         await peer.sendRequest('CLOSE_ROOM', { exam_id: typed.exam_id })
       }
-      console.log('Wide mock bank: 83 level/type pairs, N1–N5 JLPT 50-question starts, custom topic quotas, single-question selection and binary image/audio SHA-256 round trips OK')
+      console.log('Wide mock bank: 83 level/type pairs, N1–N5 custom 50-question starts, custom topic quotas, single-question selection and binary image/audio SHA-256 round trips OK')
     }
     console.log('T13 Electron → Preload → IPC → Main → C TLS: membership-aware cards including F5/leave and locked outsiders, stable filter geometry, real catalog, create total/by_type, join card/code, owner start/close, two-client events, pagination/filter reset, reconnect without write replay, responsive layout OK')
   } catch (error) {

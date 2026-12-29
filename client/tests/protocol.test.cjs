@@ -100,7 +100,7 @@ invalid(() => encodeFrame(request('GET_EXAM_SECTION', { exam_id: 1, section_posi
 invalid(() => encodeFrame(request('BANK_UPLOAD_CHUNK', { upload_id: 'u', offset: 0, data_base64: 'YR==' })))
 const maximumChunk = Buffer.alloc(49152, 1).toString('base64')
 assert.doesNotThrow(() => encodeFrame(request('BANK_UPLOAD_CHUNK', { upload_id: 'u', offset: 0, data_base64: maximumChunk })))
-invalid(() => encodeFrame(request('START_PRACTICE', { config: { ...cases.START_PRACTICE.config, duration_seconds: 1 } })))
+invalid(() => encodeFrame(request('START_PRACTICE', { config: { ...cases.START_PRACTICE.config, duration_seconds: 0 } })))
 
 for(const entry_kind of ['single','group'])invalid(()=>encodeFrame(request('BANK_LIST_QUESTIONS',{entry_kind,limit:1,offset:1})))
 for(const entry_kind of [null,undefined,'all','SINGLE','',1,true,[],{},'group\0'])invalid(()=>encodeFrame(request('BANK_LIST_QUESTIONS',{entry_kind})))
@@ -394,3 +394,10 @@ if (process.argv[2]) {
 }
 if (process.argv[3]) fs.writeFileSync(process.argv[3], Buffer.concat(Object.entries(cases).map(([action, payload]) => encodeFrame(request(action, payload)))))
 console.log('T03 client protocol: framing, 42 request/response schemas, strict JSON and events OK')
+
+// Trình độ N vẫn lọc câu; nhánh tạo đề theo khuôn JLPT đã được bỏ.
+for (const action of ['CREATE_ROOM','START_PRACTICE']) {
+  const config = {...cases.CREATE_ROOM.config,exam_format:'jlpt',jlpt_level:'N3'}
+  delete config.duration_seconds
+  invalid(() => encodeFrame(request(action,{config})))
+}

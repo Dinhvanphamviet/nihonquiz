@@ -12,7 +12,7 @@ const char *const history_statuses[] = {"waiting", "running", "finished"};
 const char *const history_reasons[] = {"", "manual", "timeout", "room_closed"};
 
 /**
- * @brief Kiểm phân trang đã áp mặc định; không sửa giá trị sai hoặc cộng offset gây tràn.
+ * @brief Kiểm tra limit từ 1 đến 100 và offset từ 0 đến giới hạn số nguyên an toàn.
  * @param[in] page Giới hạn số dòng và vị trí bắt đầu trang do bên gọi cung cấp.
  * @return true khi dữ liệu đạt các điều kiện của hàm; false khi có điều kiện không đạt.
  */
@@ -23,7 +23,7 @@ static bool page_valid(Pagination page)
 }
 
 /**
- * @brief Kiểm bộ lọc lượt trước khi dùng enum để truy cập bảng tên.
+ * @brief Kiểm tra bộ lọc danh sách bài thi: phân trang hợp lệ và trạng thái hợp lệ nếu có lọc.
  * @param[in] filter Giá trị bộ lọc do bên gọi truyền vào.
  * @return true khi dữ liệu đạt các điều kiện của hàm; false khi có điều kiện không đạt.
  */
@@ -34,7 +34,7 @@ bool my_exams_filter_valid(const MyExamsFilter *filter)
 }
 
 /**
- * @brief Kiểm bộ lọc lịch sử; chỉ room/practice là mode V1.
+ * @brief Kiểm tra bộ lọc lịch sử: phân trang hợp lệ và chế độ room hoặc practice nếu có lọc.
  * @param[in] filter Giá trị bộ lọc do bên gọi truyền vào.
  * @return true khi dữ liệu đạt các điều kiện của hàm; false khi có điều kiện không đạt.
  */
@@ -45,7 +45,7 @@ bool history_filter_valid(const HistoryFilter *filter)
 }
 
 /**
- * @brief Đọc số nguyên an toàn cho wire, không ép NULL/text thành 0.
+ * @brief Đọc một cột số nguyên từ SQLite và kiểm tra giá trị nằm trong giới hạn cho phép.
  * @param[in,out] stmt Statement SQLite do tầng gọi chuẩn bị; trạng thái dòng hiện tại dùng để
  *   đọc cột hoặc chạy truy vấn.
  * @param[in] column Chỉ số cột cần lấy từ dòng SQLite đang đứng.
@@ -65,7 +65,7 @@ static bool integer_column(sqlite3_stmt *stmt, int column, int64_t minimum, int6
 }
 
 /**
- * @brief Giữ nguyên NULL của timestamp chưa có giá trị.
+ * @brief Đọc mốc thời gian tùy chọn từ SQLite, phân biệt chưa có giá trị với giá trị số hợp lệ.
  * @param[in,out] stmt Statement SQLite do tầng gọi chuẩn bị; trạng thái dòng hiện tại dùng để
  *   đọc cột hoặc chạy truy vấn.
  * @param[in] column Chỉ số cột cần lấy từ dòng SQLite đang đứng.
@@ -83,7 +83,7 @@ static bool nullable_column(sqlite3_stmt *stmt, int column, NullableInt *out)
 }
 
 /**
- * @brief Đọc enum đúng tên DB; giá trị cũ bị hỏng là lỗi nội bộ, không phải lỗi request.
+ * @brief Đối chiếu chuỗi trong cột SQLite với bảng tên và trả chỉ số enum tương ứng.
  * @param[in,out] stmt Statement SQLite do tầng gọi chuẩn bị; trạng thái dòng hiện tại dùng để
  *   đọc cột hoặc chạy truy vấn.
  * @param[in] column Chỉ số cột cần lấy từ dòng SQLite đang đứng.
@@ -103,7 +103,7 @@ static int enum_column(sqlite3_stmt *stmt, int column, const char *const *names,
 }
 
 /**
- * @brief Sao chép mã phòng sở hữu; practice phải NULL, không dùng chuỗi rỗng thay NULL.
+ * @brief Đọc và sao chép mã phòng từ SQLite; kiểm tra bài luyện tập không có mã phòng.
  * @param[in,out] stmt Statement SQLite do tầng gọi chuẩn bị; trạng thái dòng hiện tại dùng để
  *   đọc cột hoặc chạy truy vấn.
  * @param[in] column Chỉ số cột cần lấy từ dòng SQLite đang đứng.
@@ -130,7 +130,7 @@ static AppErrorCode room_code_column(sqlite3_stmt *stmt, int column, ExamMode mo
 }
 
 /**
- * @brief Chuẩn bị query chỉ theo user_id đã xác minh, enum tùy chọn, limit+1 và offset.
+ * @brief Chuẩn bị câu SQL và gắn tham số người dùng, bộ lọc, limit + 1 và offset để đọc trang dữ liệu.
  * @param[in] db Kết nối SQLite do tầng trên mở, dùng để thực hiện truy vấn của thao tác này.
  * @param[in] query Chuỗi SQL sắp được chuẩn bị và gắn tham số.
  * @param[in] user Giá trị người dùng do bên gọi truyền vào.
@@ -155,7 +155,7 @@ static int prepare_page(sqlite3 *db, const char *query, int64_t user, const char
 }
 
 /**
- * @brief Đọc trang lượt sở hữu mới; không tự mở/kết thúc transaction, xem history.h.
+ * @brief Truy vấn một trang bài thi người dùng đã tham gia, lọc theo trạng thái và xếp ID giảm dần.
  *
  * @par Luồng Client → Server — listMyExams() → sendHistoryRequest() → LIST_MY_EXAMS → handle_list_my_exams() → handle_page() → service_list_my_exams() → list_personal() → read_page() → repo_list_my_exams_tx()
  *
@@ -205,8 +205,8 @@ AppErrorCode repo_list_my_exams_tx(sqlite3 *db, int64_t user, const MyExamsFilte
 }
 
 /**
- * @brief Đọc kết quả từ attempt_history tính trên nguồn câu đơn attempt_questions;
- *   không tách nhóm hoặc chấm lại theo ngân hàng câu hỏi đang biên tập.
+ * @brief Truy vấn một trang kết quả đã nộp của người dùng từ attempt_history,
+ *   lọc theo chế độ và xếp bài nộp gần nhất trước.
  *
  * @par Luồng Client → Server — getHistory() → sendHistoryRequest() → GET_HISTORY → handle_get_history() → handle_page() → service_get_history() → list_personal() → read_page() → repo_get_history_tx()
  *
@@ -222,23 +222,36 @@ AppErrorCode repo_list_my_exams_tx(sqlite3 *db, int64_t user, const MyExamsFilte
  */
 AppErrorCode repo_get_history_tx(sqlite3 *db, int64_t user, const HistoryFilter *filter, HistoryPage *out, AppError *error)
 {
-    /* Không truy vấn khi thiếu giao dịch vì quyền và kết quả phải được đọc trong cùng một lần chụp dữ liệu. */
+    /*
+     * Bước 1: Kiểm tra đầu vào.
+     * Database phải đang có transaction do service mở.
+     * Nơi nhận kết quả, ID người dùng và bộ lọc phải hợp lệ.
+     */
     if (!db || sqlite3_get_autocommit(db)) return history_error(error, APP_INVALID_STATE);
     if (!out || user < 1 || user > NQ_MAX_SAFE_INTEGER || !history_filter_valid(filter))
         return history_error(error, APP_INVALID_PAYLOAD);
     HistoryPage page = {.page = filter->page}; sqlite3_stmt *stmt = NULL;
-    /* Bước 1: lọc user trước phân trang; nộp sớm cũng có lịch sử dù phòng vẫn đang chạy. */
+    /*
+     * Bước 2: Chuẩn bị SQL và gắn tham số qua prepare_page().
+     * Lấy kết quả đã nộp của đúng người dùng, lọc chế độ nếu có,
+     * xếp thời điểm nộp giảm dần; trùng thời điểm thì xếp ID giảm dần.
+     * Gắn limit + 1 để phát hiện còn trang sau, cùng offset để phân trang.
+     */
     int rc = prepare_page(db, "SELECT exam_id,user_id,mode,room_code,started_at,submitted_at,submit_reason,correct_count,question_count "
         "FROM attempt_history WHERE user_id=?1 AND (?2 IS NULL OR mode=?2) "
         "ORDER BY submitted_at DESC,exam_id DESC LIMIT ?3 OFFSET ?4", user,
         filter->has_mode ? history_modes[filter->mode] : NULL, filter->page, &stmt);
     AppErrorCode code = database_sqlite_error_code(rc);
+    /* Bước 3: Nếu chuẩn bị SQL thành công, cấp phát mảng chứa tối đa limit kết quả. */
     if (code == APP_OK) { page.items = calloc((size_t)filter->page.limit, sizeof *page.items); if (!page.items) code = APP_INTERNAL_ERROR; }
-    /* Bước 2: chỉ dựng DTO cho limit dòng, giữ đúng thứ tự khi timestamp bằng nhau. */
+    /* Bước 4: Chạy truy vấn và chuyển từng dòng dữ liệu thành một Result. */
     while (code == APP_OK && (rc = sqlite3_step(stmt)) == SQLITE_ROW) {
+        /* Nếu đọc được dòng vượt quá limit, đánh dấu còn trang sau và dừng. */
         if (page.count == (size_t)filter->page.limit) { page.has_more = true; break; }
         Result *item = &page.items[page.count++];
+        /* Đối chiếu chế độ thi và lý do nộp trong DB với các giá trị enum hợp lệ. */
         int mode = enum_column(stmt, 2, history_modes, 2), reason = enum_column(stmt, 6, history_reasons, 4);
+        /* Đọc và kiểm tra các trường số; số câu đúng không được vượt tổng số câu. */
         if (mode < 0 || reason < 1 || !integer_column(stmt, 0, 1, &item->exam_id)
             || !integer_column(stmt, 1, 1, &item->user_id) || !integer_column(stmt, 4, 0, &item->started_at)
             || !integer_column(stmt, 5, 0, &item->submitted_at) || !integer_column(stmt, 7, 0, &item->correct_count)
@@ -246,12 +259,21 @@ AppErrorCode repo_get_history_tx(sqlite3 *db, int64_t user, const HistoryFilter 
             code = APP_INTERNAL_ERROR; break;
         }
         item->mode = (ExamMode)mode; item->submit_reason = (SubmitReason)reason;
+        /* Đọc và sao chép mã phòng; bài luyện tập phải có mã phòng NULL. */
         code = room_code_column(stmt, 3, item->mode, &item->room_code);
     }
-    /* Phân biệt dừng sớm vì đủ trang với lỗi SQLite khi đang đọc kết quả. */
+    /*
+     * Bước 5: Kiểm tra trạng thái kết thúc truy vấn.
+     * SQLITE_DONE là đã đọc hết; SQLITE_ROW là dừng ở dòng vượt quá limit.
+     * Nếu chưa có lỗi mà nhận trạng thái khác, chuyển thành mã lỗi ứng dụng.
+     */
     if (code == APP_OK && rc != SQLITE_DONE && rc != SQLITE_ROW) code = database_sqlite_error_code(rc);
     sqlite3_finalize(stmt);
-    /* Bước 3: lỗi không để lọt trang dở và statement không sống qua lời gọi. */
+    /*
+     * Bước 6: Trả trang dữ liệu vào out nếu thành công; không có dòng thì trả trang rỗng.
+     * Nếu lỗi, giải phóng trang tạm và giữ nguyên out, không trả dữ liệu dở dang.
+     * Transaction vẫn do service quản lý; hàm này không commit hoặc rollback.
+     */
     if (code == APP_OK) { if (!page.count) { free(page.items); page.items = NULL; } *out = page; }
     else history_page_free(&page);
     return history_error(error, code);

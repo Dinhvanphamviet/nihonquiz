@@ -174,7 +174,7 @@ class BankAdminTests(unittest.TestCase):
                 self.assertIn(item['option_count'], (3, 4))
                 self.assertTrue(item['levels'])
             self.assertEqual(self.sql('SELECT code,selection_unit FROM jlpt_question_types ORDER BY code'), selection_units)
-            self.assertEqual(self.sql('PRAGMA user_version'), [(8,)])
+            self.assertEqual(self.sql('PRAGMA user_version'), [(9,)])
             question_id = self.request(peer, 'BANK_CREATE_QUESTION', {'entry': self.entry(self.topic()['id'])})['question_id']
             before = self.request(peer, 'BANK_GET_QUESTION', {'question_id': question_id})['entry']
             # Không cần COUNT trong repository: chính UNIQUE, CHECK và FK của schema 8 chặn dữ liệu sai.

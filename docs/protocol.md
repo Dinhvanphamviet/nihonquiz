@@ -253,7 +253,7 @@ Danh sách phân trang nhận `limit` là số nguyên trong `1..100`, mặc đ�
 }
 ```
 
-Đề chọn nguyên bài theo dạng:
+Đề chọn câu theo dạng:
 
 ```json
 {
@@ -270,11 +270,11 @@ Danh sách phân trang nhận `limit` là số nguyên trong `1..100`, mặc đ�
 ```
 
 - Bắt buộc `exam_format`, `selection_mode`, `topic_id`, `jlpt_level`. `topic_id: null` không lọc chủ đề; ID nếu có phải tồn tại.
-- Không đặt trần số câu cố định để đáp ứng kích thước frame. Nội dung câu hỏi và đáp án được phân trang riêng; server vẫn phải kiểm tra đủ kho, tổ hợp nguyên nhóm và giới hạn biểu diễn số nguyên chính xác khi tính tổng.
+- Không đặt trần số câu cố định để đáp ứng kích thước frame. Nội dung câu hỏi và đáp án được phân trang riêng; server vẫn phải kiểm tra đủ kho câu đơn và giới hạn biểu diễn số nguyên chính xác khi tính tổng.
 - `total`: đủ năm key `1`–`5` trong `difficulty_quotas`, mỗi giá trị nguyên không âm, tổng lớn hơn 0. Mỗi giá trị và tổng phải không vượt `9007199254740991`; ngoài phạm vi trả `INVALID_PAYLOAD`. Không gửi `type_quotas`.
 - `by_type`: chỉ dùng với `custom`, bắt buộc cấp N và `type_quotas` không rỗng. Không gửi `difficulty_quotas`. Mỗi cặp `(question_type, difficulty)` xuất hiện tối đa một lần; `difficulty` là 1–5 hoặc `null`; `quantity` là số nguyên dương. Mỗi số lượng, tổng số đơn vị và tổng câu thực tế phải biểu diễn chính xác trong khoảng `1..9007199254740991`; kiểm tra phép cộng trước khi ghi DB.
 - `custom`: bắt buộc `duration_seconds > 0`; `jlpt_level` có thể `null` ở chế độ `total`.
-- `jlpt`: chỉ dùng `total`, bắt buộc cấp N; bỏ `duration_seconds`, server lấy thời lượng và các phần từ `jlpt_test_sections`. Trong response cấu hình đã chuẩn hóa, server bổ sung `duration_seconds` đã tính.
+- Tạo mới chỉ nhận `exam_format: "custom"` và bắt buộc `duration_seconds`. `jlpt_level` chỉ lọc câu theo cấp N. `exam_format: "jlpt"` bị từ chối bằng `INVALID_PAYLOAD`; response vẫn đọc được dữ liệu đề cũ đã lưu.
 - Đơn vị `question` đếm câu độc lập, dùng độ khó câu; `group` đếm nguyên bài, dùng độ khó nhóm. Không cắt nhóm đọc/nghe để khớp số lượng.
 - Chỉ tiêu mức cụ thể được dành trước; `difficulty: null` dùng kho còn lại, kể cả nhóm chưa gắn mức. Một nhóm xuất hiện tối đa một lần trong đề.
 - Server kiểm tra khả năng ghép khi tạo và kiểm tra lại khi bắt đầu. Đủ từng mức chưa chắc có tổ hợp nguyên nhóm phù hợp; không ghép được thì trả `INSUFFICIENT_QUESTIONS`, rollback toàn bộ thao tác.
@@ -420,7 +420,7 @@ interface TypeQuota {
   difficulty: Difficulty | null
   quantity: PositiveInt
 }
-// Cấu hình trong RESPONSE đã chuẩn hóa, khác request JLPT bỏ duration_seconds.
+// Cấu hình RESPONSE vẫn đọc được đề cũ; REQUEST tạo mới chỉ chấp nhận custom.
 interface ConfigBase { topic_id: PositiveInt | null; duration_seconds: PositiveInt }
 type ExamConfig = ConfigBase & (
   | { exam_format: 'custom'; selection_mode: 'total'; jlpt_level: JlptLevel | null;
@@ -907,7 +907,7 @@ Các lệnh làm bài không có API xem lại đáp án đúng/transcript và k
 
 ### 7.4. Admin quản lý ngân hàng câu hỏi
 
-**Phụ trách:** Việt (mục 15). Khai báo C ở [question_bank.h](../server/include/question_bank.h); DTO ở [models.ts](../client/src/shared/models.ts), request/response ở [protocol.ts](../client/src/shared/protocol.ts), API Renderer ở [desktop.ts](../client/src/shared/desktop.ts) và kiểu lời gọi IPC ở [ipc.ts](../client/src/shared/ipc.ts). Dữ liệu kho theo schema 8.
+**Phụ trách:** Việt (mục 15). Khai báo C ở [question_bank.h](../server/include/question_bank.h); DTO ở [models.ts](../client/src/shared/models.ts), request/response ở [protocol.ts](../client/src/shared/protocol.ts), API Renderer ở [desktop.ts](../client/src/shared/desktop.ts) và kiểu lời gọi IPC ở [ipc.ts](../client/src/shared/ipc.ts). Dữ liệu kho theo schema hiện hành.
 
 ### 7.4.1. Envelope và quyền
 
@@ -1301,7 +1301,7 @@ DB phải lưu role của tài khoản (`user`/`admin`), mặc định `user` ch
 
 ## 12. Ca kiểm tra khi cài đặt
 
-- BANK_*: user thường bị từ chối, kiểm tra lại role mỗi request; CRUD câu đơn/options đúng ràng buộc schema 8.
+- BANK_*: user thường bị từ chối, kiểm tra lại role mỗi request; CRUD câu đơn/options đúng ràng buộc schema hiện hành.
 - Admin sửa nhóm đã dùng tạo phiên bản nhóm mới; snapshot, media và điểm đề cũ giữ nguyên.
 - Upload/preview admin: quyền theo phiên, offset/chunk/size/hash, hủy và hết hạn; không lộ storage_key hoặc ghi đè asset cũ.
 

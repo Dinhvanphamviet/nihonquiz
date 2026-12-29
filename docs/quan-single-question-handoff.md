@@ -26,7 +26,7 @@ LIST_QUESTION_TYPES giữ hình thức response hiện có, selection_unit luôn
 
 - include/content.h, include/exam.h và common/models.c đổi DTO trang, quyền sở hữu và hàm free.
 - protocol/validation.c nhận cursor mới và giới hạn 100 câu.
-- question_bank/bank_repository.c chỉ đổi tên bảng/cột tham chiếu snapshot.
+- question_bank/questions/bank_repository.c chỉ đổi tên bảng/cột tham chiếu snapshot.
 - practice dùng lại API bộ ghép nên phần service START_PRACTICE tiếp tục giữ nguyên.
 - attempt_history giữ cột và hành vi. Truy vấn tương quan được giới hạn đúng lượt trước khi nối đáp án để tránh quét snapshot không liên quan.
 - bank.sql giữ nguyên.
@@ -58,7 +58,7 @@ init_db.py ghép bank.sql vào marker trong schema.sql và chỉ tạo DB mới.
 - server/src/exam/exam_service.c
 - server/src/exam/exam_timer.c
 - server/src/protocol/validation.c
-- server/src/question_bank/bank_repository.c
+- server/src/question_bank/questions/bank_repository.c
 - server/src/questions/catalog_handler.c
 - server/src/questions/exam_plan.c
 - server/src/questions/exam_selection.c

@@ -1,10 +1,11 @@
 /* T09.2.4 - Đinh Văn Phạm Việt: ghi aggregate câu hỏi trên schema 8, transaction thuộc caller. */
-#include "bank_internal.h"
+#include "../bank_internal.h"
 #include <stdlib.h>
 #include <string.h>
 
 /**
- * @brief Ánh xạ ràng buộc dữ liệu; lỗi DB khác giữ nguyên, không lộ SQL.
+ * @brief Đổi mã SQLite của thao tác ghi thành mã ứng dụng: thành công trả APP_OK, lỗi ràng buộc trả
+ *   APP_INVALID_PAYLOAD, lỗi khác dùng ánh xạ database.
  * @param[in] rc Mã trạng thái do SQLite hoặc thao tác ngay trước đó trả về.
  * @return APP_OK khi bước xử lý thành công; APP_INVALID_PAYLOAD khi tham số hoặc dữ liệu sai;
  *   mã từ bước được gọi nếu lỗi phát sinh ở đó.
@@ -19,8 +20,8 @@ static AppErrorCode write_result(int rc)
 }
 
 /**
- * @brief Bind view nullable, giữ khác biệt NULL/chuỗi rỗng và giới hạn độ dài bằng API
- *   text64.
+ * @brief Gắn StringView vào tham số SQL dưới dạng text hoặc SQL NULL, giữ khác biệt giữa chuỗi rỗng và không
+ *   có giá trị.
  * @param[in,out] stmt Statement SQLite do tầng gọi chuẩn bị; trạng thái dòng hiện tại dùng để
  *   đọc cột hoặc chạy truy vấn.
  * @param[in] index Giá trị <code>index</code> do bên gọi truyền vào.
@@ -38,8 +39,8 @@ static int bind_view(sqlite3_stmt *stmt, int index, StringView text)
 }
 
 /**
- * @brief Chỉ lưu trường node V1 đã biết, tránh để json_tree coi object mở rộng là node nội
- *   dung.
+ * @brief Tạo bản JSON của cây nội dung chỉ giữ các trường node được hỗ trợ để dữ liệu mở rộng không ảnh hưởng
+ *   việc duyệt nội dung bằng json_tree.
  * @param[in] nodes Nút dữ liệu JSON gồm object, mảng hoặc một giá trị do bên gọi cung cấp.
  * @return Nút JSON trả về khi tạo được; NULL nếu không dựng được kết quả. Bên gọi chuyển
  *   quyền sở hữu hoặc giảm tham chiếu theo nơi sử dụng.
@@ -78,7 +79,8 @@ static json_t *storage_nodes(const json_t *nodes)
 }
 
 /**
- * @brief Chuẩn hóa document JSON trước ghi; statement sao chép byte và không giữ cây JSON.
+ * @brief Chuẩn hóa tài liệu JSON về các trường được lưu rồi bind vào SQL; chỉ giữ lời giải khi bên gọi yêu
+ *   cầu.
  * @param[in,out] stmt Statement SQLite do tầng gọi chuẩn bị; trạng thái dòng hiện tại dùng để
  *   đọc cột hoặc chạy truy vấn.
  * @param[in] index Giá trị <code>index</code> do bên gọi truyền vào.
@@ -111,7 +113,8 @@ static int bind_document(sqlite3_stmt *stmt, int index, StringView text, bool ke
 }
 
 /**
- * @brief Ghi metadata câu hỏi mới hoặc cũ; không mở/đóng transaction bên gọi.
+ * @brief Tạo ID và metadata cho mục câu hỏi mới hoặc cập nhật metadata mục hiện có, gồm hướng dẫn,
+ *   transcript, độ khó và trạng thái.
  * @param[in] db Kết nối SQLite do tầng trên mở, dùng để thực hiện truy vấn của thao tác này.
  * @param[in] id ID của đối tượng được xác định bởi thao tác và bảng đang truy vấn.
  * @param[in] input Giá trị <code>input</code> do bên gọi truyền vào.
@@ -150,7 +153,8 @@ static AppErrorCode metadata(sqlite3 *db, int64_t id, const BankEntryInput *inpu
 }
 
 /**
- * @brief Chèn ngữ liệu; sử dụng position từ input thay vì thứ tự mảng gửi lên.
+ * @brief Ghi các ngữ liệu đính kèm vào bảng stimuli theo entry_id, dùng vị trí đã khai báo trong từng phần tử
+ *   đầu vào.
  * @param[in] db Kết nối SQLite do tầng trên mở, dùng để thực hiện truy vấn của thao tác này.
  * @param[in] id ID của đối tượng được xác định bởi thao tác và bảng đang truy vấn.
  * @param[in] input Giá trị <code>input</code> do bên gọi truyền vào.
@@ -177,7 +181,8 @@ static AppErrorCode insert_stimuli(sqlite3 *db, int64_t id, const BankEntryInput
 }
 
 /**
- * @brief Chèn một câu trước options; FK đáp án đúng được hoãn đến COMMIT của bên gọi.
+ * @brief Ghi nội dung câu hỏi rồi ghi các lựa chọn gắn với ID câu vừa tạo; khóa ngoại tới đáp án đúng được
+ *   kiểm tra khi commit.
  * @param[in] db Kết nối SQLite do tầng trên mở, dùng để thực hiện truy vấn của thao tác này.
  * @param[in] id ID của đối tượng được xác định bởi thao tác và bảng đang truy vấn.
  * @param[in] q Giá trị <code>q</code> do bên gọi truyền vào.
@@ -221,8 +226,8 @@ static AppErrorCode insert_question(sqlite3 *db, int64_t id, const BankQuestionI
 }
 
 /**
- * @brief Ghi mọi thành phần con; lỗi không tự rollback để bên gọi quyết định toàn bộ
- *   aggregate.
+ * @brief Ghi các thành phần con của mục ngân hàng gồm ngữ liệu, câu hỏi và lựa chọn; trả lỗi để bên gọi
+ *   rollback toàn bộ nếu cần.
  * @param[in] db Kết nối SQLite do tầng trên mở, dùng để thực hiện truy vấn của thao tác này.
  * @param[in] id ID của đối tượng được xác định bởi thao tác và bảng đang truy vấn.
  * @param[in] input Giá trị <code>input</code> do bên gọi truyền vào.
@@ -237,8 +242,8 @@ static AppErrorCode insert_children(sqlite3 *db, int64_t id, const BankEntryInpu
 }
 
 /**
- * @brief Chèn aggregate và bàn giao ID chưa commit; lỗi để bên gọi rollback toàn bộ, xem
- *   question_bank.h.
+ * @brief Kiểm tra dữ liệu và liên kết rồi ghi mục câu hỏi mới cùng các thành phần con; trả ID mới, để bên gọi
+ *   commit hoặc rollback.
  *
  * @par Luồng Client → Server — createBankQuestion() → sendBankRequest() → BANK_CREATE_QUESTION → handle_bank_create_question() → service_bank_create_question() → repo_bank_create_question_tx() → repo_bank_get_question_tx()
  *
@@ -268,7 +273,8 @@ AppErrorCode repo_bank_create_question_tx(sqlite3 *db, const BankEntryInput *inp
 }
 
 /**
- * @brief Thay nội dung câu và ngữ liệu trong cùng giao dịch. Câu đã có trong đề phải tạo phiên bản mới.
+ * @brief Thay metadata, ngữ liệu, câu và lựa chọn của mục chưa được tham chiếu; từ chối mục đã dùng và để
+ *   service quyết định tạo phiên bản mới.
  * @par Luồng Client → Server — updateBankQuestion() → BANK_UPDATE_QUESTION → handle_bank_update_question() → service_bank_update_question() → repo_bank_update_question_tx()
  * @param[in] db Kết nối đang trong giao dịch ghi.
  * @param[in] id ID tương thích của câu trong kho.

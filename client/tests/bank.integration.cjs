@@ -145,7 +145,7 @@ async function run() {
     server.sql("INSERT OR IGNORE INTO topics(name) VALUES('Nghe hiểu'),('Đọc hiểu'),('Ngữ pháp'),('Từ vựng');")
     const topic=Number(server.sql("SELECT id FROM topics WHERE name='Từ vựng';"))
     if (process.argv.includes('--schema8-crud') || !process.argv.slice(2).length) {
-      assert.equal(server.sql('PRAGMA user_version;'), '8')
+      assert.equal(server.sql('PRAGMA user_version;'), '9')
       const prompt = 'textarea[aria-label="Câu 1 văn bản 1"]'
       await route('/app/bank/questions/new')
       await wait(`!!document.querySelector(${JSON.stringify(prompt)})`)

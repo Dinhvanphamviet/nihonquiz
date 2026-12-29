@@ -6,7 +6,8 @@ const char *const bank_categories[4] = {"vocabulary", "grammar", "reading", "lis
 const char *const bank_levels[6] = {NULL, "N1", "N2", "N3", "N4", "N5"};
 
 /**
- * @brief Đọc một code point UTF-8; từ chối NUL, overlong, surrogate và chuỗi dở.
+ * @brief Đọc một ký tự UTF-8 và tiến vị trí đọc; từ chối byte NUL, mã hóa không hợp lệ, ký tự surrogate hoặc
+ *   chuỗi thiếu byte.
  * @param[in] text Chuỗi mượn gồm địa chỉ và số byte nội dung do bên gọi cung cấp.
  * @param[in] offset Vị trí bắt đầu đọc hoặc ghi, tính từ đầu dữ liệu liên quan.
  * @param[out] out Ô của bên gọi nhận kết quả của thao tác này.
@@ -38,8 +39,8 @@ static bool codepoint(StringView text, size_t *offset, uint32_t *out)
 }
 
 /**
- * @brief Kiểm tra view UTF-8/NUL không cấp phát; chấp nhận chuỗi rỗng, phân biệt view NULL
- *   lỗi.
+ * @brief Kiểm tra toàn bộ StringView là UTF-8 hợp lệ và không chứa NUL; chấp nhận chuỗi rỗng và view NULL có
+ *   độ dài 0.
  * @param[in] input Chuỗi mượn gồm địa chỉ và số byte nội dung do bên gọi cung cấp.
  * @return true khi dữ liệu đạt các điều kiện của hàm; false khi có điều kiện không đạt.
  */
@@ -56,7 +57,8 @@ bool bank_text_valid(StringView input)
 }
 
 /**
- * @brief Trả view đã trim; không thêm giới hạn ký tự khác với contract frame V1.
+ * @brief Kiểm tra tên UTF-8, bỏ khoảng trắng ở hai đầu và trả view mượn của phần tên còn lại; từ chối tên
+ *   rỗng hoặc quá giới hạn frame.
  * @param[in] input Chuỗi mượn gồm địa chỉ và số byte nội dung do bên gọi cung cấp.
  * @param[out] out Ô của bên gọi nhận chuỗi mượn gồm địa chỉ và số byte nội dung khi thao tác
  *   có kết quả.
@@ -86,7 +88,7 @@ AppErrorCode bank_name_normalize(StringView input, StringView *out)
 }
 
 /**
- * @brief Số chữ số thập phân của số nguyên không âm đã được kiểm tra miền.
+ * @brief Tính số chữ số thập phân của số nguyên không âm để phục vụ ước lượng kích thước JSON.
  * @param[in] value Giá trị <code>value</code> do bên gọi truyền vào.
  * @return Kích thước hoặc số byte đã tính cho <code>digits</code>.
  */
@@ -97,7 +99,8 @@ static size_t digits(int64_t value)
 }
 
 /**
- * @brief Kích thước object id/name của một Topic, chưa gồm envelope.
+ * @brief Tính số byte JSON của một chủ đề gồm ID và tên, có tính ký tự escape trong tên nhưng chưa tính phần
+ *   bao ngoài phản hồi.
  * @param[in] topic Giá trị chủ đề do bên gọi truyền vào.
  * @return Kích thước hoặc số byte đã tính cho chủ đề kích thước.
  */
@@ -115,7 +118,8 @@ static size_t topic_size(const Topic *topic)
 }
 
 /**
- * @brief Giữ cả tên sau JSON escape vừa một response tạo/sửa với envelope tối đa.
+ * @brief Kiểm tra JSON của một chủ đề có vừa giới hạn phản hồi khi cộng phần bao ngoài với các trường dài tối
+ *   đa hay không.
  * @param[in] topic Giá trị chủ đề do bên gọi truyền vào.
  * @return APP_OK khi bước xử lý thành công; APP_PAYLOAD_TOO_LARGE khi dữ liệu vượt giới hạn;
  *   mã từ bước được gọi nếu lỗi phát sinh ở đó.
@@ -131,7 +135,8 @@ AppErrorCode bank_topic_fits(const Topic *topic)
 }
 
 /**
- * @brief Chặn payload trang đã vượt trần; envelope thực tế được codec kiểm tra tại handler.
+ * @brief Kiểm tra phần JSON dữ liệu của trang chủ đề không vượt giới hạn frame; handler kiểm tra tiếp toàn bộ
+ *   phản hồi.
  * @param[in] page Giá trị trang dữ liệu do bên gọi truyền vào.
  * @return APP_OK khi bước xử lý thành công; APP_PAYLOAD_TOO_LARGE khi dữ liệu vượt giới hạn;
  *   mã từ bước được gọi nếu lỗi phát sinh ở đó.
@@ -151,7 +156,8 @@ AppErrorCode bank_topics_payload_fits(const TopicPage *page)
 }
 
 /**
- * @brief Kiểm tra filter C đã chuẩn hóa; cờ has_* phân biệt omit với null/custom.
+ * @brief Kiểm tra phân trang và miền giá trị của bộ lọc trạng thái, chủ đề, độ khó, trình độ và dạng câu
+ *   trước khi truy vấn ngân hàng.
  * @param[in] filter Giá trị bộ lọc do bên gọi truyền vào.
  * @return APP_OK khi bước xử lý thành công; APP_INVALID_PAYLOAD khi tham số hoặc dữ liệu sai;
  *   mã từ bước được gọi nếu lỗi phát sinh ở đó.

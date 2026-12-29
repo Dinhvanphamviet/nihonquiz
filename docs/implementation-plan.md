@@ -237,7 +237,7 @@ T04 tích hợp khởi tạo TLS, vòng I/O và đóng kết nối qua API ở t
 
 ## T03 — Codec và envelope hai phía
 
-**Phụ trách:** Việt. **File C:** `src/protocol/codec.c`, `message.c`, `validation.c`. **Client:** `main/network/codec.ts`, dùng kiểu shared.
+**Phụ trách:** Việt. **File C:** `src/protocol/codec.c`, `message.c`, `validation.c`. **Client:** `main/network/protocol-codec.ts`, dùng kiểu shared.
 
 | Hàm C | Hàm TypeScript tương ứng | Việc cần làm |
 | --- | --- | --- |
@@ -261,7 +261,7 @@ T04 tích hợp khởi tạo TLS, vòng I/O và đóng kết nối qua API ở t
 - [x] C: `codec.c` thực thi create/feed/destroy, frame_encode và helper has_pending cho T04; header 4 byte big-endian, giới hạn payload 1 MiB, giữ byte dở, giao frame theo thứ tự và ngừng khi lỗi không phục hồi.
 - [x] C: `message.c` parse request bằng Jansson với kiểm tra key trùng/Unicode/envelope; giữ ID/action để trả lỗi khi hợp lệ, trả must_close đúng nhóm lỗi. `validation.c` kiểm tra payload wire cho 42 action, gồm BANK_*, không truy vấn DB hoặc thay thế validator nghiệp vụ.
 - [x] C: build/deep-copy success và event, build error với details object và answers_revision cho ANSWERS_CHANGED; serialize response/8 event, kiểm tra kích thước toàn envelope. Hàm free T01 tiếp tục dùng cho output.
-- [x] Client: `main/network/codec.ts` có FrameDecoder/feed/reset/finish, encodeFrame và parseServerMessage; `wireValidation.ts` kiểm tra 44 payload request/response, 8 event và DTO lồng nhau ở runtime. JSON/UTF-8/key trùng/NUL/surrogate được kiểm tra trước khi dùng DTO; event mở rộng trả null, mã lỗi mở rộng vẫn được nhận.
+- [x] Client: `main/network/protocol-codec.ts` có FrameDecoder/feed/reset/finish, encodeFrame và parseServerMessage; `wire-validation.ts` kiểm tra 44 payload request/response, 8 event và DTO lồng nhau ở runtime. JSON/UTF-8/key trùng/NUL/surrogate được kiểm tra trước khi dùng DTO; event mở rộng trả null, mã lỗi mở rộng vẫn được nhận.
 - [x] Bên nhận chấp nhận trường bổ sung ở payload không có trường bắt buộc. Client đối chiếu token JSON gốc cho trường số nguyên, gồm timestamp, ID/revision, trường lồng trong mảng và số cố định của envelope; không để JSON.parse làm tròn số thực rồi lọt validator. Trường chưa biết vẫn được bỏ qua và giá trị gốc sau parse được giữ khi trả message.
 - [x] Client kiểm tra request trước `JSON.stringify` và kiểm tra lại JSON thực gửi: chặn `NaN`/`Infinity` tại trường đã biết trước khi bị đổi thành `null`, vẫn nhận `null` đúng schema. `ExamState` kiểm tra liên trường trạng thái/thời điểm/phần thi/số câu/attempt/result; nhận trường hợp nộp sớm khi phòng còn `running`, luyện tập đã nộp phải `finished`.
 - [x] Response bắt đầu kiểm tra riêng theo action: `START_ROOM` chỉ nhận `room/running`, `START_PRACTICE` chỉ nhận `practice/running`; `GET_EXAM` dùng validator trạng thái tổng quát. Fixture bắt đầu phòng dùng bài `room`; test từ chối sai mode và trạng thái trước/sau khi chạy, vẫn nhận trường mở rộng V1.
@@ -322,7 +322,7 @@ Quân viết các hàm ở T04; Việt cung cấp codec/serializer T03, quy ư�
 
 ## T05 — Client network và request broker
 
-**Phụ trách:** Việt. **File:** `main/config.ts`, `main/network/tcp-client.ts`, `request.ts`, `events.ts`.
+**Phụ trách:** Việt. **File:** `main/config.ts`, `main/network/tcp-client.ts`, `request-broker.ts`, `protocol-events.ts`.
 
 | Hàm | Việc cần làm |
 | --- | --- |
@@ -344,18 +344,18 @@ Quân viết các hàm ở T04; Việt cung cấp codec/serializer T03, quy ư�
 
 - [x] `main/config.ts` đọc `client/.env` và bốn biến `NIHONQUIZ_HOST`, `NIHONQUIZ_PORT`, `NIHONQUIZ_CA_PATH`, `NIHONQUIZ_SERVER_NAME`; biến môi trường ghi đè file. Có `.env.example` để sao chép, `.env` cục bộ được Git bỏ qua; đường dẫn CA tương đối tính từ thư mục file cấu hình. Kiểm tra host/port và CA PEM; mặc định host `localhost`, port `8443`, CA phải được cấu hình khi kết nối. Server name mặc định theo host, có thể cấu hình riêng khi kết nối bằng IP tới chứng chỉ DNS.
 - [x] `main/network/tcp-client.ts` dùng TLS xác minh CA/tên server, chỉ gửi HELLO sau `secureConnect` được xác thực và chỉ nhận lời gọi nghiệp vụ khi HELLO thành công. Timeout mở TLS/HELLO, generation và cleanup socket/decoder/timer hoạt động độc lập từng kết nối.
-- [x] `main/network/request.ts` sinh ID riêng từng kết nối, ghép cả ID/action, timeout 15 giây và từ chối toàn bộ pending khi mất socket. Request đã giao cho socket có thể chưa biết kết quả; request còn trong hàng đợi hết hạn không được gửi tiếp. Metadata đối chiếu chỉ có ID/action/generation, không giữ payload xác thực; response đến muộn được nhận diện nhưng không áp lại vào Promise/thao tác mới.
+- [x] `main/network/request-broker.ts` sinh ID riêng từng kết nối, ghép cả ID/action, timeout 15 giây và từ chối toàn bộ pending khi mất socket. Request đã giao cho socket có thể chưa biết kết quả; request còn trong hàng đợi hết hạn không được gửi tiếp. Metadata đối chiếu chỉ có ID/action/generation, không giữ payload xác thực; response đến muộn được nhận diện nhưng không áp lại vào Promise/thao tác mới.
 - [x] `getUncertainRequests()` trả snapshot các mục chưa đối soát; `acknowledgeUncertainRequests(records)` xác nhận đúng bộ ID/action/generation, gọi lại an toàn. Lịch sử kết nối đã đóng giữ tối đa 256 mục gần nhất; xác nhận mục trên kết nối hiện tại không xóa thông tin đối chiếu response muộn, không lưu lại mục đã xác nhận khi kết nối đóng.
 - [x] Broker của kết nối đang mở giữ tối đa 256 ID tổng cộng trong pending và bảng ghép response muộn (`MAX_TRACKED_REQUESTS`); tập acknowledged là tập con của bảng này. Khi đầy, request mới bị từ chối cục bộ bằng `REQUEST_LIMIT`, chưa cấp ID/gửi frame và `outcomeUnknown = false`. Không xóa ID cũ trên socket còn mở; response muộn hợp lệ giải phóng chỗ, hoặc bên gọi đóng/mở kết nối mới. Heartbeat không cấp được request thì đóng transport theo luồng lỗi sẵn có; không tự retry thao tác ghi.
 - [x] Transport dùng `FrameDecoder.feed(chunk, onFrame)` để giao từng payload ngay khi hoàn chỉnh. Response hợp lệ trước frame lỗi vẫn được ghép; dừng tại frame lỗi, không xử lý phần phía sau. Test cùng luồng byte với nhiều cách chia chunk và đổi generation trong callback cho kết quả nhất quán.
 - [x] Hàng đợi giới hạn 4 MiB, tính cả `TLSSocket.writableLength`; `write()` trả false nghĩa frame đã được Node nhận, chờ drain rồi gửi frame kế tiếp, không gửi lại frame cũ. Frame nhận dở có hạn 15 giây từ byte đầu tiên; heartbeat PING sau 20 giây không gửi request, tối đa một heartbeat đang chờ.
-- [x] `main/network/events.ts` phân phối event đã qua codec cho listener nội bộ Main, trả unsubscribe và cô lập lỗi sync/async của listener. Event chưa biết tên tiếp tục được bỏ qua theo V1.
+- [x] `main/network/protocol-events.ts` phân phối event đã qua codec cho listener nội bộ Main, trả unsubscribe và cô lập lỗi sync/async của listener. Event chưa biết tên tiếp tục được bỏ qua theo V1.
 - [x] T05 cung cấp HELLO/PING khi mở kết nối, giữ app chạy nếu chưa cấu hình hoặc kết nối lỗi; khi thoát dọn transport. Với UI T08 hiện tại, Main chỉ khởi tạo transport lúc mở app, chờ người dùng xác nhận kết nối, không tự HELLO theo env/cài đặt đã lưu. IPC/Preload/UI được bổ sung tại T06 bên dưới; token/reconnect/resume thuộc T08. Không sửa code server của Quân.
 - [x] Kiểm thử client với socket/đồng hồ điều khiển được; Node và Electron Main Windows gọi server C T04 thật trong WSL qua TLS. Hướng dẫn cấu hình và các lệnh test ở [development.md](development.md#6-client-network-t05).
 
 ## T06 — IPC/Preload và UI kết nối tối thiểu
 
-**Phụ trách:** Việt. **File:** `shared/channels.ts`, `desktop.ts`, `main/ipc/handlers.ts`, `main/network/connection.ts`, `preload/index.ts`, `renderer/hooks/useConnectionStatus.ts`, UI kết nối/app shell. Tái sử dụng transport T05; không sửa server C/DB/router của Quân.
+**Phụ trách:** Việt. **File:** `shared/channels.ts`, `desktop.ts`, `main/ipc/ipc-handlers.ts`, `main/network/connection-controller.ts`, `preload/index.ts`, `renderer/hooks/useConnectionStatus.ts`, UI kết nối/app shell. Tái sử dụng transport T05; không sửa server C/DB/router của Quân.
 
 | Hàm | Việc cần làm |
 | --- | --- |
@@ -393,11 +393,11 @@ Quân viết các hàm ở T04; Việt cung cấp codec/serializer T03, quy ư�
 | Repository | `user_find_by_username(username, out)` | Lấy dữ liệu xác thực nội bộ |
 | Repository | `user_find_by_id(user_id, out)` | Lấy profile và role hiện tại |
 | Repository | `user_update_display_name(user_id, name, out)` | Chỉ sửa tên hiển thị |
-| Session | `session_create_tx(user_id, now, out_credentials)` | CSPRNG token, hash SHA-256 của ASCII, lưu digest BLOB 32 byte theo DB v6 |
+| Session | `repo_create_session_tx(user_id, now, out_credentials)` | CSPRNG token, hash SHA-256 của ASCII, lưu digest BLOB 32 byte theo DB v6 |
 | Session | `session_lookup_valid(token, now, out)` | Tra DB, kiểm tra hạn/thu hồi, trả cùng lỗi INVALID_SESSION |
 | Session | `session_bind_connection(session, connection)` | Việt chuyển map nguyên tử, vô hiệu liên kết cũ và trả key cũ; net của Quân đóng socket tương ứng |
 | Session | `session_detach_connection(connection)` | Gỡ map đúng socket/generation, không thu hồi DB |
-| Session | `session_revoke_tx(session_id, now)` | Thu hồi phiên hiện tại, không ảnh hưởng phiên độc lập khác |
+| Session | `repo_revoke_session_tx(session_id, now)` | Thu hồi phiên hiện tại, không ảnh hưởng phiên độc lập khác |
 | Session | `session_check_bound(context, now, out)` | Phiên còn hạn và vẫn thuộc kết nối hiện tại |
 | Session | `session_sweep_expired(now, out_events)` | Việt xác định phiên hết hạn và trả SESSION_ENDED theo key; net của Quân gửi/đóng kết nối |
 | Session | `session_binding_lookup(connection, out)` | Việt cung cấp bản sao liên kết trong map; net của Quân dùng để cập nhật RequestContext sau auth |
@@ -405,16 +405,16 @@ Quân viết các hàm ở T04; Việt cung cấp codec/serializer T03, quy ư�
 | Permission | `require_room_member_tx(user_id, exam_id)` | Tồn tại membership, không chỉ kiểm tra biết ID |
 | Permission | `require_room_owner_tx(user_id, exam_id)` | Kiểm tra owner_id |
 | Permission | `require_attempt_owner_tx(user_id, exam_id)` | Chỉ bài của người dùng hiện tại |
-| Service | `auth_register(input, out_user)` | Validate/chuẩn hóa, băm và tạo user |
-| Service | `auth_login(context, input, out)` | Xác minh, tạo phiên và bind sau lưu thành công |
-| Service | `auth_resume(context, token, out)` | Resume phiên cũ, không phát hành token mới |
-| Service | `auth_logout(context)` | Thu hồi DB trước khi báo thành công; gỡ phiên |
-| Service | `auth_get_profile(context, out)` | User hiện tại gồm role, không hash/token |
-| Service | `auth_update_profile(context, input, out)` | Sửa tên; nếu đổi tên chủ phòng, phát ROOM_LIST_UPDATED sau commit |
+| Service | `service_register(input, out_user)` | Validate/chuẩn hóa, băm và tạo user |
+| Service | `service_login(context, input, out)` | Xác minh, tạo phiên và bind sau lưu thành công |
+| Service | `service_resume_session(context, token, out)` | Resume phiên cũ, không phát hành token mới |
+| Service | `service_logout(context)` | Thu hồi DB trước khi báo thành công; gỡ phiên |
+| Service | `service_get_profile(context, out)` | User hiện tại gồm role, không hash/token |
+| Service | `service_update_profile(context, input, out)` | Sửa tên; nếu đổi tên chủ phòng, phát ROOM_LIST_UPDATED sau commit |
 
 **Handler:** `handle_register`, `handle_login`, `handle_resume_session`, `handle_logout`, `handle_get_profile`, `handle_update_profile`.
 
-**Bàn giao với Quân:** Việt viết registry/session và các hàm kiểm tra quyền; Quân gọi chúng từ vòng net và service exam/rooms/assets. Quân mở/đóng socket, cập nhật snapshot kết nối và phát sự kiện; Việt không thao tác socket server trong module auth. `auth_update_profile` chỉ tạo tín hiệu ROOM_LIST_UPDATED khi cần, event bus của Quân mới gửi tín hiệu đó.
+**Bàn giao với Quân:** Việt viết registry/session và các hàm kiểm tra quyền; Quân gọi chúng từ vòng net và service exam/rooms/assets. Quân mở/đóng socket, cập nhật snapshot kết nối và phát sự kiện; Việt không thao tác socket server trong module auth. `service_update_profile` chỉ tạo tín hiệu ROOM_LIST_UPDATED khi cần, event bus của Quân mới gửi tín hiệu đó.
 
 **Xong khi:** đăng ký/login/logout/resume đúng; token hết hạn/thu hồi bị từ chối; user không tự cấp admin; đóng socket không mất bài/phiên.
 
@@ -440,7 +440,7 @@ Các mục sau ghi sản phẩm T07 đã triển khai và điểm tích hợp d�
 
 1. App tạo `ServiceContext.sessions` bằng session_registry_create trước phục vụ request, destroy khi shutdown. Registry chạy trên cùng luồng select; không gọi bind/service đồng thời từ worker. Nếu tách Argon2id sang worker, trả kết quả về vòng I/O và kiểm tra lại key trước commit/bind.
 2. Router đăng ký sáu action tới sáu handler đã khai báo; giữ precedence HELLO/auth/payload của protocol. Sau login/resume/logout, dùng session_binding_lookup cập nhật RequestContext; identity trong payload không được cấp quyền. Có handler không đồng nghĩa action đã chạy qua TCP ở bản hiện tại.
-3. Trước mỗi request cần phiên và trước event cá nhân, net gọi session_check_bound_tx trong transaction của mình hoặc require_authenticated khi chưa có transaction. SessionRegistry chỉ là binding; session_binding_lookup không thay kiểm tra DB/hạn/thu hồi. Không chỉ tin has_session cache.
+3. Trước mỗi request cần phiên và trước event cá nhân, net gọi repo_check_bound_session_tx trong transaction của mình hoặc require_authenticated khi chưa có transaction. SessionRegistry chỉ là binding; session_binding_lookup không thay kiểm tra DB/hạn/thu hồi. Không chỉ tin has_session cache.
 4. EOF/lỗi/đóng gọi session_detach_connection với key đầy đủ. Tối thiểu mỗi giây gọi session_sweep_expired khi chưa có transaction đang mở, rồi gửi SESSION_ENDED theo key và đóng. Khi request phát hiện INVALID_SESSION, trả lỗi trước rồi đóng theo protocol.
 5. EventBus phải xử lý AUDIENCE_CONNECTION + SESSION_ENDED theo key đầy đủ kể cả binding đã bị gỡ/chuyển; không bỏ event này vì require_authenticated/connection_refresh_session trả lỗi. Mọi event cá nhân khác vẫn kiểm tra phiên. Sau resume: response tới socket mới trước event thay thế/đóng socket cũ; socket cũ không được thực hiện nghiệp vụ từ lúc map chuyển.
 6. UPDATE_PROFILE trả EventBatch sau commit, net xếp response trước ROOM_LIST_UPDATED rồi giải phóng batch. Lỗi gửi sau commit không rollback hoặc chạy lại thao tác ghi. Không log password/token/hash hay nguyên payload xác thực.
@@ -451,7 +451,7 @@ Guard mới không thay trách nhiệm net: gặp INVALID_SESSION vẫn trả re
 
 ## T08 — UI auth, kho token và reconnect
 
-**Phụ trách:** Việt. **File:** `main/auth/session-store.ts`, `main/network/reconnect.ts`, các trang/hooks trong `features/auth`, `account`.
+**Phụ trách:** Việt. **File:** `main/auth/session-store.ts`, `main/network/reconnect-scheduler.ts`, các trang/hooks trong `features/auth`, `account`.
 
 | Hàm | Việc cần làm |
 | --- | --- |
@@ -473,8 +473,8 @@ Guard mới không thay trách nhiệm net: gặp INVALID_SESSION vẫn trả re
 Đợt đầu triển khai logic Main/IPC/Preload và kiểm thử, để UI lại sau. Phần UI và nghiệm thu với server C được bổ sung ở mục bàn giao client auth bên dưới; các quy tắc lưu phiên/reconnect của đợt đầu tiếp tục được sử dụng.
 
 - [x] `main/auth/session-store.ts`: save/load/clear token theo danh tính host, port, TLS serverName và SHA-256 nội dung CA. Chỉ Main đọc token. Dùng safeStorage bất đồng bộ của Electron 45, bản mã nằm trong userData/sessions; không có backend bảo mật hoặc backend Linux không xác minh được thì chỉ dùng RAM. File hỏng/sai danh tính/quá lớn bị loại. Thứ tự I/O và phiên bản thao tác ngăn mã hóa/giải mã đang chờ khôi phục token đã xóa.
-- [x] `main/auth/controller.ts`: register/login/logout/getProfile/updateProfile, trạng thái tài khoản và resume nội bộ. Đăng ký không tự đăng nhập; login chỉ trả User qua IPC. Main chủ động lấy đúng bốn trường User, không chuyển trường mở rộng có thể chứa dữ liệu nhạy cảm. Lỗi dùng code/message cố định và details rỗng.
-- [x] `main/network/reconnect.ts`: một timer, backoff 1/2/4/8/15 giây + jitter 0–500 ms; reset khi resume thành công. Tái sử dụng một TcpClient/ConnectionController; mất mạng mở TLS/HELLO rồi resume cùng token. Chỉ retry lỗi vận chuyển hoặc SERVER_BUSY; mất response resume đóng socket chưa rõ trạng thái trước khi thử trên socket mới. Không tự gửi lại LOGIN/REGISTER hoặc thao tác ghi khác.
+- [x] `main/auth/auth-controller.ts`: register/login/logout/getProfile/updateProfile, trạng thái tài khoản và resume nội bộ. Đăng ký không tự đăng nhập; login chỉ trả User qua IPC. Main chủ động lấy đúng bốn trường User, không chuyển trường mở rộng có thể chứa dữ liệu nhạy cảm. Lỗi dùng code/message cố định và details rỗng.
+- [x] `main/network/reconnect-scheduler.ts`: một timer, backoff 1/2/4/8/15 giây + jitter 0–500 ms; reset khi resume thành công. Tái sử dụng một TcpClient/ConnectionController; mất mạng mở TLS/HELLO rồi resume cùng token. Chỉ retry lỗi vận chuyển hoặc SERVER_BUSY; mất response resume đóng socket chưa rõ trạng thái trước khi thử trên socket mới. Không tự gửi lại LOGIN/REGISTER hoặc thao tác ghi khác.
 - [x] Request/kết quả tài khoản được gắn với operation và generation hiện hành. Callback cũ không cập nhật User/token sau logout hoặc kết nối mới. SESSION_ENDED expired/revoked và INVALID_SESSION xóa token; replaced dừng reconnect ở kết nối cũ và giữ token. Dùng server_time từ response đã ghép đúng request và đồng hồ đơn điệu để kiểm tra hạn, không dựa vào đồng hồ Windows.
 - [x] Logout online chỉ thành công khi server xác nhận; offline xóa phiên cục bộ và dừng retry, trả CONNECTION_CLOSED để không khẳng định đã thu hồi từ xa. Logout ngay khi app chưa từng kết nối được vẫn xóa token đã lưu cho server cấu hình. Không đọc được/xóa được kho phiên thì trả lỗi cục bộ SESSION_STORAGE_ERROR; token bị chặn nạp lại trong tiến trình hiện tại, chưa thể bảo đảm xóa bản mã nếu hệ điều hành từ chối ghi/xóa.
 - [x] Đã nối API tài khoản trong DesktopAPI, IPC có kiểm tra sender/mainFrame/URL và payload, Preload chỉ expose phương thức cụ thể. RESUME_SESSION và token không được expose. Main khởi tạo AuthController trước khi mở kết nối và dọn timer/listener khi thoát.
@@ -528,7 +528,7 @@ Phạm vi là đọc danh mục và kho hợp lệ để cấu hình/chọn đ�
 
 **Handler:** `handle_list_topics`, `handle_list_question_types`.
 
-**Bàn giao cho Việt:** toàn bộ API trong `questions.h`/`exam_plan.h`, gồm config/section, chọn/ghép/lưu snapshot và các hàm free. `practice_start` mở transaction rồi gọi các helper `_tx`; không gọi lại dịch vụ tự mở transaction. Hai API LIST_TOPICS/LIST_QUESTION_TYPES dành cho cấu hình thi/luyện tập vẫn thuộc nhóm 29 action gốc; không dùng chúng làm API quản trị.
+**Bàn giao cho Việt:** toàn bộ API trong `questions.h`/`exam_plan.h`, gồm config/section, chọn/ghép/lưu snapshot và các hàm free. `service_start_practice` mở transaction rồi gọi các helper `_tx`; không gọi lại dịch vụ tự mở transaction. Hai API LIST_TOPICS/LIST_QUESTION_TYPES dành cho cấu hình thi/luyện tập vẫn thuộc nhóm 29 action gốc; không dùng chúng làm API quản trị.
 
 - [x] Bộ ghép chạy trực tiếp trong server C. Python là tài liệu tham chiếu thuật toán và dữ liệu test.
 - [x] T12 gọi bộ ghép từ CREATE_ROOM để kiểm tra khả năng ghép. START_ROOM kiểm tra và ghép lại trong transaction vì kho có thể thay đổi giữa hai thao tác.
@@ -546,7 +546,7 @@ Phạm vi là đọc danh mục và kho hợp lệ để cấu hình/chọn đ�
 
 **Phụ trách:** Việt, mục 15 và UI mục 17. **Trạng thái hiện tại:** T09.2.1–T09.2.6 đã có contract và dịch vụ; T09.2.7 đã nối đủ 13 handler/route admin, Main/Preload và UI; T09.2.8 đã có kiểm thử xuyên UI → IPC → C TLS → DB/tệp tạm. Vòng đời registry upload đã tích hợp vào app/loop, kèm kiểm thử khởi tạo, timer, shutdown và rollback khi khởi tạo lỗi. Các đoạn bàn giao theo từng mốc bên dưới giữ lịch sử phạm vi ở thời điểm triển khai; xem bàn giao T09.2.7/T09.2.8 cho trạng thái tích hợp hiện tại. Quân tiếp tục sở hữu bộ ghép, chấm điểm và vòng đời bài/phòng; admin gọi lại dịch vụ đã có, không thay đổi schema hoặc nghiệp vụ thi.
 
-**File khi triển khai:** `server/include/question_bank.h`; `src/question_bank/bank_handler.c`, `bank_service.c`, `bank_repository.c`, `bank_validation.c`, `bank_upload.c`; tái sử dụng `require_admin_tx` đã có trong T07, không viết lại kiểm tra quyền. Client dùng các file chung trong `shared/`: DTO ở `models.ts`, request/response ở `protocol.ts`, API Preload ở `desktop.ts`, kiểu lời gọi ở `ipc.ts`; triển khai API Main/Preload và page quản lý kho ở các task sau. Giữ comment tổng quan đầu header; Doxygen từng hàm bổ sung khi triển khai. Không đưa CRUD admin vào `questions.h` hoặc đổi chủ sở hữu `assets.h`.
+**File khi triển khai:** `server/include/question_bank.h`; `src/question_bank/questions/bank_handler.c`, `bank_service.c`, `bank_repository.c`, `bank_validation.c`, `bank_upload.c`; tái sử dụng `require_admin_tx` đã có trong T07, không viết lại kiểm tra quyền. Client dùng các file chung trong `shared/`: DTO ở `models.ts`, request/response ở `protocol.ts`, API Preload ở `desktop.ts`, kiểu lời gọi ở `ipc.ts`; triển khai API Main/Preload và page quản lý kho ở các task sau. Giữ comment tổng quan đầu header; Doxygen từng hàm bổ sung khi triển khai. Không đưa CRUD admin vào `questions.h` hoặc đổi chủ sở hữu `assets.h`.
 
 ### Dữ liệu bắt buộc khớp DB v6
 
@@ -590,17 +590,17 @@ Không giả định có `updated_at`, revision ngân hàng, lịch sử phiên 
 | Hàm cần viết | Thao tác cụ thể |
 | --- | --- |
 | `require_admin_tx(context, request_context, now, out_user, error)` | Đã có ở T07, chỉ tái sử dụng. Dùng transaction của caller, gọi kiểm tra phiên hiện tại rồi đọc `users.role`; chỉ chấp nhận admin. User đầu ra thuộc caller |
-| `bank_topics_page_tx(db, page, out, error)` | SELECT từ topics, có phân trang |
-| `bank_topic_insert_tx(db, name, out, error)` | INSERT topics, lấy id mới; tên trùng/không hợp lệ là lỗi nhập |
-| `bank_topic_update_tx(db, topic_id, name, out, error)` | UPDATE name, giữ nguyên id và tham chiếu; id không có là lỗi nhập |
-| `bank_type_catalog_tx(db, out, error)` | Đọc jlpt_question_types và jlpt_level_question_types: code/category/position/option_count/selection_unit cùng các cấp được dùng |
-| `bank_list_topics`, `bank_create_topic`, `bank_update_topic`, `bank_get_type_catalog` | Dịch vụ tự mở transaction đọc/ghi tương ứng, gọi require_admin_tx, gọi repository rồi commit |
+| `repo_bank_list_topics_tx(db, page, out, error)` | SELECT từ topics, có phân trang |
+| `repo_bank_create_topic_tx(db, name, out, error)` | INSERT topics, lấy id mới; tên trùng/không hợp lệ là lỗi nhập |
+| `repo_bank_update_topic_tx(db, topic_id, name, out, error)` | UPDATE name, giữ nguyên id và tham chiếu; id không có là lỗi nhập |
+| `repo_bank_get_type_catalog_tx(db, out, error)` | Đọc jlpt_question_types và jlpt_level_question_types: code/category/position/option_count/selection_unit cùng các cấp được dùng |
+| `service_bank_list_topics`, `bank_create_topic`, `bank_update_topic`, `service_bank_get_type_catalog` | Dịch vụ tự mở transaction đọc/ghi tương ứng, gọi require_admin_tx, gọi repository rồi commit |
 
 Đây là danh mục soạn câu hỏi, đọc được cả dạng chưa có câu nào trong kho. LIST_QUESTION_TYPES của Quân chỉ liệt kê kho sẵn sàng phục vụ chọn đề nên không thay thế danh mục admin. Không mở API sửa các bảng quy tắc JLPT/thời lượng ở task này. topics không có is_active; chỉ thêm/đổi tên, chưa giao chức năng tắt hoặc xóa chủ đề đang được questions/exams tham chiếu.
 
 #### Bàn giao T09.2.2 — danh mục admin phía server
 
-- [x] `src/question_bank/bank_repository.c`: bank_topics_page_tx, bank_topic_insert_tx, bank_topic_update_tx, bank_type_catalog_tx dùng statement có bind và transaction caller. Chủ đề id DESC, limit+1 để xác định has_more; đổi tên không thay ID hoặc tham chiếu. Danh mục lấy đủ 21 dạng/cấp từ hai bảng JLPT, theo position và levels N1..N5, không phụ thuộc câu hỏi sẵn sàng.
+- [x] `src/question_bank/questions/bank_repository.c`: repo_bank_list_topics_tx, repo_bank_create_topic_tx, repo_bank_update_topic_tx, repo_bank_get_type_catalog_tx dùng statement có bind và transaction caller. Chủ đề id DESC, limit+1 để xác định has_more; đổi tên không thay ID hoặc tham chiếu. Danh mục lấy đủ 21 dạng/cấp từ hai bảng JLPT, theo position và levels N1..N5, không phụ thuộc câu hỏi sẵn sàng.
 - [x] `bank_service.c`: bốn service tự mở transaction đọc/ghi, gọi require_admin_tx của T07 để đọc lại phiên/role. Không tin user_id/role trong payload hoặc snapshot client. Commit lỗi rollback; BEGIN lồng bị từ chối và không rollback transaction caller. Chỉ chuyển quyền sở hữu DTO sau commit.
 - [x] `bank_validation.c`: kiểm tra UTF-8/NUL, trim khoảng trắng Unicode hai đầu, giữ nguyên hoa/thường và nội dung giữa tên; tên rỗng/sai/trùng hoặc ID thiếu trả INVALID_PAYLOAD. Không thêm giới hạn ký tự tùy ý; frame V1 vẫn là giới hạn byte. Tên trùng tuân theo UNIQUE của topics trong DB v6.
 - [x] Tạo/sửa dự trù kích thước response theo JSON escape, ID và envelope tối đa trước COMMIT; vượt 1 MiB trả PAYLOAD_TOO_LARGE và rollback. Với danh sách, service chỉ chặn payload đã vượt trần; handler dùng codec đo toàn response theo request_id/action/server_time thực tế, không dự trù envelope cực đại làm từ chối trang hợp lệ. Trang thật sự vượt frame trả lỗi, không tự cắt thiếu items; response dở được giải phóng.
@@ -617,28 +617,28 @@ Không giả định có `updated_at`, revision ngân hàng, lịch sử phiên 
 
 | Hàm cần viết | Thao tác cụ thể |
 | --- | --- |
-| `bank_groups_page_tx(db, filter, out, error)` | SELECT question_groups, đếm câu, áp filter và has_more; thêm eligible_now từ bank_ready_groups |
-| `bank_group_load_tx(db, group_id, out, error)` | Đọc trực tiếp question_groups, stimuli, questions, question_options; xếp position tăng dần, trả cả đáp án đúng/transcript cho admin |
-| `bank_group_is_referenced_tx(db, group_id, out_referenced, error)` | EXISTS trên exam_groups với mọi trạng thái đề, kể cả đề đang chờ |
-| `bank_group_readiness_tx(db, group_id, out, error)` | Đọc bank_ready_groups để lấy điều kiện chọn hiện tại và jlpt_options_valid; không có dòng thì eligible_now=false |
-| `bank_list_groups(context, request_context, filter, now, out, error)` | Transaction đọc + quyền admin + repository trang |
-| `bank_get_group(context, request_context, group_id, now, out, error)` | Transaction đọc + quyền admin + chi tiết nhóm và tình trạng được tham chiếu |
+| `repo_bank_list_questions_tx(db, filter, out, error)` | SELECT question_groups, đếm câu, áp filter và has_more; thêm eligible_now từ bank_ready_groups |
+| `repo_bank_get_question_tx(db, group_id, out, error)` | Đọc trực tiếp question_groups, stimuli, questions, question_options; xếp position tăng dần, trả cả đáp án đúng/transcript cho admin |
+| `repo_bank_group_is_referenced_tx(db, group_id, out_referenced, error)` | EXISTS trên exam_groups với mọi trạng thái đề, kể cả đề đang chờ |
+| `repo_bank_get_question_readiness_tx(db, group_id, out, error)` | Đọc bank_ready_groups để lấy điều kiện chọn hiện tại và jlpt_options_valid; không có dòng thì eligible_now=false |
+| `service_bank_list_questions(context, request_context, filter, now, out, error)` | Transaction đọc + quyền admin + repository trang |
+| `service_bank_get_question(context, request_context, group_id, now, out, error)` | Transaction đọc + quyền admin + chi tiết nhóm và tình trạng được tham chiếu |
 
 Không dùng bank_group_payloads làm API đọc toàn bộ ngân hàng: view chỉ có nhóm sẵn sàng và còn chứa storage_key nội bộ. DTO admin lấy trường cần thiết từ các bảng; không gửi storage_key hoặc đường dẫn server cho Renderer.
 
 #### Bàn giao T09.2.3 — đọc nhóm ngân hàng phía server
 
-- [x] `bank_repository.c`: triển khai `bank_groups_page_tx`, `bank_group_load_tx`, `bank_group_is_referenced_tx`, `bank_group_readiness_tx` trên DB v6. Đọc nhóm/câu đang tắt, nhóm rỗng và nhóm chưa đủ điều kiện từ bảng gốc; chỉ readiness lấy từ `bank_ready_groups`. Không sửa schema hoặc các view/bộ ghép.
+- [x] `bank_repository.c`: triển khai `repo_bank_list_questions_tx`, `repo_bank_get_question_tx`, `repo_bank_group_is_referenced_tx`, `repo_bank_get_question_readiness_tx` trên DB v6. Đọc nhóm/câu đang tắt, nhóm rỗng và nhóm chưa đủ điều kiện từ bảng gốc; chỉ readiness lấy từ `bank_ready_groups`. Không sửa schema hoặc các view/bộ ghép.
 - [x] Filter cấp câu dùng cùng một `EXISTS`; không lấy nhóm chỉ vì mỗi câu khớp một điều kiện khác nhau. Omit không lọc; null cấp/dạng lọc custom, null độ khó nhóm lọc nhóm chưa gắn mức. ID giảm dần, limit mặc định 20, miền 1..100, offset không âm trong miền JS an toàn; lấy limit+1 cho has_more.
 - [x] Chi tiết đọc instructions/transcript/difficulty/is_active, stimuli, questions, options và metadata asset được tham chiếu. Ngữ liệu/câu/lựa chọn theo position tăng dần, asset theo id; có topic_id, difficulty, is_active, correct_option_position và ID câu. Không lọc bỏ câu tắt, không thay null bằng chuỗi rỗng. Asset không trùng và không mang storage_key; không đọc byte tệp.
 - [x] `is_referenced` kiểm tra mọi `exam_groups`, bao gồm đề đang chờ. `eligible_now=false` và `jlpt_options_valid=null` khi không có dòng readiness; false ở jlpt_options_valid vẫn có thể hợp lệ cho custom. Không tự viết lại quy tắc JLPT/ghép đề trong module admin.
-- [x] `bank_service.c`: `bank_list_groups` và `bank_get_group` mở transaction đọc, gọi `require_admin_tx` để xác minh DB/role hiện tại rồi đọc cùng snapshot; chỉ trả DTO sau COMMIT. Lỗi giải phóng dữ liệu đọc dở, không rollback transaction có sẵn của caller.
-- [x] `bank_handler.c`: `handle_bank_list_groups` và `handle_bank_get_group` ánh xạ DTO vào envelope V1, bỏ qua trường bổ sung; kiểm tra kiểu khi gọi trực tiếp. `QUESTION_NOT_FOUND` cho group_id không có; không phát event. Handler đo toàn bộ response theo envelope thực tế bằng codec, vượt 1 MiB trả `PAYLOAD_TOO_LARGE` và không giữ response thành công dở.
+- [x] `bank_service.c`: `service_bank_list_questions` và `service_bank_get_question` mở transaction đọc, gọi `require_admin_tx` để xác minh DB/role hiện tại rồi đọc cùng snapshot; chỉ trả DTO sau COMMIT. Lỗi giải phóng dữ liệu đọc dở, không rollback transaction có sẵn của caller.
+- [x] `bank_handler.c`: `handle_bank_list_questions` và `handle_bank_get_question` ánh xạ DTO vào envelope V1, bỏ qua trường bổ sung; kiểm tra kiểu khi gọi trực tiếp. `QUESTION_NOT_FOUND` cho group_id không có; không phát event. Handler đo toàn bộ response theo envelope thực tế bằng codec, vượt 1 MiB trả `PAYLOAD_TOO_LARGE` và không giữ response thành công dở.
 - [x] Repository giới hạn dữ liệu đọc bằng cận dưới kích thước wire, không dùng envelope dự trù để từ chối nhóm còn vừa trần. Document JSON được compact khi sao chép; whitespace từ dữ liệu import không làm sai giới hạn wire. Không chia nhỏ nhóm hoặc thêm giới hạn số câu riêng ngoài protocol.
 - [x] `bank_groups_test.c` có 15 nhóm test trên schema v6 RAM và file tạm cho BUSY/snapshot: quyền/role/phiên/generation, pagination/filter cùng câu, omit/null, nhóm tắt/rỗng/readiness, thứ tự và bộ nhớ độc lập/tăng mảng lồng nhau, media dedup/không lộ đường dẫn, tham chiếu đề đang chờ, handler/codec request/response, frame đúng trần/vượt trần/escape, dữ liệu import, transaction lồng/COMMIT lỗi/SQL lỗi và snapshot khi kết nối khác cập nhật. Makefile test/sanitize có thêm bộ này; lệnh riêng `make -C server test-bank-groups`.
-- [x] Regression PR #20: `BANK_LIST_GROUPS` kiểm tra topic_id tồn tại trong `topics` ở cùng snapshot sau xác minh admin; ID thiếu trả `INVALID_PAYLOAD` theo protocol 7.4.5, kể cả offset ngoài kết quả. Chủ đề tồn tại nhưng chưa có câu/nhóm hoặc không khớp các filter khác vẫn trả trang rỗng. Test repository/service/handler và response lỗi qua codec; anonymous/user vẫn nhận lỗi quyền trước kiểm tra tồn tại. Test WAL xác nhận topic được tạo bởi kết nối khác sau khi snapshot mở chưa được thấy cho đến lần đọc mới. Không sửa protocol hoặc code Quân.
+- [x] Regression PR #20: `BANK_LIST_QUESTIONS` kiểm tra topic_id tồn tại trong `topics` ở cùng snapshot sau xác minh admin; ID thiếu trả `INVALID_PAYLOAD` theo protocol 7.4.5, kể cả offset ngoài kết quả. Chủ đề tồn tại nhưng chưa có câu/nhóm hoặc không khớp các filter khác vẫn trả trang rỗng. Test repository/service/handler và response lỗi qua codec; anonymous/user vẫn nhận lỗi quyền trước kiểm tra tồn tại. Test WAL xác nhận topic được tạo bởi kết nối khác sau khi snapshot mở chưa được thấy cho đến lần đọc mới. Không sửa protocol hoặc code Quân.
 
-**Tích hợp của Quân ở T09.2.7:** router đã nối `BANK_LIST_GROUPS` và `BANK_GET_GROUP` vào hai handler của T09.2.3. Test TLS kiểm tra thứ tự HELLO/xác thực, quyền admin hiện tại, danh sách và chi tiết nhóm đã tắt, cùng mã lỗi cho ID chủ đề hoặc nhóm không tồn tại.
+**Tích hợp của Quân ở T09.2.7:** router đã nối `BANK_LIST_QUESTIONS` và `BANK_GET_QUESTION` vào hai handler của T09.2.3. Test TLS kiểm tra thứ tự HELLO/xác thực, quyền admin hiện tại, danh sách và chi tiết nhóm đã tắt, cùng mã lỗi cho ID chủ đề hoặc nhóm không tồn tại.
 
 **Phần tiếp nối của Việt:** T09.2.4 đã có phần ghi nhóm/câu/options ở tầng C bên dưới; bật/tắt ở T09.2.5, media/upload ở T09.2.6 và API client/UI ở T09.2.7. Không chuyển PlannedBankDesktopAPI vào DesktopAPI trong lượt đọc server này. Hướng dẫn kiểm thử ở [development.md](development.md#11-đọc-nhóm-ngân-hàng-admin-t0923).
 
@@ -649,14 +649,14 @@ Không dùng bank_group_payloads làm API đọc toàn bộ ngân hàng: view ch
 | `bank_group_validate_input(input, out_issues, error)` | Kiểm tra document/nodes, mảng/position, kiểu và giới hạn số, target_ref_id, option/correct_option_position; không đọc DB |
 | `bank_group_prepare_edit(detail, out_edit, error)` / `bank_group_edit_free` | Chuyển DTO đã đọc thành input biên tập mượn document/chuỗi; sở hữu mảng riêng, chuẩn hóa stimuli.position theo thứ tự cũ để lưu dữ liệu v6 có vị trí hổng |
 | `bank_group_validate_links_tx(db, input, out_issues, error)` | Kiểm tra topic tồn tại, cặp cấp/dạng, asset_version_id và kind; mượn transaction caller |
-| `bank_group_insert_tx(db, input, out_group_id, error)` | INSERT question_groups, stimuli, questions và question_options; id câu mới lấy từ DB |
-| `bank_group_update_metadata_tx(db, group_id, input, error)` | UPDATE instructions_json/transcript/difficulty/is_active của nhóm chưa bị đề tham chiếu |
-| `bank_group_replace_children_tx(db, group_id, input, error)` | Với nhóm chưa bị tham chiếu: xóa options của câu cũ, xóa questions rồi stimuli; ghi lại toàn bộ stimuli/questions/options và lấy ID câu mới |
-| `bank_create_group(context, request_context, input, now, out_result, error)` | Một BEGIN IMMEDIATE: quyền admin, validate, chèn aggregate, kiểm tra nếu bật, commit và trả BankWriteResult; client tải lại chi tiết |
-| `bank_update_group(context, request_context, group_id, input, now, out_result, error)` | Một BEGIN IMMEDIATE: quyền admin, đọc nhóm và kiểm tra tham chiếu; sửa trực tiếp hoặc tạo nhóm mới theo quy tắc bên dưới |
+| `repo_bank_create_question_tx(db, input, out_group_id, error)` | INSERT question_groups, stimuli, questions và question_options; id câu mới lấy từ DB |
+| `repo_bank_update_question_metadata_tx(db, group_id, input, error)` | UPDATE instructions_json/transcript/difficulty/is_active của nhóm chưa bị đề tham chiếu |
+| `repo_bank_update_question_replace_children_tx(db, group_id, input, error)` | Với nhóm chưa bị tham chiếu: xóa options của câu cũ, xóa questions rồi stimuli; ghi lại toàn bộ stimuli/questions/options và lấy ID câu mới |
+| `service_bank_create_question(context, request_context, input, now, out_result, error)` | Một BEGIN IMMEDIATE: quyền admin, validate, chèn aggregate, kiểm tra nếu bật, commit và trả BankWriteResult; client tải lại chi tiết |
+| `service_bank_update_question(context, request_context, group_id, input, now, out_result, error)` | Một BEGIN IMMEDIATE: quyền admin, đọc nhóm và kiểm tra tham chiếu; sửa trực tiếp hoặc tạo nhóm mới theo quy tắc bên dưới |
 
 - [x] Khóa ngoại `(questions.id, correct_option_position)` đến question_options là DEFERRABLE INITIALLY DEFERRED: chèn câu trước rồi options trong cùng transaction; chỉ báo thành công sau COMMIT. Không tự bật/tắt foreign_keys hoặc dùng REPLACE để né lỗi.
-- [x] Nhóm chưa được exam_groups tham chiếu được sửa tại chỗ; giữ ID nhóm; ID câu được DB cấp khi thay toàn bộ nội dung, client đọc lại bằng BANK_GET_GROUP. Khi bỏ một câu/lựa chọn, sửa correct_option_position và vị trí cùng transaction, không để đáp án trỏ lựa chọn bị xóa.
+- [x] Nhóm chưa được exam_groups tham chiếu được sửa tại chỗ; giữ ID nhóm; ID câu được DB cấp khi thay toàn bộ nội dung, client đọc lại bằng BANK_GET_QUESTION. Khi bỏ một câu/lựa chọn, sửa correct_option_position và vị trí cùng transaction, không để đáp án trỏ lựa chọn bị xóa.
 - [x] Nhóm đã có bất kỳ tham chiếu exam_groups nào: tạo nhóm/ID câu mới từ nội dung sửa, đặt nhóm cũ is_active=0 trong cùng transaction, giữ nguyên câu cũ và snapshot. `BankWriteResult` trả group_id thực tế, previous_group_id và created_version để UI chuyển sang nhóm mới. Đây là kết quả thao tác, không giả định DB có cột version/parent_id.
 - [x] Quy tắc tạo nhóm mới khi đã được tham chiếu là lựa chọn ở tầng dịch vụ để bảo vệ dữ liệu, không phải trigger buộc ngân hàng bất biến. Kiểm tra tham chiếu và ghi phải nằm trong cùng BEGIN IMMEDIATE; không kiểm tra trước transaction rồi mới cập nhật.
 - [x] Không xóa cứng nhóm đã dùng, không sửa exam_groups/answers/attempts từ API admin hoặc tính lại dữ liệu của các view room_results/attempt_history. Phòng đang chờ có snapshot cũ sẽ được Quân ghép/kiểm tra lại khi START_ROOM; admin không sửa thay plan của phòng.
@@ -666,28 +666,28 @@ Không dùng bank_group_payloads làm API đọc toàn bộ ngân hàng: view ch
 #### Bàn giao T09.2.4 — thêm/sửa nhóm phía server
 
 - `bank_group_validation.c`: `bank_group_validate_input` và `bank_group_validate_links_tx`. Kiểm tra UTF-8/NUL trước khi tạo chuỗi, parse document một lần rồi dùng lại `protocol_validate_request_payload` của T03 trên cây JSON để kiểm tra kiểu/nodes/số nguyên; không serialize rồi parse lại để kiểm tra kiểu. Kiểm tra vị trí, đáp án, ID node duy nhất và target đúng nguồn. Mảng không cần gửi theo thứ tự nhưng position phải đủ 1..count. Link topic, cặp cấp/dạng, asset và kind được kiểm tra trong snapshot caller. `BankValidation` sở hữu issues kể cả khi lỗi, không trả issues trong wire details.
-- `bank_group_write.c`: ba repository `bank_group_insert_tx`, `bank_group_update_metadata_tx`, `bank_group_replace_children_tx`. Caller quản lý transaction và rollback; hai hàm sửa tại chỗ từ chối nhóm đã có exam_groups. Chèn câu trước options để dùng FK hoãn của DB v6; không dùng REPLACE hoặc thay foreign_keys. Document compact, giữ trường/trình bày V1 và bỏ trường mở rộng chưa biết.
-- `bank_service.c`: `bank_create_group`/`bank_update_group` xác minh lại phiên/role bằng `require_admin_tx` trong BEGIN IMMEDIATE. Kiểm tra tham chiếu và ghi cùng transaction. Nhóm chưa tham chiếu giữ group_id, thay con bằng ID DB cấp. Nhóm đã tham chiếu tạo aggregate mới rồi tắt nhóm cũ; không sửa stimuli/câu/options cũ, snapshot, answers/attempts hoặc kết quả.
+- `bank_group_write.c`: ba repository `repo_bank_create_question_tx`, `repo_bank_update_question_metadata_tx`, `repo_bank_update_question_replace_children_tx`. Caller quản lý transaction và rollback; hai hàm sửa tại chỗ từ chối nhóm đã có exam_groups. Chèn câu trước options để dùng FK hoãn của DB v6; không dùng REPLACE hoặc thay foreign_keys. Document compact, giữ trường/trình bày V1 và bỏ trường mở rộng chưa biết.
+- `bank_service.c`: `service_bank_create_question`/`service_bank_update_question` xác minh lại phiên/role bằng `require_admin_tx` trong BEGIN IMMEDIATE. Kiểm tra tham chiếu và ghi cùng transaction. Nhóm chưa tham chiếu giữ group_id, thay con bằng ID DB cấp. Nhóm đã tham chiếu tạo aggregate mới rồi tắt nhóm cũ; không sửa stimuli/câu/options cũ, snapshot, answers/attempts hoặc kết quả.
 - Nhóm tắt có thể chưa đủ điều kiện kho (rỗng, chưa đủ options/slot/ngữ liệu), nhưng phải thỏa cấu trúc và CHECK/FK. Nhóm bật phải có dòng bank_ready_groups trước COMMIT; jlpt_options_valid=false vẫn được dùng cho custom. Không thêm trần số câu cố định; test có nhóm 501 câu.
-- Trước COMMIT, service tải lại đầy đủ nhóm và dùng serializer admin chung từ `bank_handler.c` để kiểm tra response BANK_GET_GROUP với request_id/server_time dài nhất. Hai helper nội bộ `bank_group_detail_json`/`bank_group_readback_fits` dùng chung ánh xạ, không thêm handler ghi. Không lưu nhóm rồi mới phát hiện không đọc lại được vì frame. COMMIT lỗi FK trả INVALID_PAYLOAD; lỗi DB khác giữ INTERNAL_ERROR/SERVER_BUSY. Mọi lỗi rollback cả bản mới và cờ bản cũ.
+- Trước COMMIT, service tải lại đầy đủ nhóm và dùng serializer admin chung từ `bank_handler.c` để kiểm tra response BANK_GET_QUESTION với request_id/server_time dài nhất. Hai helper nội bộ `bank_group_detail_json`/`bank_group_readback_fits` dùng chung ánh xạ, không thêm handler ghi. Không lưu nhóm rồi mới phát hiện không đọc lại được vì frame. COMMIT lỗi FK trả INVALID_PAYLOAD; lỗi DB khác giữ INTERNAL_ERROR/SERVER_BUSY. Mọi lỗi rollback cả bản mới và cờ bản cũ.
 - `bank_write_test.c` có 17 nhóm test trên schema/demo v6: CRUD, bản nháp/readiness/JLPT ba hoặc bốn lựa chọn theo catalog, nội dung/target/Unicode/extension V1, links media, ★, quyền/phiên/role, transaction lồng, tạo phiên bản cho đề chờ/đã đóng, rollback ghi/COMMIT/FK, DB bận, nhóm lớn, biên response đúng 1 MiB, lỗi cấp phát, đọc/lưu nhóm nháp lồng sâu, ngữ liệu v6 có vị trí hổng và ownership/cấp phát input biên tập. ASan/UBSan chạy qua `make -C server sanitize-bank-write`; test mới được thêm vào test/sanitize chung.
 
 **Regression phân loại cấp phát:** input hợp lệ nhưng thiếu bộ nhớ phải trả INTERNAL_ERROR, không thêm issues dữ liệu. Builder JSON truyền riêng mã lỗi; parser document đối chiếu cả mã Jansson và ENOMEM từ allocator POSIX (Jansson có nhánh báo syntax khi malloc thất bại). Bitmap position trả AppErrorCode để phân biệt calloc lỗi với vị trí sai. Encoder dự trù đọc lại nhận DTO do server dựng nên lỗi INVALID_PAYLOAD nội bộ được đổi thành INTERNAL_ERROR. Chỉ chuyển khai báo validator payload T03 có sẵn sang protocol.h của Việt; không đổi xử lý request trên socket hoặc parser. Test quét lần lượt điểm cấp phát JSON của validator/service bằng allocator Jansson, mô phỏng ba bitmap qua linker wrap calloc chỉ trong test, xác nhận rollback nếu hết bộ nhớ sau khi đã tạo nhóm mới/tắt nhóm cũ và xác nhận thao tác thành công sau khi phục hồi allocator. Không thêm hook lỗi vào production.
 
-**Regression PR #25 — độ sâu document:** bỏ trần 128 tầng riêng trong bước thu ID/target của validator ghi. Document ở cả đọc và ghi đều qua Jansson với cùng tùy chọn JSON_REJECT_DUPLICATES; ghi tiếp tục chịu CHECK JSON của SQLite v6, kiểm tra nội dung/liên kết và frame 1 MiB. Không thêm giới hạn tầng thấp hơn trong bước duyệt node để từ chối dữ liệu v6 mà luồng đọc vẫn xử lý được. Test tạo nhóm nháp trực tiếp trên DB với instructions, stimuli, prompt có target và option có media ở 129/256/480 tầng paragraph; đọc bằng bank_get_group, dựng lại input từ DTO đã đọc, lưu nguyên nhóm và đọc lại để đối chiếu nội dung, target, đáp án, metadata media và group_id. Target sai vẫn bị từ chối. Không sửa parser chung, schema, bộ ghép hoặc nghiệp vụ phòng thi.
+**Regression PR #25 — độ sâu document:** bỏ trần 128 tầng riêng trong bước thu ID/target của validator ghi. Document ở cả đọc và ghi đều qua Jansson với cùng tùy chọn JSON_REJECT_DUPLICATES; ghi tiếp tục chịu CHECK JSON của SQLite v6, kiểm tra nội dung/liên kết và frame 1 MiB. Không thêm giới hạn tầng thấp hơn trong bước duyệt node để từ chối dữ liệu v6 mà luồng đọc vẫn xử lý được. Test tạo nhóm nháp trực tiếp trên DB với instructions, stimuli, prompt có target và option có media ở 129/256/480 tầng paragraph; đọc bằng service_bank_get_question, dựng lại input từ DTO đã đọc, lưu nguyên nhóm và đọc lại để đối chiếu nội dung, target, đáp án, metadata media và group_id. Target sai vẫn bị từ chối. Không sửa parser chung, schema, bộ ghép hoặc nghiệp vụ phòng thi.
 
 **Regression PR #25 — vị trí ngữ liệu v6:** `bank_group_prepare_edit` trong bank_service.c chuyển `BankGroupDetail` sang `BankGroupEdit`: tạo mảng stimuli/questions/options riêng, mượn nguyên chuỗi/document từ DTO nguồn. Giữ nguồn sống đến khi gọi xong service ghi; dùng bank_group_edit_free trước hoặc sau khi free nguồn (hàm free chỉ dọn mảng), không dùng input sau khi nguồn đã giải phóng. Helper sắp stimuli theo position cũ rồi đánh lại 1..n; từ chối vị trí nguồn không dương hoặc trùng. Không sửa DTO nguồn, không thay position câu/options, nội dung hoặc ID node/target; không đọc/ghi DB, không kiểm quyền thay service. Validator/wire vẫn bắt buộc 1..n, không tự chấp nhận request bị hổng.
 
 Test đọc nhóm demo 30 có stimuli.position=2 nhưng vẫn bank_ready_groups, chuẩn bị input rồi chỉ đổi transcript và lưu thành phiên bản mới: ngữ liệu mới có position=1, câu/target/đáp án/nội dung giữ nguyên, ngữ liệu cũ vẫn position=2 và snapshot/kết quả không đổi. Test nhóm chưa tham chiếu có vị trí 2/7 lưu tại chỗ thành 1/2 theo đúng thứ tự. Có thêm test nguồn mảng đảo thứ tự, nguồn trùng/không dương, ba điểm calloc lỗi với output rỗng, nguồn không đổi và free lặp an toàn; regression document lồng sâu dùng cùng helper thật thay vì tự ánh xạ trong test.
 
-**Tích hợp sau ở T09.2.7:** Việt viết `handle_bank_create_group` và `handle_bank_update_group`, chuyển wire DTO sang BankGroupInput (borrowed strings cần sống đến hết lời gọi), giải phóng JSON/buffer tạm, trả đúng BankWriteResult. Khi C biên tập DTO đã đọc, dùng bank_group_prepare_edit rồi lưu edit.input và dọn bank_group_edit_free. Khi làm client/UI biên tập, áp dụng cùng quy tắc sắp position ngữ liệu cũ rồi đánh lại 1..n trên bản sao trước khi gửi; không đổi response đọc hoặc nới validator handler để tự sửa input mạng sai. Quân đăng ký hai route khi có handler thật. Hiện chưa có handler/route ghi, Main/Preload hoặc UI ghi; không gửi TCP hai action này để nghiệm thu T09.2.4. Không đánh dấu T09.2.5/T09.2.6/T09.2.7 xong theo phần ghi này. Cách chạy test tại [development.md](development.md#ghi-nhóm-ngân-hàng-admin-t0924).
+**Tích hợp sau ở T09.2.7:** Việt viết `handle_bank_create_question` và `handle_bank_update_question`, chuyển wire DTO sang BankGroupInput (borrowed strings cần sống đến hết lời gọi), giải phóng JSON/buffer tạm, trả đúng BankWriteResult. Khi C biên tập DTO đã đọc, dùng bank_group_prepare_edit rồi lưu edit.input và dọn bank_group_edit_free. Khi làm client/UI biên tập, áp dụng cùng quy tắc sắp position ngữ liệu cũ rồi đánh lại 1..n trên bản sao trước khi gửi; không đổi response đọc hoặc nới validator handler để tự sửa input mạng sai. Quân đăng ký hai route khi có handler thật. Hiện chưa có handler/route ghi, Main/Preload hoặc UI ghi; không gửi TCP hai action này để nghiệm thu T09.2.4. Không đánh dấu T09.2.5/T09.2.6/T09.2.7 xong theo phần ghi này. Cách chạy test tại [development.md](development.md#ghi-nhóm-ngân-hàng-admin-t0924).
 
 ### T09.2.5 — Bật/tắt nhóm và kiểm tra kho dùng được
 
 | Hàm cần viết | Thao tác cụ thể |
 | --- | --- |
-| `bank_group_set_active_tx(db, group_id, active, error)` | UPDATE question_groups.is_active; không thay is_active của các câu một cách ngầm định |
-| `bank_set_group_active(context, request_context, group_id, active, now, out, error)` | Một transaction ghi + quyền admin; bật rồi kiểm tra view và frame công khai trước commit, tắt thì giữ nguyên nội dung/tham chiếu |
+| `repo_bank_set_question_active_tx(db, group_id, active, error)` | UPDATE question_groups.is_active; không thay is_active của các câu một cách ngầm định |
+| `service_bank_set_question_active(context, request_context, group_id, active, now, out, error)` | Một transaction ghi + quyền admin; bật rồi kiểm tra view và frame công khai trước commit, tắt thì giữ nguyên nội dung/tham chiếu |
 
 - [x] Khi bật, tạm đặt is_active=1 trong transaction rồi kiểm tra tồn tại ở bank_ready_groups; lỗi thì rollback cả cờ bật. View đã lọc is_active nên không kiểm tra view khi nhóm còn tắt rồi kết luận nội dung sai.
 - [x] Kiểm tra riêng payload công khai của nhóm bằng exam_plan_group_fits trước khi commit bật; dự phòng metadata tối đa V1, vượt frame trả PAYLOAD_TOO_LARGE và rollback. Không áp trần raw snapshot/admin detail lên transcript riêng tư, không chặn thao tác tắt vì nội dung quá lớn.
@@ -697,24 +697,24 @@ Test đọc nhóm demo 30 có stimuli.position=2 nhưng vẫn bank_ready_groups,
 
 #### Bàn giao T09.2.5 — bật/tắt nhóm phía server
 
-- `bank_group_set_active_tx` trong bank_repository.c chỉ UPDATE question_groups.is_active bằng ID bind, không đổi cờ từng câu, nội dung, difficulty, assets hoặc exam_groups. Yêu cầu transaction caller, không tự commit/rollback hoặc kiểm quyền. ID sai miền trả INVALID_PAYLOAD; ID không tồn tại trả QUESTION_NOT_FOUND; gọi lặp trên nhóm hợp lệ vẫn thành công.
-- `bank_set_group_active` trong bank_service.c mở BEGIN IMMEDIATE rồi gọi require_admin_tx để xác minh phiên/role hiện tại. Sau UPDATE mới đọc summary và bank_ready_groups qua helper nội bộ bank_group_summary_tx. Bật mà không có dòng sẵn sàng trả INVALID_PAYLOAD; helper bank_group_public_fits_tx tiếp tục kiểm tra frame công khai và trả PAYLOAD_TOO_LARGE nếu vượt trần. Mọi lỗi rollback cờ; tắt không yêu cầu nhóm sẵn sàng hoặc đo frame, không tự tắt/bật các câu. Chỉ chuyển summary sau COMMIT; lỗi ghi/đọc/COMMIT rollback, BEGIN lồng không rollback transaction caller.
+- `repo_bank_set_question_active_tx` trong bank_repository.c chỉ UPDATE question_groups.is_active bằng ID bind, không đổi cờ từng câu, nội dung, difficulty, assets hoặc exam_groups. Yêu cầu transaction caller, không tự commit/rollback hoặc kiểm quyền. ID sai miền trả INVALID_PAYLOAD; ID không tồn tại trả QUESTION_NOT_FOUND; gọi lặp trên nhóm hợp lệ vẫn thành công.
+- `service_bank_set_question_active` trong bank_service.c mở BEGIN IMMEDIATE rồi gọi require_admin_tx để xác minh phiên/role hiện tại. Sau UPDATE mới đọc summary và bank_ready_groups qua helper nội bộ repo_bank_get_question_summary_tx. Bật mà không có dòng sẵn sàng trả INVALID_PAYLOAD; helper repo_bank_group_public_fits_tx tiếp tục kiểm tra frame công khai và trả PAYLOAD_TOO_LARGE nếu vượt trần. Mọi lỗi rollback cờ; tắt không yêu cầu nhóm sẵn sàng hoặc đo frame, không tự tắt/bật các câu. Chỉ chuyển summary sau COMMIT; lỗi ghi/đọc/COMMIT rollback, BEGIN lồng không rollback transaction caller.
 - Trả đủ BankGroupSummary: id, question_count, difficulty nullable, is_active, is_referenced, eligible_now và jlpt_options_valid nullable. Nhóm tắt trả eligible_now=false, jlpt_options_valid=null. Nhóm bật có jlpt_options_valid=false vẫn được dùng cho custom; không cố định bốn lựa chọn hoặc tự gán difficulty nhóm NULL. Summary không sở hữu buffer cần free.
 - Bật/tắt không tạo phiên bản nội dung mới dù nhóm đã được đề tham chiếu; việc tắt chỉ loại nhóm khỏi kho chọn mới. Giữ nguyên nội dung, stimuli/questions/options, snapshot, answers/attempts, revision và kết quả cũ. Không phát ROOM_UPDATED/ROOM_LIST_UPDATED vì không đổi RoomSummary của phòng hiện có; phòng chờ vẫn được Quân kiểm tra/ghép lại ở START_ROOM.
-- Không gọi bank_group_load_tx hay validator nhập nội dung. Khi bật, helper bank_group_public_fits_tx mượn snapshot từ bank_group_payloads trong cùng transaction và gọi lại exam_plan_group_fits của Quân, dự phòng group_position/các số metadata phần thi bằng MaxSafeInt cùng SECTION_KNOWLEDGE_READING (tên phần dài nhất V1). Chỉ đo phép chiếu GET_EXAM_SECTION, không dùng độ dài snapshot/admin detail: transcript lớn và stimuli.position hổng của dữ liệu v6 vẫn bật được khi view và frame công khai hợp lệ. Không áp thêm điều kiện biên tập T09.2.4. Snapshot do DB dựng mà không parse được được phân loại INTERNAL_ERROR; statement được dọn cả khi phép đo lỗi.
+- Không gọi repo_bank_get_question_tx hay validator nhập nội dung. Khi bật, helper repo_bank_group_public_fits_tx mượn snapshot từ bank_group_payloads trong cùng transaction và gọi lại exam_plan_group_fits của Quân, dự phòng group_position/các số metadata phần thi bằng MaxSafeInt cùng SECTION_KNOWLEDGE_READING (tên phần dài nhất V1). Chỉ đo phép chiếu GET_EXAM_SECTION, không dùng độ dài snapshot/admin detail: transcript lớn và stimuli.position hổng của dữ liệu v6 vẫn bật được khi view và frame công khai hợp lệ. Không áp thêm điều kiện biên tập T09.2.4. Snapshot do DB dựng mà không parse được được phân loại INTERNAL_ERROR; statement được dọn cả khi phép đo lỗi.
 - `bank_status_test.c` có 12 nhóm test và 21 ca readiness: bật/tắt/lặp, custom/JLPT ba/bốn lựa chọn, nhóm difficulty NULL, câu bị tắt, nhóm rỗng, vị trí câu/options, cấp/dạng, target trùng/sai, nodes, media/loại media, ngữ liệu đọc/nghe và ★. Test quyền/phiên/role/key, DB bận ở BEGIN và COMMIT, COMMIT veto, lỗi SQL, transaction lồng, output rỗng, nhóm v6 lớn và bảo toàn snapshot/kết quả. Regression frame: instructions/stimuli/prompt/options quá lớn bị từ chối bật và rollback, nhóm khác cùng quota vẫn ghép được; nhóm quá cỡ đã bật vẫn tắt được, gọi bật lặp lỗi giữ cờ cũ. Kiểm tra biên frame vừa đủ và thêm một byte, transcript riêng tư lớn vẫn hợp lệ dù raw snapshot vượt trần, lỗi đọc view payload rollback. Fixture schema/demo v6 trong RAM, ca BUSY dùng file /tmp tự dọn; ca đáp án thiếu cố ý nhập dữ liệu FK sai chỉ trong DB test. Test/sanitize chung đã bao gồm bộ trạng thái, có lệnh riêng test-bank-status/sanitize-bank-status.
 
-**Tích hợp T09.2.7 tiếp theo:** Việt viết handle_bank_set_group_active, đọc đúng group_id/is_active, gọi service và trả `{group: BankGroupSummary}` theo serializer admin. Quân đăng ký route khi handler thật đã có. Lượt này chưa thêm handler/route, API Main/Preload hoặc UI trạng thái; không đánh dấu action đã chạy qua TCP. Không sửa schema v6, router/net, bộ ghép hoặc exam/assets của Quân. Cách chạy test tại [development.md](development.md#bậttắt-nhóm-ngân-hàng-admin-t0925).
+**Tích hợp T09.2.7 tiếp theo:** Việt viết handle_bank_set_question_active, đọc đúng group_id/is_active, gọi service và trả `{group: BankGroupSummary}` theo serializer admin. Quân đăng ký route khi handler thật đã có. Lượt này chưa thêm handler/route, API Main/Preload hoặc UI trạng thái; không đánh dấu action đã chạy qua TCP. Không sửa schema v6, router/net, bộ ghép hoặc exam/assets của Quân. Cách chạy test tại [development.md](development.md#bậttắt-nhóm-ngân-hàng-admin-t0925).
 
 ### T09.2.6 — Media: tạo phiên bản mới, upload và xem trước admin
 
 | Hàm cần viết | Thao tác cụ thể |
 | --- | --- |
-| `bank_assets_page_tx(db, page, out, error)` / `bank_list_assets` | SELECT assets để chọn phiên bản đã có, phân trang; dịch vụ kiểm tra admin |
-| `bank_asset_find_tx(db, asset_id, out_access, error)` | Lấy metadata và storage_key cho server; có thể dùng AssetAccess của Quân, không trả đường dẫn cho UI |
-| `bank_asset_insert_tx(db, asset_version, out_metadata, error)` | Chỉ INSERT assets với id/storage_key mới; không có UPSERT/UPDATE/DELETE |
-| `bank_upload_begin`, `bank_upload_write_chunk`, `bank_upload_finish`, `bank_upload_abort` | Upload vào tệp tạm, quản lý tiến độ trong RAM, giới hạn từng chunk/tổng tệp; finish tính metadata thực tế và đăng ký phiên bản mới |
-| `bank_get_asset_chunk(context, request_context, input, now, out, error)` | Xem trước admin: xác thực role, đọc metadata rồi gọi helper đọc tệp thuần của Quân; ánh xạ kết quả sang BankAssetChunk không có exam_id |
+| `repo_bank_list_assets_tx(db, page, out, error)` / `service_bank_list_assets` | SELECT assets để chọn phiên bản đã có, phân trang; dịch vụ kiểm tra admin |
+| `repo_bank_find_asset_tx(db, asset_id, out_access, error)` | Lấy metadata và storage_key cho server; có thể dùng AssetAccess của Quân, không trả đường dẫn cho UI |
+| `repo_bank_insert_asset_tx(db, asset_version, out_metadata, error)` | Chỉ INSERT assets với id/storage_key mới; không có UPSERT/UPDATE/DELETE |
+| `service_bank_upload_begin`, `service_bank_upload_chunk`, `service_bank_upload_finish`, `service_bank_upload_abort` | Upload vào tệp tạm, quản lý tiến độ trong RAM, giới hạn từng chunk/tổng tệp; finish tính metadata thực tế và đăng ký phiên bản mới |
+| `service_bank_get_asset_chunk(context, request_context, input, now, out, error)` | Xem trước admin: xác thực role, đọc metadata rồi gọi helper đọc tệp thuần của Quân; ánh xạ kết quả sang BankAssetChunk không có exam_id |
 
 - [x] Chốt mặc định ở T01/T09.2.1: NQ_BANK_UPLOAD_DEFAULT_LIMITS cho maximum_file_bytes=104857600 (100 MiB/file), idle_timeout_seconds=120, maximum_uploads=2 toàn server; client có DEFAULT_BANK_MAX_FILE_BYTES tương ứng. Chưa cần thêm tùy chọn CLI hoặc bảng DB.
 - [x] Triển khai create/destroy/expire và workflow registry từ mặc định trên: id upload do server tạo, gắn với tài khoản/phiên; kiểm tra quyền mỗi request, dung lượng, offset/chunk và cách hủy. Chunk tối đa 49152 byte trước base64, frame tối đa 1 MiB. Thời gian chờ tính từ BEGIN/chunk hợp lệ gần nhất, không phải tổng thời gian upload. Không có bảng upload hoặc khôi phục tiến độ sau restart. Đã nối vòng đời registry vào app/loop khi tích hợp, có test khởi tạo, timer, shutdown và rollback khi khởi tạo lỗi.
@@ -727,8 +727,8 @@ Test đọc nhóm demo 30 có stimuli.position=2 nhưng vẫn bank_ready_groups,
 
 #### Bàn giao T09.2.6 — media/upload phía server
 
-- Việt triển khai `bank_media_repository.c`, `bank_media_service.c`, `bank_upload.c`, header riêng `bank_media_internal.h`; API public giữ nguyên chữ ký trong question_bank.h, có Doxygen. Repository dùng transaction caller. Service tự mở/commit/rollback, xác minh DB/session/role hiện hành mỗi thao tác; chủ upload được so bằng user_id/session_id thực từ session_check_bound_tx, không dùng identity payload hoặc snapshot context.
-- `bank_assets_page_tx`/`bank_list_assets`: metadata xếp id ASC, limit+1, có thể rút ngắn trang theo frame thực với request_id/server_time tối đa V1. Client tăng offset theo items.length khi has_more. `bank_asset_find_tx` giữ storage_key nội bộ; `bank_asset_insert_tx` chỉ INSERT ID/key mới, từ chối metadata sai/trùng và đảm bảo response FINISH/trang limit=1 vừa frame. Lỗi SQL ngoài ràng buộc dữ liệu vẫn INTERNAL_ERROR; không lộ SQL/path. `bank_get_asset_chunk` xác minh admin trong snapshot đọc, gọi helper asset_read_chunk của Quân và kiểm tra frame preview; không có exam_id, không tự cấp quyền bài thi.
+- Việt triển khai `bank_media_repository.c`, `bank_media_service.c`, `bank_upload.c`, header riêng `bank_media_internal.h`; API public giữ nguyên chữ ký trong question_bank.h, có Doxygen. Repository dùng transaction caller. Service tự mở/commit/rollback, xác minh DB/session/role hiện hành mỗi thao tác; chủ upload được so bằng user_id/session_id thực từ repo_check_bound_session_tx, không dùng identity payload hoặc snapshot context.
+- `repo_bank_list_assets_tx`/`service_bank_list_assets`: metadata xếp id ASC, limit+1, có thể rút ngắn trang theo frame thực với request_id/server_time tối đa V1. Client tăng offset theo items.length khi has_more. `repo_bank_find_asset_tx` giữ storage_key nội bộ; `repo_bank_insert_asset_tx` chỉ INSERT ID/key mới, từ chối metadata sai/trùng và đảm bảo response FINISH/trang limit=1 vừa frame. Lỗi SQL ngoài ràng buộc dữ liệu vẫn INTERNAL_ERROR; không lộ SQL/path. `service_bank_get_asset_chunk` xác minh admin trong snapshot đọc, gọi helper asset_read_chunk của Quân và kiểm tra frame preview; không có exam_id, không tự cấp quyền bài thi.
 - Registry một luồng, mặc định 100 MiB/file, 2 slot toàn server, 120 giây idle. Giữ ID ngẫu nhiên hex 64 ký tự, user_id/session_id, tiến độ, deadline và descriptor, không giữ token/password hoặc cả file trong RAM. BEGIN/CHUNK/ABORT dùng transaction đọc ngắn; FINISH dùng BEGIN IMMEDIATE. Chunk là byte đã giải mã dài 1..49152, offset phải bằng next_offset, không vượt khai báo; chỉ gia hạn sau ghi đủ. Ghi lỗi hủy slot vì có thể đã ghi một phần. FINISH thiếu byte giữ upload; BEGIN DB bận giữ nguyên upload. Lỗi sau kiểm đủ byte (MIME/hash/file/INSERT/COMMIT) hủy upload và dọn file mới, trả lỗi để client bắt đầu mới. FINISH/ABORT lặp sau hoàn tất trả INVALID_STATE.
 - media_root phải tồn tại; module tự tạo `.bank-upload` và `bank-assets` nếu thiếu, từ chối symlink ở hai thư mục này. Mở tệp tạm O_EXCL/O_NOFOLLOW, ghi từng chunk với pwrite/EINTR; FINISH đối chiếu kích thước file, nhận diện PNG/JPEG/GIF/WebP, WAV/MP3/Ogg audio/FLAC và hash SHA-256 streaming bằng libsodium đã có. Alias MIME và giới hạn nhận diện header ghi tại protocol mục 7.4.4; không giải mã toàn bộ file. Công bố bằng hard link tên ngẫu nhiên mới và fsync trước INSERT; cleanup chỉ unlink đường dẫn còn trỏ đúng dev/inode của upload. Không ghi đè/xóa file đã COMMIT. Giữ mặc định media_root=sql để media demo tiếp tục đọc được; thư mục runtime mới dưới server/sql được gitignore. Không đổi config/schema hoặc thêm phụ thuộc thư viện.
 - Expire/destroy chỉ dọn tệp tạm còn thuộc registry đang sống, không quét folder hoặc xóa asset đăng ký. ABORT không xóa được file trả INTERNAL_ERROR và giữ slot; expire sẽ thử dọn lại, upload hết hạn vẫn không được ghi tiếp. Destroy dọn best effort và đóng descriptor; crash/lỗi I/O có thể để file mồ côi cần đối soát thủ công giữa filesystem và bảng assets. Registry không sống qua restart; không hứa resume tiến độ upload. Không có transaction chung file/DB; tránh tự xóa file ngoài registry khi startup.
@@ -740,12 +740,12 @@ Test đọc nhóm demo 30 có stimuli.position=2 nhưng vẫn bank_ready_groups,
 
 **Đồng bộ nhánh với main:** đã giải conflict docs/development.md, server/Makefile và server/tests/Makefile, giữ đủ tài liệu cùng nguồn/target test/sanitize của media, answer-reader và history. Các thay đổi UI lịch sử và phần của Quân từ main được giữ nguyên. Bản sửa nghiệp vụ chỉ nằm ở bank_upload.c và regression bank_media_test.c. Đã kiểm tra build server và toàn bộ test C bằng make -C server -j2 all test; 14 nhóm media và sanitize-bank-media (ASan/UBSan/leak) đều đạt sau khi gộp.
 
-**Tích hợp tiếp:** Việt viết handler media ở T09.2.7: BEGIN/FINISH trả asset/upload theo DTO, CHUNK giải mã base64 chuẩn có padding rồi gọi bank_upload_write_chunk, không truyền chuỗi base64 vào bytes; áp mặc định length=49152 cho preview khi omit. Handler nhận registry từ services->bank_uploads. Vòng đời đã tích hợp: app init gọi bank_upload_registry_create(&NQ_BANK_UPLOAD_DEFAULT_LIMITS, &services->bank_uploads, error); timer của vòng net gọi bank_upload_expire(services->bank_uploads, now) mỗi giây với Unix giây; app shutdown gọi bank_upload_registry_destroy(&services->bank_uploads) trước hủy session/DB/config. Khởi tạo registry lỗi hoặc TLS khởi tạo lỗi đều đi qua cleanup. Đăng ký route khi handler thật sẵn sàng; chưa nghiệm thu upload qua TCP. Client kiểm File.size/bytes.byteLength, điều phối upload/preview và cleanup ở T09.2.7; checkbox client phía trên còn mở có chủ ý. Cách chạy test tại [development.md](development.md#media-và-upload-ngân-hàng-admin-t0926).
+**Tích hợp tiếp:** Việt viết handler media ở T09.2.7: BEGIN/FINISH trả asset/upload theo DTO, CHUNK giải mã base64 chuẩn có padding rồi gọi service_bank_upload_chunk, không truyền chuỗi base64 vào bytes; áp mặc định length=49152 cho preview khi omit. Handler nhận registry từ services->bank_uploads. Vòng đời đã tích hợp: app init gọi bank_upload_registry_create(&NQ_BANK_UPLOAD_DEFAULT_LIMITS, &services->bank_uploads, error); timer của vòng net gọi bank_upload_expire(services->bank_uploads, now) mỗi giây với Unix giây; app shutdown gọi bank_upload_registry_destroy(&services->bank_uploads) trước hủy session/DB/config. Khởi tạo registry lỗi hoặc TLS khởi tạo lỗi đều đi qua cleanup. Đăng ký route khi handler thật sẵn sàng; chưa nghiệm thu upload qua TCP. Client kiểm File.size/bytes.byteLength, điều phối upload/preview và cleanup ở T09.2.7; checkbox client phía trên còn mở có chủ ý. Cách chạy test tại [development.md](development.md#media-và-upload-ngân-hàng-admin-t0926).
 
 ### T09.2.7 — Handler, IPC và page quản lý ngân hàng
 
 - [x] Việt viết handler quản trị tương ứng các dịch vụ trên; mỗi handler chỉ đọc/kiểm tra payload và tạo response. Quân tích hợp đăng ký route ở router khi có handler thực tế; không chuyển nghiệp vụ admin sang Quân. Dùng danh sách 42 action/kiểu request-response chung đã có từ T01.
-- [x] Bổ sung API Main/Preload cụ thể: `listBankGroups`, `getBankGroup`, `createBankGroup`, `updateBankGroup`, `setBankGroupActive`, `listBankTopics`, `getBankTypeCatalog`, `listBankAssets`, `uploadBankAsset`, `previewBankAsset` và các listener/cleanup cần thiết. Không expose thao tác SQL hoặc đường dẫn server.
+- [x] Bổ sung API Main/Preload cụ thể: `listBankQuestions`, `getBankQuestion`, `createBankQuestion`, `updateBankQuestion`, `setBankQuestionActive`, `listBankTopics`, `getBankTypeCatalog`, `listBankAssets`, `uploadBankAsset`, `previewBankAsset` và các listener/cleanup cần thiết. Không expose thao tác SQL hoặc đường dẫn server.
 - [x] Page danh sách ngân hàng: lọc/phân trang, bật/tắt nhóm, phân biệt inactive/eligible_now/JLPT-compatible; không chỉ hiển thị các nhóm sẵn sàng như danh mục chọn đề của Quân.
 - [x] Page biên tập nhóm: instructions/transcript, tư liệu, câu hỏi, chủ đề/độ khó, cấp/dạng, lựa chọn và đáp án đúng; thêm/bớt/sắp thứ tự trong cùng aggregate, render document bằng component nội dung của client.
 - [x] Page/media picker và xem trước dùng API admin riêng; sau tạo phiên bản nhóm mới chuyển UI sang group_id trả về. Không coi ẩn nút ở UI là kiểm tra quyền server.
@@ -776,7 +776,7 @@ Test đọc nhóm demo 30 có stimuli.position=2 nhưng vẫn bank_ready_groups,
 
 **Bổ sung seed đúng category:** bốn chủ đề mẫu Từ vựng/Ngữ pháp/Đọc hiểu/Nghe hiểu ánh xạ đúng jlpt_question_types.category; 24 mẫu mỗi cấp/dạng/độ khó giữ kho 9.960 nhóm/13.140 câu. Có chế độ chuẩn hoá mock cũ với SQLite backup, giữ ID nhóm/câu và ID topic đang được bài đã bắt đầu tham chiếu, bảo toàn nội dung/đáp án/media và toàn bộ hàng bài/snapshot/kết quả/tài khoản. Tên topic lịch sử có thể đổi theo tên chuẩn. Từ chối đoán nội dung riêng hoặc thay bộ lọc của bài chờ. Sáu test seed và nghiệm thu TLS kiểm dữ liệu mẫu, không đổi schema/protocol hay phần Quân.
 
-**Bổ sung bộ lọc entry_kind:** request BANK_LIST_GROUPS nhận tuỳ chọn single/group; omit là tất cả, null/all/sai kiểu bị từ chối ở codec/validator/handler. Server phân loại toàn aggregate theo catalog/custom stimuli trước LIMIT/OFFSET và kết hợp AND với bộ lọc cũ. UI thêm Loại nội dung và reset trang khi đổi, không lọc cục bộ sau phân trang. Đã bổ sung regression C, Main/codec/typecheck, sáu ca admin TLS (gồm dữ liệu xen kẽ và kho 9.960 nhóm) và Electron cho đổi loại/phân trang/kết hợp trạng thái. Mở rộng protocol request theo phê duyệt; schema DB, response và phần planner/chấm của Quân giữ nguyên. Nâng và restart server trước khi dùng client mới; client cũ omit trường vẫn hoạt động. Toàn bộ dropdown thanh lọc đã đổi sang shadcn Select; chọn Câu đơn chỉ hiện độ khó câu, chọn Nhóm chỉ hiện độ khó nhóm, Tất cả hiện cả hai. Xoá giá trị độ khó bị ẩn trong state và trước request, không phục hồi ngầm; regression dùng input chuột/bàn phím Chromium thật để mở/chọn ba item, Escape/focus, rồi xác minh kết quả lọc/phân trang. Không chỉ đặt value/phát change trong DOM như test cũ.
+**Bổ sung bộ lọc entry_kind:** request BANK_LIST_QUESTIONS nhận tuỳ chọn single/group; omit là tất cả, null/all/sai kiểu bị từ chối ở codec/validator/handler. Server phân loại toàn aggregate theo catalog/custom stimuli trước LIMIT/OFFSET và kết hợp AND với bộ lọc cũ. UI thêm Loại nội dung và reset trang khi đổi, không lọc cục bộ sau phân trang. Đã bổ sung regression C, Main/codec/typecheck, sáu ca admin TLS (gồm dữ liệu xen kẽ và kho 9.960 nhóm) và Electron cho đổi loại/phân trang/kết hợp trạng thái. Mở rộng protocol request theo phê duyệt; schema DB, response và phần planner/chấm của Quân giữ nguyên. Nâng và restart server trước khi dùng client mới; client cũ omit trường vẫn hoạt động. Toàn bộ dropdown thanh lọc đã đổi sang shadcn Select; chọn Câu đơn chỉ hiện độ khó câu, chọn Nhóm chỉ hiện độ khó nhóm, Tất cả hiện cả hai. Xoá giá trị độ khó bị ẩn trong state và trước request, không phục hồi ngầm; regression dùng input chuột/bàn phím Chromium thật để mở/chọn ba item, Escape/focus, rồi xác minh kết quả lọc/phân trang. Không chỉ đặt value/phát change trong DOM như test cũ.
 
 **Thứ tự triển khai:** T09.2.1 → T09.2.2 → T09.2.3 → T09.2.4 → T09.2.5; T09.2.6 làm khi DTO/upload đã chốt, trước hoàn tất picker ở T09.2.7; T09.2.8 bổ sung trong từng bước và chạy tích hợp cuối. Tích hợp theo thứ tự dịch vụ → handler/validator → đăng ký router → Main/Preload → UI → kiểm thử tích hợp. Dịch vụ nhận ServiceContext/RequestContext/now và trả output/AppError theo quy ước chung; repository nhận sqlite3* và dùng transaction caller. Các chữ ký/DTO chính thức đã có ở header T09.2.1, chưa có stub nghiệp vụ trong T01.
 
@@ -794,7 +794,7 @@ Phân file từ đầu: Quân giữ `exam_handler.c`, `exam_service.c`, `exam_re
 | Repository | `repo_attempt_find_tx(exam_id, user_id, out)` | Metadata bài, số đáp án, revision |
 | Repository | `repo_exam_sections_load_tx(exam_id, out)` | Sections và offset |
 | Repository | `exam_groups_page_tx(exam_id, section, cursor, limit, out)` | Đọc nguyên nhóm, lọc phần trước khi serialize |
-| Repository | `answers_page_tx(exam_id, user_id, revision, cursor, limit, out)` | Kiểm tra revision và đọc trang cùng snapshot |
+| Repository | `repo_get_exam_answers_tx(exam_id, user_id, revision, cursor, limit, out)` | Kiểm tra revision và đọc trang cùng snapshot |
 | Repository | `repo_answer_upsert_tx(exam_id, user_id, position, option)` | UPSERT lựa chọn; trigger DB tăng revision |
 | Repository | `repo_answer_delete_tx(exam_id, user_id, position)` | Xóa; chưa có thì không đổi revision |
 | Repository | `repo_attempt_submit_tx(exam_id, user_id, reason, timestamp)` | Ghi nộp một lần theo vòng đời DB |
@@ -802,7 +802,7 @@ Phân file từ đầu: Quân giữ `exam_handler.c`, `exam_service.c`, `exam_re
 | Repository | `repo_exam_close_tx(exam_id, closed_at)` | Đóng đề, trigger hoàn tất bài chưa nộp |
 | Service | `exam_current_section(exam, sections, now, out)` | Khoảng thời gian [start,end), không tin đồng hồ client |
 | Service | `service_exam_get_state(context, exam_id, out)` | Quyền sở hữu, quá hạn, metadata và result; không nhúng answers |
-| Service | `exam_get_answers(context, input, out)` | Trang lựa chọn cá nhân, đọc được sau kết thúc |
+| Service | `service_get_exam_answers(context, input, out)` | Trang lựa chọn cá nhân, đọc được sau kết thúc |
 | Service | `service_exam_get_section(context, input, out)` | Chỉ phần hiện tại của bài chưa nộp; whitelist trường công khai |
 | Service | `service_exam_update_answer(context, input, out)` | Kiểm tra bài/phần/câu/lựa chọn rồi lưu và trả revision |
 | Service | `service_exam_clear_answer(context, input, out)` | Điều kiện như update; xóa idempotent khi chưa có |
@@ -820,10 +820,10 @@ Ranh giới từng nhóm hàm:
 
 - **Quân:** `repo_exam_find_tx`, `repo_attempt_find_tx`, `repo_exam_sections_load_tx`, `exam_groups_page_tx`, `repo_answer_upsert_tx`, `repo_answer_delete_tx`, `repo_attempt_submit_tx`, `repo_attempt_result_load_tx`, `repo_exam_close_tx`, `exam_current_section`, `service_exam_get_state`, `service_exam_get_section`, `service_exam_update_answer`, `service_exam_clear_answer`, `service_exam_submit`, `service_exam_start_tx`, `service_exam_finalize_due_tx`, `service_exam_timer_tick`. Handler GET_EXAM, GET_EXAM_SECTION, UPDATE_ANSWER, CLEAR_ANSWER, SUBMIT_EXAM tương ứng do Quân viết.
 - **Quân — media server:** `service_asset_find_authorized_tx`, `asset_read_chunk`, `service_exam_get_asset`, `asset_access_free`, `asset_chunk_data_free`, `asset_chunk_free`; handler GET_ASSET. Kiểm tra phiên/quyền/phần thi ở mỗi chunk bằng logic exam dùng chung và hàm quyền của Việt ở T07.
-- **Việt:** `answers_page_tx`, `exam_get_answers`; handler GET_EXAM_ANSWERS. Client gọi GET_ASSET của Quân qua `downloadAsset` ở T14; không triển khai repository/service đọc file media phía server.
+- **Việt:** `repo_get_exam_answers_tx`, `service_get_exam_answers`; handler GET_EXAM_ANSWERS. Client gọi GET_ASSET của Quân qua `downloadAsset` ở T14; không triển khai repository/service đọc file media phía server.
 - **Cùng thống nhất:** DTO/state và header; Việt gọi các hàm của Quân từ luyện tập/UI. Không viết lại các hàm lưu/nộp/chấm trong module practice hoặc history.
 
-Các dịch vụ đọc có thể hoàn tất bài quá hạn (`exam_get_answers`, `service_exam_get_asset`, `history_list_my_exams`, `history_get`) nhận thêm EventBatch đầu ra trong header để không mất sự kiện sau commit. Handler chuyển batch cho router/net như các thao tác ghi; dùng transaction ghi khi gọi `service_exam_finalize_due_tx`. Không phát sự kiện của transaction thất bại.
+Các dịch vụ đọc có thể hoàn tất bài quá hạn (`service_get_exam_answers`, `service_exam_get_asset`, `service_list_my_exams`, `service_get_history`) nhận thêm EventBatch đầu ra trong header để không mất sự kiện sau commit. Handler chuyển batch cho router/net như các thao tác ghi; dùng transaction ghi khi gọi `service_exam_finalize_due_tx`. Không phát sự kiện của transaction thất bại.
 
 - [x] GET_EXAM_ANSWERS có repository/service/handler của Việt: kiểm tra revision/count/page trong một read transaction; không giữ transaction giữa hai trang. Quân đã đăng ký route qua TLS trong PR #33.
 - [x] Các action T10 của Quân xử lý quá hạn trước; timer chạy từ vòng I/O. API đọc đáp án/lịch sử gọi lại helper khi Việt tích hợp.
@@ -842,9 +842,9 @@ Các dịch vụ đọc có thể hoàn tất bài quá hạn (`exam_get_answers
 ### Bàn giao T10 — answer-reader của Việt
 
 - Đã triển khai `server/src/exam/answer_reader_repository.c`, `answer_reader_service.c`, `answer_reader_handler.c` và header riêng `answer_reader_internal.h`. API public/ownership tại `answer_reader.h`; handler đã có chữ ký chung trong protocol.h. Không đổi DTO/action/codec hoặc các file exam_* hiện có của Quân, không thêm schema/migration. Các hàm mới có Doxygen, hàm xử lý dài có chú thích từng bước.
-- `answers_page_tx(db, trusted_user_id, input, out, error)` yêu cầu transaction caller. Kiểm miền exam_id/user/revision/cursor/limit, phân biệt đề thiếu EXAM_NOT_FOUND với không có attempt FORBIDDEN. Đọc revision trước; stale trả ANSWERS_CHANGED, AppError.has_answers_revision=true và answers_revision hiện tại, output rỗng. Không gọi app_error_set sau đó làm mất details. COUNT và SELECT trang chỉ truy cập đúng cặp exam/user bằng khóa chính answers, không đọc snapshot/đáp án đúng để phân trang.
+- `repo_get_exam_answers_tx(db, trusted_user_id, input, out, error)` yêu cầu transaction caller. Kiểm miền exam_id/user/revision/cursor/limit, phân biệt đề thiếu EXAM_NOT_FOUND với không có attempt FORBIDDEN. Đọc revision trước; stale trả ANSWERS_CHANGED, AppError.has_answers_revision=true và answers_revision hiện tại, output rỗng. Không gọi app_error_set sau đó làm mất details. COUNT và SELECT trang chỉ truy cập đúng cặp exam/user bằng khóa chính answers, không đọc snapshot/đáp án đúng để phân trang.
 - Cursor theo position ASC, chỉ các lựa chọn có trong answers; limit+1 quyết định next_after_position là vị trí cuối đã trả khi còn mục. Hết dữ liệu/cursor qua cuối trả items rỗng và cursor null. answer_count là tổng lựa chọn trong cùng snapshot, không phải số câu của đề. Một trang tối đa 100 cặp số nguyên an toàn V1 nên luôn vừa frame, không thêm trần số lựa chọn của cả bài. AnswerPage sở hữu mảng, dọn bằng answer_page_free; statement được finalize trước khi trả và repository không tự commit/rollback.
-- `exam_get_answers` xác minh phiên hiện hành bằng require_authenticated_tx, kiểm attempt bằng require_attempt_owner_tx; không dùng user_id/session_id payload hoặc context để cấp quyền, không có admin bypass. Trường hợp bình thường chỉ giữ transaction đọc, vẫn đọc được khi kết nối khác đang giữ RESERVED write lock. Đọc được khi chưa có lựa chọn, đã nộp, đề đóng và các phần đã qua; không gọi require_active_section và không cấp lại quyền sửa bài cũ.
+- `service_get_exam_answers` xác minh phiên hiện hành bằng require_authenticated_tx, kiểm attempt bằng require_attempt_owner_tx; không dùng user_id/session_id payload hoặc context để cấp quyền, không có admin bypass. Trường hợp bình thường chỉ giữ transaction đọc, vẫn đọc được khi kết nối khác đang giữ RESERVED write lock. Đọc được khi chưa có lựa chọn, đã nộp, đề đóng và các phần đã qua; không gọi require_active_section và không cấp lại quyền sửa bài cũ.
 - Nếu snapshot đầu xác định đề quá hạn, service kết thúc read transaction, mở BEGIN IMMEDIATE rồi xác minh lại quyền và gọi API public service_exam_finalize_due_tx của Quân. Chỉ sau COMMIT mới chuyển EventBatch cho caller; lỗi ghi/COMMIT rollback và hủy batch tạm. Sau đó mở snapshot đọc mới, xác minh lại quyền rồi lấy trang. Lỗi đọc hoặc ANSWERS_CHANGED sau đó không thu hồi sự kiện timeout đã COMMIT. Không viết lại nộp/chấm/đóng đề và không dùng header exam_internal.h của Quân. BEGIN lồng không rollback transaction caller; mọi snapshot của service đều kết thúc trong một request.
 - `handle_get_exam_answers` kiểm action/payload bằng validator T03 hiện có, chỉ áp mặc định after_position=0/limit=100 khi omit; null/sai kiểu/ngoài miền bị từ chối. Response có exam_id/answers_revision/answer_count/items/next_after_position, mỗi item chỉ có position/selected_option_position. Không có đáp án đúng, transcript, nội dung câu hoặc tài khoản người khác. Lỗi nghiệp vụ trả AppError để tầng net dựng error response; ANSWERS_CHANGED giữ details.answers_revision hiện tại. Handler tạo response thành công độc lập rồi free page, giữ EventBatch đã commit cả khi dựng JSON/encode thất bại.
 - `answer_reader_test.c` có 15 nhóm test: repository/miền số/transaction caller, trang thưa/qua cuối/chính xác limit, room/practice trước và sau nộp/đóng, revision đổi do đổi/xóa lựa chọn, helper ghi/xóa của Quân không đổi revision khi không đổi dữ liệu, quyền/phiên/role/giả identity, validator/default/extension V1, error details và frame, timeout commit/rollback/events cả khi đọc/JSON lỗi, nested transaction, quét lỗi cấp phát JSON và calloc trang, WAL snapshot khi kết nối khác ghi, đọc khi có writer và BUSY ở bước hoàn tất, lựa chọn phần đã qua và phục hồi 25.000 lựa chọn qua 250 trang. Fixture schema/demo v6 trong RAM; ca cạnh tranh dùng file /tmp riêng tự dọn. Fixture lịch sử phần cũ và batch 25.000 chỉ tạm bỏ answers_insert_open trong DB test khi seed rồi khôi phục; vẫn giữ trigger revision, snapshot lớn gồm 25 nhóm x 1000 câu được start qua helper thật và mỗi nhóm vừa frame. Không thêm hook lỗi vào production.
@@ -867,8 +867,8 @@ PR #31 bàn giao handler và test codec. PR #33 nối route và bổ sung hai ca
 
 | Hàm | Việc cần làm |
 | --- | --- |
-| `practice_start(context, config, out_state)` | Một transaction: tạo exam practice, DB tự thêm owner attempt; gọi API kiểm tra/ghép/lưu plan và bắt đầu/đọc state của Quân |
-| `practice_exam_insert_tx(user_id, config, out_id)` | INSERT exams practice; không chèn owner attempt lần hai vì DB đã có trigger |
+| `service_start_practice(context, config, out_state)` | Một transaction: tạo exam practice, DB tự thêm owner attempt; gọi API kiểm tra/ghép/lưu plan và bắt đầu/đọc state của Quân |
+| `repo_insert_practice_exam_tx(user_id, config, out_id)` | INSERT exams practice; không chèn owner attempt lần hai vì DB đã có trigger |
 | `handle_start_practice(context, request)` | Adapter action START_PRACTICE |
 | `startPractice(config)` | Main/Preload/feature API tới server |
 | Page thiết lập luyện tập | Chọn cấu hình, báo thiếu kho và bắt đầu |
@@ -976,16 +976,16 @@ Quân cung cấp GET_ASSET ở T10. Việt thực hiện tải chunk, ghép byte
 
 **File:** `src/history/history_handler.c`, `history_service.c`, `history_repository.c`; `features/results`, `history`.
 
-**T15.1 — API đọc cá nhân:** Việt viết `my_exams_page_tx`, `history_page_tx`, `history_list_my_exams`, `history_get`, hai handler và API Main/Preload `listMyExams`/`getHistory`. Phụ thuộc T07 và các helper metadata/deadline của Quân ở T10; không phụ thuộc T12 hoặc UI T14. Phần này làm sớm để T14 phục hồi bài mà không gọi API chưa tồn tại.
+**T15.1 — API đọc cá nhân:** Việt viết `repo_list_my_exams_tx`, `repo_get_history_tx`, `service_list_my_exams`, `service_get_history`, hai handler và API Main/Preload `listMyExams`/`getHistory`. Phụ thuộc T07 và các helper metadata/deadline của Quân ở T10; không phụ thuộc T12 hoặc UI T14. Phần này làm sớm để T14 phục hồi bài mà không gọi API chưa tồn tại.
 
 **T15.2 — giao diện kết quả/lịch sử/biểu đồ:** Việt viết page kết quả cá nhân, kết quả phòng và lịch sử có biểu đồ; cùng `getRoomResults` phía client và `buildHistorySeries` sau khi T12/T14 sẵn sàng. Repository/service/handler kết quả phòng phía C vẫn do Quân ở T12, không nằm trong phần Việt viết lại.
 
 | Hàm | Việc cần làm |
 | --- | --- |
-| `my_exams_page_tx(user_id, filter, out)` | Các attempts của người dùng, gồm chờ/đang chạy/kết thúc |
-| `history_page_tx(user_id, filter, out)` | Bài đã nộp từ attempt_history, sắp thứ tự theo protocol |
-| `history_list_my_exams(context, input, out)` | Việt kiểm tra auth, gọi logic quá hạn của Quân rồi đọc danh sách lượt |
-| `history_get(context, input, out)` | Service lịch sử cá nhân |
+| `repo_list_my_exams_tx(user_id, filter, out)` | Các attempts của người dùng, gồm chờ/đang chạy/kết thúc |
+| `repo_get_history_tx(user_id, filter, out)` | Bài đã nộp từ attempt_history, sắp thứ tự theo protocol |
+| `service_list_my_exams(context, input, out)` | Việt kiểm tra auth, gọi logic quá hạn của Quân rồi đọc danh sách lượt |
+| `service_get_history(context, input, out)` | Service lịch sử cá nhân |
 | `handle_list_my_exams(context, request)` | Action LIST_MY_EXAMS |
 | `handle_get_history(context, request)` | Action GET_HISTORY |
 | `listMyExams(filter)` / `getHistory(filter)` | Client API có phân trang |
@@ -1066,11 +1066,11 @@ Toàn bộ API client/Preload ở cột cuối do **Việt** viết, kể cả k
 | GET_HISTORY | handle_get_history | Việt | getHistory |
 | BANK_LIST_TOPICS | handle_bank_list_topics | Việt | listBankTopics |
 | BANK_GET_TYPE_CATALOG | handle_bank_get_type_catalog | Việt | getBankTypeCatalog |
-| BANK_LIST_GROUPS | handle_bank_list_groups | Việt | listBankGroups |
-| BANK_GET_GROUP | handle_bank_get_group | Việt | getBankGroup |
-| BANK_CREATE_GROUP | handle_bank_create_group | Việt | createBankGroup |
-| BANK_UPDATE_GROUP | handle_bank_update_group | Việt | updateBankGroup |
-| BANK_SET_GROUP_ACTIVE | handle_bank_set_group_active | Việt | setBankGroupActive |
+| BANK_LIST_QUESTIONS | handle_bank_list_questions | Việt | listBankQuestions |
+| BANK_GET_QUESTION | handle_bank_get_question | Việt | getBankQuestion |
+| BANK_CREATE_QUESTION | handle_bank_create_question | Việt | createBankQuestion |
+| BANK_UPDATE_QUESTION | handle_bank_update_question | Việt | updateBankQuestion |
+| BANK_SET_QUESTION_ACTIVE | handle_bank_set_question_active | Việt | setBankQuestionActive |
 | BANK_LIST_ASSETS | handle_bank_list_assets | Việt | listBankAssets |
 | BANK_GET_ASSET_CHUNK | handle_bank_get_asset_chunk | Việt | Main tải chunk cho previewBankAsset |
 | BANK_UPLOAD_BEGIN | handle_bank_upload_begin | Việt | Main điều phối trong uploadBankAsset |

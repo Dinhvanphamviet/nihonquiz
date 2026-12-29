@@ -54,15 +54,6 @@ CREATE TABLE jlpt_level_question_types (
     PRIMARY KEY (jlpt_level, question_type)
 ) STRICT;
 
-CREATE TABLE jlpt_test_sections (
-    jlpt_level TEXT NOT NULL CHECK (jlpt_level IN ('N1', 'N2', 'N3', 'N4', 'N5')),
-    position INTEGER NOT NULL CHECK (position > 0),
-    section_code TEXT NOT NULL,
-    duration_seconds INTEGER NOT NULL CHECK (duration_seconds > 0),
-    PRIMARY KEY (jlpt_level, position),
-    UNIQUE (jlpt_level, section_code)
-) STRICT;
-
 INSERT INTO jlpt_question_types(code, category, position) VALUES
     ('kanji_reading', 'vocabulary', 1), ('orthography', 'vocabulary', 2),
     ('word_formation', 'vocabulary', 3), ('contextual_expression', 'vocabulary', 4),
@@ -92,15 +83,6 @@ WHERE CASE code
     WHEN 'listening_utterance' THEN jlpt_level IN ('N3', 'N4', 'N5')
     WHEN 'listening_integrated' THEN jlpt_level IN ('N1', 'N2')
     ELSE 1 END;
-
-WITH timings(jlpt_level, position, section_code, minutes) AS (
-    VALUES ('N1', 1, 'knowledge_reading', 110), ('N1', 2, 'listening', 55),
-           ('N2', 1, 'knowledge_reading', 105), ('N2', 2, 'listening', 50),
-           ('N3', 1, 'vocabulary', 30), ('N3', 2, 'grammar_reading', 70), ('N3', 3, 'listening', 40),
-           ('N4', 1, 'vocabulary', 25), ('N4', 2, 'grammar_reading', 55), ('N4', 3, 'listening', 35),
-           ('N5', 1, 'vocabulary', 20), ('N5', 2, 'grammar_reading', 40), ('N5', 3, 'listening', 30)
-)
-INSERT INTO jlpt_test_sections SELECT jlpt_level, position, section_code, minutes * 60 FROM timings;
 
 -- ID và khóa lưu trữ nhận diện từng phiên bản tệp cố định cả sau khi công bố.
 CREATE TABLE assets (
@@ -287,15 +269,6 @@ CREATE TABLE exam_snapshots (
         ON DELETE RESTRICT
 ) STRICT;
 
-CREATE VIEW jlpt_section_categories AS
-SELECT 'knowledge_reading' AS section_code, 'vocabulary' AS category
-UNION ALL SELECT 'knowledge_reading', 'grammar'
-UNION ALL SELECT 'knowledge_reading', 'reading'
-UNION ALL SELECT 'vocabulary', 'vocabulary'
-UNION ALL SELECT 'grammar_reading', 'grammar'
-UNION ALL SELECT 'grammar_reading', 'reading'
-UNION ALL SELECT 'listening', 'listening';
-
 -- Tầng bốc đề dùng dữ liệu câu ứng viên để so số câu theo độ khó, cấp JLPT, chủ đề và phần thi
 -- mà câu có thể thuộc về.
 CREATE VIEW exam_question_candidates AS
@@ -305,12 +278,8 @@ CROSS JOIN exam_inventory AS g
 WHERE e.started_at IS NULL
   AND (e.topic_id IS NULL OR g.topic_id = e.topic_id)
   AND (e.jlpt_level IS NULL OR g.jlpt_level = e.jlpt_level)
-  AND (e.exam_format <> 'jlpt' OR g.jlpt_options_valid)
   AND e.selection_mode = 'total'
-  AND (s.section_code = 'custom' OR EXISTS (
-      SELECT 1 FROM jlpt_section_categories AS m
-      WHERE m.section_code = s.section_code AND m.category = g.category
-  ))
+  AND s.section_code = 'custom'
 UNION ALL
 SELECT s.exam_id, s.position, g.entry_id, g.jlpt_level, g.question_type, g.topic_id,
        g.selection_difficulty, g.category, g.type_position, g.selection_unit, g.jlpt_options_valid
@@ -587,18 +556,12 @@ BEGIN
     WHERE NOT EXISTS (
         SELECT count(*) FROM exam_sections WHERE exam_id = OLD.id
         HAVING sum(duration_seconds) = NEW.duration_seconds
-           AND count(*) = CASE NEW.exam_format WHEN 'custom' THEN 1 ELSE (
-               SELECT count(*) FROM jlpt_test_sections WHERE jlpt_level = NEW.jlpt_level
-           ) END
+           AND max(position) = count(*)
+           AND (NEW.exam_format <> 'custom' OR count(*) = 1)
     )
     OR EXISTS (
         SELECT 1 FROM exam_sections AS s WHERE s.exam_id = OLD.id AND (
             (NEW.exam_format = 'custom' AND (s.position <> 1 OR s.section_code <> 'custom'))
-            OR (NEW.exam_format = 'jlpt' AND NOT EXISTS (
-                SELECT 1 FROM jlpt_test_sections AS expected
-                WHERE expected.jlpt_level = NEW.jlpt_level AND expected.position = s.position
-                  AND expected.section_code = s.section_code AND expected.duration_seconds = s.duration_seconds
-            ))
             OR NOT EXISTS (
                 SELECT count(*) FROM exam_snapshots AS g
                 WHERE g.exam_id = OLD.id AND g.section_position = s.position
@@ -621,10 +584,6 @@ BEGIN
             WHERE b.entry_id = g.entry_id AND p.payload_json = g.payload_json
               AND (NEW.topic_id IS NULL OR q.topic_id = NEW.topic_id)
               AND (NEW.jlpt_level IS NULL OR q.jlpt_level = NEW.jlpt_level)
-              AND (s.section_code = 'custom' OR EXISTS (
-                  SELECT 1 FROM jlpt_section_categories AS m
-                  WHERE m.section_code = s.section_code AND m.category = t.category
-              ))
         )
     );
 
@@ -957,5 +916,5 @@ BEGIN
     WHERE exam_id = OLD.exam_id AND user_id = OLD.user_id;
 END;
 
-PRAGMA user_version = 8;
+PRAGMA user_version = 9;
 COMMIT;

@@ -4,8 +4,8 @@ Nhánh `feat/practice-server`, từ main sau PR #40. Phần này chỉ triển k
 
 ## Đã triển khai
 
-- `server/src/practice/practice_repository.c`: `practice_exam_insert_tx` và biến thể nội bộ `practice_exam_insert_at_tx` gọi helper INSERT draft dùng chung với phòng, mode=practice, room_code=NULL. Trigger DB tự thêm đúng một attempt chủ sở hữu; không insert attempt riêng.
-- `practice_service.c`: `practice_start` sở hữu một BEGIN IMMEDIATE/COMMIT; xác minh phiên hiện hành trong DB/registry, chuẩn hóa cấu hình, ghép/lưu snapshot, bắt đầu và đọc trạng thái bằng helper có sẵn. Kiểm payload/frame trước commit; lỗi bất kỳ rollback, dọn toàn bộ kết quả/tài nguyên tạm.
+- `server/src/practice/practice_repository.c`: `repo_insert_practice_exam_tx` và biến thể nội bộ `repo_start_practice_insert_exam_tx` gọi helper INSERT draft dùng chung với phòng, mode=practice, room_code=NULL. Trigger DB tự thêm đúng một attempt chủ sở hữu; không insert attempt riêng.
+- `practice_service.c`: `service_start_practice` sở hữu một BEGIN IMMEDIATE/COMMIT; xác minh phiên hiện hành trong DB/registry, chuẩn hóa cấu hình, ghép/lưu snapshot, bắt đầu và đọc trạng thái bằng helper có sẵn. Kiểm payload/frame trước commit; lỗi bất kỳ rollback, dọn toàn bộ kết quả/tài nguyên tạm.
 - `practice_handler.c`: `handle_start_practice` dùng validator T03, parser chung, service và serializer ExamState hiện có. Router đã đăng ký ACTION_START_PRACTICE; các Makefile đã thêm nguồn.
 
 Luồng thực hiện:
@@ -16,7 +16,7 @@ START_PRACTICE { config }
   → BEGIN IMMEDIATE + require_authenticated_tx
   → service_exam_config_validate_tx
   → service_exam_plan_build_tx
-  → practice_exam_insert_at_tx(now) → exam_draft_insert_tx
+  → repo_start_practice_insert_exam_tx(now) → repo_insert_exam_draft_tx
   → repo_exam_plan_store_tx
   → service_exam_start_tx
   → service_exam_get_state_tx
@@ -50,7 +50,7 @@ Không có SQL tính điểm, clone thuật toán selector, timer practice riên
 `server/src/exam/exam_creation.c` chứa helper trích từ phần phòng của Quân:
 
 - `exam_config_parse`: parser config trước nằm static trong room_handler.c; cả CREATE_ROOM và START_PRACTICE gọi cùng một bản.
-- `exam_draft_insert_tx`: SQL INSERT exams và exam_type_quotas trước nằm trong room_repository.c. Thêm tham số mode/room_code, repo_room_insert_tx giữ nguyên chữ ký và gọi helper này với MODE_ROOM; practice gọi với MODE_PRACTICE. Không có hai bản INSERT quota song song. Practice truyền created_at=now cùng mốc server của request để ghép lâu qua ranh giới giây vẫn có created_at≤started_at; phòng giữ mặc định created_at từ DB. Public practice_exam_insert_tx ban đầu vẫn giữ chữ ký, chỉ biến thể nội bộ nhận now.
+- `repo_insert_exam_draft_tx`: SQL INSERT exams và exam_type_quotas trước nằm trong room_repository.c. Thêm tham số mode/room_code, repo_room_insert_tx giữ nguyên chữ ký và gọi helper này với MODE_ROOM; practice gọi với MODE_PRACTICE. Không có hai bản INSERT quota song song. Practice truyền created_at=now cùng mốc server của request để ghép lâu qua ranh giới giây vẫn có created_at≤started_at; phòng giữ mặc định created_at từ DB. Public repo_insert_practice_exam_tx ban đầu vẫn giữ chữ ký, chỉ biến thể nội bộ nhận now.
 - `exam_response_fits` / `exam_started_response_fits`: trích phép kiểm frame trước commit của phòng; dùng cùng exam_state_json nhưng action riêng để tính đúng kích thước envelope.
 
 Không sửa code ghép đề/chấm điểm/timer của Quân. Regression phòng, lõi làm bài và history phải tiếp tục đạt sau refactor này.

@@ -6,7 +6,9 @@ typedef struct { SessionRecord session; ConnectionKey key; } Binding;
 struct SessionRegistry { Binding *items; size_t count, capacity; };
 
 /**
- * @brief So khớp cả ID và generation, tránh callback socket cũ gỡ phiên mới.
+ * @brief Xác định hai khóa có đại diện cho cùng một đời kết nối hay không.
+ *
+ * So khớp cả ID và generation, tránh callback socket cũ gỡ phiên mới.
  * @param[in] a Cặp ID và thế hệ của kết nối do bên gọi cung cấp.
  * @param[in] b Cặp ID và thế hệ của kết nối do bên gọi cung cấp.
  * @return true khi giống nhau khóa; false khi không thỏa điều kiện đó.
@@ -17,7 +19,9 @@ static bool same_key(ConnectionKey a, ConnectionKey b) {
 }
 
 /**
- * @brief Tạo map phiên cho vòng I/O một luồng; registry không sở hữu socket/token gốc.
+ * @brief Khởi tạo nơi quản lý liên kết giữa kết nối và phiên đăng nhập trong bộ nhớ.
+ *
+ * Tạo map phiên cho vòng I/O một luồng; registry không sở hữu socket/token gốc.
  * @param[out] out Registry rỗng thuộc bên gọi, thường là app của Quân.
  * @param[out] error Lỗi tĩnh, có thể NULL.
  * @return APP_OK hoặc INTERNAL_ERROR khi cấp phát lỗi.
@@ -32,7 +36,9 @@ AppErrorCode session_registry_create(SessionRegistry **out, AppError *error)
 }
 
 /**
- * @brief Hủy registry và đặt NULL.
+ * @brief Giải phóng nơi quản lý liên kết phiên và đặt con trỏ của bên gọi về NULL.
+ *
+ * Hủy registry và đặt NULL.
  * @param[in,out] registry Bảng liên kết giữa khóa kết nối và phiên đã xác thực do bên gọi
  *   cung cấp; hàm cập nhật phần trạng thái liên quan.
  */
@@ -45,7 +51,9 @@ void session_registry_destroy(SessionRegistry **registry)
 }
 
 /**
- * @brief Chừa chỗ cho phiên đăng nhập.
+ * @brief Dự trữ dung lượng để có thể gắn thêm phiên vào kết nối.
+ *
+ * Chừa chỗ cho phiên đăng nhập.
  * @param[in,out] registry Bảng liên kết giữa khóa kết nối và phiên đã xác thực do bên gọi
  *   cung cấp; hàm cập nhật phần trạng thái liên quan.
  * @param[out] error Ô nhận mã và chi tiết lỗi; các lời gọi không cần chi tiết có thể truyền
@@ -72,7 +80,9 @@ AppErrorCode session_reserve(SessionRegistry *registry, AppError *error)
 }
 
 /**
- * @brief Chuyển binding nguyên tử trên vòng I/O một luồng; không giữ con trỏ socket.
+ * @brief Gắn phiên đăng nhập với kết nối và xác định kết nối cũ bị thay thế nếu có.
+ *
+ * Chuyển binding nguyên tử trên vòng I/O một luồng; không giữ con trỏ socket.
  * @param[in,out] registry Map do app sở hữu.
  * @param[in] session Record đã được service xác minh và commit.
  * @param[in] key Cặp ID và thế hệ của kết nối do bên gọi cung cấp.
@@ -113,7 +123,9 @@ AppErrorCode session_bind_connection(SessionRegistry *registry, const SessionRec
 }
 
 /**
- * @brief Gỡ đúng ID/generation, không thu hồi DB.
+ * @brief Gỡ liên kết phiên của đúng kết nối được chỉ định khỏi bộ nhớ.
+ *
+ * Gỡ đúng ID/generation, không thu hồi DB.
  * @param[in,out] registry Bảng liên kết giữa khóa kết nối và phiên đã xác thực do bên gọi
  *   cung cấp; hàm cập nhật phần trạng thái liên quan.
  * @param[in] key Cặp ID và thế hệ của kết nối do bên gọi cung cấp.
@@ -131,7 +143,9 @@ void session_detach_connection(SessionRegistry *registry, ConnectionKey key)
 }
 
 /**
- * @brief Sao chép binding để net cập nhật context; không thay kiểm tra DB/hạn phiên.
+ * @brief Tìm và sao chép phiên đang gắn với kết nối trong bộ nhớ.
+ *
+ * Sao chép binding để net cập nhật context; không thay kiểm tra DB/hạn phiên.
  * @param[in] registry Map mượn.
  * @param[in] key Cặp ID và thế hệ của kết nối do bên gọi cung cấp.
  * @param[out] found false khi không còn gắn phiên.
@@ -154,7 +168,9 @@ AppErrorCode session_binding_lookup(const SessionRegistry *registry, ConnectionK
 }
 
 /**
- * @brief Đọc record từ statement chỉ chứa phiên đã kiểm tra hợp lệ.
+ * @brief Tạo bản ghi phiên từ dòng kết quả truy vấn SQLite.
+ *
+ * Đọc record từ statement chỉ chứa phiên đã kiểm tra hợp lệ.
  * @param[in,out] stmt Statement SQLite do tầng gọi chuẩn bị; trạng thái dòng hiện tại dùng để
  *   đọc cột hoặc chạy truy vấn.
  * @return Giá trị kiểu <code>SessionRecord</code> tương ứng với kết quả xử lý.
@@ -167,7 +183,9 @@ static SessionRecord read_session(sqlite3_stmt *stmt)
 }
 
 /**
- * @brief Tạo token CSPRNG 32 byte, lưu SHA-256 của 64 byte ASCII vào BLOB DB v6.
+ * @brief Tạo phiên đăng nhập mới trong database và cấp token khôi phục phiên cho bên gọi.
+ *
+ * Tạo token CSPRNG 32 byte, lưu SHA-256 của 64 byte ASCII vào BLOB DB v6.
  *
  * @par Luồng Client → Server — login() → sendAccountRequest() → LOGIN → handle_login() → service_login() → repo_find_user_by_username_tx() → verify_credentials() → repo_find_user_by_id_tx() → repo_create_session_tx()
  *
@@ -217,7 +235,9 @@ AppErrorCode repo_create_session_tx(sqlite3 *db, int64_t user_id, int64_t now,
 }
 
 /**
- * @brief Tra token hợp lệ trong snapshot bên gọi, không gia hạn hoặc đổi token.
+ * @brief Tìm phiên đăng nhập còn hiệu lực tương ứng với token khôi phục được cung cấp.
+ *
+ * Tra token hợp lệ trong snapshot bên gọi, không gia hạn hoặc đổi token.
  *
  * @par Luồng Client → Server — resumeSession() → RESUME_SESSION → handle_resume_session() → service_resume_session() → repo_lookup_valid_session_tx() → repo_find_user_by_id_tx() → finish_binding()
  *
@@ -261,7 +281,9 @@ AppErrorCode repo_lookup_valid_session_tx(sqlite3 *db, StringView token, int64_t
 }
 
 /**
- * @brief Xác minh binding hiện hành với DB trong transaction bên gọi.
+ * @brief Xác minh phiên gắn với kết nối vẫn còn hiệu lực trong database.
+ *
+ * Xác minh binding hiện hành với DB trong transaction bên gọi.
  *
  * @par Luồng Client → Server — logout() → LOGOUT → handle_logout() → service_logout() → repo_check_bound_session_tx() → repo_revoke_session_tx() → session_detach_connection()
  *
@@ -306,7 +328,9 @@ AppErrorCode repo_check_bound_session_tx(sqlite3 *db, const SessionRegistry *reg
 }
 
 /**
- * @brief Thu hồi một phiên trong DB; chưa gỡ registry trước khi bên gọi commit.
+ * @brief Thu hồi phiên đăng nhập được chỉ định trong database.
+ *
+ * Thu hồi một phiên trong DB; chưa gỡ registry trước khi bên gọi commit.
  *
  * @par Luồng Client → Server — logout() → LOGOUT → handle_logout() → service_logout() → repo_check_bound_session_tx() → repo_revoke_session_tx() → session_detach_connection()
  *
@@ -335,7 +359,9 @@ AppErrorCode repo_revoke_session_tx(sqlite3 *db, int64_t id, int64_t now, AppErr
 }
 
 /**
- * @brief Tự mở snapshot đọc, gom hết hạn/thu hồi rồi gỡ binding sau thành công.
+ * @brief Loại bỏ liên kết của các phiên không còn hiệu lực và tạo sự kiện kết thúc phiên cho tầng mạng.
+ *
+ * Tự mở snapshot đọc, gom hết hạn/thu hồi rồi gỡ binding sau thành công.
  * @param[in,out] context Ngữ cảnh do bên gọi chuyển xuống, dùng để xác định kết nối và quyền
  *   khi cần.
  * @param[in] now Net gọi ít nhất mỗi giây bằng thời gian UTC hiện tại.

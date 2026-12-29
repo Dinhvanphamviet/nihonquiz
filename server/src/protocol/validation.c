@@ -310,19 +310,15 @@ static bool paging(const json_t *p)
  */
 static bool config_shape(const json_t *p)
 {
-    /* Bước 1: Kiểm tra object, topic_id nullable và định dạng custom/jlpt. */
-    if (!json_is_object(p) || !nullable_id(json_object_get(p, "topic_id"))) return false;
-    const json_t *format = json_object_get(p, "exam_format");
+    /* Bước 1: Chỉ nhận đề tùy chỉnh và thời lượng người dùng cấu hình. */
+    if (!json_is_object(p) || !nullable_id(json_object_get(p, "topic_id"))
+        || !equals(json_object_get(p, "exam_format"), "custom")
+        || !positive(json_object_get(p, "duration_seconds"))) return false;
     const json_t *selection = json_object_get(p, "selection_mode");
     const json_t *jlpt = json_object_get(p, "jlpt_level");
-    bool custom = equals(format, "custom");
-    if (!custom && !equals(format, "jlpt")) return false;
-    /* Bước 2: Custom phải có thời lượng; JLPT request phải bỏ trường này để server tự tính. */
-    if (custom ? !positive(json_object_get(p, "duration_seconds"))
-               : json_object_get(p, "duration_seconds") != NULL) return false;
     /* Bước 3: Nếu chọn total, kiểm tra cấp, đủ 5 quota và cộng tổng có chống vượt số nguyên an toàn. */
     if (equals(selection, "total")) {
-        if (!(level(jlpt) || (custom && json_is_null(jlpt)))
+        if (!(level(jlpt) || json_is_null(jlpt))
             || json_object_get(p, "type_quotas") != NULL) return false;
         const json_t *quotas = json_object_get(p, "difficulty_quotas");
         if (!json_is_object(quotas)) return false;
@@ -337,7 +333,7 @@ static bool config_shape(const json_t *p)
         return sum > 0;
     }
     /* Bước 4: Nếu chọn by_type, yêu cầu custom/cấp JLPT và kiểm tra từng quota rồi cộng tổng đơn vị. */
-    if (!custom || !equals(selection, "by_type") || !level(jlpt)
+    if (!equals(selection, "by_type") || !level(jlpt)
         || json_object_get(p, "difficulty_quotas") != NULL) return false;
     const json_t *quotas = json_object_get(p, "type_quotas");
     if (!json_is_array(quotas) || json_array_size(quotas) == 0) return false;

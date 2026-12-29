@@ -1,7 +1,7 @@
 /* T09.2.6 - Đinh Văn Phạm Việt: tiện ích riêng cho metadata và upload media admin. */
 #ifndef NIHONQUIZ_BANK_MEDIA_INTERNAL_H
 #define NIHONQUIZ_BANK_MEDIA_INTERNAL_H
-#include "bank_internal.h"
+#include "../bank_internal.h"
 
 bool bank_media_text(StringView text);
 AppErrorCode bank_media_copy(StringView text, OwnedString *out);

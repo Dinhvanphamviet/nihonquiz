@@ -173,9 +173,9 @@ def seed(database, media_root, questions_per_cell=None, *, progress=print):
         raise ValueError("questions-per-cell must be between 1 and 100")
     with closing(sqlite3.connect(database, timeout=10)) as connection:
         connection.execute("PRAGMA foreign_keys=ON")
-        if connection.execute("PRAGMA user_version").fetchone()[0] != 8 or "entry_id" not in {
+        if connection.execute("PRAGMA user_version").fetchone()[0] != 9 or "entry_id" not in {
                 row[1] for row in connection.execute("PRAGMA table_info(questions)")}:
-            raise ValueError("A fresh single-question schema-8 database is required; reset the old development database first.")
+            raise ValueError("A single-question schema-9 database is required; run migrate_v8_to_v9.py first.")
         # Mọi câu và metadata được thêm cùng giao dịch; lỗi kiểm tra hủy toàn bộ lượt seed.
         with connection:
             connection.execute("BEGIN IMMEDIATE")

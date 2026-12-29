@@ -5,7 +5,9 @@
 #include <sodium.h>
 
 /**
- * @brief Chuẩn hóa username ASCII thành chữ thường, không trim mật khẩu/username.
+ * @brief Kiểm tra tên đăng nhập và chuẩn hóa chữ cái ASCII thành chữ thường.
+ *
+ * Chuẩn hóa username ASCII thành chữ thường, không trim mật khẩu/username.
  * @param[in] input Chuỗi mượn gồm địa chỉ và số byte nội dung do bên gọi cung cấp.
  * @param[out] out Ô của bên gọi nhận kết quả của thao tác này.
  * @return APP_OK khi bước xử lý thành công; APP_INVALID_PAYLOAD khi tham số hoặc dữ liệu sai;
@@ -29,7 +31,9 @@ static AppErrorCode username_normalize(StringView input, char out[NQ_USERNAME_MA
 }
 
 /**
- * @brief Trim tên sau kiểm tra UTF-8; trả view mượn và đo giới hạn theo byte.
+ * @brief Chuẩn hóa và kiểm tra tên hiển thị trước khi lưu vào tài khoản.
+ *
+ * Trim tên sau kiểm tra UTF-8; trả view mượn và đo giới hạn theo byte.
  * @param[in] input Chuỗi mượn gồm địa chỉ và số byte nội dung do bên gọi cung cấp.
  * @param[out] out Ô của bên gọi nhận chuỗi mượn gồm địa chỉ và số byte nội dung khi thao tác
  *   có kết quả.
@@ -58,7 +62,9 @@ static AppErrorCode name_normalize(StringView input, StringView *out)
 }
 
 /**
- * @brief Kiểm tra kết nối đã HELLO và chưa có phiên. Dùng được khi payload auth chưa hợp lệ.
+ * @brief Kiểm tra kết nối đã hoàn tất HELLO và chưa đăng nhập trước khi xử lý yêu cầu xác thực.
+ *
+ * Kiểm tra kết nối đã HELLO và chưa có phiên. Dùng được khi payload auth chưa hợp lệ.
  * @param[in,out] services DB/registry mượn; tự mở snapshot đọc nếu có binding.
  * @param[in] context Key kết nối hiện tại.
  * @param[in] request_time Thời điểm Unix giây do bên gọi truyền; NULL dùng đồng hồ hiện tại
@@ -93,7 +99,9 @@ AppErrorCode auth_require_unauthenticated(ServiceContext *services, const Reques
 }
 
 /**
- * @brief Chuẩn hóa username/tên, băm ngoài transaction rồi tạo user; không tự login.
+ * @brief Đăng ký tài khoản mới từ thông tin người dùng cung cấp.
+ *
+ * Chuẩn hóa username/tên, băm ngoài transaction rồi tạo user; không tự login.
  *
  * @par Luồng Client → Server — register() → sendAccountRequest() → REGISTER → handle_register() → service_register() → repo_register_user_tx() → repo_find_user_by_id_tx()
  *
@@ -133,7 +141,9 @@ AppErrorCode service_register(ServiceContext *services, const RequestContext *co
 }
 
 /**
- * @brief Xác minh bằng hash thật hoặc dummy cho username không có/marker demo bị vô hiệu hóa.
+ * @brief Kiểm tra thông tin đăng nhập và xác định mật khẩu có khớp tài khoản hay không.
+ *
+ * Xác minh bằng hash thật hoặc dummy cho username không có/marker demo bị vô hiệu hóa.
  *   Chỉ nhận đúng marker đã dùng trong demo.sql; hash khác bị hỏng vẫn là lỗi nội bộ.
  * @param[in] password Mật khẩu do người dùng nhập trong yêu cầu xác thực hoặc đăng ký.
  * @param[in] record Bản ghi dùng đối chiếu đăng nhập của tài khoản do bên gọi cung cấp.
@@ -167,7 +177,9 @@ static AppErrorCode verify_credentials(StringView password, const UserAuthRecord
 }
 
 /**
- * @brief Sau commit, bind dùng slot đã reserve; không còn cấp phát có thể lỗi.
+ * @brief Gắn phiên đã xác minh vào kết nối hiện tại và chuẩn bị thông báo nếu thay thế kết nối cũ.
+ *
+ * Sau commit, bind dùng slot đã reserve; không còn cấp phát có thể lỗi.
  * @param[in,out] services Bối cảnh dịch vụ giữ kết nối SQLite, kho phiên và các thành phần
  *   server do bên gọi cung cấp; hàm cập nhật phần trạng thái liên quan.
  * @param[in] context Ngữ cảnh do bên gọi chuyển xuống, dùng để xác định kết nối và quyền khi
@@ -197,7 +209,9 @@ static AppErrorCode finish_binding(ServiceContext *services, const RequestContex
 }
 
 /**
- * @brief Xác thực mật khẩu, lưu phiên rồi bind; không trực tiếp gửi mạng.
+ * @brief Đăng nhập bằng tên đăng nhập và mật khẩu, tạo phiên mới gắn với kết nối hiện tại.
+ *
+ * Xác thực mật khẩu, lưu phiên rồi bind; không trực tiếp gửi mạng.
  *
  * @par Luồng Client → Server — login() → sendAccountRequest() → LOGIN → handle_login() → service_login() → repo_find_user_by_username_tx() → verify_credentials() → repo_find_user_by_id_tx() → repo_create_session_tx()
  *
@@ -256,7 +270,9 @@ done:
 }
 
 /**
- * @brief Khôi phục token cũ, không tạo bài/phòng/phiên mới hoặc gia hạn token.
+ * @brief Khôi phục phiên đăng nhập còn hiệu lực bằng token và gắn phiên vào kết nối hiện tại.
+ *
+ * Khôi phục token cũ, không tạo bài/phòng/phiên mới hoặc gia hạn token.
  *
  * @par Luồng Client → Server — resumeSession() → RESUME_SESSION → handle_resume_session() → service_resume_session() → repo_lookup_valid_session_tx() → repo_find_user_by_id_tx() → finish_binding()
  *
@@ -299,7 +315,9 @@ AppErrorCode service_resume_session(ServiceContext *services, const RequestConte
 }
 
 /**
- * @brief Thu hồi phiên DB trước commit rồi mới gỡ map; không sửa bài/phòng.
+ * @brief Đăng xuất bằng cách thu hồi phiên hiện tại và gỡ liên kết phiên khỏi kết nối.
+ *
+ * Thu hồi phiên DB trước commit rồi mới gỡ map; không sửa bài/phòng.
  *
  * @par Luồng Client → Server — logout() → LOGOUT → handle_logout() → service_logout() → repo_check_bound_session_tx() → repo_revoke_session_tx() → session_detach_connection()
  *
@@ -330,7 +348,9 @@ AppErrorCode service_logout(ServiceContext *services, const RequestContext *cont
 }
 
 /**
- * @brief Đọc profile/role hiện tại, không trả hash hoặc token.
+ * @brief Lấy thông tin hồ sơ và quyền hiện tại của tài khoản đang đăng nhập.
+ *
+ * Đọc profile/role hiện tại, không trả hash hoặc token.
  *
  * @par Luồng Client → Server — getProfile() → sendAccountRequest() → GET_PROFILE → handle_get_profile() → service_get_profile() → require_authenticated() → require_authenticated_tx() → repo_find_user_by_id_tx()
  *
@@ -348,7 +368,9 @@ AppErrorCode service_get_profile(ServiceContext *services, const RequestContext 
 }
 
 /**
- * @brief Chỉ đổi tên chính mình; nếu đổi tên chủ phòng, tạo invalidation sau commit.
+ * @brief Cập nhật tên hiển thị của tài khoản đang đăng nhập và chuẩn bị thông báo cập nhật danh sách phòng khi cần.
+ *
+ * Chỉ đổi tên chính mình; nếu đổi tên chủ phòng, tạo invalidation sau commit.
  *
  * @par Luồng Client → Server — updateProfile() → sendAccountRequest() → UPDATE_PROFILE → handle_update_profile() → service_update_profile() → repo_update_profile_tx() → repo_find_user_by_id_tx()
  *

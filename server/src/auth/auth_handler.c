@@ -2,7 +2,9 @@
 #include "auth_internal.h"
 
 /**
- * @brief Mượn chuỗi JSON đã qua codec; service vẫn kiểm tra chuẩn hóa nghiệp vụ.
+ * @brief Lấy trường chuỗi trong payload để chuyển dữ liệu yêu cầu cho service.
+ *
+ * Mượn chuỗi JSON đã qua codec; service vẫn kiểm tra chuẩn hóa nghiệp vụ.
  * @param[in] request Request đã giải mã ở tầng giao thức, được mượn trong lời gọi này.
  * @param[in] key Chuỗi hoặc dãy byte khóa do bên gọi cung cấp.
  * @return Giá trị kiểu <code>StringView</code> tương ứng với kết quả xử lý.
@@ -16,7 +18,9 @@ static StringView text_field(const ProtocolRequest *request, const char *key)
 }
 
 /**
- * @brief Dựng đúng DTO User, không có password hash/token.
+ * @brief Tạo đối tượng JSON chứa thông tin công khai của tài khoản.
+ *
+ * Dựng đúng DTO User, không có password hash/token.
  * @param[in] user ID tài khoản, tên đăng nhập và tên hiển thị do bên gọi cung cấp.
  * @return Nút JSON trả về khi tạo được; NULL nếu không dựng được kết quả. Bên gọi chuyển
  *   quyền sở hữu hoặc giảm tham chiếu theo nơi sử dụng.
@@ -31,7 +35,9 @@ static json_t *user_json(const User *user)
 }
 
 /**
- * @brief Dựng envelope thành công; kích thước DTO auth bị chặn bởi giới hạn tên/token.
+ * @brief Tạo phản hồi thành công cho yêu cầu tài khoản.
+ *
+ * Dựng envelope thành công; kích thước DTO auth bị chặn bởi giới hạn tên/token.
  * @param[in] request Request đã giải mã ở tầng giao thức, được mượn trong lời gọi này.
  * @param[in] now Thời gian UTC theo giây, server dùng để kiểm hạn phiên hoặc hạn bài.
  * @param[in] payload Nội dung của yêu cầu hoặc phản hồi trước khi thêm header frame.
@@ -55,7 +61,9 @@ static AppErrorCode respond(const ProtocolRequest *request, int64_t now, json_t 
 }
 
 /**
- * @brief Xử lý REGISTER, trả User role user sau commit và không tự đăng nhập.
+ * @brief Tiếp nhận yêu cầu đăng ký và trả thông tin tài khoản vừa tạo.
+ *
+ * Xử lý REGISTER, trả User role user sau commit và không tự đăng nhập.
  *
  * @par Luồng Client → Server — register() → sendAccountRequest() → REGISTER → handle_register() → service_register() → repo_register_user_tx() → repo_find_user_by_id_tx()
  *
@@ -84,7 +92,9 @@ AppErrorCode handle_register(ServiceContext *services, const RequestContext *con
 }
 
 /**
- * @brief Xử lý LOGIN; chỉ action này xuất token gốc trong session của response.
+ * @brief Tiếp nhận yêu cầu đăng nhập và trả thông tin tài khoản cùng token phiên mới.
+ *
+ * Xử lý LOGIN; chỉ action này xuất token gốc trong session của response.
  *
  * @par Luồng Client → Server — login() → sendAccountRequest() → LOGIN → handle_login() → service_login() → repo_find_user_by_username_tx() → verify_credentials() → repo_find_user_by_id_tx() → repo_create_session_tx()
  *
@@ -115,7 +125,9 @@ AppErrorCode handle_login(ServiceContext *services, const RequestContext *contex
 }
 
 /**
- * @brief Xử lý RESUME_SESSION; không echo token và không gia hạn expires_at.
+ * @brief Tiếp nhận yêu cầu khôi phục phiên và trả thông tin tài khoản cùng hạn phiên.
+ *
+ * Xử lý RESUME_SESSION; không echo token và không gia hạn expires_at.
  *
  * @par Luồng Client → Server — resumeSession() → RESUME_SESSION → handle_resume_session() → service_resume_session() → repo_lookup_valid_session_tx() → repo_find_user_by_id_tx() → finish_binding()
  *
@@ -145,7 +157,9 @@ AppErrorCode handle_resume_session(ServiceContext *services, const RequestContex
 }
 
 /**
- * @brief Xử lý LOGOUT, trả payload rỗng sau thu hồi DB và detach map.
+ * @brief Tiếp nhận yêu cầu đăng xuất và trả phản hồi xác nhận khi thành công.
+ *
+ * Xử lý LOGOUT, trả payload rỗng sau thu hồi DB và detach map.
  *
  * @par Luồng Client → Server — logout() → LOGOUT → handle_logout() → service_logout() → repo_check_bound_session_tx() → repo_revoke_session_tx() → session_detach_connection()
  *
@@ -172,7 +186,9 @@ AppErrorCode handle_logout(ServiceContext *services, const RequestContext *conte
 }
 
 /**
- * @brief Xử lý GET_PROFILE với role hiện tại trong DB, không xuất hash/token.
+ * @brief Tiếp nhận yêu cầu xem hồ sơ và trả thông tin tài khoản đang đăng nhập.
+ *
+ * Xử lý GET_PROFILE với role hiện tại trong DB, không xuất hash/token.
  *
  * @par Luồng Client → Server — getProfile() → sendAccountRequest() → GET_PROFILE → handle_get_profile() → service_get_profile() → require_authenticated() → require_authenticated_tx() → repo_find_user_by_id_tx()
  *
@@ -199,7 +215,9 @@ AppErrorCode handle_get_profile(ServiceContext *services, const RequestContext *
 }
 
 /**
- * @brief Xử lý UPDATE_PROFILE, chỉ đọc display_name và định danh từ phiên.
+ * @brief Tiếp nhận yêu cầu đổi tên hiển thị của tài khoản đang đăng nhập.
+ *
+ * Xử lý UPDATE_PROFILE, chỉ đọc display_name và định danh từ phiên.
  *
  * @par Luồng Client → Server — updateProfile() → sendAccountRequest() → UPDATE_PROFILE → handle_update_profile() → service_update_profile() → repo_update_profile_tx() → repo_find_user_by_id_tx()
  *

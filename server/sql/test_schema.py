@@ -21,9 +21,9 @@ class InitializationTest(unittest.TestCase):
                 destination = Path(folder) / f'bank-{demo}.sqlite'
                 initialize(destination, demo)
                 with closing(sqlite3.connect(destination)) as db:
-                    self.assertEqual(db.execute("PRAGMA user_version").fetchone(), (8,))
+                    self.assertEqual(db.execute("PRAGMA user_version").fetchone(), (9,))
                     names = {row[0] for row in db.execute("SELECT name FROM sqlite_schema")}
-                    self.assertFalse(names & {'question_groups', 'bank_group_nodes', 'bank_ready_groups', 'bank_group_payloads'})
+                    self.assertFalse(names & {'jlpt_test_sections', 'jlpt_section_categories', 'question_groups', 'bank_group_nodes', 'bank_ready_groups', 'bank_group_payloads'})
                     for table in ('questions', 'stimuli'):
                         columns = {row[1] for row in db.execute(f'PRAGMA table_info({table})')}
                         self.assertIn('entry_id', columns)
@@ -326,7 +326,7 @@ class SchemaTest(unittest.TestCase):
                    WHERE r.entry_id > 100 AND r.jlpt_options_valid ORDER BY r.type_position"""
             ).fetchall(), [(code,) for _, code, _, _ in types])
 
-    def create_n3_exam(self):
+    def create_n3_custom_exam(self):
         # Add one N3 vocabulary group so the N3 fixture has all three timed sections.
         with self.db:
             self.db.execute("INSERT INTO bank_question_ids VALUES (40)")
@@ -344,103 +344,39 @@ class SchemaTest(unittest.TestCase):
                 """INSERT INTO exams
                    (id, mode, owner_id, exam_format, jlpt_level, easy_count, medium_count,
                     hard_count, duration_seconds, created_at)
-                   VALUES (40, 'practice', 3, 'jlpt', 'N3', 3, 2, 0, 8400, unixepoch() - 1810)"""
+                   VALUES (40, 'practice', 3, 'custom', 'N3', 3, 2, 0, 8400, unixepoch() - 1810)"""
             )
-    def test_generation_and_timed_sections(self):
-        self.create_n3_exam()
+    def test_generation_uses_one_custom_section(self):
+        self.create_n3_custom_exam()
         prepare_exam(self.db, 40)
         self.db.execute("UPDATE exams SET started_at = created_at WHERE id = 40")
         self.assertEqual(self.db.execute(
-            """SELECT section_code, duration_seconds, start_offset_seconds FROM exam_section_payload
-               WHERE exam_id = 40 ORDER BY position"""
-        ).fetchall(), [
-            ("vocabulary", 1800, 0), ("grammar_reading", 4200, 1800), ("listening", 2400, 6000),
-        ])
-        reading = self.db.execute(
-            "SELECT section_position FROM exam_payload WHERE exam_id=40 AND question_type='reading_short' ORDER BY position"
-        ).fetchall()
-        self.assertGreaterEqual(len(reading), 2)
-        self.assertTrue(all(position == 2 for position, in reading))
-        for position in (1, 5):
-            with self.assertRaisesRegex(sqlite3.IntegrityError, "active section"):
-                self.db.execute("INSERT INTO answers VALUES (40, 3, ?, 1)", (position,))
-        self.db.execute("INSERT INTO answers VALUES (40, 3, 2, 1)")
+            "SELECT section_code,duration_seconds,start_offset_seconds FROM exam_section_payload WHERE exam_id=40"
+        ).fetchall(), [("custom",8400,0)])
+        self.assertEqual(self.db.execute(
+            "SELECT count(*) FROM exam_payload WHERE exam_id=40 AND section_position=1"
+        ).fetchone(), (5,))
 
-    def test_jlpt_rejects_wrong_option_counts_and_custom_accepts_them(self):
-        self.create_n3_exam()
-        prepare_exam(self.db, 40)
+    def test_custom_accepts_variable_option_counts(self):
+        self.create_n3_custom_exam()
         for option_count in (2, 5):
             with self.subTest(option_count=option_count), self.db:
-                self.db.execute("DELETE FROM question_options WHERE question_id = 40 AND position > 2")
+                self.db.execute("DELETE FROM question_options WHERE question_id=40 AND position>2")
                 if option_count == 5:
-                    self.db.execute("""INSERT INTO question_options
-                                       SELECT 40, position, presentation, content_json
-                                       FROM question_options WHERE question_id = 1 AND position > 2""")
-                    self.db.execute("""INSERT INTO question_options
-                                       SELECT 40, 5, presentation, content_json
-                                       FROM question_options WHERE question_id = 1 AND position = 4""")
-                self.assertEqual(self.db.execute(
-                    "SELECT jlpt_options_valid FROM exam_inventory WHERE entry_id = 40"
-                ).fetchone(), (0,))
-                self.assertIsNone(self.db.execute(
-                    "SELECT 1 FROM exam_question_candidates WHERE exam_id = 40 AND entry_id = 40"
-                ).fetchone())
-                # A manually assembled draft has the same protection as the generator.
-                self.db.execute("""UPDATE exam_snapshots SET payload_json = (
-                    SELECT payload_json FROM exam_snapshot_source WHERE entry_id = 40
-                ) WHERE exam_id = 40 AND entry_id = 40""")
-                with self.assertRaisesRegex(sqlite3.IntegrityError, "Option count"):
-                    self.db.execute("UPDATE exams SET started_at = unixepoch() WHERE id = 40")
-            with self.assertRaisesRegex(ValueError, "No combination"):
-                prepare_exam(self.db, 40, start=True)
-            self.assertIsNone(self.db.execute("SELECT started_at FROM exams WHERE id = 40").fetchone()[0])
-            with self.db:
-                self.db.execute("""INSERT INTO exams(id, mode, owner_id, topic_id, jlpt_level,
-                                   easy_count, medium_count, hard_count, duration_seconds)
-                                   VALUES (?, 'practice', 3, 1, 'N3', 1, 0, 0, 60)""",
-                                (50 + option_count,))
-            prepare_exam(self.db, 50 + option_count, start=True)
-            self.assertEqual(self.db.execute(
-                "SELECT json_array_length(options_json) FROM exam_payload WHERE exam_id = ?",
-                (50 + option_count,),
-            ).fetchone(), (option_count,))
+                    self.db.execute("INSERT INTO question_options SELECT 40,position,presentation,content_json FROM question_options WHERE question_id=1 AND position>2")
+                    self.db.execute("INSERT INTO question_options SELECT 40,5,presentation,content_json FROM question_options WHERE question_id=1 AND position=4")
+                self.db.execute("INSERT INTO exams(id,mode,owner_id,topic_id,jlpt_level,easy_count,duration_seconds) VALUES(?,'practice',3,1,'N3',1,60)", (50+option_count,))
+            prepare_exam(self.db, 50+option_count, start=True)
+            self.assertEqual(self.db.execute("SELECT json_array_length(options_json) FROM exam_payload WHERE exam_id=?", (50+option_count,)).fetchone(), (option_count,))
 
-    def test_start_rejects_wrong_jlpt_presentation_and_type_order(self):
-        self.create_n3_exam()
-        # Bảo đảm phần grammar_reading có hai dạng khác nhau dù bốc đề theo thứ tự nào.
-        # Vocab, nghe và câu đọc mức 1 là ba câu easy duy nhất, hai medium được lấy
-        # từ composition, reading_short và reading_information, mỗi dạng chỉ một câu.
-        with self.db:
-            self.db.execute("UPDATE questions SET is_active=0 WHERE entry_id IN (34,36,37)")
-        prepare_exam(self.db, 40)
-        self.db.execute("SAVEPOINT presentation_case")
-        self.db.execute("""UPDATE question_options SET presentation='content',
-            content_json='{"blocks":[{"type":"text","text":"choice"}]}'
-            WHERE question_id=10 AND position=1""")
-        self.db.execute("""UPDATE exam_snapshots SET payload_json=(
-            SELECT payload_json FROM exam_snapshot_source WHERE entry_id=32
-        ) WHERE exam_id=40 AND entry_id=32""")
-        with self.assertRaisesRegex(sqlite3.IntegrityError, "Option count or presentation"):
-            self.db.execute("UPDATE exams SET started_at=unixepoch() WHERE id=40")
-        self.db.execute("ROLLBACK TO presentation_case")
-        self.db.execute("RELEASE presentation_case")
-
-        # Reverse two different types in one section; each snapshot stays valid.
-        section, first, second = self.db.execute("""SELECT a.section_position,a.position,b.position
-            FROM exam_snapshots a JOIN exam_snapshots b
-              ON b.exam_id=a.exam_id AND b.section_position=a.section_position AND b.position=a.position+1
-            WHERE a.exam_id=40 AND json_extract(a.payload_json,'$.question_type') <>
-                  json_extract(b.payload_json,'$.question_type') LIMIT 1""").fetchone()
-        self.db.execute("SAVEPOINT order_case")
-        for before, after in ((first, 999), (second, first), (999, second)):
-            self.db.execute("UPDATE exam_snapshots SET position=? WHERE exam_id=40 AND section_position=? AND position=?",
-                            (after, section, before))
-        with self.assertRaisesRegex(sqlite3.IntegrityError, "section order"):
-            self.db.execute("UPDATE exams SET started_at=unixepoch() WHERE id=40")
-        self.db.execute("ROLLBACK TO order_case")
-        self.db.execute("RELEASE order_case")
-        self.db.execute("UPDATE exams SET started_at=unixepoch() WHERE id=40")
-        self.assertIsNotNone(self.db.execute("SELECT started_at FROM exams WHERE id=40").fetchone()[0])
+    def test_generator_rejects_unavailable_format_without_writing_a_plan(self):
+        self.create_n3_custom_exam()
+        self.db.execute("UPDATE exams SET exam_format='jlpt' WHERE id=40")
+        self.db.commit()
+        with self.assertRaisesRegex(ValueError, "Only custom"):
+            prepare_exam(self.db,40,start=True)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM exam_sections WHERE exam_id=40").fetchone(), (0,))
+        self.assertEqual(self.db.execute("SELECT count(*) FROM exam_snapshots WHERE exam_id=40").fetchone(), (0,))
 
     def test_star_requires_four_slots_in_one_ordered_array(self):
         star = {"type": "star", "id": "slot_3", "label": "★"}

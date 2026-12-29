@@ -2,7 +2,9 @@
 #include "auth_internal.h"
 
 /**
- * @brief Đọc profile công khai từ bốn cột đầu; lỗi giải phóng kết quả dở.
+ * @brief Tạo thông tin tài khoản từ dòng kết quả truy vấn SQLite.
+ *
+ * Đọc profile công khai từ bốn cột đầu; lỗi giải phóng kết quả dở.
  * @param[in,out] stmt Statement SQLite do tầng gọi chuẩn bị; trạng thái dòng hiện tại dùng để
  *   đọc cột hoặc chạy truy vấn.
  * @param[out] out Ô của bên gọi nhận ID tài khoản, tên đăng nhập và tên hiển thị khi thao tác
@@ -28,7 +30,9 @@ static AppErrorCode read_user(sqlite3_stmt *stmt, User *out)
 }
 
 /**
- * @brief Tạo user với role user trong transaction bên gọi, không nhận role từ đầu vào.
+ * @brief Lưu tài khoản mới với quyền người dùng thông thường và trả thông tin đã lưu.
+ *
+ * Tạo user với role user trong transaction bên gọi, không nhận role từ đầu vào.
  *
  * @par Luồng Client → Server — register() → sendAccountRequest() → REGISTER → handle_register() → service_register() → repo_register_user_tx() → repo_find_user_by_id_tx()
  *
@@ -74,7 +78,9 @@ AppErrorCode repo_register_user_tx(sqlite3 *db, StringView username, StringView 
 }
 
 /**
- * @brief Tra tài khoản và hash nội bộ trong snapshot bên gọi.
+ * @brief Tìm tài khoản theo tên đăng nhập để lấy thông tin đối chiếu mật khẩu.
+ *
+ * Tra tài khoản và hash nội bộ trong snapshot bên gọi.
  *
  * @par Luồng Client → Server — login() → sendAccountRequest() → LOGIN → handle_login() → service_login() → repo_find_user_by_username_tx() → verify_credentials() → repo_find_user_by_id_tx() → repo_create_session_tx()
  *
@@ -116,7 +122,9 @@ AppErrorCode repo_find_user_by_username_tx(sqlite3 *db, StringView username, boo
 }
 
 /**
- * @brief Đọc profile và role hiện tại từ DB, không lấy role từ registry.
+ * @brief Tìm thông tin tài khoản và quyền hiện tại theo ID người dùng.
+ *
+ * Đọc profile và role hiện tại từ DB, không lấy role từ registry.
  *
  * @par Luồng Client → Server — getProfile() → sendAccountRequest() → GET_PROFILE → handle_get_profile() → service_get_profile() → require_authenticated() → require_authenticated_tx() → repo_find_user_by_id_tx()
  *
@@ -150,7 +158,9 @@ AppErrorCode repo_find_user_by_id_tx(sqlite3 *db, int64_t id, bool *found, User 
 }
 
 /**
- * @brief Chỉ cập nhật display_name trong transaction ghi của bên gọi.
+ * @brief Cập nhật tên hiển thị của tài khoản theo ID và trả thông tin sau cập nhật.
+ *
+ * Chỉ cập nhật display_name trong transaction ghi của bên gọi.
  *
  * @par Luồng Client → Server — updateProfile() → sendAccountRequest() → UPDATE_PROFILE → handle_update_profile() → service_update_profile() → repo_update_profile_tx() → repo_find_user_by_id_tx()
  *
