@@ -9,22 +9,26 @@ Mục 14; T02 và tích hợp T04/T10/T12. Logger của Quân dùng chung cho c�
 ```mermaid
 %%{init: {"theme": "base", "flowchart": {"nodeSpacing": 24, "rankSpacing": 28, "curve": "linear"}, "themeVariables": {"fontFamily": "Segoe UI, Arial, sans-serif", "fontSize": "16px", "primaryTextColor": "#1e293b", "textColor": "#1e293b", "titleColor": "#334155", "clusterBkg": "#f8fafc", "clusterBorder": "#cbd5e1", "lineColor": "#94a3b8", "edgeLabelBackground": "#f8fafc"}}}%%
 flowchart TD
-    OPEN["logger_open(config)"] --> DEST{"Có log_path?"}
-    DEST -->|Không| STDERR["Dùng stderr"]
-    DEST -->|Có| FILE["fopen(path, append)"]
-    FILE --> SAFE{"File khác DB, cert và private key?"}
-    SAFE -->|Không hoặc mở lỗi| FAIL["Đóng logger dở; trả INTERNAL_ERROR"]
-    SAFE -->|Có| READY["Logger sẵn sàng"]
-    STDERR --> READY
-    READY --> WRITE["logger_write(level, kind, context, message)"]
-    WRITE --> VALID{"Logger, enum, message và độ dài hợp lệ?"}
-    VALID -->|Không| INVALID["INVALID_PAYLOAD"]
-    VALID -->|Có| TIME["Lấy timestamp từ context hoặc clock_unix_seconds()"]
-    TIME --> ESCAPE["json_stringn()/json_dumps(): escape message"]
-    ESCAPE --> META["Ghi timestamp, level, kind và metadata được cho phép"]
-    META --> MSG["Ghi message và xuống dòng"]
-    MSG --> FLUSH["fflush() và kiểm ferror()"]
-    FLUSH --> RESULT["APP_OK hoặc INTERNAL_ERROR"]
+    subgraph DIAGRAM_BG[" "]
+        direction TD
+        OPEN["logger_open(config)"] --> DEST{"Có log_path?"}
+        DEST -->|Không| STDERR["Dùng stderr"]
+        DEST -->|Có| FILE["fopen(path, append)"]
+        FILE --> SAFE{"File khác DB, cert và private key?"}
+        SAFE -->|Không hoặc mở lỗi| FAIL["Đóng logger dở; trả INTERNAL_ERROR"]
+        SAFE -->|Có| READY["Logger sẵn sàng"]
+        STDERR --> READY
+        READY --> WRITE["logger_write(level, kind, context, message)"]
+        WRITE --> VALID{"Logger, enum, message và độ dài hợp lệ?"}
+        VALID -->|Không| INVALID["INVALID_PAYLOAD"]
+        VALID -->|Có| TIME["Lấy timestamp từ context hoặc clock_unix_seconds()"]
+        TIME --> ESCAPE["json_stringn()/json_dumps(): escape message"]
+        ESCAPE --> META["Ghi timestamp, level, kind và metadata được cho phép"]
+        META --> MSG["Ghi message và xuống dòng"]
+        MSG --> FLUSH["fflush() và kiểm ferror()"]
+        FLUSH --> RESULT["APP_OK hoặc INTERNAL_ERROR"]
+    end
+    style DIAGRAM_BG fill:#f8fafc,stroke:#cbd5e1,stroke-width:1px;
     classDef normal fill:#eaf2fc,stroke:#7da4d0,color:#1e293b;
     class OPEN,STDERR,FILE,READY,WRITE,TIME,ESCAPE,META,MSG,FLUSH,RESULT normal;
     classDef error fill:#fff1f2,stroke:#d9a0a7,color:#881337;
@@ -41,22 +45,25 @@ sequenceDiagram
     participant L as Logger
     participant E as Event bus
     participant F as File log / stderr
-    N->>H: router_dispatch(request, now)
-    H-->>N: Outcome, response và events
-    N->>N: Tạo LogContext với request_id, action, connection và user nếu có
-    N->>L: logger_request_result(context, outcome)
-    L->>L: APP_OK thành INFO, INTERNAL_ERROR thành ERROR, lỗi khác WARN
-    L->>F: logger_write(): một dòng JSON và flush
-    N->>N: Xếp response vào hàng gửi
-    N->>E: event_bus_publish(events đã commit)
-    E->>E: log_lifecycle(): chọn loại event và exam_id/user_id
-    E->>L: exam_started, attempt_submitted/attempt_timeout, exam_closed...
-    L->>F: Dòng JSON vòng đời
-    E->>N: Xếp event gửi tới client đủ quyền
-    Note over N,F: Log request OK là kết quả xử lý, không phải xác nhận client đã nhận response
-    opt Kết nối đóng
-        N->>L: Ghi lý do connection_eof/io_error/timeout/queue_full...
-        L->>F: Dòng log connection
+
+    rect rgb(248, 250, 252)
+        N->>H: router_dispatch(request, now)
+        H-->>N: Outcome, response và events
+        N->>N: Tạo LogContext với request_id, action, connection và user nếu có
+        N->>L: logger_request_result(context, outcome)
+        L->>L: APP_OK thành INFO, INTERNAL_ERROR thành ERROR, lỗi khác WARN
+        L->>F: logger_write(): một dòng JSON và flush
+        N->>N: Xếp response vào hàng gửi
+        N->>E: event_bus_publish(events đã commit)
+        E->>E: log_lifecycle(): chọn loại event và exam_id/user_id
+        E->>L: exam_started, attempt_submitted/attempt_timeout, exam_closed...
+        L->>F: Dòng JSON vòng đời
+        E->>N: Xếp event gửi tới client đủ quyền
+        Note over N,F: Log request OK là kết quả xử lý, không phải xác nhận client đã nhận response
+        opt Kết nối đóng
+            N->>L: Ghi lý do connection_eof/io_error/timeout/queue_full...
+            L->>F: Dòng log connection
+        end
     end
 ```
 

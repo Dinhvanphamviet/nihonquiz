@@ -15,39 +15,42 @@ sequenceDiagram
     participant R as Repository
     participant D as SQLite
     participant E as Event bus
-    C->>H: UPDATE_ANSWER(exam_id, position, selected_option_position)
-    Note over C,H: Hoặc CLEAR_ANSWER(exam_id, position), không gửi user_id
-    H->>S: service_exam_update_answer() / service_exam_clear_answer()
-    S->>S: save_answer(): kiểm ID/vị trí/phương án
-    S->>S: service_exam_begin_owned(): transaction ghi, xác thực, quyền và chốt quá hạn
-    S->>S: service_exam_require_active_section_tx()
-    S->>R: repo_exam_answer_target_tx(): câu và lựa chọn thuộc đề riêng, đúng phần
-    opt Các bước kiểm tra đều hợp lệ
-        alt Có lựa chọn
-            S->>R: repo_answer_upsert_tx()
-            R->>D: INSERT hoặc UPDATE chỉ khi option thật sự khác
-        else Xóa lựa chọn
-            S->>R: repo_answer_delete_tx()
-            R->>D: DELETE câu đã lưu của đúng user
+
+    rect rgb(248, 250, 252)
+        C->>H: UPDATE_ANSWER(exam_id, position, selected_option_position)
+        Note over C,H: Hoặc CLEAR_ANSWER(exam_id, position), không gửi user_id
+        H->>S: service_exam_update_answer() / service_exam_clear_answer()
+        S->>S: save_answer(): kiểm ID/vị trí/phương án
+        S->>S: service_exam_begin_owned(): transaction ghi, xác thực, quyền và chốt quá hạn
+        S->>S: service_exam_require_active_section_tx()
+        S->>R: repo_exam_answer_target_tx(): câu và lựa chọn thuộc đề riêng, đúng phần
+        opt Các bước kiểm tra đều hợp lệ
+            alt Có lựa chọn
+                S->>R: repo_answer_upsert_tx()
+                R->>D: INSERT hoặc UPDATE chỉ khi option thật sự khác
+            else Xóa lựa chọn
+                S->>R: repo_answer_delete_tx()
+                R->>D: DELETE câu đã lưu của đúng user
+            end
+            D->>D: Trigger tăng answers_revision khi dữ liệu đổi
+            S->>S: sqlite3_changes(): xác định thay đổi thật
+            S->>S: Đọc lại clock_unix_seconds(), kiểm ranh giới phần/hạn
+            S->>R: repo_attempt_find_tx(): lấy revision hiện tại
+            opt Có thay đổi thật
+                S->>S: Gom ATTEMPT_UPDATED(exam_id, answers_revision) cho user
+            end
         end
-        D->>D: Trigger tăng answers_revision khi dữ liệu đổi
-        S->>S: sqlite3_changes(): xác định thay đổi thật
-        S->>S: Đọc lại clock_unix_seconds(), kiểm ranh giới phần/hạn
-        S->>R: repo_attempt_find_tx(): lấy revision hiện tại
-        opt Có thay đổi thật
-            S->>S: Gom ATTEMPT_UPDATED(exam_id, answers_revision) cho user
+        alt Kiểm tra, ghi và COMMIT thành công
+            S->>D: service_exam_finish_request(): COMMIT
+            S-->>H: AnswerMutation: exam_id, position, option/null, revision
+            H-->>C: Response xác nhận lưu/xóa
+            H->>E: Phát ATTEMPT_UPDATED sau commit nếu có
+            E-->>C: Các kết nối cùng user nhận revision mới
+        else Không đủ quyền, sai option, đã nộp hoặc chạm hạn
+            S->>D: ROLLBACK thay đổi và event tạm
+            S->>S: Nếu EXAM_EXPIRED thì chốt bài trong transaction mới
+            H-->>C: FORBIDDEN / INVALID_OPTION / ATTEMPT_SUBMITTED / lỗi thời gian...
         end
-    end
-    alt Kiểm tra, ghi và COMMIT thành công
-        S->>D: service_exam_finish_request(): COMMIT
-        S-->>H: AnswerMutation: exam_id, position, option/null, revision
-        H-->>C: Response xác nhận lưu/xóa
-        H->>E: Phát ATTEMPT_UPDATED sau commit nếu có
-        E-->>C: Các kết nối cùng user nhận revision mới
-    else Không đủ quyền, sai option, đã nộp hoặc chạm hạn
-        S->>D: ROLLBACK thay đổi và event tạm
-        S->>S: Nếu EXAM_EXPIRED thì chốt bài trong transaction mới
-        H-->>C: FORBIDDEN / INVALID_OPTION / ATTEMPT_SUBMITTED / lỗi thời gian...
     end
 ```
 
@@ -60,21 +63,24 @@ sequenceDiagram
     participant S as Server exam của Quân
     participant B as Client B cùng user
     participant R as Answer reader của Việt
-    A->>S: UPDATE_ANSWER hoặc CLEAR_ANSWER
-    S->>S: Ghi thay đổi thật và COMMIT
-    S-->>A: Response chứa lựa chọn đã xác nhận và revision
-    S-->>A: ATTEMPT_UPDATED(exam_id, revision)
-    S-->>B: ATTEMPT_UPDATED(exam_id, revision)
-    B->>B: Nhận biết revision mới, tránh áp dụng phản hồi cũ
-    B->>R: GET_EXAM_ANSWERS với answers_revision và cursor
-    alt Revision vẫn khớp
-        R-->>B: Trang lựa chọn đã lưu
-        B->>B: Cập nhật trạng thái đã lưu theo dữ liệu server
-    else Đáp án lại thay đổi trong lúc đọc
-        R-->>B: ANSWERS_CHANGED
-        B->>S: GET_EXAM lấy revision mới rồi đọc lại có kiểm soát
+
+    rect rgb(248, 250, 252)
+        A->>S: UPDATE_ANSWER hoặc CLEAR_ANSWER
+        S->>S: Ghi thay đổi thật và COMMIT
+        S-->>A: Response chứa lựa chọn đã xác nhận và revision
+        S-->>A: ATTEMPT_UPDATED(exam_id, revision)
+        S-->>B: ATTEMPT_UPDATED(exam_id, revision)
+        B->>B: Nhận biết revision mới, tránh áp dụng phản hồi cũ
+        B->>R: GET_EXAM_ANSWERS với answers_revision và cursor
+        alt Revision vẫn khớp
+            R-->>B: Trang lựa chọn đã lưu
+            B->>B: Cập nhật trạng thái đã lưu theo dữ liệu server
+        else Đáp án lại thay đổi trong lúc đọc
+            R-->>B: ANSWERS_CHANGED
+            B->>S: GET_EXAM lấy revision mới rồi đọc lại có kiểm soát
+        end
+        Note over S,B: Event không chứa toàn bộ đáp án và không phát sang user khác
     end
-    Note over S,B: Event không chứa toàn bộ đáp án và không phát sang user khác
 ```
 
 ## Thứ tự đọc code

@@ -15,35 +15,38 @@ sequenceDiagram
     participant X as Lõi thời gian exam
     participant R as Room repository
     participant D as SQLite
-    C->>H: GET_ROOM_RESULTS(exam_id, limit, offset)
-    H->>S: service_room_get_results(input, now)
-    S->>D: begin(): BEGIN IMMEDIATE và xác thực
-    S->>D: require_room_member_tx()
-    alt Là thành viên phòng
-        S->>X: service_exam_finalize_due_tx(): chốt nếu đã quá hạn
-        S->>R: repo_room_results_page_tx()
-        R->>D: repo_room_summary_load_tx()
-        alt Phòng chưa finished
-            R-->>S: RESULTS_NOT_READY
-        else Phòng finished và có question_count
-            R->>D: SELECT room_results WHERE exam_id, ORDER BY user_id
-            R->>D: LIMIT limit+1 OFFSET offset
-            D-->>R: user, display_name và kết quả từng lượt
-            R-->>S: Tối đa limit items, has_more, question_count
+
+    rect rgb(248, 250, 252)
+        C->>H: GET_ROOM_RESULTS(exam_id, limit, offset)
+        H->>S: service_room_get_results(input, now)
+        S->>D: begin(): BEGIN IMMEDIATE và xác thực
+        S->>D: require_room_member_tx()
+        alt Là thành viên phòng
+            S->>X: service_exam_finalize_due_tx(): chốt nếu đã quá hạn
+            S->>R: repo_room_results_page_tx()
+            R->>D: repo_room_summary_load_tx()
+            alt Phòng chưa finished
+                R-->>S: RESULTS_NOT_READY
+            else Phòng finished và có question_count
+                R->>D: SELECT room_results WHERE exam_id, ORDER BY user_id
+                R->>D: LIMIT limit+1 OFFSET offset
+                D-->>R: user, display_name và kết quả từng lượt
+                R-->>S: Tối đa limit items, has_more, question_count
+            end
+            alt Truy vấn và COMMIT thành công
+                S->>D: service_exam_finish(): COMMIT
+                S-->>H: RoomResultPage + events sau commit nếu có
+                H-->>C: exam_id, question_count, items, limit, offset, has_more
+            else Lỗi trạng thái, đọc dữ liệu hoặc commit
+                S->>D: ROLLBACK, giải phóng trang và event tạm
+                H-->>C: Response lỗi
+            end
+        else Không đủ quyền hoặc không có phòng
+            S->>D: ROLLBACK
+            H-->>C: FORBIDDEN / ROOM_NOT_FOUND
         end
-        alt Truy vấn và COMMIT thành công
-            S->>D: service_exam_finish(): COMMIT
-            S-->>H: RoomResultPage + events sau commit nếu có
-            H-->>C: exam_id, question_count, items, limit, offset, has_more
-        else Lỗi trạng thái, đọc dữ liệu hoặc commit
-            S->>D: ROLLBACK, giải phóng trang và event tạm
-            H-->>C: Response lỗi
-        end
-    else Không đủ quyền hoặc không có phòng
-        S->>D: ROLLBACK
-        H-->>C: FORBIDDEN / ROOM_NOT_FOUND
+        Note over C,D: Thành viên đã nộp sớm có Result cá nhân trước, nhưng vẫn phải chờ phòng đóng để xem kết quả phòng
     end
-    Note over C,D: Thành viên đã nộp sớm có Result cá nhân trước, nhưng vẫn phải chờ phòng đóng để xem kết quả phòng
 ```
 
 ## 2. Theo trang tới hết kết quả
@@ -53,14 +56,17 @@ sequenceDiagram
 sequenceDiagram
     participant C as Client kết quả của Việt
     participant S as GET_ROOM_RESULTS
-    C->>S: exam_id, limit, offset=0
-    S-->>C: Trang đầu và has_more
-    loop has_more=true
-        C->>S: Cùng exam_id, offset tiếp theo
-        S-->>C: Trang kết quả kế tiếp
+
+    rect rgb(248, 250, 252)
+        C->>S: exam_id, limit, offset=0
+        S-->>C: Trang đầu và has_more
+        loop has_more=true
+            C->>S: Cùng exam_id, offset tiếp theo
+            S-->>C: Trang kết quả kế tiếp
+        end
+        Note over C,S: Có thể gửi lại sau đóng/mở Electron, dữ liệu đọc từ DB, không phụ thuộc socket cũ
+        Note over C,S: API sắp user_id tăng dần, không tự xếp hạng theo điểm
     end
-    Note over C,S: Có thể gửi lại sau đóng/mở Electron, dữ liệu đọc từ DB, không phụ thuộc socket cũ
-    Note over C,S: API sắp user_id tăng dần, không tự xếp hạng theo điểm
 ```
 
 ## Thứ tự đọc code

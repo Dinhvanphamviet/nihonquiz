@@ -15,30 +15,33 @@ sequenceDiagram
     participant R as Repository
     participant D as SQLite
     participant E as Event bus
-    C->>H: JOIN_ROOM(room_code)
-    H->>S: service_room_join(code, now)
-    S->>D: begin(): BEGIN IMMEDIATE, xác thực phiên
-    S->>S: lookup_room(): kiểm chuỗi và trim khoảng trắng
-    S->>R: repo_room_find_by_code_tx()
-    R->>D: SELECT phòng theo mã, so khớp NOCASE
-    S->>R: repo_room_summary_load_tx()
-    alt Phòng tồn tại và đang waiting
-        S->>R: repo_room_member_insert_tx(exam_id, user.id)
-        R->>D: INSERT attempts ON CONFLICT DO NOTHING nếu phòng còn chờ
-        alt Có thêm thành viên thật
-            S->>S: Tăng member_count trong result, room_changed()
-        else User đã ở trong phòng
-            Note over S,D: Không thêm trùng, không phát event thay đổi giả
+
+    rect rgb(248, 250, 252)
+        C->>H: JOIN_ROOM(room_code)
+        H->>S: service_room_join(code, now)
+        S->>D: begin(): BEGIN IMMEDIATE, xác thực phiên
+        S->>S: lookup_room(): kiểm chuỗi và trim khoảng trắng
+        S->>R: repo_room_find_by_code_tx()
+        R->>D: SELECT phòng theo mã, so khớp NOCASE
+        S->>R: repo_room_summary_load_tx()
+        alt Phòng tồn tại và đang waiting
+            S->>R: repo_room_member_insert_tx(exam_id, user.id)
+            R->>D: INSERT attempts ON CONFLICT DO NOTHING nếu phòng còn chờ
+            alt Có thêm thành viên thật
+                S->>S: Tăng member_count trong result, room_changed()
+            else User đã ở trong phòng
+                Note over S,D: Không thêm trùng, không phát event thay đổi giả
+            end
+            S->>D: service_exam_finish(): COMMIT
+            S-->>H: RoomSummary và events đã commit
+            H-->>C: room
+            H->>E: Tầng mạng phát ROOM_UPDATED / ROOM_LIST_UPDATED nếu có
+        else Sai mã hoặc phòng đã bắt đầu/kết thúc
+            S->>D: ROLLBACK transaction đã mở
+            H-->>C: ROOM_NOT_FOUND / ROOM_NOT_WAITING hoặc lỗi tương ứng
         end
-        S->>D: service_exam_finish(): COMMIT
-        S-->>H: RoomSummary và events đã commit
-        H-->>C: room
-        H->>E: Tầng mạng phát ROOM_UPDATED / ROOM_LIST_UPDATED nếu có
-    else Sai mã hoặc phòng đã bắt đầu/kết thúc
-        S->>D: ROLLBACK transaction đã mở
-        H-->>C: ROOM_NOT_FOUND / ROOM_NOT_WAITING hoặc lỗi tương ứng
+        Note over S,D: Mọi bước chỉ tiếp tục khi bước trước APP_OK, commit lỗi cũng rollback và dọn events
     end
-    Note over S,D: Mọi bước chỉ tiếp tục khi bước trước APP_OK, commit lỗi cũng rollback và dọn events
 ```
 
 ## 2. Đọc phòng và trang thành viên
@@ -51,23 +54,26 @@ sequenceDiagram
     participant S as Room service
     participant X as Lõi exam
     participant R as Repository / SQLite
-    C->>H: GET_ROOM(exam_id) hoặc LIST_ROOM_MEMBERS(exam_id, page)
-    H->>S: service_room_get() / service_room_list_members()
-    S->>R: BEGIN IMMEDIATE, require_authenticated_tx()
-    S->>R: require_room_member_tx(): kiểm attempt của user
-    alt Đủ quyền
-        S->>X: service_exam_finalize_due_tx(): chốt nếu vừa hết giờ
-        alt GET_ROOM
-            S->>R: room_details_tx(): summary và config
-        else LIST_ROOM_MEMBERS
-            S->>R: repo_room_members_page_tx(): owner trước, user_id tăng dần
+
+    rect rgb(248, 250, 252)
+        C->>H: GET_ROOM(exam_id) hoặc LIST_ROOM_MEMBERS(exam_id, page)
+        H->>S: service_room_get() / service_room_list_members()
+        S->>R: BEGIN IMMEDIATE, require_authenticated_tx()
+        S->>R: require_room_member_tx(): kiểm attempt của user
+        alt Đủ quyền
+            S->>X: service_exam_finalize_due_tx(): chốt nếu vừa hết giờ
+            alt GET_ROOM
+                S->>R: room_details_tx(): summary và config
+            else LIST_ROOM_MEMBERS
+                S->>R: repo_room_members_page_tx(): owner trước, user_id tăng dần
+            end
+            S->>R: COMMIT, lỗi thì ROLLBACK
+            S-->>H: Chi tiết phòng hoặc trang thành viên
+            H-->>C: Response theo action và events sau commit nếu có
+        else Không là thành viên hoặc phòng không tồn tại
+            S->>R: ROLLBACK
+            H-->>C: FORBIDDEN / ROOM_NOT_FOUND
         end
-        S->>R: COMMIT, lỗi thì ROLLBACK
-        S-->>H: Chi tiết phòng hoặc trang thành viên
-        H-->>C: Response theo action và events sau commit nếu có
-    else Không là thành viên hoặc phòng không tồn tại
-        S->>R: ROLLBACK
-        H-->>C: FORBIDDEN / ROOM_NOT_FOUND
     end
 ```
 
@@ -81,21 +87,24 @@ sequenceDiagram
     participant S as Room service
     participant D as SQLite
     participant E as Event bus
-    C->>H: LEAVE_ROOM(exam_id)
-    H->>S: service_room_leave()
-    S->>D: begin(), require_room_member_tx(), đọc summary
-    alt Là thành viên khác owner và phòng waiting
-        S->>D: repo_room_member_delete_tx(): DELETE attempt còn được rời
-        S->>S: room_changed(extra_user_id=user vừa rời)
-        S->>D: service_exam_finish(): COMMIT
-        H-->>C: Xác nhận exam_id
-        H->>E: ROOM_UPDATED / ROOM_LIST_UPDATED
-        E-->>C: Người vừa rời vẫn có thể nhận ROOM_UPDATED qua extra_user_id
-    else Là owner hoặc phòng không waiting
-        S->>D: ROLLBACK
-        H-->>C: FORBIDDEN / ROOM_NOT_WAITING
+
+    rect rgb(248, 250, 252)
+        C->>H: LEAVE_ROOM(exam_id)
+        H->>S: service_room_leave()
+        S->>D: begin(), require_room_member_tx(), đọc summary
+        alt Là thành viên khác owner và phòng waiting
+            S->>D: repo_room_member_delete_tx(): DELETE attempt còn được rời
+            S->>S: room_changed(extra_user_id=user vừa rời)
+            S->>D: service_exam_finish(): COMMIT
+            H-->>C: Xác nhận exam_id
+            H->>E: ROOM_UPDATED / ROOM_LIST_UPDATED
+            E-->>C: Người vừa rời vẫn có thể nhận ROOM_UPDATED qua extra_user_id
+        else Là owner hoặc phòng không waiting
+            S->>D: ROLLBACK
+            H-->>C: FORBIDDEN / ROOM_NOT_WAITING
+        end
+        Note over C,E: LEAVE_ROOM không logout, không đóng TCP/TLS, client vẫn dùng socket hiện có
     end
-    Note over C,E: LEAVE_ROOM không logout, không đóng TCP/TLS, client vẫn dùng socket hiện có
 ```
 
 ## Thứ tự đọc code

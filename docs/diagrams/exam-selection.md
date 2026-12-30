@@ -13,21 +13,24 @@ sequenceDiagram
     participant H as Catalog handler
     participant S as Catalog service
     participant D as SQLite
-    C->>H: LIST_TOPICS(limit, offset)
-    H->>S: handle_list_topics() gọi service_topic_list()
-    S->>D: catalog_begin(): transaction đọc và kiểm phiên
-    S->>D: SELECT topics, phân trang
-    S->>D: catalog_finish(): COMMIT hoặc ROLLBACK
-    S-->>H: Trang chủ đề hoặc lỗi
-    H-->>C: items, limit, offset, has_more
-    C->>H: LIST_QUESTION_TYPES(jlpt_level, topic_id, limit, offset)
-    H->>S: service_question_type_list_available()
-    S->>D: Transaction đọc, kiểm phiên và chủ đề nếu có
-    S->>D: Đọc exam_available_types, số câu khả dụng theo độ khó
-    S->>D: COMMIT nếu thành công, lỗi thì ROLLBACK
-    S-->>H: Danh mục dạng + counts hoặc lỗi
-    H-->>C: Trang dạng câu, selection_unit=question
-    Note over C,D: Counts chỉ tham khảo, lúc tạo/bắt đầu phải kiểm kho lại
+
+    rect rgb(248, 250, 252)
+        C->>H: LIST_TOPICS(limit, offset)
+        H->>S: handle_list_topics() gọi service_topic_list()
+        S->>D: catalog_begin(): transaction đọc và kiểm phiên
+        S->>D: SELECT topics, phân trang
+        S->>D: catalog_finish(): COMMIT hoặc ROLLBACK
+        S-->>H: Trang chủ đề hoặc lỗi
+        H-->>C: items, limit, offset, has_more
+        C->>H: LIST_QUESTION_TYPES(jlpt_level, topic_id, limit, offset)
+        H->>S: service_question_type_list_available()
+        S->>D: Transaction đọc, kiểm phiên và chủ đề nếu có
+        S->>D: Đọc exam_available_types, số câu khả dụng theo độ khó
+        S->>D: COMMIT nếu thành công, lỗi thì ROLLBACK
+        S-->>H: Danh mục dạng + counts hoặc lỗi
+        H-->>C: Trang dạng câu, selection_unit=question
+        Note over C,D: Counts chỉ tham khảo, lúc tạo/bắt đầu phải kiểm kho lại
+    end
 ```
 
 ## 2. Ghép ExamPlan và lưu snapshot
@@ -35,32 +38,36 @@ sequenceDiagram
 ```mermaid
 %%{init: {"theme": "base", "flowchart": {"nodeSpacing": 24, "rankSpacing": 28, "curve": "linear"}, "themeVariables": {"fontFamily": "Segoe UI, Arial, sans-serif", "fontSize": "16px", "primaryTextColor": "#1e293b", "textColor": "#1e293b", "titleColor": "#334155", "clusterBkg": "#f8fafc", "clusterBorder": "#cbd5e1", "lineColor": "#94a3b8", "edgeLabelBackground": "#f8fafc"}}}%%
 flowchart TD
-    CALL["Service phòng/luyện tập đã mở transaction"] --> VALIDATE["service_exam_config_validate_tx()"]
-    VALIDATE --> VALID{"custom; quota, cấp/dạng, chủ đề, thời lượng hợp lệ?"}
-    VALID -->|Không| BAD["INVALID_PAYLOAD hoặc lỗi DB"]
-    VALID -->|Có| SECTION["service_exam_sections_build_tx(): một phần custom"]
-    SECTION --> LOAD["repo_question_candidates_load_tx(): bank_ready_questions JOIN questions"]
-    LOAD --> FILTER["Lọc is_active/readiness, cấp, chủ đề, dạng và độ khó"]
-    FILTER --> MODE{"selection_mode"}
-    MODE -->|total| TOTAL["select_questions_total(): quota độ khó 1..5"]
-    MODE -->|by_type| TYPE["select_questions_by_type(): quota cố định trước quota bất kỳ"]
-    TOTAL --> ENOUGH{"Chọn đủ, không trùng entry_id?"}
-    TYPE --> ENOUGH
-    ENOUGH -->|Không| SHORT["INSUFFICIENT_QUESTIONS"]
-    ENOUGH -->|Có| SNAP["copy_snapshot(): đọc exam_snapshot_source theo entry_id"]
-    SNAP --> PLAN["Dựng placement, đếm câu/độ khó trong ExamPlan"]
-    PLAN --> FIT["exam_plan_validate_payload_sizes(): kiểm frame tối đa"]
-    FIT --> USE{"Caller dùng plan để làm gì?"}
-    USE -->|CREATE_ROOM| CHECK["Chỉ kiểm kho; giải phóng plan"]
-    USE -->|START_ROOM / START_PRACTICE| STORE["repo_exam_plan_store_tx()"]
-    STORE --> SAVE["SAVEPOINT nq_store_plan"]
-    SAVE --> WRITE["Ghi exam_sections, exam_questions, exam_snapshots"]
-    WRITE --> STORED{"Ghi đầy đủ?"}
-    STORED -->|Có| RELEASE["RELEASE SAVEPOINT; caller còn giữ transaction"]
-    STORED -->|Không| UNDO["ROLLBACK TO và RELEASE SAVEPOINT; trả lỗi"]
-    SNAP -.->|Thiếu câu trong nguồn| SHORT
-    FIT -.->|Quá frame hoặc lỗi| ERROR["PAYLOAD_TOO_LARGE hoặc lỗi tương ứng"]
-    RELEASE --> COMMIT["Service caller quyết định COMMIT/ROLLBACK"]
+    subgraph DIAGRAM_BG[" "]
+        direction TD
+        CALL["Service phòng/luyện tập đã mở transaction"] --> VALIDATE["service_exam_config_validate_tx()"]
+        VALIDATE --> VALID{"custom; quota, cấp/dạng, chủ đề, thời lượng hợp lệ?"}
+        VALID -->|Không| BAD["INVALID_PAYLOAD hoặc lỗi DB"]
+        VALID -->|Có| SECTION["service_exam_sections_build_tx(): một phần custom"]
+        SECTION --> LOAD["repo_question_candidates_load_tx(): bank_ready_questions JOIN questions"]
+        LOAD --> FILTER["Lọc is_active/readiness, cấp, chủ đề, dạng và độ khó"]
+        FILTER --> MODE{"selection_mode"}
+        MODE -->|total| TOTAL["select_questions_total(): quota độ khó 1..5"]
+        MODE -->|by_type| TYPE["select_questions_by_type(): quota cố định trước quota bất kỳ"]
+        TOTAL --> ENOUGH{"Chọn đủ, không trùng entry_id?"}
+        TYPE --> ENOUGH
+        ENOUGH -->|Không| SHORT["INSUFFICIENT_QUESTIONS"]
+        ENOUGH -->|Có| SNAP["copy_snapshot(): đọc exam_snapshot_source theo entry_id"]
+        SNAP --> PLAN["Dựng placement, đếm câu/độ khó trong ExamPlan"]
+        PLAN --> FIT["exam_plan_validate_payload_sizes(): kiểm frame tối đa"]
+        FIT --> USE{"Caller dùng plan để làm gì?"}
+        USE -->|CREATE_ROOM| CHECK["Chỉ kiểm kho; giải phóng plan"]
+        USE -->|START_ROOM / START_PRACTICE| STORE["repo_exam_plan_store_tx()"]
+        STORE --> SAVE["SAVEPOINT nq_store_plan"]
+        SAVE --> WRITE["Ghi exam_sections, exam_questions, exam_snapshots"]
+        WRITE --> STORED{"Ghi đầy đủ?"}
+        STORED -->|Có| RELEASE["RELEASE SAVEPOINT; caller còn giữ transaction"]
+        STORED -->|Không| UNDO["ROLLBACK TO và RELEASE SAVEPOINT; trả lỗi"]
+        SNAP -.->|Thiếu câu trong nguồn| SHORT
+        FIT -.->|Quá frame hoặc lỗi| ERROR["PAYLOAD_TOO_LARGE hoặc lỗi tương ứng"]
+        RELEASE --> COMMIT["Service caller quyết định COMMIT/ROLLBACK"]
+    end
+    style DIAGRAM_BG fill:#f8fafc,stroke:#cbd5e1,stroke-width:1px;
     classDef normal fill:#eaf2fc,stroke:#7da4d0,color:#1e293b;
     class CALL,VALIDATE,SECTION,LOAD,FILTER,TOTAL,TYPE,SNAP,PLAN,FIT,CHECK,STORE,SAVE,WRITE,RELEASE,COMMIT normal;
     classDef error fill:#fff1f2,stroke:#d9a0a7,color:#881337;
@@ -75,23 +82,26 @@ sequenceDiagram
     participant S as service_room_start()
     participant X as Bộ ghép
     participant D as SQLite
-    S->>X: service_exam_plan_build_tx(): đề gốc
-    S->>X: repo_exam_plan_store_tx(): lưu đề gốc
-    S->>X: service_exam_room_versions_store_tx(exam, owner, config, base)
-    X->>D: Đọc thành viên khác owner và kho ứng viên
-    loop Từng thành viên, nếu còn khả năng tạo biến thể
-        X->>X: draw_room_version(): thử bộ entry_id khác các bộ đã dùng
-        alt Có bộ phù hợp
-            X->>D: store_room_version(): room_attempt_snapshots của user
-        else Không tìm được bộ khác sau các nhánh thử
-            Note over X,D: Không ghi biến thể, attempt_questions dùng đề gốc
-        else Lỗi DB hoặc bộ nhớ
-            X-->>S: Trả lỗi để rollback toàn bộ lần bắt đầu
+
+    rect rgb(248, 250, 252)
+        S->>X: service_exam_plan_build_tx(): đề gốc
+        S->>X: repo_exam_plan_store_tx(): lưu đề gốc
+        S->>X: service_exam_room_versions_store_tx(exam, owner, config, base)
+        X->>D: Đọc thành viên khác owner và kho ứng viên
+        loop Từng thành viên, nếu còn khả năng tạo biến thể
+            X->>X: draw_room_version(): thử bộ entry_id khác các bộ đã dùng
+            alt Có bộ phù hợp
+                X->>D: store_room_version(): room_attempt_snapshots của user
+            else Không tìm được bộ khác sau các nhánh thử
+                Note over X,D: Không ghi biến thể, attempt_questions dùng đề gốc
+            else Lỗi DB hoặc bộ nhớ
+                X-->>S: Trả lỗi để rollback toàn bộ lần bắt đầu
+            end
         end
+        X-->>S: APP_OK nếu lưu các phiên bản cần thiết thành công
+        S->>S: service_exam_start_tx(), COMMIT
+        Note over X,D: So sánh tập ID, đổi thứ tự cùng một bộ câu không được coi là bộ khác
     end
-    X-->>S: APP_OK nếu lưu các phiên bản cần thiết thành công
-    S->>S: service_exam_start_tx(), COMMIT
-    Note over X,D: So sánh tập ID, đổi thứ tự cùng một bộ câu không được coi là bộ khác
 ```
 
 ## Thứ tự đọc code

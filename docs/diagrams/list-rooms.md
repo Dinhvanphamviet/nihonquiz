@@ -16,30 +16,33 @@ sequenceDiagram
     participant R as Room repository
     participant D as SQLite
     participant E as Event bus
-    C->>H: LIST_ROOMS(status?, limit?, offset?) qua TLS
-    H->>H: handle_list_rooms(): kiểm filter và pagination
-    H->>S: service_room_list(filter, now)
-    S->>D: BEGIN IMMEDIATE
-    S->>S: require_authenticated_tx()
-    Note over S,D: Chỉ đi bước tiếp khi bước trước APP_OK, lỗi mở transaction trả ngay
-    S->>X: service_exam_finalize_overdue_tx(now, rooms_only=true)
-    X->>D: Chốt các phòng running có deadline tới hạn, gom events
-    S->>R: repo_room_list_tx(filter)
-    R->>D: SELECT room_list, lọc status nếu có
-    R->>D: ORDER BY exam_id DESC, LIMIT limit+1 OFFSET offset
-    D-->>R: Các dòng summary
-    R-->>S: Tối đa limit items, has_more từ dòng dư
-    S->>S: exam_coalesce_room_list_events()
-    alt Đọc và COMMIT thành công
-        S->>D: service_exam_finish(): COMMIT
-        S-->>H: RoomPage và events đã commit
-        H-->>C: items, limit, offset, has_more
-        H->>E: Tầng mạng phát events nếu có
-        E-->>C: ROOM_LIST_UPDATED và sự kiện chốt bài đúng audience
-    else Lỗi phiên, truy vấn hoặc commit
-        S->>D: ROLLBACK nếu đã mở
-        S->>S: Dọn trang và events tạm
-        H-->>C: Response lỗi
+
+    rect rgb(248, 250, 252)
+        C->>H: LIST_ROOMS(status?, limit?, offset?) qua TLS
+        H->>H: handle_list_rooms(): kiểm filter và pagination
+        H->>S: service_room_list(filter, now)
+        S->>D: BEGIN IMMEDIATE
+        S->>S: require_authenticated_tx()
+        Note over S,D: Chỉ đi bước tiếp khi bước trước APP_OK, lỗi mở transaction trả ngay
+        S->>X: service_exam_finalize_overdue_tx(now, rooms_only=true)
+        X->>D: Chốt các phòng running có deadline tới hạn, gom events
+        S->>R: repo_room_list_tx(filter)
+        R->>D: SELECT room_list, lọc status nếu có
+        R->>D: ORDER BY exam_id DESC, LIMIT limit+1 OFFSET offset
+        D-->>R: Các dòng summary
+        R-->>S: Tối đa limit items, has_more từ dòng dư
+        S->>S: exam_coalesce_room_list_events()
+        alt Đọc và COMMIT thành công
+            S->>D: service_exam_finish(): COMMIT
+            S-->>H: RoomPage và events đã commit
+            H-->>C: items, limit, offset, has_more
+            H->>E: Tầng mạng phát events nếu có
+            E-->>C: ROOM_LIST_UPDATED và sự kiện chốt bài đúng audience
+        else Lỗi phiên, truy vấn hoặc commit
+            S->>D: ROLLBACK nếu đã mở
+            S->>S: Dọn trang và events tạm
+            H-->>C: Response lỗi
+        end
     end
 ```
 
@@ -52,15 +55,18 @@ sequenceDiagram
     participant S as Server service
     participant E as Event bus
     participant C as Client đang xem danh sách
-    A->>S: CREATE_ROOM / JOIN_ROOM / LEAVE_ROOM / START_ROOM / CLOSE_ROOM
-    S->>S: Cập nhật DB và COMMIT
-    S->>E: ROOM_LIST_UPDATED
-    E-->>C: Báo danh sách đã thay đổi
-    C->>C: RoomsStore.scheduleRoomListRefresh(): đánh dấu stale, về offset 0
-    C->>C: LiveQuery gộp lượt refresh theo thời gian
-    C->>S: LIST_ROOMS với filter hiện tại
-    S-->>C: Trang mới sau khi kiểm hạn
-    Note over C: Event là tín hiệu tải lại, không chứa toàn bộ danh sách phòng
+
+    rect rgb(248, 250, 252)
+        A->>S: CREATE_ROOM / JOIN_ROOM / LEAVE_ROOM / START_ROOM / CLOSE_ROOM
+        S->>S: Cập nhật DB và COMMIT
+        S->>E: ROOM_LIST_UPDATED
+        E-->>C: Báo danh sách đã thay đổi
+        C->>C: RoomsStore.scheduleRoomListRefresh(): đánh dấu stale, về offset 0
+        C->>C: LiveQuery gộp lượt refresh theo thời gian
+        C->>S: LIST_ROOMS với filter hiện tại
+        S-->>C: Trang mới sau khi kiểm hạn
+        Note over C: Event là tín hiệu tải lại, không chứa toàn bộ danh sách phòng
+    end
 ```
 
 ## Thứ tự đọc code

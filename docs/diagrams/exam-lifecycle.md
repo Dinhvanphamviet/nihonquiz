@@ -16,37 +16,40 @@ sequenceDiagram
     participant D as SQLite
     participant E as Event bus
     participant M as Các thành viên
-    C->>H: START_ROOM(exam_id)
-    H->>S: service_room_start(id, now)
-    S->>D: begin(): transaction ghi và xác thực
-    S->>D: require_room_owner_tx(), repo_exam_find_tx()
-    alt Đúng owner và phòng waiting
-        S->>X: service_exam_plan_build_tx(config): ghép bằng kho hiện hành
-        X-->>S: Plan hoặc lỗi kho/frame
-        opt Plan hợp lệ
-            S->>X: repo_exam_plan_store_tx(): đề gốc và section
-            S->>X: service_exam_room_versions_store_tx(): biến thể thành viên
-            S->>X: service_exam_start_tx(id, now)
-            X->>D: Kiểm snapshot, UPDATE exams.started_at=now
-            X-->>S: Gom EXAM_STARTED và ROOM_LIST_UPDATED
-            S->>X: service_exam_get_state_tx(owner), room_started_response_fits()
-        end
-        alt Mọi bước và COMMIT thành công
-            S->>D: service_exam_finish(): COMMIT
-            H-->>C: exam metadata + attempt của owner
-            H->>E: Tầng mạng bàn giao events đã commit
-            E-->>M: EXAM_STARTED(exam_id, started_at, deadline_at)
-            M->>H: GET_EXAM rồi GET_EXAM_SECTION
-        else Ghép, lưu, dựng phản hồi hoặc commit lỗi
+
+    rect rgb(248, 250, 252)
+        C->>H: START_ROOM(exam_id)
+        H->>S: service_room_start(id, now)
+        S->>D: begin(): transaction ghi và xác thực
+        S->>D: require_room_owner_tx(), repo_exam_find_tx()
+        alt Đúng owner và phòng waiting
+            S->>X: service_exam_plan_build_tx(config): ghép bằng kho hiện hành
+            X-->>S: Plan hoặc lỗi kho/frame
+            opt Plan hợp lệ
+                S->>X: repo_exam_plan_store_tx(): đề gốc và section
+                S->>X: service_exam_room_versions_store_tx(): biến thể thành viên
+                S->>X: service_exam_start_tx(id, now)
+                X->>D: Kiểm snapshot, UPDATE exams.started_at=now
+                X-->>S: Gom EXAM_STARTED và ROOM_LIST_UPDATED
+                S->>X: service_exam_get_state_tx(owner), room_started_response_fits()
+            end
+            alt Mọi bước và COMMIT thành công
+                S->>D: service_exam_finish(): COMMIT
+                H-->>C: exam metadata + attempt của owner
+                H->>E: Tầng mạng bàn giao events đã commit
+                E-->>M: EXAM_STARTED(exam_id, started_at, deadline_at)
+                M->>H: GET_EXAM rồi GET_EXAM_SECTION
+            else Ghép, lưu, dựng phản hồi hoặc commit lỗi
+                S->>D: ROLLBACK
+                S->>S: Dọn plan, state và events tạm
+                H-->>C: Lỗi, phòng chưa được mở thành công
+            end
+        else Sai quyền hoặc không waiting
             S->>D: ROLLBACK
-            S->>S: Dọn plan, state và events tạm
-            H-->>C: Lỗi, phòng chưa được mở thành công
+            H-->>C: FORBIDDEN / ROOM_NOT_WAITING
         end
-    else Sai quyền hoặc không waiting
-        S->>D: ROLLBACK
-        H-->>C: FORBIDDEN / ROOM_NOT_WAITING
+        Note over E,M: EXAM_STARTED chứa metadata thời gian, không phát toàn bộ câu hỏi trong event
     end
-    Note over E,M: EXAM_STARTED chứa metadata thời gian, không phát toàn bộ câu hỏi trong event
 ```
 
 ## 2. Chủ phòng kết thúc — CLOSE_ROOM
@@ -59,28 +62,31 @@ sequenceDiagram
     participant X as Lõi thời gian
     participant D as SQLite
     participant E as Event bus
-    C->>S: CLOSE_ROOM qua handler
-    S->>D: BEGIN IMMEDIATE, xác thực, require_room_owner_tx()
-    S->>D: repo_exam_find_tx()
-    alt waiting
-        S->>D: ROLLBACK
-        S-->>C: ROOM_NOT_STARTED
-    else finished
-        S->>D: COMMIT transaction, không ghi lại thời điểm đóng
-        S-->>C: exam_id, closed_at cũ
-    else running
-        S->>X: service_exam_close_with_events_tx(now, lý do)
-        Note over S,X: now tới hạn thì timeout, đóng sớm thì room_closed
-        X->>D: Ghi closed_at, trigger chốt các attempt chưa nộp
-        X->>D: Đọc kết quả từng attempt vừa chốt
-        X-->>S: ATTEMPT_SUBMITTED từng user, EXAM_CLOSED và ROOM_LIST_UPDATED
-        S->>D: service_exam_finish(): COMMIT
-        alt Thành công
-            S-->>C: exam_id và closed_at
-            S->>E: Phát events sau commit
-        else Có lỗi
-            S->>D: ROLLBACK, hủy events
-            S-->>C: Response lỗi
+
+    rect rgb(248, 250, 252)
+        C->>S: CLOSE_ROOM qua handler
+        S->>D: BEGIN IMMEDIATE, xác thực, require_room_owner_tx()
+        S->>D: repo_exam_find_tx()
+        alt waiting
+            S->>D: ROLLBACK
+            S-->>C: ROOM_NOT_STARTED
+        else finished
+            S->>D: COMMIT transaction, không ghi lại thời điểm đóng
+            S-->>C: exam_id, closed_at cũ
+        else running
+            S->>X: service_exam_close_with_events_tx(now, lý do)
+            Note over S,X: now tới hạn thì timeout, đóng sớm thì room_closed
+            X->>D: Ghi closed_at, trigger chốt các attempt chưa nộp
+            X->>D: Đọc kết quả từng attempt vừa chốt
+            X-->>S: ATTEMPT_SUBMITTED từng user, EXAM_CLOSED và ROOM_LIST_UPDATED
+            S->>D: service_exam_finish(): COMMIT
+            alt Thành công
+                S-->>C: exam_id và closed_at
+                S->>E: Phát events sau commit
+            else Có lỗi
+                S->>D: ROLLBACK, hủy events
+                S-->>C: Response lỗi
+            end
         end
     end
 ```
@@ -90,24 +96,28 @@ sequenceDiagram
 ```mermaid
 %%{init: {"theme": "base", "flowchart": {"nodeSpacing": 24, "rankSpacing": 28, "curve": "linear"}, "themeVariables": {"fontFamily": "Segoe UI, Arial, sans-serif", "fontSize": "16px", "primaryTextColor": "#1e293b", "textColor": "#1e293b", "titleColor": "#334155", "clusterBkg": "#f8fafc", "clusterBorder": "#cbd5e1", "lineColor": "#94a3b8", "edgeLabelBackground": "#f8fafc"}}}%%
 flowchart TD
-    TICK["net_run_timers(): khoảng mỗi giây"] --> TX["service_exam_timer_tick(): BEGIN IMMEDIATE"]
-    TX --> DUE["service_exam_finalize_overdue_tx(now, rooms_only=false)"]
-    DUE --> FIND{"Còn bài started, chưa closed, deadline tới hạn?"}
-    FIND -->|Có| CLOSE["service_exam_finalize_due_tx() và service_exam_close_with_events_tx()"]
-    CLOSE --> DB["repo_exam_close_tx(); trigger chốt attempt còn mở"]
-    DB --> FIND
-    FIND -->|Không| SEEN{"Đã có mốc timer trước và now tiến lên?"}
-    SEEN -->|Có| SECTION["sections_changed(): tìm ranh giới section vừa đi qua"]
-    SECTION --> EVENTS["SECTION_CHANGED cho user còn làm; gộp ROOM_LIST_UPDATED"]
-    SEEN -->|Không| EVENTS
-    EVENTS --> COMMIT["service_exam_finish(): COMMIT"]
-    COMMIT --> OK{"Thành công?"}
-    OK -->|Có| MARK["Cập nhật exam_timer_observed và exam_timer_at"]
-    MARK --> PUB["event_bus_publish() rồi dọn batch"]
-    OK -->|Không| ROLLBACK["ROLLBACK, hủy events; không tăng mốc quan sát"]
-    ROLLBACK --> RETRY["Ghi WARN; thử lại ở tick sau"]
-    NOTE["Sau restart: DB vẫn giữ started_at/deadline_at; tick đầu quét tất cả bài quá hạn"]
-    NOTE -.-> DUE
+    subgraph DIAGRAM_BG[" "]
+        direction TD
+        TICK["net_run_timers(): khoảng mỗi giây"] --> TX["service_exam_timer_tick(): BEGIN IMMEDIATE"]
+        TX --> DUE["service_exam_finalize_overdue_tx(now, rooms_only=false)"]
+        DUE --> FIND{"Còn bài started, chưa closed, deadline tới hạn?"}
+        FIND -->|Có| CLOSE["service_exam_finalize_due_tx() và service_exam_close_with_events_tx()"]
+        CLOSE --> DB["repo_exam_close_tx(); trigger chốt attempt còn mở"]
+        DB --> FIND
+        FIND -->|Không| SEEN{"Đã có mốc timer trước và now tiến lên?"}
+        SEEN -->|Có| SECTION["sections_changed(): tìm ranh giới section vừa đi qua"]
+        SECTION --> EVENTS["SECTION_CHANGED cho user còn làm; gộp ROOM_LIST_UPDATED"]
+        SEEN -->|Không| EVENTS
+        EVENTS --> COMMIT["service_exam_finish(): COMMIT"]
+        COMMIT --> OK{"Thành công?"}
+        OK -->|Có| MARK["Cập nhật exam_timer_observed và exam_timer_at"]
+        MARK --> PUB["event_bus_publish() rồi dọn batch"]
+        OK -->|Không| ROLLBACK["ROLLBACK, hủy events; không tăng mốc quan sát"]
+        ROLLBACK --> RETRY["Ghi WARN; thử lại ở tick sau"]
+        NOTE["Sau restart: DB vẫn giữ started_at/deadline_at; tick đầu quét tất cả bài quá hạn"]
+        NOTE -.-> DUE
+    end
+    style DIAGRAM_BG fill:#f8fafc,stroke:#cbd5e1,stroke-width:1px;
     classDef normal fill:#eaf2fc,stroke:#7da4d0,color:#1e293b;
     class TICK,TX,DUE,CLOSE,DB,SECTION,EVENTS,COMMIT,MARK,PUB,NOTE normal;
     classDef error fill:#fff1f2,stroke:#d9a0a7,color:#881337;

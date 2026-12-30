@@ -14,35 +14,38 @@ sequenceDiagram
     participant S as Exam service
     participant R as Repository
     participant D as SQLite
-    C->>H: GET_EXAM(exam_id)
-    H->>S: service_exam_get_state()
-    S->>S: service_exam_begin_owned(): mở transaction, xác thực, kiểm attempt, chốt nếu quá hạn
-    S->>R: service_exam_get_state_tx(): exam, sections, attempt và result nếu đã nộp
-    R->>D: Đọc metadata và trạng thái lượt của user
-    S->>D: service_exam_finish(): COMMIT hoặc ROLLBACK
-    H-->>C: exam metadata, answers_revision, current_section_position
-    Note over C,H: GET_EXAM không nhúng toàn bộ câu hay đáp án đã lưu
-    C->>H: GET_EXAM_SECTION(exam_id, section_position, after_position, limit, review)
-    H->>S: service_exam_get_section()
-    S->>S: service_exam_begin_owned()
-    alt review=false
-        S->>S: service_exam_require_active_section_tx()
-        S->>S: Kiểm section_position đúng phần đang thi và attempt chưa nộp
-    else review=true
-        S->>S: service_exam_require_review_tx()
-        Note over S,D: Bài đã closed và attempt đã submitted, practice phải đúng owner
+
+    rect rgb(248, 250, 252)
+        C->>H: GET_EXAM(exam_id)
+        H->>S: service_exam_get_state()
+        S->>S: service_exam_begin_owned(): mở transaction, xác thực, kiểm attempt, chốt nếu quá hạn
+        S->>R: service_exam_get_state_tx(): exam, sections, attempt và result nếu đã nộp
+        R->>D: Đọc metadata và trạng thái lượt của user
+        S->>D: service_exam_finish(): COMMIT hoặc ROLLBACK
+        H-->>C: exam metadata, answers_revision, current_section_position
+        Note over C,H: GET_EXAM không nhúng toàn bộ câu hay đáp án đã lưu
+        C->>H: GET_EXAM_SECTION(exam_id, section_position, after_position, limit, review)
+        H->>S: service_exam_get_section()
+        S->>S: service_exam_begin_owned()
+        alt review=false
+            S->>S: service_exam_require_active_section_tx()
+            S->>S: Kiểm section_position đúng phần đang thi và attempt chưa nộp
+        else review=true
+            S->>S: service_exam_require_review_tx()
+            Note over S,D: Bài đã closed và attempt đã submitted, practice phải đúng owner
+        end
+        opt Quyền và trạng thái hợp lệ
+            S->>R: repo_exam_questions_page_tx(user, input)
+            R->>D: Đọc attempt_questions của user, position lớn hơn cursor
+            R->>R: Lọc trường public, đọc tối đa limit item và dòng dư xác định cursor
+            R-->>S: QuestionPage và next_after_position
+        end
+        S->>D: service_exam_finish_request(): commit/rollback, xử lý chạm hạn
+        H->>H: page_response(): mã hóa thử, giảm item nếu vượt frame và sửa cursor
+        H-->>C: section, items và next_after_position hoặc lỗi
+        Note over C,D: Active không có đáp án đúng/giải thích, review đủ quyền mới nhận các trường đó
+        Note over C: Còn cursor thì tải trang kế, position là vị trí câu trên toàn bài
     end
-    opt Quyền và trạng thái hợp lệ
-        S->>R: repo_exam_questions_page_tx(user, input)
-        R->>D: Đọc attempt_questions của user, position lớn hơn cursor
-        R->>R: Lọc trường public, đọc tối đa limit item và dòng dư xác định cursor
-        R-->>S: QuestionPage và next_after_position
-    end
-    S->>D: service_exam_finish_request(): commit/rollback, xử lý chạm hạn
-    H->>H: page_response(): mã hóa thử, giảm item nếu vượt frame và sửa cursor
-    H-->>C: section, items và next_after_position hoặc lỗi
-    Note over C,D: Active không có đáp án đúng/giải thích, review đủ quyền mới nhận các trường đó
-    Note over C: Còn cursor thì tải trang kế, position là vị trí câu trên toàn bài
 ```
 
 ## 2. Cấp ảnh và âm thanh — GET_ASSET
@@ -55,30 +58,33 @@ sequenceDiagram
     participant S as Asset service
     participant R as Asset repository / SQLite
     participant F as File dưới media_root
-    C->>H: GET_ASSET(exam_id, asset_id, offset, length, review)
-    H->>S: service_exam_get_asset()
-    S->>S: Kiểm offset và length trong giới hạn 49152 byte
-    S->>R: service_exam_begin_owned(): xác thực và quyền lượt
-    alt Đang làm bài
-        S->>R: service_exam_require_active_section_tx()
-        S->>R: repo_asset_find_for_section_tx(): asset thuộc phần hiện hành của user
-    else Xem lại
-        S->>R: service_exam_require_review_tx()
-        S->>R: repo_asset_find_for_section_tx(): asset trong snapshot lượt đã được phép review
+
+    rect rgb(248, 250, 252)
+        C->>H: GET_ASSET(exam_id, asset_id, offset, length, review)
+        H->>S: service_exam_get_asset()
+        S->>S: Kiểm offset và length trong giới hạn 49152 byte
+        S->>R: service_exam_begin_owned(): xác thực và quyền lượt
+        alt Đang làm bài
+            S->>R: service_exam_require_active_section_tx()
+            S->>R: repo_asset_find_for_section_tx(): asset thuộc phần hiện hành của user
+        else Xem lại
+            S->>R: service_exam_require_review_tx()
+            S->>R: repo_asset_find_for_section_tx(): asset trong snapshot lượt đã được phép review
+        end
+        R-->>S: Metadata và storage_key nội bộ, hoặc lỗi
+        S->>R: service_exam_finish_request(): kết thúc transaction trước đọc file
+        opt Quyền và transaction thành công
+            S->>F: asset_read_chunk(): mở root, openat từng thành phần
+            Note over S,F: Chặn dấu chấm/chấm chấm, backslash, symlink, kiểm file thường và byte_size
+            S->>F: pread(offset, min(length, phần còn lại))
+            F-->>S: Byte chunk
+            S->>S: Mã hóa Base64, xác định eof
+        end
+        S-->>H: Chunk hoặc lỗi
+        H-->>C: exam_id, asset_id, offset, byte_size, data_base64, eof
+        C->>C: Ghép chunk, kiểm byte_size và SHA-256, cache và hiển thị
+        Note over C,F: Client không tự chỉ định storage_key, response không lộ đường dẫn file server
     end
-    R-->>S: Metadata và storage_key nội bộ, hoặc lỗi
-    S->>R: service_exam_finish_request(): kết thúc transaction trước đọc file
-    opt Quyền và transaction thành công
-        S->>F: asset_read_chunk(): mở root, openat từng thành phần
-        Note over S,F: Chặn dấu chấm/chấm chấm, backslash, symlink, kiểm file thường và byte_size
-        S->>F: pread(offset, min(length, phần còn lại))
-        F-->>S: Byte chunk
-        S->>S: Mã hóa Base64, xác định eof
-    end
-    S-->>H: Chunk hoặc lỗi
-    H-->>C: exam_id, asset_id, offset, byte_size, data_base64, eof
-    C->>C: Ghép chunk, kiểm byte_size và SHA-256, cache và hiển thị
-    Note over C,F: Client không tự chỉ định storage_key, response không lộ đường dẫn file server
 ```
 
 ## 3. Điểm nối khôi phục bài sau mất mạng
@@ -91,20 +97,23 @@ sequenceDiagram
     participant C as Client
     participant V as Phiên / Lịch sử / Answer reader của Việt
     participant Q as Exam core của Quân
-    C->>V: TLS mới, HELLO, RESUME_SESSION
-    V-->>C: Phiên được khôi phục hoặc lỗi
-    C->>V: LIST_MY_EXAMS để tìm exam_id cần tiếp tục
-    V-->>C: Các lượt của tài khoản
-    C->>Q: GET_EXAM(exam_id)
-    Q-->>C: Metadata, status, attempt, answers_revision và result nếu có
-    alt Attempt chưa nộp và bài đang chạy
-        C->>V: GET_EXAM_ANSWERS(exam_id, answers_revision, cursor)
-        V-->>C: Trang lựa chọn đã lưu, hoặc ANSWERS_CHANGED
-        C->>Q: GET_EXAM_SECTION và GET_ASSET phần hiện hành
-        Q-->>C: Cùng snapshot đã phát, không bốc đề mới
-        C->>C: Khôi phục lựa chọn, giờ còn lại theo server_time/deadline
-    else Đã nộp hoặc bị tự chốt
-        C->>C: Mở kết quả, review chỉ khi đủ điều kiện đóng bài
+
+    rect rgb(248, 250, 252)
+        C->>V: TLS mới, HELLO, RESUME_SESSION
+        V-->>C: Phiên được khôi phục hoặc lỗi
+        C->>V: LIST_MY_EXAMS để tìm exam_id cần tiếp tục
+        V-->>C: Các lượt của tài khoản
+        C->>Q: GET_EXAM(exam_id)
+        Q-->>C: Metadata, status, attempt, answers_revision và result nếu có
+        alt Attempt chưa nộp và bài đang chạy
+            C->>V: GET_EXAM_ANSWERS(exam_id, answers_revision, cursor)
+            V-->>C: Trang lựa chọn đã lưu, hoặc ANSWERS_CHANGED
+            C->>Q: GET_EXAM_SECTION và GET_ASSET phần hiện hành
+            Q-->>C: Cùng snapshot đã phát, không bốc đề mới
+            C->>C: Khôi phục lựa chọn, giờ còn lại theo server_time/deadline
+        else Đã nộp hoặc bị tự chốt
+            C->>C: Mở kết quả, review chỉ khi đủ điều kiện đóng bài
+        end
     end
 ```
 

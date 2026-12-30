@@ -16,45 +16,48 @@ sequenceDiagram
     participant R as Repository
     participant D as SQLite
     participant E as Tầng mạng / Event bus
-    C->>C: RoomExamRequests.send(): kiểm phiên, payload và khóa ghi
-    C->>H: CREATE_ROOM(config) qua TLS, kèm request_id
-    H->>H: handle_create_room(): exam_config_parse()
-    H->>S: service_room_create(config, now)
-    S->>D: BEGIN IMMEDIATE
-    S->>S: require_authenticated_tx(): lấy user.id từ phiên
-    S->>X: service_exam_config_validate_tx()
-    X->>D: Kiểm chủ đề, cấp/dạng và thời lượng
-    X-->>S: ExamConfig chuẩn hóa
-    S->>X: service_exam_plan_build_tx(): thử chọn đủ câu
-    X-->>S: ExamPlan hoặc lỗi kho/frame
-    alt Cấu hình, phiên và kho hợp lệ
-        S->>S: insert_room(): room_code_generate(), thử mã tối đa 16 lần
-        S->>R: repo_room_insert_tx(owner_id, room_code, config)
-        R->>D: repo_insert_exam_draft_tx(): exams và quota
-        Note over R,D: Trigger tạo attempt của chủ phòng, started_at vẫn NULL
-        S->>R: room_details_tx(): đọc summary và config
-        R->>D: Đọc room_list và bản ghi exam
-        S->>S: room_created_response_fits(), room_changed() gom event tạm
-        S->>S: Giải phóng plan kiểm kho và config tạm
-        S->>D: service_exam_finish(): COMMIT
-        alt Commit thành công
-            S-->>H: RoomDetails qua out, APP_OK và events
-            H-->>E: Response room + config
-            E-->>C: Xếp response theo request_id
-            E-->>C: ROOM_UPDATED / ROOM_LIST_UPDATED đúng audience
-        else Commit thất bại
-            S->>D: ROLLBACK
-            S->>S: Dọn RoomDetails và event tạm
-            S-->>H: Mã lỗi, không có phòng thành công
+
+    rect rgb(248, 250, 252)
+        C->>C: RoomExamRequests.send(): kiểm phiên, payload và khóa ghi
+        C->>H: CREATE_ROOM(config) qua TLS, kèm request_id
+        H->>H: handle_create_room(): exam_config_parse()
+        H->>S: service_room_create(config, now)
+        S->>D: BEGIN IMMEDIATE
+        S->>S: require_authenticated_tx(): lấy user.id từ phiên
+        S->>X: service_exam_config_validate_tx()
+        X->>D: Kiểm chủ đề, cấp/dạng và thời lượng
+        X-->>S: ExamConfig chuẩn hóa
+        S->>X: service_exam_plan_build_tx(): thử chọn đủ câu
+        X-->>S: ExamPlan hoặc lỗi kho/frame
+        alt Cấu hình, phiên và kho hợp lệ
+            S->>S: insert_room(): room_code_generate(), thử mã tối đa 16 lần
+            S->>R: repo_room_insert_tx(owner_id, room_code, config)
+            R->>D: repo_insert_exam_draft_tx(): exams và quota
+            Note over R,D: Trigger tạo attempt của chủ phòng, started_at vẫn NULL
+            S->>R: room_details_tx(): đọc summary và config
+            R->>D: Đọc room_list và bản ghi exam
+            S->>S: room_created_response_fits(), room_changed() gom event tạm
+            S->>S: Giải phóng plan kiểm kho và config tạm
+            S->>D: service_exam_finish(): COMMIT
+            alt Commit thành công
+                S-->>H: RoomDetails qua out, APP_OK và events
+                H-->>E: Response room + config
+                E-->>C: Xếp response theo request_id
+                E-->>C: ROOM_UPDATED / ROOM_LIST_UPDATED đúng audience
+            else Commit thất bại
+                S->>D: ROLLBACK
+                S->>S: Dọn RoomDetails và event tạm
+                S-->>H: Mã lỗi, không có phòng thành công
+                H-->>C: Response lỗi
+            end
+        else Phiên, cấu hình, kho, tạo mã hoặc dựng response lỗi
+            S->>D: ROLLBACK nếu đã mở transaction
+            S->>S: Dọn plan, config, result và event tạm
+            S-->>H: INVALID_PAYLOAD / INSUFFICIENT_QUESTIONS / lỗi tương ứng
             H-->>C: Response lỗi
         end
-    else Phiên, cấu hình, kho, tạo mã hoặc dựng response lỗi
-        S->>D: ROLLBACK nếu đã mở transaction
-        S->>S: Dọn plan, config, result và event tạm
-        S-->>H: INVALID_PAYLOAD / INSUFFICIENT_QUESTIONS / lỗi tương ứng
-        H-->>C: Response lỗi
+        Note over C,E: Mất xác nhận sau khi gửi: kiểm tra lại trạng thái trước khi tạo lại, tránh tạo hai phòng
     end
-    Note over C,E: Mất xác nhận sau khi gửi: kiểm tra lại trạng thái trước khi tạo lại, tránh tạo hai phòng
 ```
 
 ## Thứ tự đọc code
