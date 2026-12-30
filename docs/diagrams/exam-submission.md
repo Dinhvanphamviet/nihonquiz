@@ -91,6 +91,8 @@ flowchart TD
     class INPUT,TX,WHO,CLOSE,TRIGGER,AT,TIMEOUT,ROOM,SCORE,SNAP,ANSWERS,EVENTS,PUBLISH normal;
     classDef error fill:#fff1f2,stroke:#d9a0a7,color:#881337;
     class FAIL error;
+    classDef decision fill:#dbeafe,stroke:#7da4d0,color:#1e293b;
+    class REASON,COMMIT decision;
 ```
 
 ## Thứ tự đọc code

@@ -122,6 +122,8 @@ flowchart TD
     class TICK,TX,DUE,CLOSE,DB,SECTION,EVENTS,COMMIT,MARK,PUB,NOTE normal;
     classDef error fill:#fff1f2,stroke:#d9a0a7,color:#881337;
     class ROLLBACK,RETRY error;
+    classDef decision fill:#dbeafe,stroke:#7da4d0,color:#1e293b;
+    class FIND,SEEN,OK decision;
 ```
 
 ## Thứ tự đọc code
