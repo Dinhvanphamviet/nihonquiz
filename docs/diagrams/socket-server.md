@@ -47,6 +47,8 @@ flowchart TD
     classDef error fill:#fff1f2,stroke:#d9a0a7,color:#881337;
     class LISTEN,FD,BIND,LOOP,DEADLINE,SETS,SELECT,FLUSH,CLIENTS,TLS,SECURE,IO,PENDING,TIMER,ACCEPT,NEW,NEXT normal;
     class CLOSE,REJECT,ERR error;
+    classDef decision fill:#dbeafe,stroke:#7da4d0,color:#1e293b;
+    class HANDSHAKE,WANT,READY,SLOT decision;
 ```
 
 ## 2. Một request từ byte TLS tới response và event

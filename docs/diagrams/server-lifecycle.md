@@ -43,6 +43,8 @@ flowchart TD
     classDef error fill:#fff1f2,stroke:#d9a0a7,color:#881337;
     class ENTRY,CFG,INIT,LOG,DB,SESS,UPLOAD,CTX,NET,READY,RUN,CHECK,CLEAN normal;
     class BAD,FAIL error;
+    classDef decision fill:#dbeafe,stroke:#7da4d0,color:#1e293b;
+    class HELP,VALID,TLS decision;
 ```
 
 ## 2. Chạy, dừng và dọn tài nguyên

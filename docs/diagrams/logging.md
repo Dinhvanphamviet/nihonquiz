@@ -33,6 +33,8 @@ flowchart TD
     class OPEN,STDERR,FILE,READY,WRITE,TIME,ESCAPE,META,MSG,FLUSH,RESULT normal;
     classDef error fill:#fff1f2,stroke:#d9a0a7,color:#881337;
     class FAIL,INVALID error;
+    classDef decision fill:#dbeafe,stroke:#7da4d0,color:#1e293b;
+    class DEST,SAFE,VALID decision;
 ```
 
 ## 2. Request và sự kiện vòng đời đi vào logger

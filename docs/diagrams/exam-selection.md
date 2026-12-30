@@ -72,6 +72,8 @@ flowchart TD
     class CALL,VALIDATE,SECTION,LOAD,FILTER,TOTAL,TYPE,SNAP,PLAN,FIT,CHECK,STORE,SAVE,WRITE,RELEASE,COMMIT normal;
     classDef error fill:#fff1f2,stroke:#d9a0a7,color:#881337;
     class BAD,SHORT,UNDO,ERROR error;
+    classDef decision fill:#dbeafe,stroke:#7da4d0,color:#1e293b;
+    class VALID,MODE,ENOUGH,USE,STORED decision;
 ```
 
 ## 3. Phiên bản đề theo thành viên phòng
