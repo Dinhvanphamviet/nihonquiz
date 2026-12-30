@@ -93,6 +93,7 @@ Khi triển khai kết nối TCP, chạy server trước, sau đó mở client t
 ## Tài liệu
 
 - [Phân công nhiệm vụ](docs/PhanCongNhiemVu.md)
+- [Sơ đồ tính năng và thứ tự đọc code](docs/diagrams/README.md)
 - [Đặc tả giao thức Client–Server](docs/protocol.md)
 - [Thiết kế cơ sở dữ liệu](docs/database.md)
 - [Cấu trúc server](server/README.md)
