@@ -1,5 +1,24 @@
 # Xử lý truyền dòng
 
+## Demo trực tiếp trên server C
+
+Từ thư mục gốc repo trong WSL, chạy `make -C server test-stream-demo` để build
+server nếu cần và chạy riêng 9 ca truyền dòng. Script có comment tiếng Việt tại
+`server/tests/stream_demo_test.py`, in thao tác gửi, phản hồi, mong đợi và PASS/FAIL.
+Mỗi lần chạy dùng server, cổng, SQLite, media và chứng chỉ tạm, không dùng DB runtime.
+
+Khi bảo vệ, có thể chọn 4 ca đầu và dừng trước từng ca:
+
+```bash
+python3 -B server/tests/stream_demo_test.py --case 1 2 3 4 --pause --show-json
+```
+
+Ca 1–5 kiểm tra chia/ghép frame và UTF-8; ca 6–7 kiểm độ dài lỗi; ca 8 kiểm
+ngắt giữa frame và tách trạng thái giữa client; ca 9 phân biệt lỗi payload với
+lỗi framing. `--list` liệt kê ca mà không khởi động server. Có FAIL thì exit code
+khác 0. Chia/gộp các lần `sendall` không cam kết ranh giới gói TCP/TLS hoặc `recv`;
+các ca giữ lại byte còn thiếu và kiểm tra chưa có phản hồi trước khi gửi nốt.
+
 Quy ước frame: **header 4 byte uint32 big-endian + payload JSON UTF-8**. Header ghi số byte payload, không gồm header; payload từ 1 byte đến 1 MiB. Mỗi kết nối có decoder riêng.
 
 ```mermaid

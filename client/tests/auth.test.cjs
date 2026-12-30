@@ -321,6 +321,40 @@ test('authentication failures are sanitized and not retried; registration does n
   assert.equal(env.requests.filter(request => request.action === 'LOGIN').length, 1)
 })
 
+test('authenticated request rejection clears the session and never resumes the rejected token', async t => {
+  for (const code of ['AUTH_REQUIRED', 'INVALID_SESSION']) {
+    const env = setup(t); await env.open(); await env.api.login(loginInput)
+    const observed = []
+    const off = env.api.onAuthState(state => observed.push(state))
+    env.queue('GET_PROFILE', { error: { code, message: 'private', details: {} } })
+    assert.equal((await env.api.getProfile()).error.code, code)
+    await flush()
+    assert.deepEqual(env.auth.getAuthState(), { status: 'unauthenticated', user: null })
+    assert.ok(observed.some(state => state.status === 'unauthenticated' && state.user === null))
+    assert.equal(await env.store.loadSessionCredentials(env.identity), null)
+    assert.equal(env.network.state, 'disconnected')
+    const attempts = env.connectionAttempts()
+    await env.time.advance(60000)
+    assert.equal(env.connectionAttempts(), attempts)
+    await env.open()
+    assert.equal(env.auth.getAuthState().status, 'unauthenticated')
+    assert.equal(env.requests.filter(request => request.action === 'RESUME_SESSION').length, 0)
+    off()
+  }
+})
+
+test('authentication failures from an old connection cannot log out the current session', async t => {
+  const env = setup(t); await env.open(); await env.api.login(loginInput)
+  const generation = env.network.connectionGeneration
+  await env.lose(); await env.time.advance(1500)
+  const { RequestError } = env.load('main/network/request-broker.ts')
+  for (const code of ['AUTH_REQUIRED', 'INVALID_SESSION']) {
+    env.auth.handleAuthenticatedRequestFailure(new RequestError(code, ''), generation)
+    assert.equal(env.auth.getAuthState().status, 'authenticated')
+    assert.deepEqual(await env.store.loadSessionCredentials(env.identity), credentials)
+  }
+})
+
 test('one reconnect resumes using the same token and runs recovery hooks without recreating resources', async t => {
   const env = setup(t); await env.open(); await env.api.login(loginInput)
   let recovered = 0

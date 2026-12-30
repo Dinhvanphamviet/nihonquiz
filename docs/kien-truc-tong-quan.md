@@ -74,31 +74,67 @@ Mũi tên trong server biểu diễn hướng xử lý chính của request; res
 
 Giao dịch được service điều phối; repository thực hiện các truy vấn. SQLite lưu siêu dữ liệu media, còn nội dung nhị phân của ảnh và âm thanh nằm trong thư mục media. Client dùng dữ liệu lịch sử để dựng biểu đồ thống kê.
 
-## Lời trình bày khoảng 3 phút
+## Lời trình bày khoảng 3 phút cho 2 người
 
-### 0:00–0:30 · Giới thiệu toàn bộ sơ đồ
+Việt nói từ 0:00 đến 1:30; Quân nói từ 1:30 đến 3:00. Chiếu sơ đồ đã render
+và chỉ theo các khối ghi dưới đây. Các mốc là thời lượng dự kiến; hai người cần
+tập với đồng hồ để điều chỉnh tốc độ nói và thời gian chỉ sơ đồ.
 
-“Đây là kiến trúc tổng quan của NihonQuiz, ứng dụng luyện tập và thi trắc nghiệm tiếng Nhật. Hệ thống gồm ba phần chính: client desktop ở trên, server C ở giữa và phần lưu trữ ở dưới. Nhiều client có thể kết nối tới cùng một server để luyện tập cá nhân hoặc tham gia phòng thi. Server chịu trách nhiệm xử lý nghiệp vụ và xác định trạng thái bài làm.”
+### Việt — 0:00–1:30: Tổng quan, client và giao thức
 
-### 0:30–1:10 · Client và giao tiếp mạng
+**Nhớ ba ý: Ba khối → ba phần client → giao tiếp mạng.**
 
-“Phía client được xây dựng bằng Electron. React hiển thị các màn hình và nhận thao tác người dùng. Các thao tác đi qua Preload và IPC tới tiến trình Main. Main quản lý kết nối TCP/TLS, thông tin phiên và các yêu cầu đang chờ phản hồi.
+#### 0:00–0:30 — Chỉ ba khối Client, Server, Lưu trữ
 
-Thông điệp được biểu diễn bằng JSON UTF-8, có bốn byte đầu ghi độ dài. Cách đóng khung này giúp bên nhận tách đúng thông điệp khi dữ liệu đến thiếu hoặc nhiều thông điệp đến cùng lúc. Ngoài phản hồi cho từng yêu cầu, server còn chủ động gửi event để cập nhật phòng và trạng thái bài làm.”
+“Thưa thầy, đây là kiến trúc tổng quan của NihonQuiz. Hệ thống có ba phần:
+client, server và lưu trữ. Client là ứng dụng người dùng thao tác. Server nhận
+yêu cầu, kiểm tra và xử lý nghiệp vụ. Phần lưu trữ giữ tài khoản, câu hỏi và
+bài làm. Nhiều client có thể kết nối tới cùng một server để luyện tập cá nhân
+hoặc tham gia phòng thi.”
 
-### 1:10–2:10 · Xử lý trên server
+#### 0:30–1:00 — Chỉ Renderer → Preload → Main
 
-“Server sử dụng socket không chặn và hàm select để phục vụ nhiều kết nối trên một luồng. Mỗi kết nối có bộ đệm và hàng đợi riêng. Sau khi tách và kiểm tra thông điệp, router chuyển yêu cầu tới handler và service tương ứng.
+“Client được xây dựng bằng Electron, gồm ba phần. Renderer dùng React để
+hiển thị giao diện và nhận thao tác. Preload cung cấp các API làm cầu nối giữa
+giao diện và Main thông qua IPC. Main quản lý kết nối TCP/TLS, phiên đăng nhập
+và các yêu cầu đang chờ. Phản hồi từ server được Main chuyển ngược về
+Renderer để cập nhật màn hình.”
 
-Các service được chia thành bốn nhóm. Nhóm Auth quản lý tài khoản, phiên và phân quyền. Nhóm Rooms, Practice và Exam xử lý phòng thi, luyện tập, tạo đề, lưu đáp án và chấm bài. Hai chế độ luyện tập và thi phòng dùng chung lõi xử lý bài thi.
+#### 1:00–1:30 — Chỉ đường nối Main với tầng mạng server
 
-Nhóm Question bank và Assets phục vụ biên soạn câu hỏi, tải lên và cấp ảnh, âm thanh. Nhóm History cung cấp kết quả và lịch sử cá nhân để client hiển thị, tổng hợp thống kê. Việc truy cập dữ liệu đi qua repository bằng các truy vấn SQL có tham số.”
+“Client và server trao đổi JSON UTF-8 qua TCP/TLS. Vì TCP không giữ ranh giới
+thông điệp, nhóm thêm bốn byte đầu ghi độ dài phần JSON. Bộ giải mã giữ dữ
+liệu nhận thiếu và tách các thông điệp nhận cùng lúc. Mỗi yêu cầu có mã riêng
+để ghép đúng phản hồi. Server cũng chủ động gửi sự kiện qua cùng kết nối.
+Sau đây Quân trình bày phần server.”
 
-### 2:10–3:00 · Dữ liệu và một luồng minh họa
+### Quân — 1:30–3:00: Server, nghiệp vụ và lưu trữ
 
-“SQLite lưu tài khoản, phiên, ngân hàng câu hỏi và dữ liệu bài làm. Khi cấp đề, server lưu snapshot nội dung để việc sửa ngân hàng sau đó không làm thay đổi bài đã cấp. Tệp ảnh và âm thanh được lưu riêng trong thư mục media.
+**Nhớ ba ý: Nhận và chuyển → chia nghiệp vụ → lưu và chốt bài.**
 
-Ví dụ, khi người dùng bấm lưu đáp án, yêu cầu đi từ giao diện qua Main tới server. Server kiểm tra phiên, quyền làm bài và thời hạn, sau đó ghi dữ liệu trong giao dịch và trả xác nhận. Client nhận xác nhận mới cập nhật đáp án đã lưu. Khi hết giờ, timer của server chốt bài theo các đáp án đó, kể cả khi client đã mất kết nối.”
+#### 1:30–2:00 — Chỉ Mạng/Giao thức → Router/Handler
+
+“Server được viết bằng C, dùng socket không chặn và select để theo dõi nhiều
+kết nối trên một luồng. Mỗi kết nối có bộ đệm nhận và hàng đợi gửi riêng.
+Dữ liệu nhận thiếu được giữ lại; dữ liệu gửi chưa hết sẽ được gửi tiếp.
+Khi nhận đủ thông điệp và kiểm tra hợp lệ, router chuyển yêu cầu tới handler
+và service tương ứng.”
+
+#### 2:00–2:30 — Chỉ bốn nhóm nghiệp vụ
+
+“Các chức năng được chia thành bốn nhóm. Auth quản lý tài khoản, phiên và
+phân quyền. Rooms, Practice và Exam quản lý phòng, tạo đề, lưu đáp án và
+chấm bài; luyện tập và thi phòng dùng chung lõi làm bài. Question bank và
+Assets quản lý câu hỏi, ảnh và âm thanh. History trả lịch sử và kết quả để
+client hiển thị và vẽ biểu đồ.”
+
+#### 2:30–3:00 — Chỉ Repository → SQLite và thư mục Media
+
+“Service điều phối giao dịch, repository truy vấn SQLite. Database lưu tài
+khoản, câu hỏi và bài làm; tệp ảnh, âm thanh lưu riêng trong thư mục media.
+Đề đã cấp được lưu thành snapshot để việc sửa ngân hàng không đổi bài cũ.
+Server quyết định hạn nộp và tự chốt bài khi hết giờ, kể cả client mất kết
+nối. Sau đây nhóm em chuyển sang demo.”
 
 ## Các tệp để đối chiếu
 

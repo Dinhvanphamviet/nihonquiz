@@ -109,6 +109,10 @@ test-exam-runtime:
 test-network: $(TARGET)
 	python3 -B tests/network_test.py --server $(TARGET)
 
+.PHONY: test-stream-demo
+test-stream-demo: $(TARGET)
+	python3 -B tests/stream_demo_test.py --server $(TARGET)
+
 .PHONY: test-history-network
 test-history-network: $(TARGET)
 	python3 -B tests/history_network_test.py --server $(TARGET)
