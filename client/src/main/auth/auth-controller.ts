@@ -513,8 +513,8 @@ export class AuthController {
     // Bước 1: Bỏ lỗi ngoài RequestError.
     if (!(error instanceof RequestError)) return
     // Bước 2: Kết thúc phiên không hợp lệ; ngắt để đối chiếu lại khi kết quả chưa rõ hoặc kho phiên lỗi.
-    if (error.code === 'INVALID_SESSION') this.endSession(true)
-    else if (error.outcomeUnknown || error.code === 'AUTH_REQUIRED' || error.code === 'SESSION_STORAGE_ERROR') {
+    if (error.code === 'INVALID_SESSION' || error.code === 'AUTH_REQUIRED') this.endSession(true)
+    else if (error.outcomeUnknown || error.code === 'SESSION_STORAGE_ERROR') {
       this.connection.disconnect()
     }
   }

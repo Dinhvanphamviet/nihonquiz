@@ -25,6 +25,8 @@ import { QuestionInstructions } from '../components/authoring/questionInstructio
 import { ReadStatus, field, panel } from '../components/common'
 import { AssetsPanel } from './assetsPage'
 
+const validationToastId = 'bank-question-validation'
+
 export function QuestionEditorPage() {
   const confirm = useBankConfirm()
   const { questionId } = useParams(), navigate = useNavigate(), ops = useBank()
@@ -43,7 +45,11 @@ export function QuestionEditorPage() {
   const dialogOpener = useRef<HTMLButtonElement | null>(null)
   const selectionSnapshot = useRef({ entry, id })
   selectionSnapshot.current = { entry, id }
-  useEffect(() => { setEntry(null); setPicker(null); setPreview(false); setIssues([]) }, [id])
+  useEffect(() => {
+    setEntry(null); setPicker(null); setPreview(false); setIssues([])
+    toast.dismiss(validationToastId)
+    return () => { toast.dismiss(validationToastId) }
+  }, [id])
   useEffect(() => {
     if (!data.data) return
     const next = data.data.detail ? prepareEntryEdit(data.data.detail) : newEntry()
@@ -60,7 +66,10 @@ export function QuestionEditorPage() {
     || selectedType?.code === 'text_grammar' || selectedType?.code === 'listening_integrated')
   const pick: PickMedia = (kind, accept, opener) => { dialogOpener.current = opener ?? null; setPicker({ kind, accept }) }
   const restoreFocus = (event: { preventDefault: () => void }) => { event.preventDefault(); if (dialogOpener.current?.isConnected) dialogOpener.current.focus() }
-  function change(next: BankEntryInput) { setEntry(next); setDirty(true); setIssues([]) }
+  function change(next: BankEntryInput) {
+    setEntry(next); setDirty(true); setIssues([])
+    toast.dismiss(validationToastId)
+  }
   function question(next: BankQuestionInput) {
     if (entry) change({ ...entry, question: next })
   }
@@ -115,7 +124,19 @@ export function QuestionEditorPage() {
     if (!validEditorInput(input) && !found.length) {
       found.push({ field: 'shared', message: 'Kiểm tra ngữ liệu và đáp án trước khi lưu.' })
     }
-    if (found.length) { setIssues(found); focusIssue(found[0]); return }
+    if (found.length) {
+      setIssues(found)
+      toast.error('Kiểm tra trước khi lưu', {
+        id: validationToastId,
+        duration: 8000,
+        description: <ul className="space-y-1">{found.map((issue, index) =>
+          <li key={index}><button type="button" className="text-left underline underline-offset-4"
+            onClick={() => focusIssue(issue)}>{issue.message}</button></li>)}</ul>,
+      })
+      focusIssue(found[0])
+      return
+    }
+    toast.dismiss(validationToastId)
     const result = await ops.write(() => id
       ? window.desktop.updateBankQuestion({ question_id: id, entry: input })
       : window.desktop.createBankQuestion({ entry: input }))
@@ -134,7 +155,6 @@ export function QuestionEditorPage() {
       </div>} />
     </div>
     <ReadStatus loading={data.loading&&!data.data} error={data.error} retry={data.reload} />
-    {issues.length > 0 && <div role="alert" className="mb-4 space-y-2 rounded-xl border border-destructive/30 bg-destructive/5 p-4 text-sm"><p className="font-medium">Kiểm tra trước khi lưu</p>{issues.map((issue, i) => <button type="button" key={i} className="block text-left text-destructive underline underline-offset-4" onClick={() => focusIssue(issue)}>{issue.message}</button>)}</div>}
     {entry && current && data.data && <>
       <div className="min-w-0">
         <fieldset id="bank-edit" disabled={locked} className="min-w-0 space-y-5 disabled:opacity-70">
